@@ -92,11 +92,13 @@ func TestBuiltinDefaultsParseAndValidate(t *testing.T) {
 
 // TestBuiltinCatalogTokenBudget pins the catalogue-lines part of
 // the default set's always-on cost: core.skillSection renders one
-// line per skill (name + quoted description + allowed tools) into
-// every system prompt. This is a sub-budget only — the FULL
-// section cost including the fixed header and untrusted-data
-// footer is pinned by core.TestBuiltinDefaultSkillSectionCost
-// (~600 tokens/turn total).
+// line per skill (name + quoted description; allowed-tools lists
+// are not in the catalogue) into every system prompt. This is a
+// sub-budget only — the FULL section cost including the fixed
+// header and untrusted-data footer is pinned by
+// core.TestBuiltinDefaultSkillSectionCost and, exactly, by
+// core.TestBuiltinSkillCatalogueSizeAfterAllowedToolsTrim
+// (455 CountTokens/call).
 func TestBuiltinCatalogTokenBudget(t *testing.T) {
 	defaults, err := BuiltinDefaults()
 	if err != nil {
@@ -110,9 +112,6 @@ func TestBuiltinCatalogTokenBudget(t *testing.T) {
 	for _, d := range defaults {
 		parsed, _ := parseSkillWithKnownTools(d.FileName, d.Content, known)
 		line := fmt.Sprintf("- %s: %q", parsed.Name, parsed.Description)
-		if len(parsed.Tools) > 0 {
-			line += fmt.Sprintf(" (allowed tools: %s)", strings.Join(parsed.Tools, ", "))
-		}
 		total += len(line) + 1
 	}
 	const budgetChars = 2400 // ~600 tokens for the entire default catalogue
