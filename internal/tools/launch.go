@@ -222,7 +222,7 @@ func (t *launchTool) launchTarget(ctx context.Context, kind, target string, extr
 		if verified {
 			fmt.Fprintf(&b, "; verification: process %s running", who)
 		} else {
-			fmt.Fprintf(&b, "; verification: unverified — no process/window confirmation within %dms (check with screenshot or ground)", waitMs)
+			fmt.Fprintf(&b, "; verification: unverified — no process/window confirmation within %dms. Do NOT relaunch the same target and do NOT claim success; check once with screenshot/ground, then tell the user it could not be confirmed", waitMs)
 		}
 		if len(fails) > 0 {
 			fmt.Fprintf(&b, "; skipped: %s", launchFormatFails(fails))

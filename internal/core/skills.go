@@ -375,6 +375,14 @@ func (a *Agent) executeSkillTool(ctx context.Context, tc model.ToolCall, args js
 			return tools.TextOnly(fmt.Sprintf("Error: skill %q is active, not %q — end the active skill, or keep working within it", tools.BoundEchoedName(active.name), tools.BoundEchoedName(strings.TrimSpace(parsed.Name)))), true
 		}
 	}
+	if parsable && action == "invoke" {
+		// Token P4 (Hermes analysis 2026-12-15): re-invoking the
+		// active skill re-pasted its full text each time (4x in
+		// one turn). Already active -> one line, no registry call.
+		if active, ok := a.activeSkillState(); ok && active.name == strings.TrimSpace(parsed.Name) {
+			return tools.TextOnly(fmt.Sprintf("Skill %q is already active — do not invoke it again; act within it or end it.", tools.BoundEchoedName(active.name))), false
+		}
+	}
 	result, err := a.tools.ExecuteResult(ctx, tc.Name, args)
 	if err != nil {
 		a.logf("tool %q failed: %v", tc.Name, err)
