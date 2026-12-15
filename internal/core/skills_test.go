@@ -639,3 +639,16 @@ func TestSkillEnforcementUnchangedWithoutCatalogueAllowedTools(t *testing.T) {
 		t.Fatalf("allowed tool ran %d time(s), want 1", echo.callCount())
 	}
 }
+
+func TestSkillReInvokeAlreadyActiveShort(t *testing.T) {
+	agent, _, _, _, _ := skillTestAgent(t)
+	ctx := context.Background()
+	first, _ := agent.executeSkillTool(ctx, model.ToolCall{Name: "skill"}, json.RawMessage("{\"name\":\"adder\"}"))
+	if !strings.Contains(first.Text, "ADD-BODY-MARKER-9z") {
+		t.Fatalf("first invoke must load body, got: %s", first.Text)
+	}
+	second, denied := agent.executeSkillTool(ctx, model.ToolCall{Name: "skill"}, json.RawMessage("{\"name\":\"adder\"}"))
+	if denied || !strings.Contains(second.Text, "already active") || strings.Contains(second.Text, "ADD-BODY-MARKER-9z") {
+		t.Fatalf("re-invoke must be short already-active, got: %s", second.Text)
+	}
+}

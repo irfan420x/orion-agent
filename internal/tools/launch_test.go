@@ -248,3 +248,19 @@ func TestLaunchShellScriptChecksCommand(t *testing.T) {
 		}
 	}
 }
+
+func TestLaunchUnverifiedSaysDoNotRelaunch(t *testing.T) {
+	lt := launchTestTool()
+	lt.readDir = func(string) ([]os.DirEntry, error) { return nil, os.ErrNotExist }
+	lt.lookPath = func(name string) (string, error) { return "/usr/bin/" + name, nil }
+	lt.start = func(cmd string, args []string, extraEnv []string) (int, error) { return 999998, nil }
+	lt.procScan = func() []launchProc { return nil }
+	args, _ := json.Marshal(map[string]any{"target": "firefox", "kind": "app", "wait_ms": 50})
+	msg, err := lt.Execute(context.Background(), args)
+	if err != nil {
+		t.Fatalf("launch: %v", err)
+	}
+	if !strings.Contains(msg, "unverified") || !strings.Contains(msg, "Do NOT relaunch") || !strings.Contains(msg, "do NOT claim success") {
+		t.Fatalf("unverified launch must carry no-relaunch instruction, got: %s", msg)
+	}
+}
