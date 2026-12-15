@@ -449,7 +449,14 @@ func (t *launchTool) verify(pid int, expect []string, baseline []launchProc, wai
 	}
 	for {
 		if pid > 0 && launchPIDAlive(pid) {
-			return true, fmt.Sprintf("pid %d", pid)
+			// Settle recheck: a launcher that dies immediately
+			// (snap-confine under NoNewPrivileges) must not read
+			// as success — fake-success bug 2026-12-15.
+			time.Sleep(400 * time.Millisecond)
+			if launchPIDAlive(pid) {
+				return true, fmt.Sprintf("pid %d", pid)
+			}
+			return false, ""
 		}
 		for _, p := range t.procScan() {
 			if basePIDs[p.PID] {
@@ -859,7 +866,27 @@ func launchShellArgs(args []string) string {
 
 // launchStartDetached starts cmd with setsid and stdio on /dev/null,
 // returns the pid and reaps it in the background (no zombies).
+// launchIsSnapTarget reports whether cmd is a snap binary or a
+// `snap run` invocation. Snap apps need snap-confine, which the
+// daemon's NoNewPrivileges=true blocks when started as a direct
+// child (2026-12-14 root cause; fix was laptop-only and lost in
+// the 2026-12-15 deploy — now in source).
+func launchIsSnapTarget(cmd string, args []string) bool {
+	if strings.HasPrefix(cmd, "/snap/") || strings.Contains(cmd, "/snapd/snap/") {
+		return true
+	}
+	return filepath.Base(cmd) == "snap" && len(args) > 0 && args[0] == "run"
+}
+
 func launchStartDetached(cmd string, args []string, extraEnv []string) (int, error) {
+	// Snap targets escape the daemon's NoNewPrivileges via a
+	// transient user scope; systemd-run is the proven path.
+	if launchIsSnapTarget(cmd, args) {
+		if sr, err := exec.LookPath("systemd-run"); err == nil {
+			args = append([]string{"--user", "--scope", "--quiet", "--", cmd}, args...)
+			cmd = sr
+		}
+	}
 	c := exec.Command(cmd, args...)
 	c.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	c.Stdin, c.Stdout, c.Stderr = nil, nil, nil

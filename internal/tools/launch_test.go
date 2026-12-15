@@ -248,3 +248,21 @@ func TestLaunchShellScriptChecksCommand(t *testing.T) {
 		}
 	}
 }
+
+func TestLaunchIsSnapTarget(t *testing.T) {
+	cases := []struct {
+		cmd  string
+		args []string
+		want bool
+	}{
+		{"/snap/bin/firefox", []string{"https://example.com"}, true},
+		{"/usr/bin/snap", []string{"run", "firefox"}, true},
+		{"/usr/bin/firefox", nil, false},
+		{"/usr/bin/snap", []string{"list"}, false},
+	}
+	for _, c := range cases {
+		if got := launchIsSnapTarget(c.cmd, c.args); got != c.want {
+			t.Errorf("launchIsSnapTarget(%q,%v)=%v want %v", c.cmd, c.args, got, c.want)
+		}
+	}
+}
