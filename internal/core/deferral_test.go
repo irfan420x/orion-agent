@@ -271,3 +271,16 @@ func TestRestoreRevealedToolsCarriesAcrossRebuild(t *testing.T) {
 		t.Fatalf("rebuilt agent must offer carried reveals, got %v", b.RevealedTools())
 	}
 }
+
+func TestToolSearchReRevealIsShort(t *testing.T) {
+	a := deferralTestAgent(t)
+	ctx := context.Background()
+	a.executeToolResult(ctx, model.ToolCall{Name: "tool_search", Arguments: "{\"query\":\"cron_list\"}"})
+	res, _ := a.executeToolResult(ctx, model.ToolCall{Name: "tool_search", Arguments: "{\"query\":\"cron_list\"}"})
+	if !strings.Contains(res.Text, "Already revealed") {
+		t.Fatalf("re-reveal must be short, got:\n%s", res.Text)
+	}
+	if len(res.Text) > 300 {
+		t.Fatalf("re-reveal result too long: %d bytes", len(res.Text))
+	}
+}

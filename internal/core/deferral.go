@@ -187,7 +187,28 @@ func (a *Agent) executeToolSearchTool(ctx context.Context, tc model.ToolCall, ar
 		}
 	}
 	if len(kept) > 0 {
+		// Token P3 (Hermes analysis 2026-12-15): a re-reveal of
+		// tools already in the session set re-pasted 6-7 KB of
+		// descriptions per call (88k resent tokens in one turn).
+		// Already-revealed matches return a one-line note; only
+		// genuinely new reveals carry the full result.
+		already := make(map[string]bool, len(a.revealed))
+		for _, n := range a.revealed {
+			already[n] = true
+		}
+		allKnown := true
+		for _, n := range kept {
+			if !already[n] {
+				allKnown = false
+				break
+			}
+		}
 		a.revealTools(kept)
+		if allKnown && len(withheld) == 0 {
+			res.Text = tools.ToolSearchRevealedPrefix + strings.Join(kept, ", ") +
+				"\nAlready revealed in this session — call the tool directly, do not tool_search again."
+			return res, false
+		}
 	}
 	if len(withheld) > 0 {
 		verb := "is"
