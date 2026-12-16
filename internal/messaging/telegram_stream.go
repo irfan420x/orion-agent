@@ -599,7 +599,7 @@ func (g *TelegramGateway) PollStream(ctx context.Context, handler TurnFunc) erro
 	// pending ask_user_question: replyChainTryAnswer reads the
 	// message text, which is empty for a photo, so it returns
 	// false and the photo runs as a normal turn.
-	handleTurn := func(upd Update, text string, images []model.ImageContent, voiceOrigin bool) {
+	handleTurnBody := func(upd Update, text string, images []model.ImageContent, voiceOrigin bool, onStarted func()) {
 		// panicStream is the running turn's reply streamer, set
 		// once the turn starts (below): a handler panic after text
 		// already streamed must finalise that message with the
@@ -739,6 +739,13 @@ func (g *TelegramGateway) PollStream(ctx context.Context, handler TurnFunc) erro
 		lock := chatLock(chatID)
 		lock.Lock()
 		defer lock.Unlock()
+		// S9-1: the turn has really started (it holds the chat's lock) —
+		// the detach wrapper arms its window from here, so a queued
+		// message that is still waiting behind another turn never gets
+		// a "started" ack.
+		if onStarted != nil {
+			onStarted()
+		}
 
 		// S2: a queued message's inbox row is running from the moment
 		// its turn holds the per-chat lock until the turn returns
@@ -1202,6 +1209,45 @@ func (g *TelegramGateway) PollStream(ctx context.Context, handler TurnFunc) erro
 		}
 		for _, lr := range leftoverResults {
 			sendTurnResult(lr.reply, lr.stats, lr.err, lr.stream)
+		}
+	}
+
+	// S9-1 (Orion Core): main-turn detach. The body above runs in its
+	// own goroutine; the handler returns as soon as the turn is either
+	// done or past the detach window. On the window the owner gets ONE
+	// short ack (what is running, /status, /stop) and the poll handler
+	// slot is freed — the chat is free for new messages, commands and
+	// other chats. The turn keeps its FIFO ticket and per-chat lock
+	// (both live inside the body) and delivers its result from
+	// sendTurnResult to the same chat when it finishes — one goroutine,
+	// one reply, so exactly once.
+	handleTurn := func(upd Update, text string, images []model.ImageContent, voiceOrigin bool) {
+		if g.detachAfter <= 0 {
+			handleTurnBody(upd, text, images, voiceOrigin, nil)
+			return
+		}
+		started := make(chan struct{})
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			var once sync.Once
+			handleTurnBody(upd, text, images, voiceOrigin, func() { once.Do(func() { close(started) }) })
+		}()
+		select {
+		case <-done:
+			// Inside the window: unchanged synchronous behaviour.
+			return
+		case <-started:
+		}
+		select {
+		case <-done:
+		case <-time.After(g.detachAfter):
+			chatID := upd.Message.Chat.ID
+			if g.claimDetachAck(chatID, upd.UpdateID) {
+				if err := g.SendMessage(ctx, chatID, detachAckText(text)); err != nil {
+					g.logf("telegram poll: detach ack to chat %d failed: %v", chatID, err)
+				}
+			}
 		}
 	}
 

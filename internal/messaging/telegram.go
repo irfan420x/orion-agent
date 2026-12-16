@@ -229,6 +229,15 @@ type TelegramGateway struct {
 	// disables queue persistence — the queue still runs through the
 	// per-chat lock, but nothing survives a crash.
 	inboxDir string
+	// detachAfter, when >0 (WithDetachAfter), is the S9-1 detach
+	// window: a main turn still running after this is acknowledged
+	// as background work and the surface handler returns at once;
+	// the turn keeps its per-chat lock and delivers its result to
+	// the same chat when it finishes (see detach.go).
+	detachAfter time.Duration
+	// detachAcked dedupes the detach ack per (chat, update) so a
+	// redelivered update can never ack twice.
+	detachAcked sync.Map
 	// debounceWindow, when >0 (WithMessageDebounce; production
 	// wirings pass MessageDebounceFromEnv(), default 2s), is the
 	// quiet window rapid plain-text messages from one

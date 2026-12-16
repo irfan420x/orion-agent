@@ -441,6 +441,10 @@ func run(args []string) int {
 		// queued in <data_dir>/chats/<chat>/inbox.json (durable,
 		// deduped by update_id) instead of lost or interrupting.
 		messaging.WithInboxPersistence(a.Config.DataDir),
+		// S9-1 (Orion Core): main-turn detach — a main turn still
+		// running after the window is acknowledged as background work
+		// and the chat stays free; the result lands in the same chat.
+		messaging.WithDetachAfter(messaging.DefaultDetachAfter),
 		// Media delivery: the agent's MEDIA: tags send files from
 		// anywhere on the machine (denylist-only by default, or
 		// media_allow_dirs when set) to the chat.

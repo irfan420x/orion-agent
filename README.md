@@ -5,7 +5,7 @@
 <p align="center">
   <img src="https://img.shields.io/badge/Go-1.27%2B-00ADD8?style=for-the-badge&logo=go&logoColor=white" alt="Go 1.27+">
   <img src="https://img.shields.io/badge/version-v0.2.0--rc25-8B5CF6?style=for-the-badge" alt="v0.2.0-rc25">
-  <img src="https://img.shields.io/badge/tests-3%2C725-22D3EE?style=for-the-badge" alt="3,725 tests">
+  <img src="https://img.shields.io/badge/tests-3%2C728-22D3EE?style=for-the-badge" alt="3,728 tests">
   <img src="https://img.shields.io/badge/packages-38%2F38-3B82F6?style=for-the-badge" alt="38/38 packages">
   <img src="https://img.shields.io/badge/license-MIT-EC4899?style=for-the-badge" alt="MIT">
   <img src="https://img.shields.io/badge/platform-Linux%20%7C%20macOS-14172B?style=for-the-badge" alt="Linux | macOS">
@@ -82,7 +82,7 @@ Per-turn usage logging, per-chat budgets, live price refresh, prompt-cache-aware
 | | |
 |---|---|
 | **Language** | Go (single static binaries: `orion` + `oriond`) |
-| **Tests** | 3,725 total · 38/38 packages green |
+| **Tests** | 3,728 total · 38/38 packages green |
 | **Providers** | DeepSeek · OpenRouter · Anthropic · OpenAI · Ollama · any OpenAI-compatible |
 | **Channels** | Telegram · Discord · CLI · localhost control UI |
 | **Memory** | Typed, provenance-tracked, per-chat isolated (JSONL sessions) |
@@ -90,7 +90,7 @@ Per-turn usage logging, per-chat budgets, live price refresh, prompt-cache-aware
 
 > **Status: v0.2.0-rc25.** The Go core, agent loop, tools, memory, security,
 > Telegram gateway, CLI channel, subagents, skills, and CLI are fully built
-> and tested (3,725 tests total — 3,721 pass, 0 fail, 4 skip; 38/38 packages). The TypeScript desktop/web UI is v0.2 only
+> and tested (3,728 tests total — 3,724 pass, 0 fail, 4 skip; 38/38 packages). The TypeScript desktop/web UI is v0.2 only
 > (see [LANGUAGE_DECISION.md](LANGUAGE_DECISION.md)).
 
 ---
@@ -110,7 +110,7 @@ Per-turn usage logging, per-chat budgets, live price refresh, prompt-cache-aware
 
 ## Tests
 
-38/38 packages, 3,725 tests total (3,721 passing, 0 failing, 4 skipped).
+38/38 packages, 3,728 tests total (3,724 passing, 0 failing, 4 skipped).
 Run the suite with `go test ./...` or `make test` — details in
 [Quick start](docs/quick-start.md#tests).
 CI (`.github/workflows/ci.yml`) runs gofmt, `go vet ./...`,

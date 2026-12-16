@@ -1678,6 +1678,8 @@ func newTelegramGateway(a *app.App) (*messaging.TelegramGateway, error) {
 		// queued in <data_dir>/chats/<chat>/inbox.json (durable,
 		// deduped by update_id) instead of lost or interrupting.
 		messaging.WithInboxPersistence(a.Config.DataDir),
+		// S9-1 (Orion Core): main-turn detach — same as oriond.
+		messaging.WithDetachAfter(messaging.DefaultDetachAfter),
 		// Media delivery: the agent's MEDIA: tags send files from
 		// anywhere on the machine (denylist-only by default, or
 		// media_allow_dirs when set) to the chat.
