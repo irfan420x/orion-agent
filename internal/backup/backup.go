@@ -63,6 +63,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -75,6 +76,59 @@ const manifestVersion = 1
 
 // manifestFileName is the manifest's file name inside a snapshot.
 const manifestFileName = "manifest.json"
+
+// maxManifestBytes caps a manifest read (statecap10 r258): one
+// entry is ~150 bytes of JSON, so 16MiB still admits ~100k files,
+// while a crafted huge manifest cannot load whole into memory
+// before the version check can reject it.
+const maxManifestBytes = 16 << 20
+
+// openRegularRead opens path for reading, refusing a symlinked or
+// non-regular file (statecap10 r258). The package policy —
+// symlinks never followed or copied, non-regular skipped — was
+// enforced at Snapshot walk time only: a crafted snapshot entry
+// that is a FIFO hung Restore's verify open forever, a symlink
+// entry pulled an outside file in (the crafter controls the
+// manifest hash), and a regular file swapped for either between
+// the walk and the copy did the same to Snapshot. O_NONBLOCK
+// makes the FIFO open return so the fstat refusal can fire;
+// O_NOFOLLOW refuses the link at open, not after a racy Lstat.
+func openRegularRead(path string) (*os.File, error) {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	info, err := f.Stat()
+	if err != nil {
+		f.Close()
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		f.Close()
+		return nil, fmt.Errorf("backup: %q is not a regular file; refusing to read", path)
+	}
+	return f, nil
+}
+
+// readManifest reads a snapshot manifest under maxManifestBytes
+// through openRegularRead: plain os.ReadFile blocked forever on a
+// FIFO manifest (List's skip leg never got to run) and loaded a
+// huge one whole.
+func readManifest(path string) ([]byte, error) {
+	f, err := openRegularRead(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, maxManifestBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > maxManifestBytes {
+		return nil, fmt.Errorf("backup: manifest %q is over the %d byte cap; refusing to load", path, maxManifestBytes)
+	}
+	return data, nil
+}
 
 // safeFileMode caps a file mode to what a snapshot may carry or a
 // restore may apply (P1-5 partial, r230): the manifest is
@@ -418,7 +472,7 @@ func Snapshot(dataDir, backupDir string) (string, error) {
 // SHA-256 of the bytes copied. dst is written via a temp file +
 // rename so a failed copy never leaves a partial file behind.
 func copyFileHashed(src, dst string, mode fs.FileMode) (string, error) {
-	in, err := os.Open(src)
+	in, err := openRegularRead(src)
 	if err != nil {
 		return "", fmt.Errorf("backup: open %q: %w", src, err)
 	}
@@ -535,7 +589,7 @@ func Restore(snapshotPath, dataDir string) error {
 	if err != nil {
 		return fmt.Errorf("backup: resolve snapshot path: %w", err)
 	}
-	manData, err := os.ReadFile(filepath.Join(snapAbs, manifestFileName))
+	manData, err := readManifest(filepath.Join(snapAbs, manifestFileName))
 	if err != nil {
 		return fmt.Errorf("backup: read manifest in %q: %w", snapAbs, err)
 	}
@@ -659,7 +713,7 @@ func Restore(snapshotPath, dataDir string) error {
 
 // hashFile returns the SHA-256 hex of a file's contents.
 func hashFile(path string) (string, error) {
-	f, err := os.Open(path)
+	f, err := openRegularRead(path)
 	if err != nil {
 		return "", err
 	}
@@ -690,7 +744,7 @@ func List(backupDir string) ([]SnapshotInfo, error) {
 			continue
 		}
 		p := filepath.Join(backupDir, e.Name())
-		manData, err := os.ReadFile(filepath.Join(p, manifestFileName))
+		manData, err := readManifest(filepath.Join(p, manifestFileName))
 		if err != nil {
 			continue
 		}

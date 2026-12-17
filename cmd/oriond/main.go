@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -1297,6 +1298,41 @@ func instanceLockReplaced(f *os.File, dataDir string) bool {
 	return oldSys.Dev != newSys.Dev || oldSys.Ino != newSys.Ino
 }
 
+// maxAllowAllStateBytes caps the allow-all deadline read
+// (statecap10 r258), matching the gateway reader twin capped in
+// statecap-240: the legitimate file is one RFC3339Nano line.
+const maxAllowAllStateBytes = 4 << 10
+
+// readAllowAllState reads the deadline file capped, refusing a
+// symlinked or non-regular file: plain os.ReadFile blocked
+// forever on a FIFO allow-all-until in a restored snapshot,
+// hanging the restore instead of the fail-closed leave-alone
+// below (the gateway leg refuses the same file, so the window
+// stays shut). O_NONBLOCK makes the FIFO open return so the
+// fstat refusal can fire.
+func readAllowAllState(path string) ([]byte, error) {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("allow-all state %q is not a regular file; refusing to load", path)
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxAllowAllStateBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > maxAllowAllStateBytes {
+		return nil, fmt.Errorf("allow-all state %q is over the %d byte cap; refusing to load", path, maxAllowAllStateBytes)
+	}
+	return data, nil
+}
+
 // neutralizeRestoredAllowAll closes a resurrected allow-all window
 // after a restore (F-A18-2 bonus): a snapshot taken while the
 // allow-all opt-in window was open contains <dataDir>/allow-all-until
@@ -1313,7 +1349,7 @@ func instanceLockReplaced(f *os.File, dataDir string) bool {
 // so the caller can warn (the restore itself already succeeded).
 func neutralizeRestoredAllowAll(dataDir string) (bool, error) {
 	path := filepath.Join(dataDir, messaging.AllowAllStateFileName)
-	raw, err := os.ReadFile(path)
+	raw, err := readAllowAllState(path)
 	if err != nil {
 		return false, nil
 	}

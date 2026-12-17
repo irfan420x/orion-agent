@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -99,6 +101,47 @@ const journalRetention = 24 * time.Hour
 // files, so a long-lived daemon prunes without a restart.
 const journalPruneInterval = time.Hour
 
+// maxJournalFileBytes caps one per-update journal file at load
+// (statecap10 r258, room-transcript precedent): a turn's records
+// are tool results, and 64MiB is far past any real turn, while a
+// planted huge file cannot load whole with unbounded records
+// indexed. Trade-off named: a legit journal past the cap is
+// skipped whole at load — the advisory journal's documented
+// fail-open (worst case a re-delivered turn re-runs its tools).
+const maxJournalFileBytes = 64 << 20
+
+// readJournalFile reads one journal file capped, refusing a
+// symlinked or non-regular file: plain os.ReadFile blocked
+// forever on a FIFO at <updateID>.jsonl, bricking daemon startup
+// despite load's skip-bad-file contract, and a planted symlink
+// imported replay records from elsewhere. O_NONBLOCK makes the
+// FIFO open return so the fstat refusal can fire.
+func readJournalFile(path string) ([]byte, error) {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("core: tool journal %q is not a regular file; refusing to load", path)
+	}
+	if info.Size() > maxJournalFileBytes {
+		return nil, fmt.Errorf("core: tool journal %q is %d bytes, over the %d byte cap; refusing to load", path, info.Size(), maxJournalFileBytes)
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxJournalFileBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > maxJournalFileBytes {
+		return nil, fmt.Errorf("core: tool journal %q is over the %d byte cap; refusing to load", path, maxJournalFileBytes)
+	}
+	return data, nil
+}
+
 // NewToolJournal opens (or creates) the journal under dir,
 // loading any records already on disk — a restarted daemon
 // replays run-1 records from a killed turn — and pruning files
@@ -138,7 +181,7 @@ func (j *ToolJournal) load() error {
 		if err != nil {
 			continue
 		}
-		data, err := os.ReadFile(filepath.Join(j.dir, e.Name()))
+		data, err := readJournalFile(filepath.Join(j.dir, e.Name()))
 		if err != nil {
 			continue
 		}
