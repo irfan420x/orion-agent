@@ -372,21 +372,14 @@ func (t *browserTool) executeSession(ctx context.Context, a browserargs.Args) (T
 		if err := settle(); err != nil {
 			return ToolResult{}, t.sessionError("execution", "%v", err)
 		}
-		// Where did the click land? A navigation to a
-		// non-public page is reported, never read. The landing
-		// origin is returned so a follow-up click can bind to
-		// it (still snapshot first to see the new page).
-		landed := ""
-		if loc, err := conn.currentURL(runCtx); err == nil {
-			if err := t.checkReadablePage(runCtx, loc); err != nil {
-				return ToolResult{}, t.sessionError("denied", "click landed on a non-public page; refusing to read it (snapshot after navigating back to a public page)")
-			}
-			if origin, err := browserargs.OriginOf(loc); err == nil {
-				landed = fmt.Sprintf(" Origin: %s.", origin)
-				// r287: readable landing page is the known
-				// active tab now (fetchguard287.go).
-				recordActiveTab287(loc, "click")
-			}
+		// Where did the click land? r301: one landing step
+		// (browser_landing301.go) — readable landing is Origin
+		// evidence for the next action's binding; unreadable or
+		// non-public landing is terminal-unknown (the click did
+		// land), never silent success or plain denied.
+		landed, err := t.browserPostActionLanding301(runCtx, conn, "click")
+		if err != nil {
+			return ToolResult{}, err
 		}
 		label := sanitizeSessionField(res.Text, 120)
 		selector := sanitizeSessionField(res.Selector, 512)
@@ -415,11 +408,17 @@ func (t *browserTool) executeSession(ctx context.Context, a browserargs.Args) (T
 		if err := settle(); err != nil {
 			return ToolResult{}, t.sessionError("execution", "%v", err)
 		}
-		// Never echo the typed value back (snapshot redacts field
-		// values for the same reason).
-		return ToolResult{Text: fmt.Sprintf("Browser session (%s): typed into <%s> %s on %s. Snapshot again to see the result; click to submit.",
+		// r301: re-read the landing (page JS may have navigated
+		// on the input event) instead of asserting the stale
+		// pre-action origin. Never echo the typed value back
+		// (snapshot redacts field values for the same reason).
+		landed, err := t.browserPostActionLanding301(runCtx, conn, "type")
+		if err != nil {
+			return ToolResult{}, err
+		}
+		return ToolResult{Text: fmt.Sprintf("Browser session (%s): typed into <%s> %s.%s Snapshot again to see the result; click to submit.",
 			conn.engine(), sanitizeSessionField(res.Tag, 32),
-			sanitizeSessionField(res.Selector, 512), a.ExpectOrigin)}, nil
+			sanitizeSessionField(res.Selector, 512), landed)}, nil
 	case "scroll":
 		raw, err := conn.evaluate(runCtx, browserScrollScriptForMode(t.deps.AccessMode, a.Selector, a.Direction, a.ExpectOrigin))
 		if err != nil {
@@ -441,12 +440,19 @@ func (t *browserTool) executeSession(ctx context.Context, a browserargs.Args) (T
 		if err := settle(); err != nil {
 			return ToolResult{}, t.sessionError("execution", "%v", err)
 		}
+		// r301: re-read the landing (scroll handlers may have
+		// navigated) instead of asserting the stale pre-action
+		// origin.
+		landed, err := t.browserPostActionLanding301(runCtx, conn, "scroll")
+		if err != nil {
+			return ToolResult{}, err
+		}
 		target := "page " + a.Direction
 		if res.Selector != "" {
 			target = "element " + sanitizeSessionField(res.Selector, 512) + " into view"
 		}
-		return ToolResult{Text: fmt.Sprintf("Browser session (%s): scrolled %s on %s (scrollY=%d of %d). Snapshot again to read.",
-			conn.engine(), target, a.ExpectOrigin, res.ScrollY, res.ScrollHeight)}, nil
+		return ToolResult{Text: fmt.Sprintf("Browser session (%s): scrolled %s (scrollY=%d of %d).%s Snapshot again to read.",
+			conn.engine(), target, res.ScrollY, res.ScrollHeight, landed)}, nil
 	}
 	return ToolResult{}, t.sessionError("invalid_args", "unknown action %q", a.Action)
 }
