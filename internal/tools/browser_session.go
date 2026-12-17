@@ -793,6 +793,15 @@ func (c *bidiConn) handleBiDiEvent(method string, params json.RawMessage) {
 		c.recordDialog319(handleBiDiFileDialog350b(params, c.contextID))
 		return
 	}
+	if method == bidiDownloadEvent347b {
+		// r347b: snapshot-leg download evidence only (BiDi
+		// cannot cancel a download); drained beside dialog
+		// evidence in the action result. Restored r352: the
+		// c3c044ca filedialog promotion replaced this branch
+		// instead of adding beside it.
+		c.recordDialog319(browserDownloadEvidence347b(params))
+		return
+	}
 	if method != "network.beforeRequestSent" || c.guard == nil {
 		return
 	}
@@ -955,6 +964,17 @@ func connectBiDi(ctx, handlerCtx context.Context, port int, guard *browserGuard,
 			_, err := client.call(callCtx, method, params)
 			return err
 		})
+	if !intercept {
+		// r347b: snapshot download-evidence leg, best-effort
+		// (browser_snapdownload347b.go). Restored r352: the
+		// c3c044ca filedialog promotion replaced this leg
+		// instead of adding beside it.
+		subscribeSnapDownload347b(ctx, conn,
+			func(callCtx context.Context, method string, params map[string]any) error {
+				_, err := client.call(callCtx, method, params)
+				return err
+			})
+	}
 	if intercept {
 		// Fail closed: without per-request interception a
 		// navigate/click could redirect/post to loopback/private
@@ -1012,11 +1032,27 @@ func (c *bidiConn) evaluate(ctx context.Context, expr string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	// r342: non-string / non-success result fails closed
-	// naming the type instead of returning "" nil, which
-	// currentURL turned into a false tab-moved refusal
-	// (browser_evaltype342.go).
-	return decodeBiDiEvaluate342(raw)
+	var res struct {
+		Type   string `json:"type"`
+		Result struct {
+			Type  string `json:"type"`
+			Value string `json:"value"`
+		} `json:"result"`
+		ExceptionDetails *struct {
+			Text string `json:"text"`
+		} `json:"exceptionDetails"`
+	}
+	if err := json.Unmarshal(raw, &res); err != nil {
+		return "", fmt.Errorf("decode BiDi evaluate reply: %w", err)
+	}
+	if res.Type == "exception" || res.ExceptionDetails != nil {
+		text := "page script exception"
+		if res.ExceptionDetails != nil && res.ExceptionDetails.Text != "" {
+			text = sanitizeSessionField(res.ExceptionDetails.Text, 300)
+		}
+		return "", fmt.Errorf("%s", text)
+	}
+	return res.Result.Value, nil
 }
 
 // ---- snapshot shaping ------------------------------------------------
