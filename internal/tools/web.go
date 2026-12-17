@@ -912,7 +912,7 @@ func (t *webFetchTool) Name() string { return "web_fetch" }
 func (t *webFetchTool) RiskClass() permissions.Class { return permissions.ClassNetwork }
 
 func (t *webFetchTool) Description() string {
-	return "Fetch a URL over HTTP(S) and return the extracted text (HTML → clean text, JSON → compact summary; up to 32KB fetched by default, extracted text capped at ~8K chars). Long pages are shown head+tail with exact counts and a fetch_id you can page with (fetch_id + offset). This tool does not execute JavaScript: a page with no visible text may need a browser — use a browser for JS-rendered pages. Binary content (PDF, images, archives, ...) is rejected with its kind named."
+	return "Fetch a URL over HTTP(S) and return the extracted text (HTML → clean text, JSON → compact summary; up to 32KB fetched by default, extracted text capped at ~8K chars). Long pages are shown head+tail with exact counts and a fetch_id you can page with (fetch_id + offset). This tool does not execute JavaScript: a page with no visible text may need a browser — use a browser for JS-rendered pages. Never use web_fetch to answer questions about the current/active browser tab or open page (its title, text or state): a re-fetch has no login state, JavaScript or tab state and is not the tab — read it with browser action=snapshot (existing session) or extract instead; fetching the known active tab's URL is refused with that routing. Binary content (PDF, images, archives, ...) is rejected with its kind named."
 }
 
 func (t *webFetchTool) Definition() model.ToolDefinition {
@@ -1013,6 +1013,14 @@ func (t *webFetchTool) Execute(ctx context.Context, args json.RawMessage) (strin
 	}
 	if parsed.Host == "" {
 		return "", &ToolError{Tool: t.Name(), Kind: "invalid_args", Err: fmt.Errorf("url has no host")}
+	}
+	// r287 active-tab routing guard: fetching the known active
+	// browser tab's URL would silently substitute a plain HTTP
+	// re-fetch (no login/JS/tab state) for reading the tab.
+	// Refuse before any network, with the correct route. The
+	// message echoes only the model-supplied URL, redacted.
+	if activeTabMatch287(raw, time.Now()) {
+		return "", &ToolError{Tool: t.Name(), Kind: "denied", Err: fmt.Errorf("refusing web_fetch of %s: this is the active browser tab's page, and a re-fetch is not the tab (no login state, JavaScript or current tab state) — read the tab with browser action=snapshot (existing session) or browser extract, and do not present a fetched copy as the tab's title, text or state", parsed.Redacted())}
 	}
 
 	reqCtx, cancel := context.WithTimeout(ctx, fetchTimeout)

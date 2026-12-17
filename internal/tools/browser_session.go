@@ -359,6 +359,9 @@ func (t *browserTool) executeSession(ctx context.Context, a browserargs.Args) (T
 			}
 			if origin, err := browserargs.OriginOf(loc); err == nil {
 				landed = fmt.Sprintf(" Origin: %s.", origin)
+				// r287: readable landing page is the known
+				// active tab now (fetchguard287.go).
+				recordActiveTab287(loc, "click")
 			}
 		}
 		label := sanitizeSessionField(res.Text, 120)
@@ -918,6 +921,11 @@ func (t *browserTool) sessionSnapshot(ctx context.Context, conn browserSessionCo
 		// for a named site.
 		return "", t.sessionError("denied", "refusing to read page with no derivable origin in the existing session")
 	}
+	// r287: this verified, readable tab URL (snapshot, or
+	// navigate's landed page) is the known active tab — record
+	// it so web_fetch cannot silently re-fetch it in place of
+	// reading the tab (fetchguard287.go).
+	recordActiveTab287(snap.URL, "snapshot")
 	var b strings.Builder
 	fmt.Fprintf(&b, "Page: %s\n", stripURLSecrets(snap.URL))
 	fmt.Fprintf(&b, "Origin: %s (pass exactly this as expect_origin when clicking/typing/scrolling below)\n", origin)
