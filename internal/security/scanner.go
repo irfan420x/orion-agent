@@ -133,6 +133,22 @@ var (
 	// Same key set and counter guard as the flow form.
 	blockArrayRe = regexp.MustCompile(`(?im)^([ \t]*(?:-[ \t]+)?)((?:[a-z0-9]+[_-])*(?:api[_-]?keys?|access[_-]?keys?|secret[_-]?keys?|private[_-]?keys?|(?:encryption|signing|master|session|consumer|license|licence|auth|shared)[_-]?keys?|tokens?|passwords?|passwd|secrets?)|(?-i:[A-Za-z][A-Za-z0-9]*(?:Tokens?|Secrets?|Passwords?|Passwd)))(["']?[ \t]*:[ \t]*\n)((?:[ \t]*-[ \t]+[^\n]*(?:\n|$))+)`)
 
+	// Credential XML elements (r235): <apiKey>...</apiKey>,
+	// <ns:password type="plain">...</ns:password>, CDATA and
+	// multiline passphrase forms. XML config/SOAP dumps have
+	// no ':'/'=' separator, so the assignment leg never sees
+	// the value. Group 1 is the full tag name (namespace
+	// included), group 2 the attributes plus '>', group 3 the
+	// element text, group 4 the closing tag name. RE2 has no
+	// backreferences, so callers compare groups 1 and 4
+	// exactly (XML names are case-sensitive) and apply the
+	// same counter guard as the array legs, so
+	// <total_tokens>12345</total_tokens> stays byte-identical.
+	// Same credential key set as the array leg; nested
+	// elements never match as content (only the inner
+	// credential element does).
+	xmlElementRe = regexp.MustCompile(`(?i)<((?:[a-z_][a-z0-9_.-]*:)?(?:(?:[a-z0-9]+[_-])*(?:api[_-]?keys?|access[_-]?keys?|secret[_-]?keys?|private[_-]?keys?|(?:encryption|signing|master|session|consumer|license|licence|auth|shared)[_-]?keys?|tokens?|passwords?|passwd|secrets?)|(?-i:[A-Za-z][A-Za-z0-9]*(?:Tokens?|Secrets?|Passwords?|Passwd))))((?:\s[^>]*)?>)((?:<!\[CDATA\[[\s\S]*?\]\]>|[^<])*)</([A-Za-z_][A-Za-z0-9_.:-]*)>`)
+
 	// Credentials carried in a URL query/fragment parameter
 	// (F-24): ?api_key=..., &access_token=..., #access_token=...
 	// (OAuth implicit flow), ?key=..., ?sig=... . Group 1 is the
@@ -471,6 +487,31 @@ func redactArrayBody(body string) string {
 	return b.String()
 }
 
+// xmlElementValue inspects credential-element text (r235):
+// it returns the text with its trimmed core replaced by
+// Redacted, the core value itself, and ok=false when the
+// core is under 4 characters or already redacted. Surrounding
+// whitespace and a CDATA wrapper are preserved verbatim.
+func xmlElementValue(content string) (string, string, bool) {
+	lead := len(content) - len(strings.TrimLeft(content, " \t\r\n"))
+	trail := len(content) - len(strings.TrimRight(content, " \t\r\n"))
+	if lead+trail >= len(content) {
+		return content, "", false
+	}
+	core := content[lead : len(content)-trail]
+	if strings.HasPrefix(core, "<![CDATA[") && strings.HasSuffix(core, "]]>") {
+		inner := strings.TrimSpace(core[len("<![CDATA[") : len(core)-len("]]>")])
+		if len(inner) < 4 || inner == Redacted {
+			return content, "", false
+		}
+		return content[:lead] + "<![CDATA[" + Redacted + "]]>" + content[len(content)-trail:], inner, true
+	}
+	if len(core) < 4 || core == Redacted {
+		return content, "", false
+	}
+	return content[:lead] + Redacted + content[len(content)-trail:], core, true
+}
+
 // "[REDACTED]". Generic assignments keep the key name and separator and
 // redact only the value (e.g. `api_key = hunter2secret` becomes
 // `api_key = [REDACTED]`). Bearer/Basic keep the auth scheme and redact
@@ -634,6 +675,24 @@ func RedactSecrets(text string) string {
 		strings.Contains(lower, "token") ||
 		strings.Contains(lower, "password") || strings.Contains(lower, "passwd") ||
 		strings.Contains(lower, "secret") {
+		// Credential XML elements (r235) before the assignment
+		// leg, so an attribute assignment inside the open tag
+		// is handled after the element text. Marker: a closing
+		// tag must be present. Counter keys skipped, closing
+		// tag must equal the opening tag exactly.
+		if strings.Contains(text, "</") {
+			redacted = xmlElementRe.ReplaceAllStringFunc(redacted, func(m string) string {
+				sub := xmlElementRe.FindStringSubmatch(m)
+				if len(sub) < 5 || sub[1] != sub[4] || isCounterArrayKey(sub[1]) {
+					return m
+				}
+				content, _, ok := xmlElementValue(sub[3])
+				if !ok {
+					return m
+				}
+				return "<" + sub[1] + sub[2] + content + "</" + sub[4] + ">"
+			})
+		}
 		// Credential arrays first (r232 flow, r233 YAML block):
 		// redact each element, keep the structure. Counter
 		// keys skipped.
@@ -786,6 +845,17 @@ func ScanSecrets(text string) []Finding {
 			if start, end, ok := blockItemValue(line); ok {
 				add("generic", line[start:end])
 			}
+		}
+	}
+
+	// Credential XML elements (r235): one generic finding per
+	// distinct element value, same guards as RedactSecrets.
+	for _, m := range xmlElementRe.FindAllStringSubmatch(text, -1) {
+		if len(m) < 5 || m[1] != m[4] || isCounterArrayKey(m[1]) {
+			continue
+		}
+		if _, value, ok := xmlElementValue(m[3]); ok {
+			add("generic", value)
 		}
 	}
 
