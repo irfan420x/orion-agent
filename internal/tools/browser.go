@@ -669,6 +669,8 @@ func (t *browserTool) drivePage(ctx context.Context, proc *browserProcess, guard
 	loadCh := make(chan struct{}, 1)
 	var dialogs325 cdpDialogRecorder325
 	var auth327b cdpAuthRecorder327b
+	var crash329b cdpCrash329b
+	crash329b.init()
 	var client *cdpClient
 	client = newCDPClient(ws, func(method string, params json.RawMessage, sessionID string) {
 		switch method {
@@ -694,6 +696,10 @@ func (t *browserTool) drivePage(ctx context.Context, proc *browserProcess, guard
 			}
 		case "Target.attachedToTarget":
 			handleAttachedTarget(ctx, client, params)
+		case "Inspector.targetCrashed":
+			// r329b: main-renderer crash fails the load/settle
+			// wait fast with evidence (browser_crash329b.go).
+			crash329b.signal(sessionID, params)
 		case "Page.javascriptDialogOpening":
 			// r325: dismiss JS dialogs (never auto-accept) so
 			// they cannot block load/evaluate to timeout.
@@ -721,6 +727,10 @@ func (t *browserTool) drivePage(ctx context.Context, proc *browserProcess, guard
 
 	if _, err := client.call(ctx, "Page.enable", map[string]any{}); err != nil {
 		return nil, false, fmt.Errorf("CDP Page.enable: %w", err)
+	}
+	// r329b: crash events only fire with Inspector enabled.
+	if _, err := client.call(ctx, "Inspector.enable", map[string]any{}); err != nil {
+		return nil, false, fmt.Errorf("CDP Inspector.enable: %w", err)
 	}
 	// Intercept every request stage so redirects and subresources
 	// pass the SSRF guard before the browser fetches them.
@@ -757,6 +767,9 @@ func (t *browserTool) drivePage(ctx context.Context, proc *browserProcess, guard
 	navCtx, cancel := context.WithTimeout(ctx, browserNavTimeout)
 	select {
 	case <-loadCh:
+	case ev := <-crash329b.ch:
+		cancel()
+		return nil, false, fmt.Errorf("navigation to %s failed: %s; the page crashed the renderer — retrying the same URL will likely crash again%s%s%s", redactBrowserURL(rawURL), ev, dialogs325.drain(), auth327b.drain(), guard.drainContinueFailed328b())
 	case <-navCtx.Done():
 		if ctx.Err() != nil {
 			cancel()
@@ -770,6 +783,8 @@ func (t *browserTool) drivePage(ctx context.Context, proc *browserProcess, guard
 	if settle > 0 {
 		select {
 		case <-time.After(settle):
+		case ev := <-crash329b.ch:
+			return nil, false, fmt.Errorf("navigation to %s failed: %s during settle; the page crashed the renderer — retrying the same URL will likely crash again%s%s%s", redactBrowserURL(rawURL), ev, dialogs325.drain(), auth327b.drain(), guard.drainContinueFailed328b())
 		case <-ctx.Done():
 			return nil, false, ctx.Err()
 		}
@@ -777,7 +792,11 @@ func (t *browserTool) drivePage(ctx context.Context, proc *browserProcess, guard
 
 	evalValue, err := cdpEvaluateIsolated(ctx, client, browserExtractScript)
 	if err != nil {
-		return nil, false, fmt.Errorf("CDP extraction evaluate: %w%s%s", err, dialogs325.drain(), auth327b.drain())
+		crashEv := ""
+		if ev, ok := crash329b.evidence(); ok {
+			crashEv = "; " + ev
+		}
+		return nil, false, fmt.Errorf("CDP extraction evaluate: %w%s%s%s%s", err, crashEv, dialogs325.drain(), auth327b.drain(), guard.drainContinueFailed328b())
 	}
 	var page browserPage
 	if err := json.Unmarshal([]byte(evalValue), &page); err != nil {
@@ -793,7 +812,7 @@ func (t *browserTool) drivePage(ctx context.Context, proc *browserProcess, guard
 			return nil, false, fmt.Errorf("page ended on disallowed scheme %q, refusing its content", u.Scheme)
 		}
 	}
-	page.Dialogs325 = dialogs325.drain()
+	page.Dialogs325 = dialogs325.drain() + guard.drainContinueFailed328b()
 	page.Auth327b = auth327b.drain()
 	return &page, loadTimedOut, nil
 }
@@ -1025,6 +1044,11 @@ type browserGuard struct {
 	// firing thousands of subresource requests must not spawn
 	// thousands of DNS-resolving goroutines in the daemon.
 	sem chan struct{}
+	// contFail328b records continue-verdict delivery failures
+	// for this action (r328b); drained into the result beside
+	// dialog evidence. Guard is created per action, so lines
+	// never leak across actions.
+	contFail328b contFailRecorder328b
 }
 
 func newBrowserGuard(trusted []*net.IPNet) *browserGuard {
@@ -1258,13 +1282,15 @@ func (g *browserGuard) handlePaused(ctx context.Context, client *cdpClient, para
 	// release the blocked request.
 	callCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), interceptVerdictTimeout)
 	defer cancel()
-	fail := func() {
+	fail := func() bool {
 		if _, err := client.callWithSession(callCtx, sessionID, "Fetch.failRequest", map[string]any{
 			"requestId":   p.RequestID,
 			"errorReason": "BlockedByClient",
 		}); err != nil {
 			client.poison() // fail verdict unproven: teardown must not release it
+			return false
 		}
+		return true
 	}
 	if client.isClosing() || !g.acquire() {
 		fail() // teardown fail-fast, or verdict slots exhausted
@@ -1275,9 +1301,15 @@ func (g *browserGuard) handlePaused(ctx context.Context, client *cdpClient, para
 		fail()
 		return
 	}
-	_, _ = client.callWithSession(callCtx, sessionID, "Fetch.continueRequest", map[string]any{
+	if _, err := client.callWithSession(callCtx, sessionID, "Fetch.continueRequest", map[string]any{
 		"requestId": p.RequestID,
-	})
+	}); err != nil {
+		// r328b: continue verdict undelivered — the approved
+		// request is still paused. Fail it closed in-browser
+		// (poison via fail() if that also fails) and record
+		// evidence instead of stalling silently to nav timeout.
+		g.recordContinueFailed328b(fail())
+	}
 }
 
 // handleAttachedTarget guards a child target (popup tab,

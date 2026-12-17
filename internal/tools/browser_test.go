@@ -35,16 +35,17 @@ import (
 type fakeCDP struct {
 	srv *httptest.Server
 
-	mu            sync.Mutex
-	methods       []string
-	verdicts      map[string]string // requestId -> continue|fail
-	verdictCh     chan string
-	extractJSON   string
-	pauseURLs     []string // Fetch.requestPaused events to send after navigate
-	fragmentReply bool     // fragment the Runtime.evaluate reply + ping first
-	navError      string
-	neverLoad     bool
-	contErr328    bool // r328b: error reply to Fetch.continueRequest
+	mu              sync.Mutex
+	methods         []string
+	verdicts        map[string]string // requestId -> continue|fail
+	verdictCh       chan string
+	extractJSON     string
+	pauseURLs       []string // Fetch.requestPaused events to send after navigate
+	fragmentReply   bool     // fragment the Runtime.evaluate reply + ping first
+	navError        string
+	neverLoad       bool
+	contErr328      bool // r328b: error reply to Fetch.continueRequest
+	crashOnNavigate bool // r329b: send Inspector.targetCrashed instead of load
 }
 
 func newFakeCDP(t *testing.T) *fakeCDP {
@@ -158,7 +159,12 @@ func (f *fakeCDP) serveWS(w http.ResponseWriter, r *http.Request) {
 					})
 					<-f.verdictCh // wait for continue/fail before load
 				}
-				if !f.neverLoad {
+				if f.crashOnNavigate {
+					sendJSON(map[string]any{
+						"method": "Inspector.targetCrashed",
+						"params": map[string]any{"status": "crashed", "errorCode": 133},
+					})
+				} else if !f.neverLoad {
 					sendJSON(map[string]any{
 						"method": "Page.loadEventFired",
 						"params": map[string]any{"timestamp": 1.0},
