@@ -95,6 +95,27 @@ const (
 // credential parameter names only, so an innocent URL
 // (?q=hello&page=2, ?monkey=banana) is kept byte-identical.
 //
+// The name leg also covers the short credential spelling and
+// the code-injection names (census r228): PASS as a whole
+// underscore-separated component (DB_PASS, MYSQL_PASS, PASS —
+// but not COMPASS_HEADING or PASSPORT_NO, so the rule is
+// component-exact, not substring), and the exact loader/startup
+// names LD_PRELOAD, NODE_OPTIONS, PYTHONPATH and BASH_ENV,
+// which turn a plain child into code execution or module
+// hijack. Exact names only: PYTHONPATH_EXTRA and MY_BASH_ENV
+// are ordinary variables and stay.
+//
+// The DYLD/env family residuals (r230) are the same class one
+// family over: DYLD_INSERT_LIBRARIES (dyld preload, LD_PRELOAD's
+// twin), the loader search-path overrides DYLD_LIBRARY_PATH,
+// DYLD_FALLBACK_LIBRARY_PATH and LD_LIBRARY_PATH (library
+// hijack), the interpreter startup/load-path names PYTHONSTARTUP,
+// RUBYOPT, RUBYLIB, PERL5OPT and PERL5LIB, and the JVM option
+// vars JAVA_TOOL_OPTIONS, _JAVA_OPTIONS and JDK_JAVA_OPTIONS
+// (-javaagent code execution). Exact names only: MY_RUBYOPT and
+// RUBYOPT_FILE stay, and ENV is deliberately kept — ENV=production
+// is common, dropping it is an owner decision, not a scrub rule.
+//
 // Two AUTH-named variables get a conscious decision, not the
 // substring rule's accident. XAUTHORITY is preserved: it is a
 // path to the X cookie file, not a credential, and a GUI child
@@ -134,10 +155,23 @@ func scrubEnvMode(mode accessmode.Mode) []string {
 	for _, kv := range os.Environ() {
 		key, value, _ := strings.Cut(kv, "=")
 		upper := strings.ToUpper(key)
-		if upper == "SSH_AUTH_SOCK" || upper == "GPG_AGENT_INFO" {
+		if upper == "SSH_AUTH_SOCK" || upper == "GPG_AGENT_INFO" ||
+			upper == "LD_PRELOAD" || upper == "NODE_OPTIONS" ||
+			upper == "PYTHONPATH" || upper == "BASH_ENV" ||
+			upper == "DYLD_INSERT_LIBRARIES" ||
+			upper == "DYLD_LIBRARY_PATH" ||
+			upper == "DYLD_FALLBACK_LIBRARY_PATH" ||
+			upper == "LD_LIBRARY_PATH" ||
+			upper == "PYTHONSTARTUP" ||
+			upper == "RUBYOPT" || upper == "RUBYLIB" ||
+			upper == "PERL5OPT" || upper == "PERL5LIB" ||
+			upper == "JAVA_TOOL_OPTIONS" ||
+			upper == "_JAVA_OPTIONS" ||
+			upper == "JDK_JAVA_OPTIONS" {
 			continue
 		}
 		if upper != "XAUTHORITY" && (strings.HasPrefix(upper, "ORION_") ||
+			hasPassComponent(upper) ||
 			strings.Contains(upper, "API_KEY") ||
 			strings.Contains(upper, "TOKEN") ||
 			strings.Contains(upper, "SECRET") ||
@@ -164,6 +198,20 @@ func scrubEnvMode(mode accessmode.Mode) []string {
 		out = append(out, kv)
 	}
 	return out
+}
+
+// hasPassComponent reports whether an upper-cased variable name
+// carries PASS as a whole underscore-separated component
+// (DB_PASS, PASS, PASS_DB). Component-exact on purpose: a
+// substring rule would also drop COMPASS_HEADING, PASSPORT_NO
+// and BYPASS_MODE, which are not credentials.
+func hasPassComponent(upper string) bool {
+	for _, part := range strings.Split(upper, "_") {
+		if part == "PASS" {
+			return true
+		}
+	}
+	return false
 }
 
 // secretValuePatterns are secret shapes matched against an
