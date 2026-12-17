@@ -39,7 +39,10 @@ type fakeSessionServer struct {
 	pausedURLs    []string
 	interceptOn   bool
 	pausedSent    bool
-	verdicts      int // network.fail/continueRequest calls recorded
+	dialogMessage string // r326b: userPromptOpened sent on first evaluate
+	dialogSent    bool
+	subscribed326 map[string]bool // r326b: events from session.subscribe
+	verdicts      int             // network.fail/continueRequest calls recorded
 }
 
 func (f *fakeSessionServer) port(t *testing.T) int {
@@ -124,6 +127,22 @@ func (f *fakeSessionServer) serveWS(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		f.record(msg.Method, msg.Params)
+		if msg.Method == "session.subscribe" || msg.Method == "session.unsubscribe" {
+			// r326b: like real Firefox, events are only delivered
+			// to subscribers — an unsubscribed dialog never fires.
+			var sp struct {
+				Events []string `json:"events"`
+			}
+			_ = json.Unmarshal(msg.Params, &sp)
+			f.mu.Lock()
+			if f.subscribed326 == nil {
+				f.subscribed326 = map[string]bool{}
+			}
+			for _, ev := range sp.Events {
+				f.subscribed326[ev] = msg.Method == "session.subscribe"
+			}
+			f.mu.Unlock()
+		}
 		if msg.Method == "network.addIntercept" {
 			f.mu.Lock()
 			f.interceptOn = true
@@ -141,7 +160,23 @@ func (f *fakeSessionServer) serveWS(w http.ResponseWriter, r *http.Request) {
 		}
 		paused := append([]string(nil), f.pausedURLs...)
 		verdictBase := f.verdicts
+		// r326b: a JS dialog raised during evaluate blocks page
+		// JS in a real browser until dismissed, so the evaluate
+		// reply is held until handleUserPrompt is recorded
+		// (same determinism shape as the paused-request hold).
+		sendDialog := f.dialogMessage != "" && !f.dialogSent &&
+			f.subscribed326["browsingContext.userPromptOpened"] &&
+			msg.Method == "script.evaluate"
+		if sendDialog {
+			f.dialogSent = true
+		}
+		dialogMessage := f.dialogMessage
 		f.mu.Unlock()
+		if sendDialog {
+			sendJSON(map[string]any{"type": "event", "method": "browsingContext.userPromptOpened",
+				"params": map[string]any{"context": "ctx-1", "type": "confirm",
+					"message": dialogMessage, "defaultValue": "SECRETDEFAULT"}})
+		}
 		if sendPaused {
 			for i, u := range paused {
 				sendJSON(map[string]any{"type": "event", "method": "network.beforeRequestSent",
@@ -153,7 +188,7 @@ func (f *fakeSessionServer) serveWS(w http.ResponseWriter, r *http.Request) {
 			send := func() {
 				sendJSON(map[string]any{"id": msg.ID, "type": "success", "result": result})
 			}
-			if !sendPaused {
+			if !sendPaused && !sendDialog {
 				send()
 				return
 			}
@@ -172,8 +207,15 @@ func (f *fakeSessionServer) serveWS(w http.ResponseWriter, r *http.Request) {
 				for time.Now().Before(deadline) {
 					f.mu.Lock()
 					n := f.verdicts
+					dismissed := false
+					for _, c := range f.calls {
+						if c == "browsingContext.handleUserPrompt" {
+							dismissed = true
+						}
+					}
 					f.mu.Unlock()
-					if n >= verdictBase+len(paused) {
+					if (!sendPaused || n >= verdictBase+len(paused)) &&
+						(!sendDialog || dismissed) {
 						break
 					}
 					time.Sleep(time.Millisecond)

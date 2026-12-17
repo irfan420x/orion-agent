@@ -232,8 +232,10 @@ func (t *browserTool) executeSession(ctx context.Context, a browserargs.Args) (T
 	}
 
 	// Request interception guards the actions that can cause
-	// requests (navigate/click); snapshot is read-only and
-	// relies on the readable-page checks below.
+	// requests (navigate/click/type); snapshot/scroll are
+	// read-only and rely on the readable-page checks below.
+	// Dialog subscription is decoupled (r326b): every action
+	// subscribes userPromptOpened, intercept or not.
 	intercept := a.Action == "navigate" || a.Action == "click" || a.Action == "type"
 	conn, fallback, err := t.connectSession(runCtx, a, bidiPort, intercept)
 	if err != nil {
@@ -350,7 +352,7 @@ func (t *browserTool) executeSession(ctx context.Context, a browserargs.Args) (T
 		if err != nil {
 			return ToolResult{}, err
 		}
-		return ToolResult{Text: fmt.Sprintf("Browser session (%s) snapshot:\n%s", conn.engine(), snap)}, nil
+		return ToolResult{Text: fmt.Sprintf("Browser session (%s) snapshot:%s\n%s", conn.engine(), browserDialogEvidence319(conn), snap)}, nil
 	case "click":
 		// r312: trusted BiDi pointer press when the conn supports
 		// it (probe-then-act, browser_trusted312.go); legacy DOM
@@ -451,7 +453,7 @@ func (t *browserTool) executeSession(ctx context.Context, a browserargs.Args) (T
 			target = "element " + sanitizeSessionField(res.Selector, 512) + " into view"
 		}
 		return ToolResult{Text: fmt.Sprintf("Browser session (%s): scrolled %s (scrollY=%d of %d).%s Snapshot again to read.",
-			conn.engine(), target, res.ScrollY, res.ScrollHeight, landed)}, nil
+			conn.engine(), target, res.ScrollY, res.ScrollHeight, landed+browserDialogEvidence319(conn))}, nil
 	}
 	return ToolResult{}, t.sessionError("invalid_args", "unknown action %q", a.Action)
 }
@@ -591,11 +593,20 @@ type bidiConn struct {
 	// subscribed is set BEFORE the subscribe call: if the reply
 	// is lost the subscription may exist server-side, and
 	// teardown must still unsubscribe (a no-op if it never did).
-	subscribed bool
-	closeOnce  sync.Once
-	mu         sync.Mutex
-	ownSession bool            // session.new succeeded: the session is ours to end on close
-	blockedCtx map[string]bool // contexts that sent blocked requests
+	// subscribedEvents records exactly what was subscribed
+	// (r326b: dialog-only for snapshot/scroll, both events for
+	// intercept actions) so unsubscribe can never drift.
+	// interceptLeg marks that the SSRF intercept leg was
+	// attempted: only then does teardown run the barrier/
+	// blank/neutralise sequence — dialog-only teardown must
+	// never neutralise the tab for a read-only action.
+	subscribed       bool
+	subscribedEvents []string
+	interceptLeg     bool
+	closeOnce        sync.Once
+	mu               sync.Mutex
+	ownSession       bool            // session.new succeeded: the session is ours to end on close
+	blockedCtx       map[string]bool // contexts that sent blocked requests
 	// failedCtx: contexts whose request was failed as
 	// non-public (or verdict slots exhausted under flood).
 	// Teardown blanks them before removing interception: a
@@ -622,7 +633,7 @@ func (c *bidiConn) pageURL() string { return c.url }
 //     browser/tab are never ended/closed.
 func (c *bidiConn) close() {
 	c.closeOnce.Do(func() {
-		intercepted := c.interceptID != "" || c.subscribed
+		intercepted := c.interceptID != "" || c.interceptLeg
 		quiesced := c.client.quiesceEvents(interceptQuiesceTimeout)
 		if intercepted && quiesced {
 			// Barrier: the reply proves every event the browser
@@ -648,14 +659,18 @@ func (c *bidiConn) close() {
 				quiesced = c.client.quiesceEvents(2 * time.Second)
 			}
 		}
-		if intercepted && quiesced {
+		if (intercepted || c.subscribed) && quiesced {
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 			if c.interceptID != "" {
 				_, _ = c.client.call(ctx, "network.removeIntercept", map[string]any{"intercept": c.interceptID})
 			}
 			if c.subscribed {
+				events := c.subscribedEvents
+				if len(events) == 0 {
+					events = browserInterceptEvents319
+				}
 				_, _ = c.client.call(ctx, "session.unsubscribe", map[string]any{
-					"events": browserInterceptEvents319,
+					"events": events,
 				})
 			}
 			cancel()
@@ -809,7 +824,7 @@ func connectBiDi(ctx, handlerCtx context.Context, port int, guard *browserGuard,
 	client := newCDPClient(ws, func(method string, params json.RawMessage, sessionID string) {
 		conn.handleBiDiEvent(method, params)
 	})
-	client.onOverflow = overflowVerdict
+	client.onOverflow = conn.overflowVerdict326b
 	conn.client = client
 	fail := func(err error) (browserSessionConn, error) {
 		conn.close()
@@ -843,22 +858,34 @@ func connectBiDi(ctx, handlerCtx context.Context, port int, guard *browserGuard,
 	// tab acted on is the one navigate left in front.
 	chosen := tree.Contexts[0]
 	conn.contextID, conn.url = chosen.Context, chosen.URL
+	// Every session action subscribes the dialog event (r326b):
+	// a dialog raised during any evaluate blocks page JS, and
+	// dismissing it with evidence beats a 30s generic timeout.
+	// Intercept actions additionally subscribe the network
+	// event and add the intercept below. Subscribe failure
+	// fails fast on both legs: proceeding blind re-opens the
+	// hang (dialog leg) or the SSRF escape (intercept leg).
+	conn.subscribed = true // before the call: see field comment
+	conn.subscribedEvents = browserSubscribeEvents326b(intercept)
+	conn.interceptLeg = intercept
+	// No contexts scope: intercept covers every tab,
+	// including one a click/window.open creates during the
+	// action (a tab-scoped intercept is a new-context
+	// escape). Other tabs' requests are verdicted for the
+	// action's duration only.
+	if _, err := client.call(ctx, "session.subscribe", map[string]any{
+		"events": conn.subscribedEvents,
+	}); err != nil {
+		if intercept {
+			return fail(fmt.Errorf("BiDi session.subscribe (SSRF interception): %w", err))
+		}
+		return fail(fmt.Errorf("BiDi session.subscribe (dialog handling): %w", err))
+	}
 	if intercept {
 		// Fail closed: without per-request interception a
 		// navigate/click could redirect/post to loopback/private
 		// targets with the operator's cookies. Scoped to this
 		// tab; removed in close().
-		conn.subscribed = true // before the call: see field comment
-		// No contexts scope: intercept covers every tab,
-		// including one a click/window.open creates during the
-		// action (a tab-scoped intercept is a new-context
-		// escape). Other tabs' requests are verdicted for the
-		// action's duration only.
-		if _, err := client.call(ctx, "session.subscribe", map[string]any{
-			"events": browserInterceptEvents319,
-		}); err != nil {
-			return fail(fmt.Errorf("BiDi session.subscribe (SSRF interception): %w", err))
-		}
 		raw, err := client.call(ctx, "network.addIntercept", map[string]any{
 			"phases": []string{"beforeRequestSent"},
 		})

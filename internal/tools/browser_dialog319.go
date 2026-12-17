@@ -16,9 +16,10 @@ package tools
 // destructive confirm is never approved by policy — and sanitized
 // evidence (type + capped message; defaultValue never recorded)
 // is appended to the action result. Dismiss failure is recorded,
-// not hidden. Residuals: snapshot/scroll do not subscribe (no
-// intercept leg); a dialog already open before connect fires no
-// event; live Firefox proof is UNVERIFIED.
+// not hidden. Residuals: a dialog already open before connect
+// fires no event; live Firefox proof is UNVERIFIED.
+// (Snapshot/scroll subscribed dialog-only in r326b,
+// browser_dialog326b.go.)
 
 import (
 	"context"
