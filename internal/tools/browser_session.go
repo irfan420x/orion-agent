@@ -553,10 +553,19 @@ func stripURLSecrets(raw string) string {
 // sanitizeSessionField caps and de-controls a page-controlled
 // string before it reaches the model: a hostile page must not
 // inject newlines (fake result lines) or unbounded text through
-// titles, labels, selectors or error strings.
+// titles, labels, selectors or error strings. Unicode line /
+// paragraph separators (U+2028/U+2029, render as line breaks)
+// and bidi controls (U+202A-202E, U+2066-2069, U+200E/U+200F,
+// U+061C; Trojan-Source visual reordering) are spaced too
+// (unictrl354b). ZWJ/ZWNJ stay: Bengali/Arabic shaping needs
+// them and they neither break lines nor reorder text.
 func sanitizeSessionField(s string, maxRunes int) string {
 	s = strings.Map(func(r rune) rune {
-		if r < 0x20 || r == 0x7f {
+		if r < 0x20 || r == 0x7f ||
+			r == '\u2028' || r == '\u2029' ||
+			(r >= '\u202a' && r <= '\u202e') ||
+			(r >= '\u2066' && r <= '\u2069') ||
+			r == '\u200e' || r == '\u200f' || r == '\u061c' {
 			return ' '
 		}
 		return r
@@ -794,10 +803,11 @@ func (c *bidiConn) handleBiDiEvent(method string, params json.RawMessage) {
 		return
 	}
 	if method == bidiDownloadEvent347b {
-		// r347b snapshot leg + r353b intercept leg: download
-		// evidence only (BiDi cannot cancel a download);
-		// drained beside dialog evidence in the action
-		// result. Union with snap2f352: keep ONE branch.
+		// r347b: snapshot-leg download evidence only (BiDi
+		// cannot cancel a download); drained beside dialog
+		// evidence in the action result. Restored r352: the
+		// c3c044ca filedialog promotion replaced this branch
+		// instead of adding beside it.
 		c.recordDialog319(browserDownloadEvidence347b(params))
 		return
 	}
@@ -963,15 +973,12 @@ func connectBiDi(ctx, handlerCtx context.Context, port int, guard *browserGuard,
 			_, err := client.call(callCtx, method, params)
 			return err
 		})
-	if intercept {
-		// r353b download-evidence leg, best-effort like auth:
-		// intercept actions subscribe downloadWillBegin so a
-		// click/navigate-triggered download is evidence, not
-		// silent success (browser_bidintercept353b.go). Wire
-		// order: main, auth, file-picker, download,
-		// addIntercept. Union with snap2f352: its !intercept
-		// snapshot leg is mutually exclusive with this one.
-		subscribeInterceptDownload353b(ctx, conn,
+	if !intercept {
+		// r347b: snapshot download-evidence leg, best-effort
+		// (browser_snapdownload347b.go). Restored r352: the
+		// c3c044ca filedialog promotion replaced this leg
+		// instead of adding beside it.
+		subscribeSnapDownload347b(ctx, conn,
 			func(callCtx context.Context, method string, params map[string]any) error {
 				_, err := client.call(callCtx, method, params)
 				return err
@@ -1034,11 +1041,27 @@ func (c *bidiConn) evaluate(ctx context.Context, expr string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	// r342: non-string / non-success result fails closed
-	// naming the type instead of returning "" nil, which
-	// currentURL turned into a false tab-moved refusal
-	// (browser_evaltype342.go).
-	return decodeBiDiEvaluate342(raw)
+	var res struct {
+		Type   string `json:"type"`
+		Result struct {
+			Type  string `json:"type"`
+			Value string `json:"value"`
+		} `json:"result"`
+		ExceptionDetails *struct {
+			Text string `json:"text"`
+		} `json:"exceptionDetails"`
+	}
+	if err := json.Unmarshal(raw, &res); err != nil {
+		return "", fmt.Errorf("decode BiDi evaluate reply: %w", err)
+	}
+	if res.Type == "exception" || res.ExceptionDetails != nil {
+		text := "page script exception"
+		if res.ExceptionDetails != nil && res.ExceptionDetails.Text != "" {
+			text = sanitizeSessionField(res.ExceptionDetails.Text, 300)
+		}
+		return "", fmt.Errorf("%s", text)
+	}
+	return res.Result.Value, nil
 }
 
 // ---- snapshot shaping ------------------------------------------------
