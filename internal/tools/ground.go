@@ -2434,20 +2434,32 @@ func runHelperProcess(ctx context.Context, name string, args []string, timeout t
 	stderr := &cappedWriter{buf: stderrBuf, limit: 16 * 1024}
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
+	// r326 same class as launchRunQueryMode: an exit-first
+	// pipe-holding grandchild blocked Wait on pipe EOF until
+	// the full helper timeout, and a pipe-detached one was
+	// orphaned when Wait returned. WaitDelay bounds the pipe
+	// wait at 2s after the child exits; the group is killed
+	// unconditionally before every return below (ESRCH-safe).
+	cmd.WaitDelay = 2 * time.Second
 	if err := cmd.Start(); err != nil {
 		return nil, fmt.Errorf("cannot start %s: %v", name, err)
+	}
+	killGroup := func() {
+		if cmd.Process != nil {
+			// Negative pid = the whole process group.
+			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		}
 	}
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
 	select {
 	case <-hctx.Done():
-		if cmd.Process != nil {
-			// Negative pid = the whole process group.
-			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-		}
+		killGroup()
 		<-done
+		killGroup()
 		return nil, fmt.Errorf("timed out after %v", timeout)
 	case err := <-done:
+		killGroup()
 		if err != nil {
 			stderrText, _, _ := stderr.snapshot()
 			return nil, fmt.Errorf("%v (stderr: %s)", err, strings.TrimSpace(stderrText))

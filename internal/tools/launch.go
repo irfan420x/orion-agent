@@ -3332,8 +3332,20 @@ func launchRunQueryMode(ctx context.Context, mode accessmode.Mode, name string, 
 	stderr := &cappedWriter{buf: &bytes.Buffer{}, limit: 16 * 1024}
 	c.Stdout = stdout
 	c.Stderr = stderr
-	if err := c.Run(); err != nil {
-		return "", err
+	runErr := c.Run()
+	// r326 (Vega 9ab3c7db): Cancel only fires while the direct
+	// child is still running. When it exits first, WaitDelay
+	// expiry returned ErrWaitDelay but the pipe-holding
+	// grandchild survived orphaned. Kill the group
+	// unconditionally before any return (success too: a
+	// pipe-detached grandchild outlives a clean query, and a
+	// query helper has no legitimate surviving descendant).
+	// ESRCH (empty group) is a no-op.
+	if c.Process != nil {
+		_ = syscall.Kill(-c.Process.Pid, syscall.SIGKILL)
+	}
+	if runErr != nil {
+		return "", runErr
 	}
 	if _, exceeded, total := stdout.snapshot(); exceeded {
 		return "", fmt.Errorf("query %s output %d bytes exceeds %d-byte cap; refusing truncated result", name, total, launchQueryMaxOutput)
