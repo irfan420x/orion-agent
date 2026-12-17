@@ -28,17 +28,6 @@ var (
 	// Private-key blocks first: they can span lines and may contain
 	// material that other patterns would match inside them.
 	privateKeyRe = regexp.MustCompile(`(?s)-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----.*?-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----`) // BLOCK: PGP form (r238)
-	// Truncated private-key block (r248): BEGIN with no END
-	// (log cut, partial paste). The header survived and body
-	// lines were redacted only incidentally by the generic
-	// leg, so a short final line leaked whole and ScanSecrets
-	// never reported private_key. Guard: newline after the
-	// header, optional PEM header lines (Proc-Type: ...),
-	// then base64 body — first line 20+ charset, later lines
-	// 8+ (short tail). Prose after BEGIN and CERTIFICATE
-	// blocks never match; a complete block is claimed by
-	// privateKeyRe first (containment dedup in ScanSecrets).
-	privateKeyTruncRe = regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----[ \t]*\r?\n(?:[A-Za-z][A-Za-z0-9-]*: [^\n]*\n)*\r?\n?[A-Za-z0-9+/=]{20,}(?:\r?\n[A-Za-z0-9+/=]{8,})*`)
 
 	// Anthropic keys must be matched before OpenAI keys: "sk-ant-..."
 	// would otherwise also match the generic "sk-" pattern.
@@ -164,45 +153,43 @@ var (
 	// defeats assignmentRe's word-boundary camel leg.
 	npmrcRe = regexp.MustCompile(`(?i)(_authToken\s*=\s*)([^\s'"]{4,})`)
 
-	// Bare session/sid assignment (r248): session=<id>, sid=<id>
-	// leaked whole (assignmentRe has session_id but not bare
-	// session/sid). Separate guarded leg, not a widening of
-	// assignmentRe: qualifiesSessionValue requires 8+ with a
-	// digit, so session=42, session: morning-workout and
-	// session: 2026-12-17 stay byte-identical. Final-component
-	// guard as with assignmentRe (sessions=, consider= never
-	// match; session_id= stays with assignmentRe).
-	sessionAssignRe = regexp.MustCompile(`(?i)\b((?:[a-z0-9]+[_-])*(?:session|sid))(["']?\s*[:=]\s*)("[^"\n]{8,}"|'[^'\n]{8,}'|[A-Za-z0-9._~+/=-]{8,})`)
+	// Program-anchored CLI password flags (r249): short flags
+	// whose meaning exists only per-program, plus distinctive
+	// long flags absent from cliFlagRe. Group 1 kept, group 2
+	// the value (quoted 4+ or unquoted 4+; qualifiesCLIFlagValue
+	// stopword guard, so "--passphrase required" and
+	// "zip -P password" stay byte-identical). Anchors are the
+	// FP guard: scp -P <port>, ssh -p <port>, mkdir -p <dir>
+	// never match. 7z is glued-only (-p <archive> is the
+	// prompt form). ssh-keygen -P and -N are separate regexes
+	// so a change-passphrase command redacts both values.
+	// htpasswd only with b in the flag cluster (batch mode;
+	// interactive htpasswd <file> <user> stays), -n+b shape
+	// (no file) before the file shape, whose cluster must not
+	// contain n. curl --proxy-user/-U keep the user, redact
+	// only the password after the colon.
+	cliProgramRes = []struct {
+		markers []string
+		re      *regexp.Regexp
+	}{
+		{[]string{"passphrase", "storepass", "keypass"}, regexp.MustCompile(`(?i)((?:--passphrase|-(?:storepass|keypass))(?:=|[ \t]+))("[^"\n]{4,}"|'[^'\n]{4,}'|[^\s'"]{4,})`)},
+		{[]string{"zip"}, regexp.MustCompile(`(\b(?:un)?zip\b[^\n]*?[ \t]-[A-Za-z]*P[ \t]*)("[^"\n]{4,}"|'[^'\n]{4,}'|[^\s'"]{4,})`)},
+		{[]string{"7z"}, regexp.MustCompile(`(\b7z[ar]?\b[^\n]*?[ \t]-p)([^\s'"]{4,})`)},
+		{[]string{"docker"}, regexp.MustCompile(`(\bdocker[ \t]+login\b[^\n]*?[ \t]-p[ \t]*)("[^"\n]{4,}"|'[^'\n]{4,}'|[^\s'"]{4,})`)},
+		{[]string{"redis-cli"}, regexp.MustCompile(`(\bredis-cli\b[^\n]*?(?:[ \t]-a[ \t]*|[ \t]--pass(?:=|[ \t]+)))("[^"\n]{4,}"|'[^'\n]{4,}'|[^\s'"]{4,})`)},
+		{[]string{"ssh-keygen"}, regexp.MustCompile(`(\bssh-keygen\b[^\n]*?[ \t]-P[ \t]*)("[^"\n]{4,}"|'[^'\n]{4,}'|[^\s'"]{4,})`)},
+		{[]string{"ssh-keygen"}, regexp.MustCompile(`(\bssh-keygen\b[^\n]*?[ \t]-N[ \t]*)("[^"\n]{4,}"|'[^'\n]{4,}'|[^\s'"]{4,})`)},
+		{[]string{"htpasswd"}, regexp.MustCompile(`(\bhtpasswd\b[ \t]+-[A-Za-z]*(?:n[A-Za-z]*b|b[A-Za-z]*n)[A-Za-z]*[ \t]+\S+[ \t]+)("[^"\n]{4,}"|'[^'\n]{4,}'|[^\s'"]{4,})`)},
+		{[]string{"htpasswd"}, regexp.MustCompile(`(\bhtpasswd\b[ \t]+-[A-Za-mo-z]*b[A-Za-mo-z]*[ \t]+\S+[ \t]+\S+[ \t]+)("[^"\n]{4,}"|'[^'\n]{4,}'|[^\s'"]{4,})`)},
+		{[]string{"proxy-user"}, regexp.MustCompile(`(?i)(--proxy-user(?:=|[ \t]+)["']?[^\s:'"]+:)([^\s'"]{4,})`)},
+		{[]string{"curl"}, regexp.MustCompile(`(\bcurl\b[^\n]*?[ \t]-U[ \t]*["']?[^\s:'"]+:)([^\s'"]{4,})`)},
+		{[]string{"sshpass"}, regexp.MustCompile(`(?i)(\bSSHPASS[ \t]*[:=][ \t]*)("[^"\n]{4,}"|'[^'\n]{4,}'|[^\s'"]{4,})`)},
+	}
 
-	// pgpass (r248): host:port:db:user:password whole-line
-	// form leaked (netrc leg is the space form). Group 1 is
-	// the start/whitespace prefix, group 2 host..user: kept,
-	// group 3 the password, group 4 the trailing space/EOL.
-	// Guards: exactly five fields, port digits-or-*, host
-	// *-or-letter/dot-bearing (12:30:45:meeting:notes stays),
-	// password 4+ with no unescaped colon and a space/EOL
-	// after it (IPv6 stays; pgpass spec requires escaping
-	// colons in the password, so p\:a\:ss still redacts).
-	pgpassRe = regexp.MustCompile(`(?m)(^|[ \t])((?:\*|[A-Za-z0-9.-]*[A-Za-z.][A-Za-z0-9.-]*):(?:\*|\d{1,5}):(?:\*|[^:\s]+):(?:\*|[^:\s]+):)((?:\\.|[^:\\\s]){4,})([ \t\r]|$)`)
-
-	// CLI password forms (r248): sshpass -p <v> / -p<v>,
-	// mysql-family glued -p<v>, and -u/--user user:pass all
-	// leaked whole. Program-anchored where -p is ambiguous
-	// (ssh -p is a port, ls -p a flag; mysql -p <word> space
-	// form is prompt+dbname and stays byte-identical).
-	// qualifiesCLIFlagValue stopwords apply to sshpass;
-	// mysql/curl values must carry a letter, so a numeric
-	// port/uid:gid stays byte-identical.
-	sshpassRe   = regexp.MustCompile(`(?i)\b(sshpass(?:[ \t]+-\w+)*[ \t]+-p(?:[ \t]+|))("[^"\n]{4,}"|'[^'\n]{4,}'|[^\s'"]{4,})`)
-	mysqlPassRe = regexp.MustCompile(`(?i)\b((?:mysql|mariadb|mysqldump|mysqladmin)\b[^\n]*?[ \t]-p)([^\s'"]{4,})`)
-	curlUserRe  = regexp.MustCompile(`(^|[ \t])(-u[ \t]*|--user(?:=|[ \t]+))("?)([^\s:'"]+):([^\s'"]{4,})`)
-
-	// JSON string pair (r248): used only when the raw key
-	// carries a \u escape ({"pass\u0077ord":"..."} leaked —
-	// assignmentRe sees the escape, never the decoded key).
-	// redactJSONUnicodeKeys decodes and judges the key;
-	// plain keys stay with the assignment leg.
-	jsonPairRe = regexp.MustCompile(`"((?:\\.|[^"\\])*)"\s*:\s*"((?:\\.|[^"\\])*)"`)
+	// Ansible Vault (r249): header kept, hex body redacted
+	// whole. The hex-line body requirement is the FP guard:
+	// prose naming the header format stays byte-identical.
+	ansibleVaultRe = regexp.MustCompile(`(\$ANSIBLE_VAULT;\d+\.\d+;AES256(?:;[^\s\n]+)?[ \t]*\n)((?:[ \t]*[0-9a-fA-F]{32,}[ \t]*\n)*[ \t]*[0-9a-fA-F]{32,})`)
 
 	// Generic credential assignments. Group 1 is the key name, group 2 is
 	// the separator (kept verbatim), group 3 is the secret value.
@@ -390,7 +377,6 @@ type secretPattern struct {
 
 var secretPatterns = []secretPattern{
 	{"private_key", privateKeyRe},
-	{"private_key_trunc", privateKeyTruncRe},
 	{"anthropic", anthropicRe},
 	{"stripe", stripeRe},
 	{"openai", openAIRe},
@@ -2124,127 +2110,20 @@ func qualifiesCLIFlagValue(v string) bool {
 	return true
 }
 
-// qualifiesSessionValue guards the bare session/sid leg
-// (r248): a session id is 8+ characters carrying a digit
-// (alnum/hex shape). Counts, names and prose
-// (session: morning-workout) and dates
-// (session: 2026-12-17) stay byte-identical.
-func qualifiesSessionValue(v string) bool {
-	if len(v) >= 2 && (v[0] == '"' || v[0] == '\'') {
-		v = v[1 : len(v)-1]
-	}
-	if len(v) < 8 || v == Redacted {
-		return false
-	}
-	if len(v) == 10 && v[4] == '-' && v[7] == '-' {
-		return false // date shape
-	}
-	return strings.ContainsAny(v, "0123456789")
-}
-
-// qualifiesCLIPassword guards the mysql-glued and
-// -u/--user legs (r248): the password must carry a letter
-// (numeric port / uid:gid stays) and not be a placeholder
-// stopword, as with qualifiesCLIFlagValue.
-func qualifiesCLIPassword(v string) bool {
-	return strings.ContainsAny(v, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ") &&
-		qualifiesCLIFlagValue(v)
-}
-
-// decodeJSONKey decodes the escapes in a raw JSON string
-// key (r248), \uXXXX included, so an escaped credential
-// key can be judged by its decoded name. Invalid escapes
-// are kept verbatim; the caller only claims keys whose
-// decoded form is credential-named.
-func decodeJSONKey(raw string) string {
-	var b strings.Builder
-	for i := 0; i < len(raw); i++ {
-		if raw[i] != '\\' || i+1 >= len(raw) {
-			b.WriteByte(raw[i])
-			continue
+// redactCLIProgramValue applies one r249 program-anchored
+// leg: group 1 kept, group 2 redacted (quotes preserved),
+// stopword/following-flag values left byte-identical.
+func redactCLIProgramValue(re *regexp.Regexp, text string) string {
+	return re.ReplaceAllStringFunc(text, func(m string) string {
+		sub := re.FindStringSubmatch(m)
+		if len(sub) < 3 || sub[2] == Redacted || !qualifiesCLIFlagValue(sub[2]) {
+			return m
 		}
-		switch raw[i+1] {
-		case 'u':
-			if i+5 < len(raw) {
-				n, ok := 0, true
-				for _, c := range raw[i+2 : i+6] {
-					n <<= 4
-					switch {
-					case c >= '0' && c <= '9':
-						n += int(c - '0')
-					case c >= 'a' && c <= 'f':
-						n += int(c-'a') + 10
-					case c >= 'A' && c <= 'F':
-						n += int(c-'A') + 10
-					default:
-						ok = false
-					}
-				}
-				if ok {
-					b.WriteRune(rune(n))
-					i += 5
-					continue
-				}
-			}
-			b.WriteByte(raw[i])
-		case 'n':
-			b.WriteByte('\n')
-			i++
-		case 't':
-			b.WriteByte('\t')
-			i++
-		case 'r':
-			b.WriteByte('\r')
-			i++
-		default:
-			b.WriteByte(raw[i+1])
-			i++
+		if len(sub[2]) >= 2 && (sub[2][0] == '"' || sub[2][0] == '\'') {
+			return sub[1] + sub[2][:1] + Redacted + sub[2][:1]
 		}
-	}
-	return b.String()
-}
-
-// redactJSONUnicodeKeys redacts JSON string values whose
-// raw key carries a \u escape decoding to a credential
-// name (r248). Plain keys are left to the assignment leg;
-// innocent escaped keys (user\u006eame, max\u005ftokens)
-// stay byte-identical via the credential-name and counter
-// guards. Returns the redacted text and the raw values.
-func redactJSONUnicodeKeys(text string) (string, []string) {
-	locs := jsonPairRe.FindAllStringSubmatchIndex(text, -1)
-	if len(locs) == 0 {
-		return text, nil
-	}
-	var b strings.Builder
-	var values []string
-	last := 0
-	for _, loc := range locs {
-		rawKey := text[loc[2]:loc[3]]
-		if !strings.Contains(rawKey, `\u`) {
-			continue
-		}
-		decoded := decodeJSONKey(rawKey)
-		norm := strings.ToLower(decoded)
-		if isCounterArrayKey(decoded) ||
-			!isCredentialKeyName(decoded) &&
-				!strings.HasSuffix(norm, "session") &&
-				!strings.HasSuffix(norm, "sid") {
-			continue
-		}
-		value := text[loc[4]:loc[5]]
-		if len(value) < 4 || value == Redacted {
-			continue
-		}
-		b.WriteString(text[last:loc[4]])
-		b.WriteString(Redacted)
-		last = loc[5]
-		values = append(values, value)
-	}
-	if len(values) == 0 {
-		return text, nil
-	}
-	b.WriteString(text[last:])
-	return b.String(), values
+		return sub[1] + Redacted
+	})
 }
 
 // qualifiesDockerAuth reports whether a docker "auth" value
@@ -2300,10 +2179,6 @@ func RedactSecrets(text string) string {
 	// Private-key blocks first so their contents are never re-scanned.
 	if strings.Contains(text, "-----BEGIN ") {
 		redacted = privateKeyRe.ReplaceAllString(redacted, Redacted)
-		// Truncated block (r248): no END for privateKeyRe to
-		// claim; a complete block is already [REDACTED] above
-		// and cannot re-match.
-		redacted = privateKeyTruncRe.ReplaceAllString(redacted, Redacted)
 	}
 	// Anthropic before OpenAI: sk-ant-... must not be swallowed by sk-.
 	if strings.Contains(text, "sk-ant-") {
@@ -2512,57 +2387,18 @@ func RedactSecrets(text string) string {
 	if strings.Contains(lower, "_authtoken") {
 		redacted = npmrcRe.ReplaceAllString(redacted, "${1}"+Redacted)
 	}
-	// Residual context forms (r248): bare session/sid, pgpass,
-	// sshpass/mysql-glued/-u password forms, JSON \u-escaped
-	// credential keys. Before the assignment leg so each
-	// shape is judged whole.
-	if strings.Contains(lower, "session") || strings.Contains(lower, "sid") {
-		redacted = sessionAssignRe.ReplaceAllStringFunc(redacted, func(m string) string {
-			sub := sessionAssignRe.FindStringSubmatch(m)
-			if len(sub) < 4 || !qualifiesSessionValue(sub[3]) {
-				return m
+	// Program-anchored CLI password flags + SSHPASS +
+	// Ansible Vault (r249), marker-gated per leg.
+	for _, leg := range cliProgramRes {
+		for _, marker := range leg.markers {
+			if strings.Contains(lower, marker) {
+				redacted = redactCLIProgramValue(leg.re, redacted)
+				break
 			}
-			if sub[3][0] == '"' || sub[3][0] == '\'' {
-				return sub[1] + sub[2] + sub[3][:1] + Redacted + sub[3][:1]
-			}
-			return sub[1] + sub[2] + Redacted
-		})
+		}
 	}
-	if strings.Count(text, ":") >= 4 {
-		redacted = pgpassRe.ReplaceAllString(redacted, "${1}${2}"+Redacted+"${4}")
-	}
-	if strings.Contains(lower, "sshpass") {
-		redacted = sshpassRe.ReplaceAllStringFunc(redacted, func(m string) string {
-			sub := sshpassRe.FindStringSubmatch(m)
-			if len(sub) < 3 || !qualifiesCLIFlagValue(sub[2]) {
-				return m
-			}
-			if sub[2][0] == '"' || sub[2][0] == '\'' {
-				return sub[1] + sub[2][:1] + Redacted + sub[2][:1]
-			}
-			return sub[1] + Redacted
-		})
-	}
-	if strings.Contains(lower, "mysql") || strings.Contains(lower, "mariadb") {
-		redacted = mysqlPassRe.ReplaceAllStringFunc(redacted, func(m string) string {
-			sub := mysqlPassRe.FindStringSubmatch(m)
-			if len(sub) < 3 || !qualifiesCLIPassword(sub[2]) {
-				return m
-			}
-			return sub[1] + Redacted
-		})
-	}
-	if strings.Contains(text, "-u") || strings.Contains(lower, "--user") {
-		redacted = curlUserRe.ReplaceAllStringFunc(redacted, func(m string) string {
-			sub := curlUserRe.FindStringSubmatch(m)
-			if len(sub) < 6 || !qualifiesCLIPassword(sub[5]) {
-				return m
-			}
-			return sub[1] + sub[2] + sub[3] + sub[4] + ":" + Redacted
-		})
-	}
-	if strings.Contains(text, `\u`) {
-		redacted, _ = redactJSONUnicodeKeys(redacted)
+	if strings.Contains(text, "$ANSIBLE_VAULT;") {
+		redacted = ansibleVaultRe.ReplaceAllString(redacted, "${1}"+Redacted)
 	}
 	// Generic assignments: keep key name and separator, redact the value.
 	// Values already replaced above read as "[REDACTED]" and stay redacted;
@@ -2675,22 +2511,6 @@ func ScanSecrets(text string) []Finding {
 
 	for _, p := range secretPatterns {
 		switch p.typ {
-		case "private_key_trunc":
-			// r248: a complete block already reported as
-			// private_key contains the truncated span; do
-			// not double-report it.
-			for _, m := range p.re.FindAllString(text, -1) {
-				dup := false
-				for seenVal := range seen {
-					if strings.Contains(seenVal, m) {
-						dup = true
-						break
-					}
-				}
-				if !dup {
-					add("private_key", m)
-				}
-			}
 		case "openai":
 			// The OpenAI pattern also matches the "sk-" prefix of
 			// Anthropic keys; those were already reported as anthropic.
@@ -2851,45 +2671,23 @@ func ScanSecrets(text string) []Finding {
 			add("generic", m[2])
 		}
 	}
-	// Residual context forms (r248), mirroring RedactSecrets.
-	for _, m := range sessionAssignRe.FindAllStringSubmatch(text, -1) {
-		if len(m) < 4 || !qualifiesSessionValue(m[3]) {
-			continue
-		}
-		v := m[3]
-		if v[0] == '"' || v[0] == '\'' {
-			v = v[1 : len(v)-1]
-		}
-		add("generic", v)
-	}
-	for _, m := range pgpassRe.FindAllStringSubmatch(text, -1) {
-		if len(m) >= 4 {
-			add("generic", m[3])
-		}
-	}
-	for _, m := range sshpassRe.FindAllStringSubmatch(text, -1) {
-		if len(m) < 3 || !qualifiesCLIFlagValue(m[2]) {
-			continue
-		}
-		v := m[2]
-		if v[0] == '"' || v[0] == '\'' {
-			v = v[1 : len(v)-1]
-		}
-		add("generic", v)
-	}
-	for _, m := range mysqlPassRe.FindAllStringSubmatch(text, -1) {
-		if len(m) >= 3 && qualifiesCLIPassword(m[2]) {
-			add("generic", m[2])
-		}
-	}
-	for _, m := range curlUserRe.FindAllStringSubmatch(text, -1) {
-		if len(m) >= 6 && qualifiesCLIPassword(m[5]) {
-			add("generic", m[5])
-		}
-	}
-	if _, values := redactJSONUnicodeKeys(text); len(values) > 0 {
-		for _, v := range values {
+	// Program-anchored CLI password flags + SSHPASS +
+	// Ansible Vault (r249), mirroring RedactSecrets.
+	for _, leg := range cliProgramRes {
+		for _, m := range leg.re.FindAllStringSubmatch(text, -1) {
+			if len(m) < 3 || m[2] == Redacted || !qualifiesCLIFlagValue(m[2]) {
+				continue
+			}
+			v := m[2]
+			if len(v) >= 2 && (v[0] == '"' || v[0] == '\'') {
+				v = v[1 : len(v)-1]
+			}
 			add("generic", v)
+		}
+	}
+	for _, m := range ansibleVaultRe.FindAllStringSubmatch(text, -1) {
+		if len(m) >= 3 {
+			add("generic", strings.Join(strings.Fields(m[2]), ""))
 		}
 	}
 

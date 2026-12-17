@@ -385,8 +385,47 @@ func (a *Agent) recallTypedFor(ctx context.Context, input string, recent []model
 
 	surfaced := a.surfacedMemories()
 	recentTools := a.recentToolNames()
-	selector := a.memorySelectorFor()
-	names, selErr := selector(ctx, manifest, input, recentTools, surfaced)
+	// r250 selector pre-check: prune the topical manifest to the
+	// memories that can actually be injected this turn — not
+	// already surfaced, not a usage doc for a tool in active use
+	// (the exact filters enforced downstream, and inside the
+	// fallback/BM25 legs, so their results are unchanged). When
+	// nothing is eligible — or the input is blank, where the
+	// keyword legs already return nil — skip the selector
+	// provider call entirely: every name it could return would
+	// be discarded downstream, so the call is pure spend. This
+	// matters most late in a daemon's life: the surfaced set
+	// only grows, so once every topical memory has surfaced
+	// once, the unpruned code paid a selector call on every
+	// turn for a guaranteed-empty result. Pruning also keeps
+	// unselectable headers (and the surfaced name list) out of
+	// the selector prompt. Downstream enforcement below stays
+	// as the backstop.
+	surfacedLookup := make(map[string]struct{}, len(surfaced))
+	for _, name := range surfaced {
+		surfacedLookup[name] = struct{}{}
+	}
+	eligible := manifest[:0]
+	for _, m := range manifest {
+		if _, wasSurfaced := surfacedLookup[m.Name]; wasSurfaced {
+			continue
+		}
+		if memoryIsToolUsageDoc(m, recentTools) {
+			continue
+		}
+		eligible = append(eligible, m)
+	}
+	manifest = eligible
+	var names []string
+	var selErr error
+	if len(manifest) > 0 && strings.TrimSpace(input) != "" {
+		selector := a.memorySelectorFor()
+		// Surfaced exclusion is already enforced by the pruning
+		// above, so the selector gets an empty surfaced list
+		// (the local fallback/BM25 legs still receive the real
+		// set as a backstop; it costs nothing there).
+		names, selErr = selector(ctx, manifest, input, recentTools, nil)
+	}
 	if selErr != nil {
 		a.logf("typed memory selector failed (%v); falling back to keyword scoring", selErr)
 		names = fallbackSelectMemories(manifest, input, recentTools, surfaced)
