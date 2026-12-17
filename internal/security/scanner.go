@@ -65,17 +65,32 @@ var (
 	// group 2 is the password (redacted).
 	urlCredsRe = regexp.MustCompile(`(?i)(https?://[^\s/@:]+:)([^\s/@]+)@`)
 
+	// Discord bot tokens: three base64url segments
+	// (24-28 . 6 . 27-38). No prefix identifies them, and each
+	// segment alone falls under the generic-token floor, so the
+	// dotted shape itself is the detector (P1-4, r228). Strict
+	// segment lengths keep versions, hostnames and short dotted
+	// ids untouched; listed after jwtRe so a JWT-shaped value is
+	// reported as jwt, not discord.
+	discordRe = regexp.MustCompile(`\b[A-Za-z0-9_-]{24,28}\.[A-Za-z0-9_-]{6}\.[A-Za-z0-9_-]{27,38}\b`)
+
 	// Generic credential assignments. Group 1 is the key name, group 2 is
 	// the separator (kept verbatim), group 3 is the secret value.
 	// The (?i) flag makes key names case-insensitive. "auth" is
 	// deliberately absent: "auth: <word>" is common prose and would be
-	// redacted by mistake. The \b word boundaries keep the key from
-	// matching inside a longer word ("token" in "mytoken" must not
-	// match). Values of 4+ characters are redacted: short passwords
-	// are still secrets, and the key/separator context means ordinary
-	// prose ("password is hard to remember") never matches, because
-	// it has no ":" or "=" separator.
-	assignmentRe = regexp.MustCompile(`(?i)\b(api_key|apikey|access_key|token|password|passwd|secret)\b(\s*[:=]\s*['"]?)([^'"\s]{4,})`)
+	// redacted by mistake. The credential word must be the FINAL
+	// component of the key name, optionally preceded by prefix
+	// components (telegram_token, client_secret, x-api-key) and
+	// optionally quoted (the JSON form {"token":"..."} — P1-4,
+	// r228; config.json's own shape). Final-component is the
+	// false-positive guard: max_tokens, total_tokens,
+	// token_budget and mytoken never match, so usage counters in
+	// logs stay byte-identical. Values of 4+ characters are
+	// redacted: short passwords are still secrets, and the
+	// key/separator context means ordinary prose ("password is
+	// hard to remember") never matches, because it has no ":"
+	// or "=" separator.
+	assignmentRe = regexp.MustCompile(`(?i)\b((?:[a-z0-9]+[_-])*(?:api[_-]?key|apikey|access[_-]?key|secret[_-]?key|private[_-]?key|token|password|passwd|secret))(["']?\s*[:=]\s*['"]?)([^'"\s]{4,})`)
 
 	// Credentials carried in a URL query/fragment parameter
 	// (F-24): ?api_key=..., &access_token=..., #access_token=...
@@ -126,6 +141,7 @@ var secretPatterns = []secretPattern{
 	{"bearer", bearerRe},
 	{"basic", basicRe},
 	{"jwt", jwtRe},
+	{"discord", discordRe},
 	{"url_password", urlCredsRe},
 	{"slack", slackWebhookRe},
 	{"generic_token", genericTokenRe},
@@ -328,6 +344,11 @@ func RedactSecrets(text string) string {
 	if strings.Contains(text, "eyJ") {
 		redacted = jwtRe.ReplaceAllString(redacted, Redacted)
 	}
+	// Discord shape needs two dots and at least 59 characters;
+	// the regex validates the segment lengths.
+	if len(text) >= 59 && strings.Count(text, ".") >= 2 {
+		redacted = discordRe.ReplaceAllString(redacted, Redacted)
+	}
 	// URL credentials: keep "scheme://user:", redact only the password.
 	if strings.Contains(text, "://") && strings.Contains(text, "@") {
 		redacted = urlCredsRe.ReplaceAllString(redacted, "${1}"+Redacted+"@")
@@ -352,8 +373,11 @@ func RedactSecrets(text string) string {
 	// Values already replaced above read as "[REDACTED]" and stay redacted;
 	// the func form keeps any trailing "&param=..." the query leg
 	// already made safe instead of gobbling it into the value.
-	if strings.Contains(lower, "api_key") || strings.Contains(lower, "apikey") ||
-		strings.Contains(lower, "access_key") || strings.Contains(lower, "token") ||
+	if strings.Contains(lower, "api_key") || strings.Contains(lower, "api-key") ||
+		strings.Contains(lower, "apikey") ||
+		strings.Contains(lower, "access_key") || strings.Contains(lower, "access-key") ||
+		strings.Contains(lower, "private_key") || strings.Contains(lower, "private-key") ||
+		strings.Contains(lower, "token") ||
 		strings.Contains(lower, "password") || strings.Contains(lower, "passwd") ||
 		strings.Contains(lower, "secret") {
 		redacted = assignmentRe.ReplaceAllStringFunc(redacted, func(m string) string {
@@ -372,7 +396,7 @@ func RedactSecrets(text string) string {
 
 // ScanSecrets returns one Finding per distinct secret value found in
 // text, in detector order (private_key, anthropic, stripe, openai,
-// groq, github, aws, telegram, slack, bearer, basic, jwt, url_password,
+// groq, github, aws, telegram, slack, bearer, basic, jwt, discord, url_password,
 // generic_token, url_query_credential, generic). A value already reported under a more
 // specific type is not reported again as "generic".
 func ScanSecrets(text string) []Finding {
