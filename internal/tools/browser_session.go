@@ -1387,7 +1387,7 @@ func browserSnapshotScriptForMode(mode accessmode.Mode) string {
 	return browserSnapshotScript
 }
 
-const browserSnapshotScript = `(() => {` + browserPageGuardScript + browserCollectSecretsScript + `
+const browserSnapshotScript = `(() => {` + browserPageGuardScript + browserCollectSecretsScript + submitVal383Def + `
   if (pageGuard()) return JSON.stringify({blocked: true, url: String(location.href).slice(0, 4096), title: "", text: "", elements: []});
   // Redact editable values out of everything returned (shared
   // collectSecrets: shadow/iframe/short-value/designMode all
@@ -1437,6 +1437,8 @@ const browserSnapshotScript = `(() => {` + browserPageGuardScript + browserColle
   const label = el => {
     const aria = el.getAttribute && el.getAttribute("aria-label");
     if (aria) return redact(aria.trim()).slice(0, 120);
+    const cap383 = caption383(el);
+    if (cap383) return redact(cap383.trim()).slice(0, 120);
     if (el.id) { const l = document.querySelector("label[for=" + esc(el.id) + "]");
       if (l) return redact((l.innerText || "").trim()).slice(0, 120); }
     return redact(String(el.getAttribute && (el.getAttribute("placeholder") || el.getAttribute("name") || ""))).slice(0, 120);
@@ -1524,7 +1526,7 @@ const browserSnapshotScript = `(() => {` + browserPageGuardScript + browserColle
 // browserFindScript is the target finder for click:
 // by CSS selector, or by visible text / label / placeholder
 // (exact match first, then substring; ambiguity is an error).
-const browserFindScript = browserPageGuardScript + `
+const browserFindScript = browserPageGuardScript + submitVal383Def + `
   const norm = s => String(s || "").trim().replace(/\s+/g, " ").toLowerCase();
   const editableOf = el => el.isContentEditable || el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT";
   // Bounded candidate walk: querySelectorAll over a hostile page
@@ -1558,7 +1560,7 @@ const browserFindScript = browserPageGuardScript + `
     }
     const found = candidates();
     const nodes = found.nodes.filter(vis);
-    const labelOf = el => (editableOf(el) ? "" : norm(el.innerText || el.textContent)) || norm(el.getAttribute && (el.getAttribute("aria-label") || el.getAttribute("placeholder") || el.getAttribute("name")));
+    const labelOf = el => (editableOf(el) ? "" : norm(el.innerText || el.textContent)) || norm((el.getAttribute && el.getAttribute("aria-label")) || caption383(el) || (el.getAttribute && (el.getAttribute("placeholder") || el.getAttribute("name"))));
     const want = norm(text);
     let hits = nodes.filter(el => labelOf(el) === want);
     if (hits.length === 0) hits = nodes.filter(el => labelOf(el).includes(want));
@@ -1673,7 +1675,7 @@ const browserFindScript = browserPageGuardScript + `
   };
   const describe = el => ({
     ok: true, tag: el.tagName.toLowerCase(),
-    text: editableOf(el) ? "" : (el.innerText || el.textContent || "").trim().replace(/\s+/g, " ").slice(0, 120),
+    text: (editableOf(el) ? caption383(el) : (el.innerText || el.textContent || "")).trim().replace(/\s+/g, " ").slice(0, 120),
     selector: el.id ? "#" + esc(el.id) : el.tagName.toLowerCase()
   });
 `

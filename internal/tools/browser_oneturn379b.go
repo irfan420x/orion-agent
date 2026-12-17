@@ -30,6 +30,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/irfan/orion/internal/browserargs"
 )
@@ -104,6 +105,10 @@ func (t *browserTool) browserNavigateChain379b(ctx context.Context, conn browser
 	}
 
 	if sel, text, ok := a.ChainClick379b(); ok {
+		// r383b: pre-click URL for the post-click load wait;
+		// best effort — a failed read skips the wait and the
+		// click guards below decide as before.
+		preClickURL, _ := conn.currentURL(ctx)
 		res, trusted, err := t.browserClick312(ctx, conn,
 			browserargs.Args{Action: "click", Selector: sel, Text: text, ExpectOrigin: origin}, nil)
 		if err != nil {
@@ -117,6 +122,7 @@ func (t *browserTool) browserNavigateChain379b(ctx context.Context, conn browser
 		if err := settle(); err != nil {
 			return "", t.sessionError("execution", "%v", err)
 		}
+		stillLoading := browserChainWait383b(ctx, conn, preClickURL)
 		landed, err := t.browserPostActionLanding301(ctx, conn, "click")
 		if err != nil {
 			return "", err
@@ -133,6 +139,9 @@ func (t *browserTool) browserNavigateChain379b(ctx context.Context, conn browser
 		verdict += fmt.Sprintf("; clicked <%s> %s (%s)%s.%s%s",
 			sanitizeSessionField(res.Tag, 32), label, selector, trustedNote,
 			browserClickChecked309(res.Checked), landed+browserDialogEvidence319(conn))
+		if stillLoading {
+			verdict += " Page still loading when snapshot taken — snapshot again for final content."
+		}
 		return withSnapshot(verdict)
 	}
 
@@ -142,4 +151,72 @@ func (t *browserTool) browserNavigateChain379b(ctx context.Context, conn browser
 		return "", err
 	}
 	return withSnapshot(verdict + landed + browserDialogEvidence319(conn))
+}
+
+// r383 lane B: post-click load wait for the chain click leg.
+// settle() is only the model wait_ms (default 500ms) and no
+// readyState wait existed anywhere, so the chain snapshot raced
+// a submit navigation: destroyed-context evaluate (terminal-
+// unknown / snapshot-failed) or old-page/partial results, either
+// forcing another model step and breaking the one-call promise.
+// Bounded condition wait instead: phase 1 for a URL change
+// (evaluate error = context destroyed mid-navigation = still
+// loading), phase 2 for readyState interactive/complete. No URL
+// change in phase 1 is a no-navigation click: proceed as before.
+// The poll returns only {url,readyState} and the URL is never
+// echoed — landing301 keeps origin-only disclosure. Returns
+// true only when a navigation was seen and the load budget ran
+// out still loading, so the verdict can say so honestly.
+var (
+	browserChainWait383bPoll       = 150 * time.Millisecond
+	browserChainWait383bNavBudget  = 2500 * time.Millisecond
+	browserChainWait383bLoadBudget = 5 * time.Second
+)
+
+const browserChainWait383bScript = `/*chainwait383b*/ JSON.stringify({u:location.href,r:document.readyState})`
+
+func browserChainWait383b(ctx context.Context, conn browserSessionConn, preClickURL string) bool {
+	if preClickURL == "" {
+		return false
+	}
+	deadline := time.Now().Add(browserChainWait383bNavBudget)
+	navigated := false
+	for {
+		raw, err := conn.evaluate(ctx, browserChainWait383bScript)
+		if err != nil {
+			if ctx.Err() != nil {
+				return false
+			}
+			// Destroyed context mid-navigation (or a page that
+			// stopped answering): treat as navigating, bounded
+			// by the load budget.
+			if !navigated {
+				navigated = true
+				deadline = time.Now().Add(browserChainWait383bLoadBudget)
+			}
+		} else {
+			var res struct {
+				U string `json:"u"`
+				R string `json:"r"`
+			}
+			if json.Unmarshal([]byte(raw), &res) != nil || res.U == "" {
+				return false // undecodable: snapshot surfaces the real state
+			}
+			if res.U != preClickURL && !navigated {
+				navigated = true
+				deadline = time.Now().Add(browserChainWait383bLoadBudget)
+			}
+			if navigated && res.R != "loading" {
+				return false
+			}
+		}
+		if time.Now().After(deadline) {
+			return navigated
+		}
+		select {
+		case <-time.After(browserChainWait383bPoll):
+		case <-ctx.Done():
+			return false
+		}
+	}
 }
