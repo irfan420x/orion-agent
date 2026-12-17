@@ -1,8 +1,9 @@
 // Package tools — tool deferral (Orion Core-style) and the tool_search tool.
 //
 // A provider call carries every registered tool's definition, and
-// the definitions dominate the prompt: 32 tools cost ~8,711 tokens
-// (CountTokens, wire JSON) on EVERY call, re-sent at every step —
+// the definitions dominate the prompt: at the 2026-12-11
+// measurement, 32 tools cost ~8,711 tokens (CountTokens, wire
+// JSON) on EVERY call, re-sent at every step —
 // see docs/token-deferral-measurement.md. Most turns use a handful
 // of tools, so most of that is dead weight.
 //

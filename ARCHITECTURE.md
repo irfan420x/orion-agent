@@ -149,7 +149,7 @@ internal/skills  Registry loading Markdown skill files (*.md) with
 internal/subagent  Manager: spawn tasks with timeouts, concurrency
                limit, cancel, Wait/WaitAll, panic recovery. Executor
                is injected (the agent loop) to avoid import cycles.
-internal/tools   Registry + 22 tools (shell, files, web, calculator,
+internal/tools   Registry + 45 classified tools (shell, files, web, calculator,
                datetime, process list, skill, grep, glob, todo/task,
                subagent; MCP tools register dynamically). Central
                schema validation in Registry.Execute. Shell delegates denylist

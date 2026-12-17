@@ -556,3 +556,23 @@ func TestDocsTruthChildExclusions(t *testing.T) {
 	docsTruthWant(t, "docs/subagent-gating-note.md banner", head,
 		fmt.Sprintf("%d named registry exclusions", len(excluded)))
 }
+
+// r252 docs recount (Lyra r248): ARCHITECTURE.md stated
+// "Registry + 22 tools" while 45 built-in tools are classified
+// (39 factory-registered + 6 late-registered); nothing pinned
+// that number, so it drifted +23 silently. Derive the truth
+// from permissions.KnownTools() — never from the doc — and pin
+// both ARCHITECTURE.md and SECURITY.md to it.
+func TestDocsTruthClassifiedToolCount(t *testing.T) {
+	n := len(permissions.KnownTools())
+	if n == 0 {
+		t.Fatal("derived classified tool count is 0; KnownTools seam broken")
+	}
+	arch := docsTruthDoc(t, "ARCHITECTURE.md")
+	docsTruthWant(t, "ARCHITECTURE.md", arch,
+		fmt.Sprintf("Registry + %d classified tools", n))
+	docsTruthForbid(t, "ARCHITECTURE.md", arch, "Registry + 22 tools")
+	sec := docsTruthDoc(t, "SECURITY.md")
+	docsTruthWant(t, "SECURITY.md", sec,
+		fmt.Sprintf("(%d built-in tools)", n))
+}

@@ -944,7 +944,8 @@ func autoRouteNote(route string) string {
 	return "\nAuto: the model is picked server-side per call (or-free aggregator cascade when or-free is the default/fallback, else openrouter/auto) — the turn log names the model that actually served each turn."
 }
 
-// DefaultRegistry returns a registry with the 27 core commands. env
+// DefaultRegistry returns a registry with the 29 registered commands
+// (27 of them form the Telegram "/" menu; see BotCommands). env
 // is captured by the handlers; /help closes over the registry itself
 // so its list can never go stale.
 func DefaultRegistry(env *CommandEnv) *Registry {
