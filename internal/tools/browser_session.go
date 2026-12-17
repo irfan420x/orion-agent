@@ -762,6 +762,12 @@ func (c *bidiConn) handleBiDiEvent(method string, params json.RawMessage) {
 		return
 	}
 	if method == bidiAuthEvent329 {
+		if !c.interceptLeg {
+			// r344b: read-only action — evidence only, never
+			// poison/cancel (browser_roauth344b.go).
+			c.recordDialog319(handleBiDiAuthReadOnly344b(params))
+			return
+		}
 		// r329: cancel HTTP auth challenges (never credentials)
 		// with evidence, mirroring CDP authcancel327b.
 		hctx := c.handlerCtx
@@ -923,18 +929,16 @@ func connectBiDi(ctx, handlerCtx context.Context, port int, guard *browserGuard,
 		}
 		return fail(fmt.Errorf("BiDi session.subscribe (dialog handling): %w", err))
 	}
+	// r329 auth leg, r344b decoupled like dialog326b: every
+	// session action best-effort subscribes network.authRequired
+	// (browser_roauth344b.go). Intercept wire order unchanged:
+	// main subscribe, auth subscribe, addIntercept below.
+	subscribeBiDiAuth344b(ctx, conn,
+		func(callCtx context.Context, method string, params map[string]any) error {
+			_, err := client.call(callCtx, method, params)
+			return err
+		})
 	if intercept {
-		// r329: auth leg, best-effort subscribe — a Firefox
-		// without network.authRequired must not regress the
-		// SSRF/dialog legs; failure is recorded evidence.
-		// Recorded in subscribedEvents BEFORE the call so
-		// teardown unsubscribes exactly what may exist.
-		conn.subscribedEvents = append(conn.subscribedEvents, bidiAuthEvent329)
-		if _, err := client.call(ctx, "session.subscribe", map[string]any{
-			"events": []string{bidiAuthEvent329},
-		}); err != nil {
-			conn.recordDialog319(" Auth: auth-challenge interception unavailable on this browser (subscribe failed); a login wall may block the page without further evidence.")
-		}
 		// Fail closed: without per-request interception a
 		// navigate/click could redirect/post to loopback/private
 		// targets with the operator's cookies. Scoped to this

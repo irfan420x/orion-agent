@@ -61,7 +61,7 @@ func dialCDPWebSocket(ctx context.Context, rawURL string) (*wsConn, error) {
 		return nil, fmt.Errorf("parse DevTools websocket URL: %w", err)
 	}
 	if u.Scheme != "ws" {
-		return nil, fmt.Errorf("DevTools websocket URL scheme %q, want ws", u.Scheme)
+		return nil, wsSchemeRefused343b(u.Scheme)
 	}
 	// Loopback IP literal only: "localhost" is a DNS name whose
 	// answer is environment-controlled, and userinfo/fragment in
@@ -69,10 +69,10 @@ func dialCDPWebSocket(ctx context.Context, rawURL string) (*wsConn, error) {
 	host := u.Hostname()
 	ip := net.ParseIP(host)
 	if u.User != nil || u.Fragment != "" || ip == nil || !ip.IsLoopback() {
-		return nil, fmt.Errorf("refusing DevTools websocket to non-loopback host %q (want a loopback IP literal)", host)
+		return nil, wsHostRefused343b(host)
 	}
 	if _, port, err := net.SplitHostPort(u.Host); err != nil || port == "" {
-		return nil, fmt.Errorf("refusing DevTools websocket without explicit loopback port %q", u.Host)
+		return nil, wsPortRefused343b(u.Host)
 	}
 	d := net.Dialer{Timeout: 5 * time.Second}
 	conn, err := d.DialContext(ctx, "tcp", u.Host)
@@ -127,7 +127,7 @@ func dialCDPWebSocket(ctx context.Context, rawURL string) (*wsConn, error) {
 		return fail(fmt.Errorf("read DevTools handshake: %w", err))
 	}
 	if !strings.Contains(status, " 101") {
-		return fail(fmt.Errorf("DevTools handshake refused: %s", strings.TrimSpace(status)))
+		return fail(wsHandshakeRefused343b(status))
 	}
 	accept := ""
 	for {
