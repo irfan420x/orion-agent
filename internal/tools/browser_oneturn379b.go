@@ -128,7 +128,7 @@ func (t *browserTool) browserNavigateChain379b(ctx context.Context, conn browser
 		if err := settle(); err != nil {
 			return "", t.sessionError("execution", "%v", err)
 		}
-		stillLoading := browserChainWait383b(ctx, conn, preClickURL)
+		stillLoading, urlUnchanged390 := browserChainWait383b(ctx, conn, preClickURL)
 		landed, err := t.browserPostActionLanding301(ctx, conn, "click")
 		if err != nil {
 			return "", err
@@ -147,6 +147,9 @@ func (t *browserTool) browserNavigateChain379b(ctx context.Context, conn browser
 			browserClickChecked309(res.Checked), landed+browserDialogEvidence319(conn))
 		if stillLoading {
 			verdict += " Page still loading when snapshot taken — snapshot again for final content."
+		}
+		if urlUnchanged390 {
+			verdict += " URL unchanged post-click; snapshot again if a new page was expected."
 		}
 		return withSnapshot(verdict)
 	}
@@ -173,56 +176,96 @@ func (t *browserTool) browserNavigateChain379b(ctx context.Context, conn browser
 // echoed — landing301 keeps origin-only disclosure. Returns
 // true only when a navigation was seen and the load budget ran
 // out still loading, so the verdict can say so honestly.
+//
+// r390 lane A (Atlas 1899f10b "URL not settled homepage"): an
+// evaluate error alone no longer proves navigation — the next
+// poll answering on the old page (URL unchanged, complete; nav
+// paused/aborted by intercept) used to return "settled" and the
+// snapshot silently read the homepage. Settled-navigated now
+// needs a changed URL stable across 2 polls and not loading
+// (an intermediate redirect URL no longer settles on sighting);
+// error-then-old-URL keeps waiting to the nav deadline, then
+// reports urlUnchanged so the verdict says so honestly. A
+// no-navigation click settles early on a stable unchanged URL
+// (6 polls, no error seen) instead of burning the full budget.
 var (
 	browserChainWait383bPoll       = 150 * time.Millisecond
 	browserChainWait383bNavBudget  = 2500 * time.Millisecond
 	browserChainWait383bLoadBudget = 5 * time.Second
 )
 
+// browserURLSettle390StablePolls is the unchanged-URL stability
+// window for a no-navigation click (6 x 150ms = 900ms, after
+// settle); a changed URL needs 2 stable polls.
+const browserURLSettle390StablePolls = 6
+
 const browserChainWait383bScript = `/*chainwait383b*/ JSON.stringify({u:location.href,r:document.readyState})`
 
-func browserChainWait383b(ctx context.Context, conn browserSessionConn, preClickURL string) bool {
+// browserChainWait383b returns (stillLoading, urlUnchanged):
+// stillLoading when the budget ran out mid-load or with the page
+// not answering; urlUnchanged when polls answered but the URL
+// never left the pre-click URL. Both false = settled (or the
+// wait could not run and the snapshot surfaces the real state).
+func browserChainWait383b(ctx context.Context, conn browserSessionConn, preClickURL string) (bool, bool) {
 	if preClickURL == "" {
-		return false
+		return false, false
 	}
-	deadline := time.Now().Add(browserChainWait383bNavBudget)
-	navigated := false
+	navDeadline := time.Now().Add(browserChainWait383bNavBudget)
+	loadDeadline := navDeadline
+	navigated, sawErr, lastErr := false, false, false
+	lastURL, stable := "", 0
 	for {
 		raw, err := conn.evaluate(ctx, browserChainWait383bScript)
 		if err != nil {
 			if ctx.Err() != nil {
-				return false
+				return false, false
 			}
 			// Destroyed context mid-navigation (or a page that
-			// stopped answering): treat as navigating, bounded
-			// by the load budget.
-			if !navigated {
-				navigated = true
-				deadline = time.Now().Add(browserChainWait383bLoadBudget)
+			// stopped answering): maybe navigating — bounded by
+			// the load budget, but never proof by itself (r390).
+			if !sawErr {
+				loadDeadline = time.Now().Add(browserChainWait383bLoadBudget)
 			}
+			sawErr, lastErr, lastURL, stable = true, true, "", 0
 		} else {
 			var res struct {
 				U string `json:"u"`
 				R string `json:"r"`
 			}
 			if json.Unmarshal([]byte(raw), &res) != nil || res.U == "" {
-				return false // undecodable: snapshot surfaces the real state
+				return false, false // undecodable: snapshot surfaces the real state
+			}
+			lastErr = false
+			if res.U == lastURL {
+				stable++
+			} else {
+				lastURL, stable = res.U, 1
 			}
 			if res.U != preClickURL && !navigated {
 				navigated = true
-				deadline = time.Now().Add(browserChainWait383bLoadBudget)
+				loadDeadline = time.Now().Add(browserChainWait383bLoadBudget)
 			}
-			if navigated && res.R != "loading" {
-				return false
+			if navigated && stable >= 2 && res.R != "loading" {
+				return false, false
+			}
+			if !navigated && !sawErr && stable >= browserURLSettle390StablePolls && res.R != "loading" {
+				return false, true
 			}
 		}
+		deadline := navDeadline
+		if navigated || lastErr {
+			deadline = loadDeadline
+		}
 		if time.Now().After(deadline) {
-			return navigated
+			if navigated || lastErr {
+				return true, false
+			}
+			return false, true
 		}
 		select {
 		case <-time.After(browserChainWait383bPoll):
 		case <-ctx.Done():
-			return false
+			return false, false
 		}
 	}
 }

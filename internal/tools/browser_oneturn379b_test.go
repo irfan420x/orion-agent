@@ -56,6 +56,8 @@ func TestBrowserNavigateChain379bTypeClickSnapshotOneCall(t *testing.T) {
 			`{"ok":true,"tag":"input","selector":"#q","verified":true,"held":12,"expected":12}`,
 			`{"ok":true,"tag":"button","selector":"#go","text":"Search"}`,
 			`{"u":"https://example.com/results","r":"complete"}`,
+			// r390: changed URL must be stable across 2 polls.
+			`{"u":"https://example.com/results","r":"complete"}`,
 			chainSnap379b,
 		},
 	}
@@ -63,8 +65,8 @@ func TestBrowserNavigateChain379bTypeClickSnapshotOneCall(t *testing.T) {
 	if err != nil {
 		t.Fatalf("chain: %v", err)
 	}
-	if len(conn.exprs) != 4 {
-		t.Fatalf("evaluates = %d, want type+click+chainwait poll+snapshot in one call", len(conn.exprs))
+	if len(conn.exprs) != 5 {
+		t.Fatalf("evaluates = %d, want type+click+2 chainwait polls+snapshot in one call", len(conn.exprs))
 	}
 	if !strings.Contains(conn.exprs[2], "chainwait383b") {
 		t.Errorf("third evaluate is not the chainwait poll: %.80q", conn.exprs[2])
