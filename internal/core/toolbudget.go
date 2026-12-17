@@ -107,6 +107,9 @@ type toolTurnState struct {
 	// all tools/arguments this turn (same-error stop).
 	errCounts map[string]int
 	tripped   *FailLoopError
+	// obs is the round-290 screenshot/ground no-progress loop state
+	// (browserloop290.go).
+	obs obsLoopState
 }
 
 // FailLoopError stops a turn whose model kept retrying an
@@ -125,9 +128,19 @@ type FailLoopError struct {
 	// text repeated across varying arguments/tools, which the
 	// identical-call guard cannot see.
 	SameError bool
+	// ObservationLoop marks the round-290 no-progress observation
+	// stop: repeated screenshot/ground captures with unchanged
+	// evidence and no intervening action, refused once with a
+	// steering stub and then requested again. Attempts is how many
+	// consecutive observation successes preceded the stop.
+	ObservationLoop bool
 }
 
 func (e *FailLoopError) Error() string {
+	if e.ObservationLoop {
+		return fmt.Sprintf("core: stopped an observation loop: %d consecutive screenshot/ground captures returned unchanged evidence with no intervening action and observation was requested again after a no-progress warning (last tool %q) — act on the evidence already gathered, change the approach, or ask the owner how to proceed",
+			e.Attempts, e.Tool)
+	}
 	if e.SameError {
 		return fmt.Sprintf("core: stopped a fail loop: the identical tool error occurred %d times this turn (last from tool %q); last failure: %s — change the approach or ask the owner how to proceed",
 			e.Attempts, e.Tool, e.LastError)
@@ -514,6 +527,10 @@ func (s *toolTurnState) recordOutcome(toolName, arguments string, countAsFailure
 	}
 	delete(s.failures, key)
 	delete(s.lastFail, key)
+	// Round 290: fold the success into the observation-loop guard
+	// (observation success may arm it; any other success is progress
+	// and resets it).
+	s.recordObservationSuccess(toolName, arguments, resultText)
 	// Round 221 dedup bookkeeping on success: a dedupable
 	// success arms the stub for an identical repeat; any other
 	// success may have changed the world (a write, a launch, a

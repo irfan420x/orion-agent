@@ -164,8 +164,8 @@ func (a *Agent) executeToolBatch(ctx context.Context, step int, toolCalls []mode
 	// Linkage stays complete, exactly like cancelRemaining.
 	refuseRemaining := func() error {
 		for _, tc := range toolCalls[appended:] {
-			content := fmt.Sprintf("Error: tool %q was not executed: the turn was stopped by the fail-loop guard (tool %q already failed %d times this turn with identical arguments). Do not retry unchanged; report the failure to the owner or change the approach.",
-				tools.BoundEchoedName(permissions.NormalizeToolName(tc.Name)), state.tripped.Tool, state.tripped.Attempts)
+			content := fmt.Sprintf("Error: tool %q was not executed: the turn was stopped by %s. Do not retry unchanged; report the failure to the owner or change the approach.",
+				tools.BoundEchoedName(permissions.NormalizeToolName(tc.Name)), trippedGuardReason(state.tripped))
 			content, _ = state.admit(permissions.NormalizeToolName(tc.Name), content)
 			stats.noteResult(content, false)
 			appendResult(model.Message{
@@ -289,7 +289,7 @@ func (a *Agent) executeToolWave(ctx context.Context, step int, wave []model.Tool
 		if state.tripped != nil {
 			prepared[i] = &preparedToolCall{
 				tc: tc, eventName: tc.Name,
-				result:      tools.TextOnly(fmt.Sprintf("Error: tool %q was not executed: the turn was stopped by the fail-loop guard (tool %q already failed %d times this turn with identical arguments). Do not retry unchanged; report the failure to the owner or change the approach.", tools.BoundEchoedName(foldedName), state.tripped.Tool, state.tripped.Attempts)),
+				result:      tools.TextOnly(fmt.Sprintf("Error: tool %q was not executed: the turn was stopped by %s. Do not retry unchanged; report the failure to the owner or change the approach.", tools.BoundEchoedName(foldedName), trippedGuardReason(state.tripped))),
 				failed:      true,
 				done:        true,
 				loopRefused: true,
@@ -327,6 +327,34 @@ func (a *Agent) executeToolWave(ctx context.Context, step int, wave []model.Tool
 			prepared[i] = &preparedToolCall{
 				tc: tc, eventName: tc.Name,
 				result:  tools.TextOnly(dedupStubResult(tc.Name)),
+				done:    true,
+				deduped: true,
+			}
+			continue
+		}
+		// Observation-loop guard (round 290): repeated screenshot/
+		// ground captures with unchanged evidence and no intervening
+		// action are refused here, before the gate (no repeat
+		// approval card) and execution (no capture charge, no image
+		// tokens). First refusal is a steering stub, not a failure
+		// (deduped bookkeeping); a further observation request with
+		// still no progress trips the typed loop error and ends the
+		// turn after appending, like the fail-loop guard.
+		if stub, loopErr := state.checkObservationLoop(tc.Name, tc.Arguments); loopErr != nil {
+			a.logf("step %d: observation-loop guard stopped the turn: tool %q requested again after no-progress warning (%d consecutive observations)", step, tools.BoundEchoedName(foldedName), loopErr.Attempts)
+			prepared[i] = &preparedToolCall{
+				tc: tc, eventName: tc.Name,
+				result:      tools.TextOnly(fmt.Sprintf("Error: tool %q was not executed: the turn was stopped by the observation-loop guard (%d consecutive screenshot/ground captures returned unchanged evidence with no intervening action). Act on the evidence already gathered or report to the owner.", tools.BoundEchoedName(foldedName), loopErr.Attempts)),
+				failed:      true,
+				done:        true,
+				loopRefused: true,
+			}
+			continue
+		} else if stub {
+			a.logf("step %d: observation-loop guard refused no-progress repeat of tool %q (unchanged evidence, no intervening action)", step, tools.BoundEchoedName(foldedName))
+			prepared[i] = &preparedToolCall{
+				tc: tc, eventName: tc.Name,
+				result:  tools.TextOnly(observationLoopStubResult(tc.Name)),
 				done:    true,
 				deduped: true,
 			}
