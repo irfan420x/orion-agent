@@ -52,8 +52,10 @@
 // matching the candidate, still present after a settle period
 // inside wait_ms. A candidate whose pid exited with no matching
 // process by the deadline is a failure and the chain falls
-// through to the next method. A new window title (wmctrl, when
-// available) is reported separately; tab/media playback is
+// through to the next method. A new window title bound to the
+// app (AT-SPI title+app on Wayland, wmctrl on X11, each the
+// other's fallback, one source pinned per launch — r291) is
+// reported separately; tab/media playback is
 // never verified here. Every result carries a claim limit: what
 // the model may and may not claim from it.
 //
@@ -65,6 +67,7 @@
 package tools
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -110,6 +113,14 @@ const (
 	// launchUnknownGuardWindow bounds the r286 no-relaunch
 	// guard after an unknown terminal state.
 	launchUnknownGuardWindow = 2 * time.Minute
+	// launchAtspiTimeout bounds one AT-SPI windows-only helper
+	// run (r291): enumeration only, no element walk.
+	launchAtspiTimeout = 3 * time.Second
+	// launchAtspiMaxWindows / launchAtspiMaxOutput cap the
+	// helper result launch will parse (go-security-audit:
+	// bounded output from a subprocess, never unbounded).
+	launchAtspiMaxWindows = 256
+	launchAtspiMaxOutput  = 256 * 1024
 )
 
 type launchTool struct {
@@ -144,9 +155,23 @@ type launchTool struct {
 	// e.g. Wayland without wmctrl — reported honestly).
 	pidAlive   func(int) bool
 	windowScan func() ([]string, bool)
-	now        func() time.Time
-	runQuery   func(ctx context.Context, name string, args ...string) (string, error)
-	getenv     func(string) string
+	// atspiScan lists AT-SPI windows (title+app) for the r291
+	// fallback chain; false = helper unavailable.
+	atspiScan func() ([]atspiWindow, bool)
+	// Window-source pinning for one launch (r291), guarded by
+	// mu: the baseline scan picks ONE enumeration source
+	// (windowSource) and post-launch scans use only it, so a
+	// pre-existing window visible to the other source never
+	// looks new. windowMethod is the evidence-field name of
+	// the source actually used ("atspi", "wmctrl",
+	// "unavailable"); empty when a test seam replaced the
+	// whole chain.
+	windowSource        string
+	windowBaselineTaken bool
+	windowMethod        string
+	now                 func() time.Time
+	runQuery            func(ctx context.Context, name string, args ...string) (string, error)
+	getenv              func(string) string
 	// sessionEnv reports the effective graphical-session state
 	// after recovery (see fillSessionEnv): whether a display is
 	// reachable at all, and which vars had to be recovered
@@ -181,16 +206,82 @@ func newLaunchTool() *launchTool {
 		sessionEnv: func() launchSessionState { _, st := launchEnv(); return st },
 	}
 	lt.windowScan = lt.scanWindowTitles
+	lt.atspiScan = lt.scanAtspiWindows
 	return lt
 }
 
-// scanWindowTitles lists window titles via wmctrl -l (X11 /
-// XWayland). No wmctrl, or it failing, means "not checked" —
-// never an invented empty desktop. On native Wayland wmctrl
-// sees XWayland windows only, so even a successful empty list
-// is not proof no window opened (r288: verify downgrades it
-// and names the portal-screenshot fallback).
+// scanWindowTitles is the r291 window-enumeration fallback
+// chain. wmctrl sees X11/XWayland windows only and is missing
+// on the owner's GNOME Wayland laptop, so launch verification
+// was blind there (terminal unknown, token burn) although the
+// vendored AT-SPI helper already lists native windows. Chain:
+// Wayland -> AT-SPI first (native windows), wmctrl only when
+// AT-SPI is unavailable (r288 unreliable + portal hint then
+// stands); X11 -> wmctrl first (authoritative), AT-SPI when
+// wmctrl is unavailable. Both unavailable = not checked, never
+// an invented empty desktop; the portal-screenshot hint is
+// the last fallback (launch never captures pixels itself).
+//
+// ONE source is pinned per launch: the baseline scan chooses
+// it and post-launch scans use only it. Diffing titles across
+// sources would make pre-existing windows look new (false
+// verified). A pinned source failing post-launch is honest
+// not-checked.
 func (t *launchTool) scanWindowTitles() ([]string, bool) {
+	wayland := t.sessionEnv != nil && t.sessionEnv().wayland
+	if !t.windowBaselineTaken {
+		t.windowBaselineTaken = true
+		order := []string{"wmctrl", "atspi"}
+		if wayland {
+			order = []string{"atspi", "wmctrl"}
+		}
+		for _, src := range order {
+			if titles, ok := t.scanWindowSource(src); ok {
+				t.windowSource = src
+				t.windowMethod = src
+				return titles, true
+			}
+		}
+		t.windowSource = ""
+		t.windowMethod = "unavailable"
+		return nil, false
+	}
+	if t.windowSource == "" {
+		return nil, false
+	}
+	return t.scanWindowSource(t.windowSource)
+}
+
+// scanWindowSource runs one enumeration source. AT-SPI windows
+// are encoded title+"\x00"+app so verify can bind on title+app
+// with the same rules as a wmctrl title while reporting the
+// clean title.
+func (t *launchTool) scanWindowSource(src string) ([]string, bool) {
+	if src == "atspi" {
+		if t.atspiScan == nil {
+			return nil, false
+		}
+		wins, ok := t.atspiScan()
+		if !ok {
+			return nil, false
+		}
+		titles := make([]string, 0, len(wins))
+		for _, w := range wins {
+			title := launchSanitizeWindowText(w.Title)
+			app := launchSanitizeWindowText(w.App)
+			if title == "" && app == "" {
+				continue
+			}
+			titles = append(titles, title+"\x00"+app)
+		}
+		return titles, true
+	}
+	return t.scanWmctrlTitles()
+}
+
+// scanWmctrlTitles lists window titles via wmctrl -l (X11 /
+// XWayland). No wmctrl, or it failing, means "not checked".
+func (t *launchTool) scanWmctrlTitles() ([]string, bool) {
 	p, err := t.lookPath("wmctrl")
 	if err != nil {
 		return nil, false
@@ -210,6 +301,92 @@ func (t *launchTool) scanWindowTitles() ([]string, bool) {
 		}
 	}
 	return titles, true
+}
+
+// scanAtspiWindows runs the vendored AT-SPI helper in
+// windows-only mode (depth 0, node cap 1: windows are
+// enumerated before any subtree walk, so this lists title+app
+// without the multi-second element walk ground pays). The
+// helper is the same embedded script ground installs under
+// ~/.orion (0600, atomic); argv is fixed, no model input
+// selects the binary or arguments, the environment is the
+// scrubbed launch env with session recovery (so a CLI run
+// outside the session still reaches the session bus), stdout
+// is capped, and the process group is killed on timeout.
+// Any failure is "unavailable", never an empty desktop.
+func (t *launchTool) scanAtspiWindows() ([]atspiWindow, bool) {
+	py, err := t.lookPath("python3")
+	if err != nil {
+		return nil, false
+	}
+	helper, err := installEmbeddedHelper(os.UserHomeDir, groundHelperFile, atspiHelperSource)
+	if err != nil {
+		return nil, false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), launchAtspiTimeout)
+	defer cancel()
+	cmd := exec.Command(py, helper, "0", "1")
+	cmd.Env, _ = launchEnv()
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	stdoutBuf := &bytes.Buffer{}
+	stdout := &cappedWriter{buf: stdoutBuf, limit: launchAtspiMaxOutput}
+	stderr := &cappedWriter{buf: &bytes.Buffer{}, limit: 4 * 1024}
+	cmd.Stdout = stdout
+	cmd.Stderr = stderr
+	if err := cmd.Start(); err != nil {
+		return nil, false
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	select {
+	case <-ctx.Done():
+		if cmd.Process != nil {
+			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		}
+		<-done
+		return nil, false
+	case err := <-done:
+		if err != nil || stdout.exceeded {
+			return nil, false
+		}
+	}
+	var out struct {
+		Windows []atspiWindow `json:"windows"`
+	}
+	if err := json.Unmarshal(stdoutBuf.Bytes(), &out); err != nil || out.Windows == nil {
+		return nil, false
+	}
+	if len(out.Windows) > launchAtspiMaxWindows {
+		out.Windows = out.Windows[:launchAtspiMaxWindows]
+	}
+	return out.Windows, true
+}
+
+// launchSanitizeWindowText caps a window title/app string and
+// strips control characters: titles are reported back in the
+// launch result, so a newline/NUL in a title must not forge
+// result lines or break the title/app encoding.
+func launchSanitizeWindowText(s string) string {
+	s = strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f {
+			return ' '
+		}
+		return r
+	}, s)
+	s = strings.TrimSpace(s)
+	if r := []rune(s); len(r) > 200 {
+		s = string(r[:200])
+	}
+	return s
+}
+
+// launchDecodeWindow splits a scan entry into title and app
+// (app empty for wmctrl titles).
+func launchDecodeWindow(entry string) (title, app string) {
+	if i := strings.IndexByte(entry, 0); i >= 0 {
+		return entry[:i], entry[i+1:]
+	}
+	return entry, ""
 }
 
 // launchSessionState is the effective graphical-session state
@@ -387,7 +564,7 @@ func (t *launchTool) Name() string { return "launch" }
 func (t *launchTool) RiskClass() permissions.Class { return permissions.ClassDestructive }
 
 func (t *launchTool) Description() string {
-	return "Open an app, file, folder or URL on the desktop with fallbacks: app name or .desktop id (desktop entry → gtk-launch → flatpak → snap → binary → nohup; snap apps run via systemd-run --user --scope), file/folder/URL (resolved default handler → xdg-open → gio open → browser/nohup). Returns the method that started it, the pid, and exactly what was verified (sustained process, window title) versus not verified (tab/media playback is never verified by launch), ending with an explicit terminal state (verified or unknown) and evidence fields (window-method, window-evidence-class proof/hint/none, fallback). On Wayland, wmctrl cannot enumerate native windows, so an empty/failed window list is not-checked (never proof nothing opened) with fallback=portal-screenshot: one screenshot/ground check is the window proof, visual-only; a running process alone is a hint, not window proof. An unknown terminal state is not success and the same target cannot be relaunched for 2 minutes — check once with screenshot/ground instead. The result's claim limit is binding: never claim an app/window/tab is open or media is playing beyond the verified line — verify with screenshot/ground first. On failure lists what was tried and the next action. Do not use input clicks on icons to launch. Egress: metadata/loopback targets are refused outright; detected network/script argv needs fresh approval with hash-bound script identity (heuristic, not containment); a plain public URL keeps normal rule behaviour."
+	return "Open an app, file, folder or URL on the desktop with fallbacks: app name or .desktop id (desktop entry → gtk-launch → flatpak → snap → binary → nohup; snap apps run via systemd-run --user --scope), file/folder/URL (resolved default handler → xdg-open → gio open → browser/nohup). Returns the method that started it, the pid, and exactly what was verified (sustained process, window title) versus not verified (tab/media playback is never verified by launch), ending with an explicit terminal state (verified or unknown) and evidence fields (window-method, window-evidence-class proof/hint/none, fallback). Window verification enumerates windows via AT-SPI on Wayland (wmctrl cannot see native Wayland windows and may be missing) or wmctrl on X11, each falling back to the other; a new bound window title is proof. Only when neither enumeration is available is the window not-checked (never proof nothing opened) with fallback=portal-screenshot: one screenshot/ground check is the window proof, visual-only; a running process alone is a hint, not window proof. An unknown terminal state is not success and the same target cannot be relaunched for 2 minutes — check once with screenshot/ground instead. The result's claim limit is binding: never claim an app/window/tab is open or media is playing beyond the verified line — verify with screenshot/ground first. On failure lists what was tried and the next action. Do not use input clicks on icons to launch. Egress: metadata/loopback targets are refused outright; detected network/script argv needs fresh approval with hash-bound script identity (heuristic, not containment); a plain public URL keeps normal rule behaviour."
 }
 
 func (t *launchTool) Definition() model.ToolDefinition {
@@ -502,6 +679,8 @@ func (t *launchTool) launchTarget(ctx context.Context, kind, target string, extr
 	}
 
 	baseline := t.procScan()
+	// r291: fresh window-source pin for this launch.
+	t.windowSource, t.windowBaselineTaken, t.windowMethod = "", false, ""
 	baseWindows, baseWindowsOK := t.windowScan()
 	var fails []launchFail
 	for _, c := range attempts {
@@ -1649,10 +1828,11 @@ type launchVerifyResult struct {
 	windowNote    string // why the window was not checked
 	windowTitle   string // a new window title bound to this app
 	windowUnbound string // a new title that does not bind to this app
-	// windowMethod names the enumeration actually used (r288):
-	// "wmctrl", "wmctrl-unavailable", or
-	// "wmctrl-wayland-unreliable" (Wayland: wmctrl sees
-	// XWayland titles only, so no bound title proves nothing).
+	// windowMethod names the enumeration actually used (r288,
+	// r291): "atspi", "wmctrl", "wmctrl-unavailable",
+	// "unavailable", or "wmctrl-wayland-unreliable" (Wayland:
+	// wmctrl sees XWayland titles only, so no bound title
+	// proves nothing).
 	windowMethod string
 	// windowWaylandUnreliable: no bound title on Wayland; the
 	// only window proof left is portal-screenshot pixels +
@@ -1661,28 +1841,47 @@ type launchVerifyResult struct {
 	windowWaylandUnreliable bool
 }
 
-// finishWindowEvidence stamps the r288 method/reliability
-// fields at every verify return past the window phase. A bound
-// title is proof on any session. Without one, Wayland
+// finishWindowEvidence stamps the r288/r291 method/reliability
+// fields at every verify return past the window phase. preset
+// is the chain source actually used ("" when a test seam
+// replaced the chain: the r288 wmctrl naming then applies). A
+// bound title is proof on any session. AT-SPI enumeration sees
+// native Wayland windows, so a checked AT-SPI list is
+// authoritative on Wayland too. Without AT-SPI, Wayland
 // enumeration is unreliable: an empty wmctrl list is downgraded
 // from "checked, none seen" to not-checked, because native
-// Wayland windows are invisible to wmctrl. X11 enumeration
-// stays authoritative.
-func (res *launchVerifyResult) finishWindowEvidence(wayland bool) {
+// Wayland windows are invisible to wmctrl, and the
+// portal-screenshot fallback stands. X11 enumeration stays
+// authoritative.
+func (res *launchVerifyResult) finishWindowEvidence(wayland bool, preset string) {
+	if preset != "" {
+		res.windowMethod = preset
+	}
 	switch {
 	case res.windowTitle != "":
-		res.windowMethod = "wmctrl"
+		if res.windowMethod == "" {
+			res.windowMethod = "wmctrl"
+		}
+	case res.windowMethod == "atspi" && res.windowChecked:
+		// Authoritative, Wayland included: none seen means
+		// none seen, no portal direction.
 	case wayland:
-		res.windowMethod = "wmctrl-wayland-unreliable"
+		if res.windowMethod == "" || res.windowMethod == "wmctrl" {
+			res.windowMethod = "wmctrl-wayland-unreliable"
+		}
 		res.windowWaylandUnreliable = true
 		if res.windowChecked && res.windowUnbound == "" {
 			res.windowChecked = false
-			res.windowNote = "wmctrl cannot enumerate native Wayland windows (XWayland titles only); an empty list is not proof no window opened"
+			res.windowNote = "wmctrl cannot enumerate native Wayland windows (XWayland titles only) and AT-SPI enumeration was unavailable; an empty list is not proof no window opened"
 		}
 	case res.windowChecked:
-		res.windowMethod = "wmctrl"
+		if res.windowMethod == "" {
+			res.windowMethod = "wmctrl"
+		}
 	default:
-		res.windowMethod = "wmctrl-unavailable"
+		if res.windowMethod == "" {
+			res.windowMethod = "wmctrl-unavailable"
+		}
 	}
 }
 
@@ -1834,32 +2033,48 @@ func (t *launchTool) verify(pid int, pidMode launchPIDMode, expect, bind, bindAl
 	// included), via the same seam launchTarget used.
 	wayland := t.sessionEnv != nil && t.sessionEnv().wayland
 	if !baseWindowsOK {
-		res.windowNote = "baseline window scan unavailable"
-		res.finishWindowEvidence(wayland)
+		res.windowNote = "baseline window scan unavailable (wmctrl and AT-SPI enumeration both unavailable)"
+		res.finishWindowEvidence(wayland, t.windowMethod)
 		return res
 	}
 	graceEnd := t.now().Add(400 * time.Millisecond)
 	for scans := 0; ; scans++ {
 		titles, ok := t.windowScan()
 		if !ok {
-			res.windowNote = "no window-list tool in this session"
-			res.finishWindowEvidence(wayland)
+			res.windowNote = "window enumeration failed after the baseline scan"
+			res.finishWindowEvidence(wayland, t.windowMethod)
 			return res
 		}
 		res.windowChecked = true
-		for _, title := range launchNewWindowTitles(baseWindows, titles) {
+		for _, entry := range launchNewWindowTitles(baseWindows, titles) {
+			// r291: AT-SPI entries carry title+app; exactTitle
+			// compares the title, bind rules run on title+app
+			// (same launchWindowBinds), the reported title is
+			// clean. wmctrl entries have no app part.
+			title, app := launchDecodeWindow(entry)
+			bindText := title
+			if app != "" {
+				bindText = title + " " + app
+			}
 			if (exactTitle != "" && strings.EqualFold(strings.TrimSpace(title), exactTitle)) ||
-				launchWindowBinds(title, bind, bindAlso, hostBind, requireHost) {
+				launchWindowBinds(bindText, bind, bindAlso, hostBind, requireHost) {
 				res.windowTitle = title
-				res.finishWindowEvidence(wayland)
+				res.finishWindowEvidence(wayland, t.windowMethod)
 				return res
 			}
 			if res.windowUnbound == "" {
-				res.windowUnbound = title
+				// An unbound sensitive title (bank/vault/OTP
+				// window the user did not ask to open) is
+				// withheld, never echoed to the model.
+				if TitleLooksSensitive(bindText) {
+					res.windowUnbound = "(sensitive window title withheld)"
+				} else {
+					res.windowUnbound = title
+				}
 			}
 		}
 		if scans >= 4 || !t.now().Before(graceEnd) {
-			res.finishWindowEvidence(wayland)
+			res.finishWindowEvidence(wayland, t.windowMethod)
 			return res
 		}
 		time.Sleep(100 * time.Millisecond)
