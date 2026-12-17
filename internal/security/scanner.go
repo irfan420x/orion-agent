@@ -71,8 +71,13 @@ var (
 	// dotted shape itself is the detector (P1-4, r228). Strict
 	// segment lengths keep versions, hostnames and short dotted
 	// ids untouched; listed after jwtRe so a JWT-shaped value is
-	// reported as jwt, not discord.
-	discordRe = regexp.MustCompile(`\b[A-Za-z0-9_-]{24,28}\.[A-Za-z0-9_-]{6}\.[A-Za-z0-9_-]{27,38}\b`)
+	// reported as jwt, not discord. User (MFA) tokens are the
+	// second shape (r232): "mfa." plus 84 base64url characters
+	// (open upper end, as with telegramRe). The generic
+	// high-entropy leg catches a mixed-case+digit tail by
+	// accident, but a tail without that mix leaked whole and
+	// ScanSecrets never reported the discord type.
+	discordRe = regexp.MustCompile(`\b(?:[A-Za-z0-9_-]{24,28}\.[A-Za-z0-9_-]{6}\.[A-Za-z0-9_-]{27,38}|mfa\.[A-Za-z0-9_-]{84,})\b`)
 
 	// Generic credential assignments. Group 1 is the key name, group 2 is
 	// the separator (kept verbatim), group 3 is the secret value.
@@ -89,8 +94,26 @@ var (
 	// redacted: short passwords are still secrets, and the
 	// key/separator context means ordinary prose ("password is
 	// hard to remember") never matches, because it has no ":"
-	// or "=" separator.
-	assignmentRe = regexp.MustCompile(`(?i)\b((?:[a-z0-9]+[_-])*(?:api[_-]?key|apikey|access[_-]?key|secret[_-]?key|private[_-]?key|token|password|passwd|secret))(["']?\s*[:=]\s*['"]?)([^'"\s]{4,})`)
+	// or "=" separator. The camelCase leg (r232) is
+	// case-sensitive on purpose: a capitalised final component
+	// (clientSecret, telegramToken, userPassword) is the
+	// credential marker, so mytoken stays innocent and
+	// maxTokens/totalTokens (plural), tokenBudget and
+	// secretQuestion (credential non-final) never match.
+	// apiKey/secretKey already match the first leg.
+	assignmentRe = regexp.MustCompile(`(?i)\b((?:[a-z0-9]+[_-])*(?:api[_-]?key|apikey|access[_-]?key|secret[_-]?key|private[_-]?key|token|password|passwd|secret)|(?-i:[A-Za-z][A-Za-z0-9]*(?:Token|Secret|Password|Passwd)))(["']?\s*[:=]\s*['"]?)([^'"\s]{4,})`)
+
+	// Credential arrays (r232): Orion's own provider-pool shape
+	// {"api_keys": ["...", "..."]} (config.go APIKeys), and the
+	// same shape under singular/plural/camel credential keys.
+	// Group 1 is the key, group 2 the separator including "[",
+	// group 3 the array body; each quoted element of 4+
+	// characters is redacted, structure kept. Brackets are
+	// required, so scalar counts (api_keys=2, tokens: 12345)
+	// never match; unquoted elements are never touched, and
+	// counter keys (max_tokens/totalTokens) are skipped by
+	// isCounterArrayKey even in array form.
+	arrayAssignmentRe = regexp.MustCompile(`(?i)\b((?:[a-z0-9]+[_-])*(?:api[_-]?keys?|access[_-]?keys?|secret[_-]?keys?|private[_-]?keys?|tokens?|passwords?|passwd|secrets?)|(?-i:[A-Za-z][A-Za-z0-9]*(?:Tokens?|Secrets?|Passwords?|Passwd)))(["']?\s*[:=]\s*\[)([^\]]*)\]`)
 
 	// Credentials carried in a URL query/fragment parameter
 	// (F-24): ?api_key=..., &access_token=..., #access_token=...
@@ -231,6 +254,68 @@ func redactSchemeToken(scheme, m string) string {
 	return m
 }
 
+// isCounterArrayKey reports whether an array-assignment key is a
+// usage counter (max_tokens, totalTokens, budget_tokens) rather
+// than a credential pool. Such keys stay byte-identical even in
+// array form (r232 FP guard).
+func isCounterArrayKey(key string) bool {
+	var norm strings.Builder
+	for _, r := range strings.ToLower(key) {
+		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' {
+			norm.WriteRune(r)
+		}
+	}
+	n := norm.String()
+	if !strings.HasSuffix(n, "tokens") {
+		return false
+	}
+	return strings.HasPrefix(n, "max") || strings.HasPrefix(n, "total") ||
+		strings.HasPrefix(n, "budget")
+}
+
+// quotedArrayElements returns the content spans of quoted
+// elements of 4+ characters in an array body. RE2 has no
+// backreferences, so quote pairing is a manual scan; an element
+// containing an escaped quote ends early, which credential
+// values do not contain in practice.
+func quotedArrayElements(body string) [][2]int {
+	var spans [][2]int
+	for i := 0; i < len(body); i++ {
+		q := body[i]
+		if q != '"' && q != '\'' {
+			continue
+		}
+		j := strings.IndexByte(body[i+1:], q)
+		if j < 0 {
+			break
+		}
+		if j >= 4 {
+			spans = append(spans, [2]int{i + 1, i + 1 + j})
+		}
+		i += 1 + j
+	}
+	return spans
+}
+
+// redactArrayBody redacts each quoted element in an array body,
+// keeping quotes, commas and whitespace verbatim.
+func redactArrayBody(body string) string {
+	spans := quotedArrayElements(body)
+	if len(spans) == 0 {
+		return body
+	}
+	var b strings.Builder
+	b.Grow(len(body))
+	last := 0
+	for _, sp := range spans {
+		b.WriteString(body[last:sp[0]])
+		b.WriteString(Redacted)
+		last = sp[1]
+	}
+	b.WriteString(body[last:])
+	return b.String()
+}
+
 // "[REDACTED]". Generic assignments keep the key name and separator and
 // redact only the value (e.g. `api_key = hunter2secret` becomes
 // `api_key = [REDACTED]`). Bearer/Basic keep the auth scheme and redact
@@ -344,9 +429,10 @@ func RedactSecrets(text string) string {
 	if strings.Contains(text, "eyJ") {
 		redacted = jwtRe.ReplaceAllString(redacted, Redacted)
 	}
-	// Discord shape needs two dots and at least 59 characters;
-	// the regex validates the segment lengths.
-	if len(text) >= 59 && strings.Count(text, ".") >= 2 {
+	// Discord bot shape needs two dots and at least 59
+	// characters; the mfa. user-token shape has one dot, so its
+	// literal prefix is the marker. The regex validates lengths.
+	if len(text) >= 59 && strings.Count(text, ".") >= 2 || strings.Contains(text, "mfa.") {
 		redacted = discordRe.ReplaceAllString(redacted, Redacted)
 	}
 	// URL credentials: keep "scheme://user:", redact only the password.
@@ -376,10 +462,21 @@ func RedactSecrets(text string) string {
 	if strings.Contains(lower, "api_key") || strings.Contains(lower, "api-key") ||
 		strings.Contains(lower, "apikey") ||
 		strings.Contains(lower, "access_key") || strings.Contains(lower, "access-key") ||
+		strings.Contains(lower, "accesskey") ||
 		strings.Contains(lower, "private_key") || strings.Contains(lower, "private-key") ||
+		strings.Contains(lower, "privatekey") ||
 		strings.Contains(lower, "token") ||
 		strings.Contains(lower, "password") || strings.Contains(lower, "passwd") ||
 		strings.Contains(lower, "secret") {
+		// Credential arrays first (r232): redact each quoted
+		// element, keep the structure. Counter keys skipped.
+		redacted = arrayAssignmentRe.ReplaceAllStringFunc(redacted, func(m string) string {
+			sub := arrayAssignmentRe.FindStringSubmatch(m)
+			if len(sub) < 4 || isCounterArrayKey(sub[1]) {
+				return m
+			}
+			return sub[1] + sub[2] + redactArrayBody(sub[3]) + "]"
+		})
 		redacted = assignmentRe.ReplaceAllStringFunc(redacted, func(m string) string {
 			sub := assignmentRe.FindStringSubmatch(m)
 			if len(sub) < 4 {
@@ -483,6 +580,19 @@ func ScanSecrets(text string) []Finding {
 			value = value[:i]
 		}
 		add("url_query_credential", value)
+	}
+
+	// Credential arrays (r232): one generic finding per distinct
+	// quoted element; elements already seen under a specific
+	// type (sk-... pool keys) dedup by value. Counter keys
+	// skipped, matching RedactSecrets.
+	for _, m := range arrayAssignmentRe.FindAllStringSubmatch(text, -1) {
+		if len(m) < 4 || isCounterArrayKey(m[1]) {
+			continue
+		}
+		for _, sp := range quotedArrayElements(m[3]) {
+			add("generic", m[3][sp[0]:sp[1]])
+		}
 	}
 
 	// Generic assignments last: values already seen under a specific
