@@ -326,6 +326,11 @@ func (t *browserTool) executeSession(ctx context.Context, a browserargs.Args) (T
 	case "navigate":
 		rawURL := strings.TrimSpace(a.URL)
 		if err := conn.navigate(runCtx, rawURL); err != nil {
+			// r299: sent-but-unanswered navigate may have
+			// landed — terminal-unknown, never plain failure.
+			if browserNavigateMayHaveLanded(err) {
+				return ToolResult{}, browserNavigateMayHaveLandedError(conn.engine(), rawURL, err)
+			}
 			return ToolResult{}, t.sessionError("execution", "navigate via %s: %v", conn.engine(), err)
 		}
 		if err := settle(); err != nil {

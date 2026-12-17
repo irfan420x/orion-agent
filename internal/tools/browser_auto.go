@@ -55,6 +55,12 @@ func (t *browserTool) executeAuto(ctx context.Context, a browserargs.Args) (Tool
 			return ToolResult{Text: "Browser auto: headless extract failed (" + autoErrLine(err) +
 				"); the Firefox session worked.\n" + res.Text}, nil
 		}
+		if errors.Is(serr, errBrowserNavigateMayHaveLanded) {
+			// r299: navigate may already have landed in the
+			// session tab; falling through would open the
+			// same URL again. Terminal-unknown.
+			return ToolResult{}, serr
+		}
 		if autoGuardRefusal(serr) {
 			return ToolResult{}, autoDenied(serr)
 		}
