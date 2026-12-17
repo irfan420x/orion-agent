@@ -165,6 +165,13 @@ func (c *wsConn) writeFrame(opcode byte, payload []byte) error {
 func (c *wsConn) writeFrameDeadline(opcode byte, payload []byte, deadline time.Time) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	return c.writeFrameLocked(opcode, payload, deadline)
+}
+
+// writeFrameLocked is writeFrameDeadline with c.mu already held
+// (r323: close TryLocks so teardown never queues behind a wedged
+// writer; see wsConn.close).
+func (c *wsConn) writeFrameLocked(opcode byte, payload []byte, deadline time.Time) error {
 	c.conn.SetWriteDeadline(deadline)
 	defer c.conn.SetWriteDeadline(time.Time{})
 	var mask [4]byte
@@ -190,6 +197,12 @@ func (c *wsConn) writeFrameDeadline(opcode byte, payload []byte, deadline time.T
 	}
 	if _, err := c.conn.Write(hdr); err != nil {
 		return err
+	}
+	if len(masked) == 0 {
+		// Empty payload (close frame): the header already
+		// carried the mask; a zero-byte Write is a no-op on
+		// TCP but blocks on synchronous transports (r323).
+		return nil
 	}
 	_, err := c.conn.Write(masked)
 	return err
@@ -289,10 +302,23 @@ func (c *wsConn) readFrame() (fin bool, opcode byte, payload []byte, err error) 
 // close is idempotent: teardown paths (connect failure, action
 // end, deferred cleanup) may race or repeat, and a second close
 // frame on a dead socket must never be written.
+//
+// r323: the close frame carries a real 1s deadline and close
+// never queues on the write mutex. Before, SetWriteDeadline(1s)
+// was overwritten by writeFrame's own 10s deadline, and a writer
+// already blocked holding mu against a wedged peer (stopped
+// reading) stalled close() behind it for up to 10s — before
+// conn.Close(), the one action that unblocks that writer. Now:
+// TryLock; free means the close frame goes out under 1s,
+// contended means the peer is wedged and the frame would not be
+// read anyway, so skip it and close the conn at once (the
+// blocked writer errors out). Innocent idle close unchanged.
 func (c *wsConn) close() {
 	c.closeOnce.Do(func() {
-		c.conn.SetWriteDeadline(time.Now().Add(time.Second))
-		_ = c.writeFrame(0x8, nil)
+		if c.mu.TryLock() {
+			_ = c.writeFrameLocked(0x8, nil, time.Now().Add(time.Second))
+			c.mu.Unlock()
+		}
 		c.conn.Close()
 	})
 }
