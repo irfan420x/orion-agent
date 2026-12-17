@@ -1150,8 +1150,10 @@ func (t *inputTool) checkDaemon() error {
 // kills only the direct child, then Run blocks on pipe EOF
 // until a pipe-holding grandchild exits — the KWin helper
 // spawns journalctl — defeating the timeout and orphaning the
-// grandchild. WaitDelay bounds the pipe wait regardless. Kill
-// scope is the child's own new group only; no argv/env change.
+// grandchild. WaitDelay bounds the pipe wait regardless, and
+// runInputChild kills the group unconditionally after Run
+// (r332, child-exits-first orphan). Kill scope is the child's
+// own new group only; no argv/env change.
 func armInputGroupKill(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error {
@@ -1161,6 +1163,22 @@ func armInputGroupKill(cmd *exec.Cmd) {
 		return nil
 	}
 	cmd.WaitDelay = 2 * time.Second
+}
+
+// runInputChild runs an armInputGroupKill child and kills its
+// whole group unconditionally before returning (r332): Cancel
+// never fires once the direct child exits first, so a forked
+// grandchild orphaned — pipe-detached on a clean return,
+// pipe-holding after WaitDelay expiry. Neither caller (ydotool
+// client, KWin helper) has a legitimate surviving descendant.
+// ESRCH-safe no-op when the group is already empty; error
+// semantics unchanged (ErrWaitDelay still returned).
+func runInputChild(cmd *exec.Cmd) error {
+	err := cmd.Run()
+	if cmd.Process != nil {
+		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+	}
+	return err
 }
 
 // defaultYdotool runs the ydotool client with a per-call timeout.
@@ -1192,7 +1210,7 @@ func (t *inputTool) defaultYdotool(ctx context.Context, stdin string, args ...st
 	buf := &cappedWriter{buf: &bytes.Buffer{}, limit: 16 * 1024}
 	cmd.Stdout = buf
 	cmd.Stderr = buf
-	if err := cmd.Run(); err != nil {
+	if err := runInputChild(cmd); err != nil {
 		out, _, _ := buf.snapshot()
 		// A timeout (or a cancelled step) is NOT a plain
 		// failure: the command may already have taken effect
@@ -1260,7 +1278,7 @@ func (t *inputTool) defaultRunKWinHelper(ctx context.Context, helperPath string)
 	stderr := &cappedWriter{buf: &bytes.Buffer{}, limit: 16 * 1024}
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
-	if err := cmd.Run(); err != nil {
+	if err := runInputChild(cmd); err != nil {
 		stderrText, _, _ := stderr.snapshot()
 		return nil, fmt.Errorf("KWin cursor helper failed: %v (stderr: %s)", err, strings.TrimSpace(stderrText))
 	}
