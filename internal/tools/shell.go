@@ -216,6 +216,29 @@ const (
 // enables verification. Exact names only: GRADLE_OPTS_EXTRA,
 // MY_DOCKER_HOST, HISTFILE_EXTRA, TAR_OPTIONS_EXTRA and ENV stay.
 //
+// The r250 residuals are envres3's named next census plus direct
+// twins: CPATH/C_INCLUDE_PATH/CPLUS_INCLUDE_PATH/OBJC_INCLUDE_PATH/
+// LIBRARY_PATH/GCC_EXEC_PREFIX/COMPILER_PATH and PKG_CONFIG_PATH/
+// PKG_CONFIG_LIBDIR hijack header/library/tool lookup (CPATH and
+// LIBRARY_PATH probe-verified), ASAN/UBSAN/MSAN/TSAN/LSAN_OPTIONS
+// carry log_path file writes and external_symbolizer_path programs
+// (UBSAN log_path probe-verified), MAKEFILES/GNUMAKEFLAGS (make
+// 4.4+)/CONFIG_SITE/CONFIG_SHELL are build startup code
+// (MAKEFILES $(shell) probe-verified), the ERL_*/ELIXIR_ERL_OPTIONS/
+// MIX_HOME, GHC_*/CABAL_*/STACK_YAML, JULIA_LOAD_PATH/
+// JULIA_DEPOT_PATH/JULIA_PROJECT, NIX_CONFIG/NIX_PATH/NIX_CONF_DIR/
+// NIX_REMOTE/NIX_SSL_CERT_FILE/NIX_USER_CONF_FILES and
+// CAML_LD_LIBRARY_PATH/OCAMLPATH/PLTCOLLECTS/GUIX_LOAD_PATH names
+// are language load-path/config/daemon substitution, and
+// NODE_REPL_EXTERNAL_MODULE plus NPM_CONFIG_SCRIPT_SHELL/
+// USERCONFIG/GLOBALCONFIG/CAFILE/STRICT_SSL and PIP_CONFIG_FILE
+// are module load or config that itself names programs/TLS trust
+// (node REPL module and npm script-shell/userconfig
+// probe-verified). Exact names only: CPATH_EXTRA, MY_CPATH,
+// ASAN_OPTIONS_EXTRA, NPM_CONFIG_LOGLEVEL, NPM_CONFIG_REGISTRY
+// (registry mirrors stay owner residuals), PIP_INDEX_URL, GOPROXY
+// and ENV stay byte-identical.
+//
 // Two AUTH-named variables get a conscious decision, not the
 // substring rule's accident. XAUTHORITY is preserved: it is a
 // path to the X cookie file, not a credential, and a GUI child
@@ -250,8 +273,9 @@ const (
 // plus GCONV_PATH/NODE_PATH (r231), the libc/interpreter/
 // build-tool/runtime-hook residuals (r233), the GIT_* family
 // (r234), the non-GIT twins/plugin/config/build bypass
-// residuals (r236) and the JVM-opts/config/daemon/startup/
-// transport residuals (r245). Exact names only — near-names such as
+// residuals (r236), the JVM-opts/config/daemon/startup/
+// transport residuals (r245) and the compiler/sanitizer/language
+// load-path residuals (r250). Exact names only — near-names such as
 // LD_AUDIT_FILE or MY_RUBYOPT are ordinary variables.
 var scrubExactEnvNames = map[string]bool{
 	"SSH_AUTH_SOCK":  true,
@@ -529,6 +553,64 @@ var scrubExactEnvNames = map[string]bool{
 	"PERL5SHELL":               true,
 	"TAR_OPTIONS":              true,
 	"AWKLIBPATH":               true,
+	// r250 compiler/pkg-config paths.
+	"CPATH":              true,
+	"C_INCLUDE_PATH":     true,
+	"CPLUS_INCLUDE_PATH": true,
+	"OBJC_INCLUDE_PATH":  true,
+	"LIBRARY_PATH":       true,
+	"GCC_EXEC_PREFIX":    true,
+	"COMPILER_PATH":      true,
+	"PKG_CONFIG_PATH":    true,
+	"PKG_CONFIG_LIBDIR":  true,
+	// r250 sanitizer options (log_path/external_symbolizer_path).
+	"ASAN_OPTIONS":  true,
+	"UBSAN_OPTIONS": true,
+	"MSAN_OPTIONS":  true,
+	"TSAN_OPTIONS":  true,
+	"LSAN_OPTIONS":  true,
+	// r250 build startup (GNUMAKEFLAGS is make 4.4+).
+	"MAKEFILES":    true,
+	"GNUMAKEFLAGS": true,
+	"CONFIG_SITE":  true,
+	"CONFIG_SHELL": true,
+	// r250 Erlang/Elixir load path/config.
+	"ERL_FLAGS":          true,
+	"ERL_AFLAGS":         true,
+	"ERL_ZFLAGS":         true,
+	"ERL_LIBS":           true,
+	"ELIXIR_ERL_OPTIONS": true,
+	"MIX_HOME":           true,
+	// r250 Haskell config/load path.
+	"GHC_ENVIRONMENT":  true,
+	"GHC_PACKAGE_PATH": true,
+	"CABAL_CONFIG":     true,
+	"CABAL_DIR":        true,
+	"STACK_YAML":       true,
+	// r250 Julia load path/project.
+	"JULIA_LOAD_PATH":  true,
+	"JULIA_DEPOT_PATH": true,
+	"JULIA_PROJECT":    true,
+	// r250 Nix config/daemon/TLS (NIX_REMOTE daemon redirect).
+	"NIX_CONFIG":          true,
+	"NIX_PATH":            true,
+	"NIX_CONF_DIR":        true,
+	"NIX_REMOTE":          true,
+	"NIX_SSL_CERT_FILE":   true,
+	"NIX_USER_CONF_FILES": true,
+	// r250 Node/npm/pip module/config (registry stays owner).
+	"NODE_REPL_EXTERNAL_MODULE": true,
+	"NPM_CONFIG_SCRIPT_SHELL":   true,
+	"NPM_CONFIG_USERCONFIG":     true,
+	"NPM_CONFIG_GLOBALCONFIG":   true,
+	"NPM_CONFIG_CAFILE":         true,
+	"NPM_CONFIG_STRICT_SSL":     true,
+	"PIP_CONFIG_FILE":           true,
+	// r250 OCaml/Racket/Guix load paths.
+	"CAML_LD_LIBRARY_PATH": true,
+	"OCAMLPATH":            true,
+	"PLTCOLLECTS":          true,
+	"GUIX_LOAD_PATH":       true,
 }
 
 // scrubEnvNamePrefix reports whether an upper-cased name belongs
