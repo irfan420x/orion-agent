@@ -51,6 +51,16 @@ var activeTab287 struct {
 // same-path different-query fetch is refused too — snapshot is the
 // correct read of that page anyway). Non-http(s) or hostless URLs
 // yield "" and never match.
+//
+// r324: RFC-equivalent respellings fold to the same key, or the
+// guard is bypassed by respelling the tab URL — host trailing dot
+// (example.com. is example.com; checkReadablePage already trims
+// it), unreserved percent-escapes in the path (%7E is ~, RFC 3986
+// 6.2.2.2; escape hex case folds too, %2f is %2F), and dot
+// segments (/a/../page, /./page, %2e forms — the browser parser
+// resolves these in the recorded URL, a model-supplied fetch URL
+// need not). Reserved escapes stay encoded (%2F is not /), path
+// case and double slashes stay distinct (WHATWG keeps //).
 func normalizeTabKey287(raw string) string {
 	u, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil {
@@ -61,6 +71,10 @@ func normalizeTabKey287(raw string) string {
 		return ""
 	}
 	host := strings.ToLower(u.Hostname())
+	if unescaped, err := url.PathUnescape(host); err == nil {
+		host = strings.ToLower(unescaped)
+	}
+	host = strings.TrimRight(host, ".")
 	if host == "" {
 		return ""
 	}
@@ -68,7 +82,7 @@ func normalizeTabKey287(raw string) string {
 		!((scheme == "http" && port == "80") || (scheme == "https" && port == "443")) {
 		host += ":" + port
 	}
-	path := u.EscapedPath()
+	path := canonicalTabPath324(u.EscapedPath())
 	if path == "" {
 		path = "/"
 	}
@@ -76,6 +90,77 @@ func normalizeTabKey287(raw string) string {
 		path = strings.TrimSuffix(path, "/")
 	}
 	return scheme + "://" + host + path
+}
+
+// canonicalTabPath324 folds unreserved percent-escapes and escape
+// hex case, then removes dot segments (RFC 3986 5.2.4) segment by
+// segment. Empty segments (double slash) are preserved.
+func canonicalTabPath324(path string) string {
+	var b strings.Builder
+	for i := 0; i < len(path); i++ {
+		if path[i] == '%' && i+2 < len(path) && isHexDigit324(path[i+1]) && isHexDigit324(path[i+2]) {
+			v := hexVal324(path[i+1])<<4 | hexVal324(path[i+2])
+			if isUnreserved324(v) {
+				b.WriteByte(v)
+			} else {
+				b.WriteByte('%')
+				b.WriteByte(upperHex324(path[i+1]))
+				b.WriteByte(upperHex324(path[i+2]))
+			}
+			i += 2
+			continue
+		}
+		b.WriteByte(path[i])
+	}
+	segments := strings.Split(b.String(), "/")
+	out := segments[:0]
+	for _, seg := range segments {
+		switch seg {
+		case ".":
+			// Drop; a trailing "/." still means the directory,
+			// and the caller's trailing-slash fold equates it.
+		case "..":
+			// Pop the last real segment; never pop the leading
+			// empty segment that anchors the path at "/".
+			if len(out) > 1 {
+				out = out[:len(out)-1]
+			}
+		default:
+			out = append(out, seg)
+		}
+	}
+	joined := strings.Join(out, "/")
+	if joined == "" {
+		return "/"
+	}
+	return joined
+}
+
+func isUnreserved324(c byte) bool {
+	return c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' ||
+		c >= '0' && c <= '9' || c == '-' || c == '.' || c == '_' || c == '~'
+}
+
+func isHexDigit324(c byte) bool {
+	return c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F'
+}
+
+func hexVal324(c byte) byte {
+	switch {
+	case c >= '0' && c <= '9':
+		return c - '0'
+	case c >= 'a' && c <= 'f':
+		return c - 'a' + 10
+	default:
+		return c - 'A' + 10
+	}
+}
+
+func upperHex324(c byte) byte {
+	if c >= 'a' && c <= 'f' {
+		return c - 'a' + 'A'
+	}
+	return c
 }
 
 // recordActiveTab287 notes the tab URL a session action just
