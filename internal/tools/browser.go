@@ -667,6 +667,7 @@ func (t *browserTool) drivePage(ctx context.Context, proc *browserProcess, guard
 		return nil, false, err
 	}
 	loadCh := make(chan struct{}, 1)
+	var dialogs325 cdpDialogRecorder325
 	var client *cdpClient
 	client = newCDPClient(ws, func(method string, params json.RawMessage, sessionID string) {
 		switch method {
@@ -679,6 +680,14 @@ func (t *browserTool) drivePage(ctx context.Context, proc *browserProcess, guard
 			guard.handlePaused(ctx, client, params, sessionID)
 		case "Target.attachedToTarget":
 			handleAttachedTarget(ctx, client, params)
+		case "Page.javascriptDialogOpening":
+			// r325: dismiss JS dialogs (never auto-accept) so
+			// they cannot block load/evaluate to timeout.
+			dialogs325.record(handleCDPDialog325(ctx, sessionID, params,
+				func(callCtx context.Context, sess, method string, p map[string]any) error {
+					_, err := client.callWithSession(callCtx, sess, method, p)
+					return err
+				}))
 		}
 	})
 	client.onOverflow = overflowVerdict
@@ -753,7 +762,7 @@ func (t *browserTool) drivePage(ctx context.Context, proc *browserProcess, guard
 
 	evalValue, err := cdpEvaluateIsolated(ctx, client, browserExtractScript)
 	if err != nil {
-		return nil, false, fmt.Errorf("CDP extraction evaluate: %w", err)
+		return nil, false, fmt.Errorf("CDP extraction evaluate: %w%s", err, dialogs325.drain())
 	}
 	var page browserPage
 	if err := json.Unmarshal([]byte(evalValue), &page); err != nil {
@@ -769,6 +778,7 @@ func (t *browserTool) drivePage(ctx context.Context, proc *browserProcess, guard
 			return nil, false, fmt.Errorf("page ended on disallowed scheme %q, refusing its content", u.Scheme)
 		}
 	}
+	page.Dialogs325 = dialogs325.drain()
 	return &page, loadTimedOut, nil
 }
 
@@ -866,6 +876,9 @@ type browserPage struct {
 		Text string `json:"text"`
 		Href string `json:"href"`
 	} `json:"links"`
+	// Dialogs325 is r325 dialog evidence recorded by drivePage,
+	// never decoded from the page.
+	Dialogs325 string `json:"-"`
 }
 
 // shapeBrowserResult renders the extraction for the model: header
@@ -884,6 +897,9 @@ func shapeBrowserResult(page *browserPage, maxChars int, loadTimedOut bool) stri
 	}
 	if loadTimedOut {
 		b.WriteString("(page load timed out; showing what had rendered)\n")
+	}
+	if page.Dialogs325 != "" {
+		b.WriteString(strings.TrimSpace(page.Dialogs325) + "\n")
 	}
 	text := strings.TrimSpace(page.Text)
 	if text == "" {
@@ -1254,6 +1270,7 @@ func handleAttachedTarget(handlerCtx context.Context, client *cdpClient, params 
 		SessionID  string `json:"sessionId"`
 		TargetInfo struct {
 			TargetID string `json:"targetId"`
+			Type     string `json:"type"`
 		} `json:"targetInfo"`
 	}
 	if err := json.Unmarshal(params, &p); err != nil || p.SessionID == "" {
@@ -1270,6 +1287,15 @@ func handleAttachedTarget(handlerCtx context.Context, client *cdpClient, params 
 			_, _ = client.call(ctx, "Target.closeTarget", map[string]any{"targetId": p.TargetInfo.TargetID})
 		}
 		return
+	}
+	// r325: enable Page on child page/iframe targets before resume
+	// so a popup JS dialog fires Page.javascriptDialogOpening on
+	// its session and drivePage can dismiss it; workers have no
+	// Page domain. Best-effort: the Fetch guard above is the
+	// fail-closed leg, a refused Page.enable only loses dialog
+	// evidence/unblocking for that child.
+	if p.TargetInfo.Type == "page" || p.TargetInfo.Type == "iframe" {
+		_, _ = client.callWithSession(ctx, p.SessionID, "Page.enable", map[string]any{})
 	}
 	_, _ = client.callWithSession(ctx, p.SessionID, "Runtime.runIfWaitingForDebugger", map[string]any{})
 }
@@ -1345,6 +1371,11 @@ func overflowVerdict(method string, params json.RawMessage) (string, any, bool) 
 			return "Fetch.failRequest", map[string]any{
 				"requestId": p.RequestID, "errorReason": "BlockedByClient"}, true
 		}
+	case "Page.javascriptDialogOpening":
+		// r325: a dropped dialog event leaves page JS blocked;
+		// dismiss fire-and-forget (never accept), evidence is
+		// lost on this path but the page unblocks.
+		return "Page.handleJavaScriptDialog", map[string]any{"accept": false}, true
 	case "network.beforeRequestSent":
 		var p struct {
 			IsBlocked bool `json:"isBlocked"`
