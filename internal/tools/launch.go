@@ -107,10 +107,21 @@ const (
 	// forever and a huge/symlinked file loaded unbounded. Real
 	// .desktop files are a few KiB; 1 MiB is generous.
 	launchDesktopMaxBytes = 1 << 20
+	// launchUnknownGuardWindow bounds the r286 no-relaunch
+	// guard after an unknown terminal state.
+	launchUnknownGuardWindow = 2 * time.Minute
 )
 
 type launchTool struct {
 	mu sync.Mutex // serialises attempts (a launch is a user-visible action)
+	// unknownAt records kind+target -> time of the last unknown
+	// (unverified, no bound window) terminal state (r286). A
+	// repeat launch of the same kind+target inside
+	// launchUnknownGuardWindow is refused in code instead of
+	// opening again: the prose "do NOT relaunch" alone produced
+	// the relaunch loop in the ChatGPT 7-task audit. Guarded
+	// by mu (launchTarget holds it).
+	unknownAt map[string]time.Time
 	// mode is the owner access mode for the D7d denylist seam.
 	mode accessmode.Mode
 
@@ -175,7 +186,10 @@ func newLaunchTool() *launchTool {
 
 // scanWindowTitles lists window titles via wmctrl -l (X11 /
 // XWayland). No wmctrl, or it failing, means "not checked" —
-// never an invented empty desktop.
+// never an invented empty desktop. On native Wayland wmctrl
+// sees XWayland windows only, so even a successful empty list
+// is not proof no window opened (r288: verify downgrades it
+// and names the portal-screenshot fallback).
 func (t *launchTool) scanWindowTitles() ([]string, bool) {
 	p, err := t.lookPath("wmctrl")
 	if err != nil {
@@ -200,10 +214,31 @@ func (t *launchTool) scanWindowTitles() ([]string, bool) {
 
 // launchSessionState is the effective graphical-session state
 // for a launch: display reachable (DISPLAY or WAYLAND_DISPLAY
-// present after recovery) and the vars recovery had to supply.
+// present after recovery), whether that display is Wayland
+// (wmctrl enumeration unreliable there, r288), and the vars
+// recovery had to supply.
 type launchSessionState struct {
 	display   bool
+	wayland   bool
 	recovered []string
+}
+
+// launchSessionStateFromEnv derives the session state from the
+// EFFECTIVE env (after recovery): WAYLAND_DISPLAY may have
+// been recovered from the runtime dir and be absent from
+// Orion's own environment, so os.Getenv cannot decide this.
+func launchSessionStateFromEnv(env, recovered []string) launchSessionState {
+	st := launchSessionState{recovered: recovered}
+	for _, kv := range env {
+		switch {
+		case strings.HasPrefix(kv, "WAYLAND_DISPLAY=") && len(kv) > len("WAYLAND_DISPLAY="):
+			st.display = true
+			st.wayland = true
+		case strings.HasPrefix(kv, "DISPLAY=") && len(kv) > len("DISPLAY="):
+			st.display = true
+		}
+	}
+	return st
 }
 
 // launchSessionProbe abstracts the filesystem facts session-env
@@ -255,13 +290,7 @@ func launchEnv() ([]string, launchSessionState) {
 	// needs the daemon's own session bus; fillSessionEnv only
 	// recovers a default runtime-dir bus when it is missing.
 	env, recovered := fillSessionEnv(scrubEnvKeeping("DBUS_SESSION_BUS_ADDRESS"), realLaunchSessionProbe())
-	st := launchSessionState{recovered: recovered}
-	for _, kv := range env {
-		if strings.HasPrefix(kv, "DISPLAY=") || strings.HasPrefix(kv, "WAYLAND_DISPLAY=") {
-			st.display = true
-		}
-	}
-	return env, st
+	return env, launchSessionStateFromEnv(env, recovered)
 }
 
 // fillSessionEnv adds only allowlisted session vars that are
@@ -358,7 +387,7 @@ func (t *launchTool) Name() string { return "launch" }
 func (t *launchTool) RiskClass() permissions.Class { return permissions.ClassDestructive }
 
 func (t *launchTool) Description() string {
-	return "Open an app, file, folder or URL on the desktop with fallbacks: app name or .desktop id (desktop entry → gtk-launch → flatpak → snap → binary → nohup; snap apps run via systemd-run --user --scope), file/folder/URL (resolved default handler → xdg-open → gio open → browser/nohup). Returns the method that started it, the pid, and exactly what was verified (sustained process, window title) versus not verified (tab/media playback is never verified by launch). The result's claim limit is binding: never claim an app/window/tab is open or media is playing beyond the verified line — verify with screenshot/ground first. On failure lists what was tried and the next action. Do not use input clicks on icons to launch. Egress: metadata/loopback targets are refused outright; detected network/script argv needs fresh approval with hash-bound script identity (heuristic, not containment); a plain public URL keeps normal rule behaviour."
+	return "Open an app, file, folder or URL on the desktop with fallbacks: app name or .desktop id (desktop entry → gtk-launch → flatpak → snap → binary → nohup; snap apps run via systemd-run --user --scope), file/folder/URL (resolved default handler → xdg-open → gio open → browser/nohup). Returns the method that started it, the pid, and exactly what was verified (sustained process, window title) versus not verified (tab/media playback is never verified by launch), ending with an explicit terminal state (verified or unknown) and evidence fields (window-method, window-evidence-class proof/hint/none, fallback). On Wayland, wmctrl cannot enumerate native windows, so an empty/failed window list is not-checked (never proof nothing opened) with fallback=portal-screenshot: one screenshot/ground check is the window proof, visual-only; a running process alone is a hint, not window proof. An unknown terminal state is not success and the same target cannot be relaunched for 2 minutes — check once with screenshot/ground instead. The result's claim limit is binding: never claim an app/window/tab is open or media is playing beyond the verified line — verify with screenshot/ground first. On failure lists what was tried and the next action. Do not use input clicks on icons to launch. Egress: metadata/loopback targets are refused outright; detected network/script argv needs fresh approval with hash-bound script identity (heuristic, not containment); a plain public URL keeps normal rule behaviour."
 }
 
 func (t *launchTool) Definition() model.ToolDefinition {
@@ -454,6 +483,18 @@ func (t *launchTool) launchTarget(ctx context.Context, kind, target string, extr
 
 	t.mu.Lock()
 	defer t.mu.Unlock()
+
+	// r286 no-relaunch guard: an unknown terminal state for
+	// this kind+target inside the guard window is terminal —
+	// refuse in code, do not open again. Verified results
+	// never record here, so they never block.
+	guardKey := kind + "\x00" + target
+	if at, ok := t.unknownAt[guardKey]; ok {
+		if t.now().Sub(at) < launchUnknownGuardWindow {
+			return "", fmt.Errorf("launch %q: terminal state: unknown from the previous attempt moments ago — not relaunching the same target; check once with screenshot or ground, then tell the user it could not be confirmed (do not repeat this launch)", target)
+		}
+		delete(t.unknownAt, guardKey)
+	}
 
 	attempts := t.candidates(ctx, kind, target, extra)
 	if len(attempts) == 0 {
@@ -568,6 +609,20 @@ func (t *launchTool) launchTarget(ctx context.Context, kind, target string, extr
 		}
 		if len(fails) > 0 {
 			fmt.Fprintf(&b, "; skipped: %s", launchFormatFails(fails))
+		}
+		if v.state != launchVerified && v.windowTitle == "" {
+			// Unknown terminal state: arm the no-relaunch
+			// guard for this kind+target (r286).
+			if t.unknownAt == nil {
+				t.unknownAt = map[string]time.Time{}
+			}
+			// Bound the map: drop expired entries.
+			for k, at := range t.unknownAt {
+				if t.now().Sub(at) >= launchUnknownGuardWindow {
+					delete(t.unknownAt, k)
+				}
+			}
+			t.unknownAt[guardKey] = t.now()
 		}
 		return b.String(), nil
 	}
@@ -1594,6 +1649,41 @@ type launchVerifyResult struct {
 	windowNote    string // why the window was not checked
 	windowTitle   string // a new window title bound to this app
 	windowUnbound string // a new title that does not bind to this app
+	// windowMethod names the enumeration actually used (r288):
+	// "wmctrl", "wmctrl-unavailable", or
+	// "wmctrl-wayland-unreliable" (Wayland: wmctrl sees
+	// XWayland titles only, so no bound title proves nothing).
+	windowMethod string
+	// windowWaylandUnreliable: no bound title on Wayland; the
+	// only window proof left is portal-screenshot pixels +
+	// vision (the screenshot tool owns that gate — launch
+	// never captures pixels itself).
+	windowWaylandUnreliable bool
+}
+
+// finishWindowEvidence stamps the r288 method/reliability
+// fields at every verify return past the window phase. A bound
+// title is proof on any session. Without one, Wayland
+// enumeration is unreliable: an empty wmctrl list is downgraded
+// from "checked, none seen" to not-checked, because native
+// Wayland windows are invisible to wmctrl. X11 enumeration
+// stays authoritative.
+func (res *launchVerifyResult) finishWindowEvidence(wayland bool) {
+	switch {
+	case res.windowTitle != "":
+		res.windowMethod = "wmctrl"
+	case wayland:
+		res.windowMethod = "wmctrl-wayland-unreliable"
+		res.windowWaylandUnreliable = true
+		if res.windowChecked && res.windowUnbound == "" {
+			res.windowChecked = false
+			res.windowNote = "wmctrl cannot enumerate native Wayland windows (XWayland titles only); an empty list is not proof no window opened"
+		}
+	case res.windowChecked:
+		res.windowMethod = "wmctrl"
+	default:
+		res.windowMethod = "wmctrl-unavailable"
+	}
 }
 
 // Pid evidence modes for verify.
@@ -1740,8 +1830,12 @@ func (t *launchTool) verify(pid int, pidMode launchPIDMode, expect, bind, bindAl
 		}
 		time.Sleep(40 * time.Millisecond)
 	}
+	// r288: Wayland from the effective session env (recovery
+	// included), via the same seam launchTarget used.
+	wayland := t.sessionEnv != nil && t.sessionEnv().wayland
 	if !baseWindowsOK {
 		res.windowNote = "baseline window scan unavailable"
+		res.finishWindowEvidence(wayland)
 		return res
 	}
 	graceEnd := t.now().Add(400 * time.Millisecond)
@@ -1749,6 +1843,7 @@ func (t *launchTool) verify(pid int, pidMode launchPIDMode, expect, bind, bindAl
 		titles, ok := t.windowScan()
 		if !ok {
 			res.windowNote = "no window-list tool in this session"
+			res.finishWindowEvidence(wayland)
 			return res
 		}
 		res.windowChecked = true
@@ -1756,6 +1851,7 @@ func (t *launchTool) verify(pid int, pidMode launchPIDMode, expect, bind, bindAl
 			if (exactTitle != "" && strings.EqualFold(strings.TrimSpace(title), exactTitle)) ||
 				launchWindowBinds(title, bind, bindAlso, hostBind, requireHost) {
 				res.windowTitle = title
+				res.finishWindowEvidence(wayland)
 				return res
 			}
 			if res.windowUnbound == "" {
@@ -1763,6 +1859,7 @@ func (t *launchTool) verify(pid int, pidMode launchPIDMode, expect, bind, bindAl
 			}
 		}
 		if scans >= 4 || !t.now().Before(graceEnd) {
+			res.finishWindowEvidence(wayland)
 			return res
 		}
 		time.Sleep(100 * time.Millisecond)
@@ -2174,6 +2271,58 @@ func launchVerifyReport(v launchVerifyResult, waitMs int, sess launchSessionStat
 		b.WriteString("; claim limit: you may say that window is open; do NOT claim media is playing, and do not check with screenshot, ground or shell probes: the display was recovered for this launch only and those tools read Orion's own environment, which still lacks it; tell the user plainly playback is unconfirmed")
 	default:
 		b.WriteString("; claim limit: you may say that window is open; do NOT claim media is playing — verify playback with screenshot or ground first")
+	}
+	// r286 explicit terminal state + evidence fields: the
+	// verification truth must not be prose-only at the tool
+	// boundary. verified = sustained process or bound window;
+	// unknown = neither (honest, never success). Tab/media is
+	// never verified by launch.
+	terminal := "unknown"
+	if v.state == launchVerified || v.windowTitle != "" {
+		terminal = "verified"
+	}
+	procEvidence := "unverified"
+	if v.state == launchVerified {
+		procEvidence = "verified"
+	}
+	windowEvidence := "none"
+	switch {
+	case !v.windowChecked:
+		windowEvidence = "not-checked"
+	case v.windowTitle != "":
+		windowEvidence = "verified"
+	case v.windowUnbound != "":
+		windowEvidence = "unbound"
+	}
+	fmt.Fprintf(&b, "; terminal state: %s; evidence: process=%s window=%s tab/media=not-verified",
+		terminal, procEvidence, windowEvidence)
+	// r288 window-evidence method/class/fallback: a bound title
+	// is proof; a running process or an unbound title is only a
+	// hint a window exists (session/cookie-style presence is
+	// likewise hint, never proof). On Wayland with no bound
+	// title, wmctrl enumeration cannot settle it — the fallback
+	// is ONE portal-screenshot check (pixels+vision = proof,
+	// visual-only), owned by the screenshot tool's gate. When
+	// the display was recovered, that check cannot run from
+	// Orion's own env, so no fallback is directed.
+	method := v.windowMethod
+	if method == "" {
+		method = "none"
+	}
+	class := "none"
+	switch {
+	case v.windowTitle != "":
+		class = "proof"
+	case v.state == launchVerified || v.windowUnbound != "":
+		class = "hint"
+	}
+	fallback := "none"
+	if v.windowWaylandUnreliable && !recoveredDisplay {
+		fallback = "portal-screenshot"
+	}
+	fmt.Fprintf(&b, "; window-method=%s window-evidence-class=%s fallback=%s", method, class, fallback)
+	if fallback == "portal-screenshot" {
+		b.WriteString("; fallback detail: check once with screenshot or ground (portal screenshot on Wayland; the pixels you see are the window proof, visual-only — tab/media still not verified); do not probe with wmctrl/xdotool, they cannot see native Wayland windows")
 	}
 	return b.String()
 }
