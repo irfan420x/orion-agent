@@ -187,17 +187,20 @@ func (a *Agent) executeToolSearchTool(ctx context.Context, tc model.ToolCall, ar
 			withheld = append(withheld, name)
 		}
 	}
+	// r387 lane B (Atlas DDG click+type 27,861 tok > 25k): the
+	// full-schema result was double-pay — pasted into tool-result
+	// history AND resent as definitions on every later call
+	// (browser alone ~3.6k chars, ~900 tok, per remaining step).
+	// Token P3 already made re-reveals a one-line ack; new reveals
+	// get the same treatment, because the next call's tools list
+	// carries the definition the model calls with. The registry
+	// tool keeps returning schemas for agent-less callers.
+	allKnown := len(kept) > 0
 	if len(kept) > 0 {
-		// Token P3 (Orion Core analysis 2026-12-15): a re-reveal of
-		// tools already in the session set re-pasted 6-7 KB of
-		// descriptions per call (88k resent tokens in one turn).
-		// Already-revealed matches return a one-line note; only
-		// genuinely new reveals carry the full result.
 		already := make(map[string]bool, len(a.revealed))
 		for _, n := range a.revealed {
 			already[n] = true
 		}
-		allKnown := true
 		for _, n := range kept {
 			if !already[n] {
 				allKnown = false
@@ -205,10 +208,14 @@ func (a *Agent) executeToolSearchTool(ctx context.Context, tc model.ToolCall, ar
 			}
 		}
 		a.revealTools(kept)
-		if allKnown && len(withheld) == 0 {
-			res.Text = tools.ToolSearchRevealedPrefix + strings.Join(kept, ", ") +
-				"\nAlready revealed in this session — call the tool directly, do not tool_search again."
-			return res, false
+	}
+	ack := tools.ToolSearchRevealedPrefix + " none"
+	if len(kept) > 0 {
+		ack = tools.ToolSearchRevealedPrefix + " " + strings.Join(kept, ", ")
+		if allKnown {
+			ack += "\nAlready revealed in this session — call the tool directly, do not tool_search again."
+		} else {
+			ack += "\nNow available — call directly by name; the definition is in your tools list. Do not tool_search again."
 		}
 	}
 	if len(withheld) > 0 {
@@ -220,21 +227,9 @@ func (a *Agent) executeToolSearchTool(ctx context.Context, tc model.ToolCall, ar
 		for i, name := range withheld {
 			bounded[i] = tools.BoundEchoedName(name)
 		}
-		note := fmt.Sprintf("\nNote: %s %s not available while the active skill restricts tools.", strings.Join(bounded, ", "), verb)
-		// The note is appended after the registry capped the
-		// result; reserve it so the total model-visible text
-		// still fits the agent cap (fix round 1, P2-1). The
-		// head/tail truncation keeps the REVEALED first line.
-		if capBytes := a.toolResultCapBytes(); len(result)+len(note) > capBytes {
-			budget := capBytes - len(note)
-			if budget < 1 {
-				budget = 1
-			}
-			result = tools.TruncateToolResult(result, budget)
-			res.Truncated = true
-		}
-		result += note
+		ack += fmt.Sprintf("\nNote: %s %s not available while the active skill restricts tools.", strings.Join(bounded, ", "), verb)
 	}
-	res.Text = result
+	res.Text = ack
+	res.Truncated = false
 	return res, false
 }

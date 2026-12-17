@@ -748,20 +748,16 @@ func (c *bidiConn) close() {
 	})
 }
 
-// neutralise navigates the chosen context plus every context in
-// extra to about:blank, aborting blocked/in-flight requests.
-// The browser/tab stay open; page state is the sacrifice.
+// neutralise navigates every context in extra to about:blank,
+// aborting blocked/in-flight requests. r387: exactly that set —
+// the chosen (owner's live) context is blanked only when it is
+// in extra, or extra is empty (unknown-context poison,
+// fail-closed). The browser/tab stay open; page state of the
+// hostile contexts is the sacrifice.
 func (c *bidiConn) neutralise(extra map[string]bool) {
-	targets := map[string]bool{c.contextID: true}
 	c.mu.Lock()
-	for id := range extra {
-		targets[id] = true
-	}
+	ids := neutraliseTargets387(c.contextID, extra)
 	c.mu.Unlock()
-	ids := make([]string, 0, len(targets))
-	for id := range targets {
-		ids = append(ids, id)
-	}
 	// r336: parallel, per-target 2s bound — a wedged hostile
 	// context must not starve blanking of the others.
 	neutraliseTargets336(ids, 2*time.Second, func(ctx context.Context, id string) error {
@@ -931,7 +927,13 @@ func (c *bidiConn) handleBiDiEvent(method string, params json.RawMessage) {
 	}
 	defer c.guard.release()
 	if err := c.guard.checkRequestURL(ctx, p.Request.URL); err != nil {
-		markFailed()
+		// r387: only a proven non-public target marks the
+		// context hostile (blanked at teardown); benign
+		// refusals fail this request closed without dooming
+		// the owner's live tab (browser_teardown387.go).
+		if hostileRefusal387(err) {
+			markFailed()
+		}
 		fail()
 		return
 	}
