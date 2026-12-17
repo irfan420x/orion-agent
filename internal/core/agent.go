@@ -905,6 +905,12 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 	if block := a.takeHandoffDigest(); block != "" {
 		messages = append(messages, model.Message{Role: "system", Content: block})
 	}
+	// r379 Lane A: browser-intent turns pre-reveal browser +
+	// first-action steer, so step 1 is the browser action, not
+	// tool_search/detours (see stepwaste379.go).
+	if a.preRevealBrowser379(input) {
+		messages = append(messages, model.Message{Role: "system", Content: browserFirstActionSteer379})
+	}
 	userMsg := model.Message{Role: "user", Content: input, Images: images}
 	messages = append(messages, userMsg)
 	// recordMessage stores in memory AND appends to the wired
