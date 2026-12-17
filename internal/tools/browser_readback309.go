@@ -55,17 +55,20 @@ const readback309Def = `
 /*readback309-end*/
 `
 
+// r389b typelean: verdict prose compressed (47/173/89 ->
+// 26/~102/64 chars at 11-char value); markers, lengths and
+// no/unknown next-step guidance preserved, typed text never echoed.
 // browserTypeVerdict309 renders the type read-back. A nil
 // verified (page reply without the leg) is honest unknown,
 // never assumed landed.
 func browserTypeVerdict309(verified *bool, held, expected int) string {
 	if verified == nil {
-		return " verified=unknown (field state was not read back); snapshot to confirm before submitting."
+		return " verified=unknown (not read back); snapshot before submitting."
 	}
 	if *verified {
-		return fmt.Sprintf(" verified=yes (field holds the typed %d chars).", held)
+		return fmt.Sprintf(" verified=yes (%d chars).", held)
 	}
-	return fmt.Sprintf(" verified=no (field holds %d chars, expected %d — the page rejected or transformed the value, e.g. no such select option); snapshot to see the field, do not submit blindly.", held, expected)
+	return fmt.Sprintf(" verified=no (holds %d of %d chars — page rejected/transformed it); snapshot, do not submit blindly.", held, expected)
 }
 
 // browserClickChecked309 renders the post-click toggle state;
