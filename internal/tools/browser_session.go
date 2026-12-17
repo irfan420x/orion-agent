@@ -1322,7 +1322,7 @@ func browserClickScriptBound297(mode accessmode.Mode, selector, text, expectOrig
 		find = strings.Replace(find,
 			"const allowPrivatePage = false;", "const allowPrivatePage = true;", 1)
 	}
-	return `(() => {` + find + actionGate306Def + readback309Def + stale297GuardDef(identity) + `
+	return `(async () => {` + find + actionGate306Def + readback309Def + stable308Def + stale297GuardDef(identity) + `
   // Origin first, before the element search reads anything on
   // a page the operator did not approve; validate() re-checks
   // it after scrolling, immediately before the click.
@@ -1409,6 +1409,16 @@ func browserClickScriptBound297(mode accessmode.Mode, selector, text, expectOrig
   if (err) return JSON.stringify({ok: false, error: err});
   err = gate306(found.el);
   if (err) return JSON.stringify({ok: false, error: err});
+  // r308 stable leg (rebased r311 union): bounded wait for the
+  // bounding box to settle (smooth-scroll/animation/layout
+  // shift), then re-validate and re-gate — the wait is a
+  // mutation window — before acting in this turn.
+  err = await waitStable308(found.el);
+  if (err) return JSON.stringify({ok: false, error: err});
+  err = validate();
+  if (err) return JSON.stringify({ok: false, error: err});
+  err = gate306(found.el);
+  if (err) return JSON.stringify({ok: false, error: err});
   found.el.click();
   // r309: post-click toggle state read back in the same turn
   // (a reverting handler must not read as a landed toggle).
@@ -1442,7 +1452,7 @@ func browserTypeScriptBound297(mode accessmode.Mode, selector, value, expectOrig
 		find = strings.Replace(find,
 			"const allowPrivatePage = false;", "const allowPrivatePage = true;", 1)
 	}
-	return `(() => {` + find + actionGate306Def + readback309Def + stale297GuardDef(identity) + `
+	return `(async () => {` + find + actionGate306Def + readback309Def + stable308Def + stale297GuardDef(identity) + `
   const originErr = originGuard(` + jsLiteral(expectOrigin) + `);
   if (originErr) return JSON.stringify({ok: false, error: originErr});
   const found = find306(` + jsLiteral(selector) + `, "");
@@ -1465,6 +1475,15 @@ func browserTypeScriptBound297(mode accessmode.Mode, selector, value, expectOrig
   let err = validate();
   if (err) return JSON.stringify({ok: false, error: err});
   found.el.scrollIntoView({block: "center"});
+  err = validate();
+  if (err) return JSON.stringify({ok: false, error: err});
+  err = gate306(found.el);
+  if (err) return JSON.stringify({ok: false, error: err});
+  // r308 stable leg (rebased r311 union): bounded settle wait,
+  // then re-validate and re-gate (the wait is a mutation
+  // window) before filling in this turn.
+  err = await waitStable308(found.el);
+  if (err) return JSON.stringify({ok: false, error: err});
   err = validate();
   if (err) return JSON.stringify({ok: false, error: err});
   err = gate306(found.el);
