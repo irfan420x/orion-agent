@@ -633,6 +633,12 @@ type bidiConn struct {
 	// and dropped this field, the event branch and the
 	// subscribe call, leaving main compile-broken.
 	logEntries358 int
+	// fetchError361 marks the first-wins main-document
+	// load-failure evidence slot as used (r361). Restored
+	// r363b: the promptclosed promotion ef7fec80 dropped
+	// this field, the event branch and the subscribe call,
+	// leaving main compile-broken and the leg dead.
+	fetchError361 bool
 }
 
 func (c *bidiConn) engine() string  { return "firefox" }
@@ -833,6 +839,17 @@ func (c *bidiConn) handleBiDiEvent(method string, params json.RawMessage) {
 		// Dismissals/alerts/other tabs record nothing.
 		if ev, ok := handleBiDiPromptClosed361b(params, c.contextID); ok {
 			c.recordDialog319(ev)
+		}
+		return
+	}
+	if method == bidiFetchErrorEvent361 {
+		// r361: evidence only, never poison — a main-document
+		// network failure must not shape as page content
+		// (browser_fetcherror361.go). Subresource / other-tab
+		// failures record nothing. Restored r363b (dropped
+		// by ef7fec80, see field).
+		if ev, ok := handleBiDiFetchError361(params, c.contextID); ok {
+			c.recordFetchError361(ev)
 		}
 		return
 	}
@@ -1039,6 +1056,19 @@ func connectBiDi(ctx, handlerCtx context.Context, port int, guard *browserGuard,
 	// subscribe, auth, file-picker, tab-destroyed, page-error,
 	// dialog-accepted, download, addIntercept.
 	subscribeBiDiPromptClosed361b(ctx, conn,
+		func(callCtx context.Context, method string, params map[string]any) error {
+			_, err := client.call(callCtx, method, params)
+			return err
+		})
+	// r361 load-failure leg, best-effort like tab-destroyed:
+	// every session action subscribes network.fetchError so a
+	// main-document network failure is evidence, not an error
+	// page shaping as content (browser_fetcherror361.go).
+	// Restored r363b: dropped by the promptclosed promotion
+	// ef7fec80 (see fetchError361 field). Wire order: main
+	// subscribe, auth, file-picker, tab-destroyed, page-error,
+	// dialog-accepted, load-failure, download, addIntercept.
+	subscribeBiDiFetchError361(ctx, conn,
 		func(callCtx context.Context, method string, params map[string]any) error {
 			_, err := client.call(callCtx, method, params)
 			return err
