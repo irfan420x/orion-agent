@@ -460,6 +460,17 @@ type inputTool struct {
 	shot   *screenshotTool
 
 	// Seams, overridable in tests. Defaults run the real backends.
+	// getenv is the effective session-env seam (r302): raw env,
+	// else socket-evidence recovery (desktopGetenv), matching
+	// launch and screenshot/ground (desktopenv300). Every gate,
+	// DISPLAY check, KWin-required decision and hint in this
+	// file reads through it — never raw os.Getenv — so a daemon
+	// started outside the desktop session acts on the recovered
+	// session, and a recovered Wayland session with an unknown
+	// desktop stays Plasma-class fail-closed. childEnv is the
+	// matching scrubbed+recovered env for ydotool/KWin children.
+	getenv          func(string) string
+	childEnv        func() []string
 	ydotool         func(ctx context.Context, stdin string, args ...string) (string, error)
 	lookPath        func(name string) (string, error)
 	homeDir         func() (string, error)
@@ -501,6 +512,8 @@ func newInputToolWithBudgetMode(budget *CaptureBudget, owner bool, mode accessmo
 		mode:        mode,
 		ground:      newGroundToolWithBudgetMode(NewCaptureBudget(), true, mode),
 		shot:        newScreenshotToolWithBudgetMode(NewCaptureBudget(), true, mode),
+		getenv:      desktopGetenv,
+		childEnv:    desktopChildEnv,
 		lookPath:    exec.LookPath,
 		homeDir:     os.UserHomeDir,
 		now:         time.Now,
@@ -510,7 +523,33 @@ func newInputToolWithBudgetMode(budget *CaptureBudget, owner bool, mode accessmo
 	t.runKWinHelper = t.defaultRunKWinHelper
 	t.writeKWinHelper = t.defaultWriteKWinHelper
 	t.socketPath = defaultYdotoolSocketPath
+	// The embedded screenshot tool supplies input's xdotool
+	// title legs: it must classify the same effective session
+	// input's gate saw (r302; desktopenv300 makes this the
+	// screenshot default anyway, so the union is a no-op).
+	t.shot.getenv = desktopGetenv
 	return t
+}
+
+// sessionGetenv resolves the effective session-env seam,
+// nil-safe for struct-literal tools (older tests): the default
+// is desktopGetenv (raw env, else socket-evidence recovery).
+func (t *inputTool) sessionGetenv() func(string) string {
+	if t.getenv != nil {
+		return t.getenv
+	}
+	return desktopGetenv
+}
+
+// sessionChildEnv resolves the child-env seam, nil-safe like
+// sessionGetenv: the default is desktopChildEnv (scrub first,
+// socket-evidence fill second; credentials never reach
+// children).
+func (t *inputTool) sessionChildEnv() []string {
+	if t.childEnv != nil {
+		return t.childEnv()
+	}
+	return desktopChildEnv()
 }
 
 // sleepCtx sleeps for d or until ctx is done, whichever comes
@@ -814,7 +853,7 @@ func (t *inputTool) ExecuteResult(ctx context.Context, args json.RawMessage) (re
 	}
 	op := strings.ToLower(strings.TrimSpace(a.Op))
 
-	if os.Getenv("DISPLAY") == "" && os.Getenv("WAYLAND_DISPLAY") == "" {
+	if getenv := t.sessionGetenv(); getenv("DISPLAY") == "" && getenv("WAYLAND_DISPLAY") == "" {
 		return failed("no graphical session available: neither DISPLAY nor WAYLAND_DISPLAY is set")
 	}
 
@@ -1045,10 +1084,13 @@ func (t *inputTool) defaultYdotool(ctx context.Context, stdin string, args ...st
 	cctx, cancel := context.WithTimeout(ctx, inputYdotoolTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(cctx, path, args...)
-	// Scrubbed env (audit P1-3/P2-5): YDOTOOL_SOCKET /
-	// XDG_RUNTIME_DIR survive scrubEnv, DBUS_SESSION_BUS_ADDRESS
-	// is kept by name (r254); credentials do not.
-	cmd.Env = scrubEnvKeeping("DBUS_SESSION_BUS_ADDRESS")
+	// Scrubbed env (audit P1-3/P2-5) with session recovery
+	// (r302): YDOTOOL_SOCKET / XDG_RUNTIME_DIR survive scrubEnv,
+	// DBUS_SESSION_BUS_ADDRESS is kept by name (r254), and
+	// missing session vars are recovered from socket evidence
+	// exactly as launch does; credentials never reach the
+	// client.
+	cmd.Env = t.sessionChildEnv()
 	if stdin != "" {
 		cmd.Stdin = strings.NewReader(stdin)
 	}
@@ -1112,8 +1154,11 @@ func (t *inputTool) defaultRunKWinHelper(ctx context.Context, helperPath string)
 	hctx, cancel := context.WithTimeout(ctx, inputKWinTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(hctx, "python3", append([]string{helperPath}, sensitiveWindowTitles...)...)
-	// Scrubbed env (audit P1-3/P2-5), as in ground's helper.
-	cmd.Env = scrubEnvKeeping("DBUS_SESSION_BUS_ADDRESS")
+	// Scrubbed env (audit P1-3/P2-5) with session recovery
+	// (r302), as in ground's helper: the KWin oracle needs the
+	// session bus/display even when the daemon started outside
+	// the session.
+	cmd.Env = t.sessionChildEnv()
 	var stdout bytes.Buffer
 	// Stderr rides inside the error the model reads; cap its
 	// capture (M-G2), as in ground's runHelperProcess.
@@ -1145,7 +1190,7 @@ func (t *inputTool) readCursor(ctx context.Context) (inputCursorOutput, error) {
 	}
 	raw, err := t.runKWinHelper(ctx, helperPath)
 	if err != nil {
-		return inputCursorOutput{}, fmt.Errorf("cannot read the cursor position (KWin oracle): %v%s", err, inputDesktopHint())
+		return inputCursorOutput{}, fmt.Errorf("cannot read the cursor position (KWin oracle): %v%s", err, inputDesktopHintWith(t.sessionGetenv()))
 	}
 	var out inputCursorOutput
 	if err := json.Unmarshal(raw, &out); err != nil {
@@ -1942,7 +1987,7 @@ func (t *inputTool) revalidateSnapshotElement(ctx context.Context, snapshotID st
 	}
 	cur, err := t.readCursor(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("cannot re-check element %d (%s %q) before the click: the KWin oracle failed (%v) — ground again%s", elementID, want.Role, want.Name, err, inputDesktopHint())
+		return nil, fmt.Errorf("cannot re-check element %d (%s %q) before the click: the KWin oracle failed (%v) — ground again%s", elementID, want.Role, want.Name, err, inputDesktopHintWith(t.sessionGetenv()))
 	}
 	if len(cur.Windows) > 0 {
 		applyWindowOffsets(tree, matchKWinWindows(tree, cur.Windows))
@@ -2414,7 +2459,7 @@ func (t *inputTool) windowInfo(ctx context.Context) inputWindowInfo {
 	// included — exactly as ground does.
 	cur, curErr := t.readCursor(ctx)
 	kwinVerified := curErr == nil && cur.Windows != nil
-	kwinUnverified := kwinVerificationRequired() && !kwinVerified
+	kwinUnverified := kwinVerificationRequiredEnv(t.sessionGetenv()) && !kwinVerified
 	if tree == nil {
 		info := inputWindowInfo{kwinUnverified: kwinUnverified}
 		if kwinVerified {
@@ -2423,7 +2468,7 @@ func (t *inputTool) windowInfo(ctx context.Context) inputWindowInfo {
 			// so any hit is unplaced and refuses outright).
 			info.available = true
 			info.extraHit = kwinSensCategory(cur.Windows)
-		} else if os.Getenv("DISPLAY") != "" {
+		} else if t.sessionGetenv()("DISPLAY") != "" {
 			if titles, err := t.shot.windowTitles(ctx); err == nil {
 				info.available = true
 				info.titles = titles
@@ -2528,7 +2573,7 @@ func (t *inputTool) windowInfo(ctx context.Context) inputWindowInfo {
 	// unplaced (no box), never precise. Failure falls back to
 	// the active window, like screenshot; a clean/failed
 	// fallback adds nothing and the tree check stands.
-	if os.Getenv("DISPLAY") != "" && !kwinVerified {
+	if t.sessionGetenv()("DISPLAY") != "" && !kwinVerified {
 		if titles, err := t.shot.windowTitles(ctx); err == nil {
 			if hit := FindSensitiveTitle(titles); hit != "" && info.extraHit == "" {
 				info.extraHit = SensitiveTitleCategory(hit)
@@ -2565,7 +2610,7 @@ func kwinUnverifiedError(verb string) error {
 // carries one while a click outside its box proceeds; that
 // judgement stays with checkPointSensitive.
 func (t *inputTool) verifyKWinBeforeAct(ctx context.Context, verb string) error {
-	if !kwinVerificationRequired() {
+	if !kwinVerificationRequiredEnv(t.sessionGetenv()) {
 		return nil
 	}
 	cur, err := t.readCursor(ctx)
@@ -2690,7 +2735,7 @@ func kwinActiveWindow(wins []kwinWindow) *kwinWindow {
 func (t *inputTool) focusIdentity(ctx context.Context) (id focusIdentity, sensCat string, kwinUnverified bool, err error) {
 	cur, curErr := t.readCursor(ctx)
 	kwinVerified := curErr == nil && cur.Windows != nil
-	kwinUnverified = kwinVerificationRequired() && !kwinVerified
+	kwinUnverified = kwinVerificationRequiredEnv(t.sessionGetenv()) && !kwinVerified
 	if curErr == nil {
 		sensCat = kwinSensCategory(cur.Windows)
 		if w := kwinActiveWindow(cur.Windows); w != nil {
@@ -2699,7 +2744,7 @@ func (t *inputTool) focusIdentity(ctx context.Context) (id focusIdentity, sensCa
 	}
 	tree, _, terr := t.ground.atspiTree(ctx)
 	if terr != nil || tree == nil || tree.FocusedWindow == nil || tree.FocusedWindow.Title == "" {
-		return focusIdentity{}, sensCat, kwinUnverified, fmt.Errorf("KWin oracle unavailable and no accessibility tree names a focused window%s", inputDesktopHint())
+		return focusIdentity{}, sensCat, kwinUnverified, fmt.Errorf("KWin oracle unavailable and no accessibility tree names a focused window%s", inputDesktopHintWith(t.sessionGetenv()))
 	}
 	return focusIdentity{known: true, title: tree.FocusedWindow.Title}, sensCat, kwinUnverified, nil
 }
@@ -2972,8 +3017,17 @@ func (t *inputTool) checkRateLimit() error {
 // launch tool's job, not cursor input: a KWin-only gate must not
 // hard-fail the model without telling it where to go (owner
 // incident 2026-12-14 22:02 — 171k tokens burned on this error).
+// It classifies the effective session env (r302): a present
+// XDG_CURRENT_DESKTOP wins, recovery never invents one, so an
+// unknown desktop gets no hint and stays fail-closed.
 func inputDesktopHint() string {
-	if desktopKind(os.Getenv("XDG_CURRENT_DESKTOP")) == "non-plasma" {
+	return inputDesktopHintWith(desktopGetenv)
+}
+
+// inputDesktopHintWith is inputDesktopHint over an explicit
+// environment reader (input's session-getenv seam).
+func inputDesktopHintWith(getenv func(string) string) string {
+	if desktopKind(getenv("XDG_CURRENT_DESKTOP")) == "non-plasma" {
 		return " — this session is not KDE Plasma (KWin is not available): open apps/files/URLs with the launch tool (or shell_exec), and read the screen with screenshot/ground; do not use input clicks on desktop icons to launch things here"
 	}
 	return ""
