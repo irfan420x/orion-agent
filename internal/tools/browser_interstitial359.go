@@ -20,9 +20,10 @@ package tools
 // never bypassed: no click-through is ever attempted. The event
 // carries no params, so no browser-supplied string is echoed.
 // Child-session (popup) interstitials are ignored — they do not
-// taint the main extract. Evidence-only: an event dropped under
-// handler-overflow flood owes no verdict and no poison (nothing
-// is paused), leaving today's behaviour. Residuals: the nav
+// taint the main extract. Evidence-only: no verdict and no
+// poison (nothing is paused); r366 records shown/hidden inline
+// in wire order (onEventSync), so they are no longer dropped
+// under handler-overflow flood either. Residuals: the nav
 // errorText early-return may race the event (evidence lost
 // there); an interstitial shown after extraction is unseen;
 // live Chromium firing is UNVERIFIED (fake-CDP proof only).
@@ -38,18 +39,24 @@ type cdpInterstitial359 struct {
 }
 
 // shown records a main-session interstitialShown. Returns false
-// for child sessions and repeat events (first shown wins, never
-// blocks the event handler).
+// for child sessions and repeat events with no hidden between
+// (never blocks the event handler). r366: a re-shown after a
+// hidden clears hiddenF — the last wire event wins, so drain
+// gives still-shown wording while an interstitial is up.
+// Callers must record in wire order (drivePage registers this
+// on cdpClient.onEventSync); async dispatch reorders
+// shown/hidden by goroutine schedule.
 func (r *cdpInterstitial359) shown(sessionID string) bool {
 	if sessionID != "" {
 		return false
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.shownF {
+	if r.shownF && !r.hiddenF {
 		return false
 	}
 	r.shownF = true
+	r.hiddenF = false
 	return true
 }
 
