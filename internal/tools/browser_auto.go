@@ -125,6 +125,12 @@ func (t *browserTool) executeAuto(ctx context.Context, a browserargs.Args) (Tool
 
 // autoErrLine flattens a tool error to a one-line, bounded reason
 // for the attempts list (never a wall of text in the result).
+// r357: leg errors carry browser-supplied text (launch stderr,
+// navigation/dialog evidence), so shape like every sibling field:
+// sanitizeSessionField maps controls/bidi runes to spaces and caps
+// at 240 RUNES — the old \n/\r-only flatten let ANSI/control/bidi
+// through and its 240-byte cut could split a multi-byte rune.
+// Innocent short ASCII (and long ASCII) is byte-identical.
 func autoErrLine(err error) string {
 	if err == nil {
 		return ""
@@ -133,12 +139,7 @@ func autoErrLine(err error) string {
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
 		return "timed out/cancelled"
 	}
-	msg = strings.ReplaceAll(strings.ReplaceAll(msg, "\n", " "), "\r", " ")
-	msg = strings.TrimSpace(msg)
-	if len(msg) > 240 {
-		msg = msg[:240] + "…"
-	}
-	return msg
+	return sanitizeSessionField(msg, 240)
 }
 
 // autoGuardRefusal reports whether err is a guard/SSRF refusal
