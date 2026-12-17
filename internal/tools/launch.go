@@ -123,16 +123,66 @@ const (
 	launchAtspiMaxOutput  = 256 * 1024
 )
 
+// launchUnknownGuardState is the r286 no-relaunch guard state:
+// kind+target -> time of the last unknown (unverified, no bound
+// window) terminal state. A repeat launch of the same kind+target
+// inside launchUnknownGuardWindow is refused in code instead of
+// opening again: the prose "do NOT relaunch" alone produced the
+// relaunch loop in the ChatGPT 7-task audit.
+//
+// r295: the state is package-level shared, not per-instance.
+// Production has several launchTool instances — the registry
+// "launch" tool and the browser auto/navigate fallback
+// (browserLaunchURL) — and per-instance maps let the loop just
+// alternate paths (launch unknown -> browser auto relaunches ->
+// launch relaunches). Every newLaunchTool points at
+// launchUnknownGuardShared; tests replace it with a fresh state
+// (launchTestTool) for isolation.
+type launchUnknownGuardState struct {
+	mu sync.Mutex
+	at map[string]time.Time
+}
+
+var launchUnknownGuardShared = &launchUnknownGuardState{}
+
+// blocked reports whether key is inside the guard window at now;
+// an expired entry is dropped.
+func (g *launchUnknownGuardState) blocked(key string, now time.Time) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	at, ok := g.at[key]
+	if !ok {
+		return false
+	}
+	if now.Sub(at) < launchUnknownGuardWindow {
+		return true
+	}
+	delete(g.at, key)
+	return false
+}
+
+// arm records an unknown terminal state for key at now, dropping
+// expired entries so the map stays bounded.
+func (g *launchUnknownGuardState) arm(key string, now time.Time) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.at == nil {
+		g.at = map[string]time.Time{}
+	}
+	for k, at := range g.at {
+		if now.Sub(at) >= launchUnknownGuardWindow {
+			delete(g.at, k)
+		}
+	}
+	g.at[key] = now
+}
+
 type launchTool struct {
 	mu sync.Mutex // serialises attempts (a launch is a user-visible action)
-	// unknownAt records kind+target -> time of the last unknown
-	// (unverified, no bound window) terminal state (r286). A
-	// repeat launch of the same kind+target inside
-	// launchUnknownGuardWindow is refused in code instead of
-	// opening again: the prose "do NOT relaunch" alone produced
-	// the relaunch loop in the ChatGPT 7-task audit. Guarded
-	// by mu (launchTarget holds it).
-	unknownAt map[string]time.Time
+	// guard is the shared r286/r295 no-relaunch state (see
+	// launchUnknownGuardState). newLaunchTool sets the shared
+	// package state; nil (a hand-built tool) also means shared.
+	guard *launchUnknownGuardState
 	// mode is the owner access mode for the D7d denylist seam.
 	mode accessmode.Mode
 
@@ -185,8 +235,19 @@ type launchProc struct {
 	Cmd string
 }
 
+// guardState returns the tool's no-relaunch guard, defaulting a
+// nil field (hand-built tool) to the shared package state so no
+// construction path can accidentally get a private guard.
+func (t *launchTool) guardState() *launchUnknownGuardState {
+	if t.guard != nil {
+		return t.guard
+	}
+	return launchUnknownGuardShared
+}
+
 func newLaunchTool() *launchTool {
 	lt := &launchTool{
+		guard:      launchUnknownGuardShared,
 		start:      launchStartDetached,
 		startShell: launchStartShell,
 		lookPath:   exec.LookPath,
@@ -666,11 +727,8 @@ func (t *launchTool) launchTarget(ctx context.Context, kind, target string, extr
 	// refuse in code, do not open again. Verified results
 	// never record here, so they never block.
 	guardKey := kind + "\x00" + target
-	if at, ok := t.unknownAt[guardKey]; ok {
-		if t.now().Sub(at) < launchUnknownGuardWindow {
-			return "", fmt.Errorf("launch %q: terminal state: unknown from the previous attempt moments ago — not relaunching the same target; check once with screenshot or ground, then tell the user it could not be confirmed (do not repeat this launch)", target)
-		}
-		delete(t.unknownAt, guardKey)
+	if t.guardState().blocked(guardKey, t.now()) {
+		return "", fmt.Errorf("launch %q: terminal state: unknown from the previous attempt moments ago — not relaunching the same target; check once with screenshot or ground, then tell the user it could not be confirmed (do not repeat this launch)", target)
 	}
 
 	attempts := t.candidates(ctx, kind, target, extra)
@@ -790,18 +848,10 @@ func (t *launchTool) launchTarget(ctx context.Context, kind, target string, extr
 			fmt.Fprintf(&b, "; skipped: %s", launchFormatFails(fails))
 		}
 		if v.state != launchVerified && v.windowTitle == "" {
-			// Unknown terminal state: arm the no-relaunch
-			// guard for this kind+target (r286).
-			if t.unknownAt == nil {
-				t.unknownAt = map[string]time.Time{}
-			}
-			// Bound the map: drop expired entries.
-			for k, at := range t.unknownAt {
-				if t.now().Sub(at) >= launchUnknownGuardWindow {
-					delete(t.unknownAt, k)
-				}
-			}
-			t.unknownAt[guardKey] = t.now()
+			// Unknown terminal state: arm the shared
+			// no-relaunch guard for this kind+target
+			// (r286, shared across instances r295).
+			t.guardState().arm(guardKey, t.now())
 		}
 		return b.String(), nil
 	}

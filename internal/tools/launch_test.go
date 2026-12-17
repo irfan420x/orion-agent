@@ -26,6 +26,10 @@ func (f fakeDirEntry) Info() (fs.FileInfo, error) { return nil, errors.New("fake
 
 func launchTestTool() *launchTool {
 	lt := newLaunchTool()
+	// r295: production instances share the package no-relaunch
+	// guard; tests get a fresh isolated one so an unknown in one
+	// case cannot refuse a same-target launch in another.
+	lt.guard = &launchUnknownGuardState{}
 	lt.startShell = func(ctx context.Context, script string) (int, error) {
 		return 0, errors.New("shell launch not configured in this test")
 	}
