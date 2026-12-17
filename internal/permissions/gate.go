@@ -1035,6 +1035,24 @@ func browserSummary(argsJSON string) string {
 	case "snapshot":
 		detail += " of current Firefox tab"
 	}
+	if a.Action == "navigate" && a.NavigateChain379b() {
+		// r379b chained legs: the card names the whole chain —
+		// site above (the bound origin), then type selector +
+		// exact value, then click target — same quoting and
+		// redaction as standalone click/type cards.
+		if a.ChainType379b() {
+			detail += fmt.Sprintf("; then type into selector=%q value=%q",
+				security.RedactSecrets(clean(a.Selector)), security.RedactSecrets(cleanTypeValue325b(a.Value)))
+		}
+		if sel, text, ok := a.ChainClick379b(); ok {
+			if sel != "" {
+				detail += fmt.Sprintf("; then click selector=%q", security.RedactSecrets(clean(sel)))
+			} else {
+				detail += fmt.Sprintf("; then click text=%q", security.RedactSecrets(clean(text)))
+			}
+		}
+		detail += " (refused if the page lands on another origin)"
+	}
 	if a.Action == "auto" {
 		detail += " (tries headless, then the Firefox session, then a real browser window)"
 	}

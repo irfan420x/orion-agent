@@ -340,6 +340,12 @@ func (t *browserTool) executeSession(ctx context.Context, a browserargs.Args) (T
 		if err := settle(); err != nil {
 			return ToolResult{}, t.sessionError("execution", "%v", err)
 		}
+		// r379b: chained type/click legs in this same call
+		// (browser_oneturn379b.go); plain navigate unchanged.
+		if a.NavigateChain379b() {
+			text, err := t.browserNavigateChain379b(runCtx, conn, a, settle)
+			return ToolResult{Text: text}, err
+		}
 		snap, err := t.sessionSnapshot(runCtx, conn, maxChars)
 		if err != nil {
 			return ToolResult{}, err

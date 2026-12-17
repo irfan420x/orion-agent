@@ -88,12 +88,40 @@ type Args struct {
 // logged-in existing session (everything but headless extract).
 func (a Args) IsSession() bool { return a.Action != "extract" }
 
+// NavigateChain379b reports whether a navigate call chains a
+// type and/or click leg after landing (r379b one-call act).
+// Parse guarantees the combinations are unambiguous: selector+
+// value = type leg, text = click-by-label leg, selector alone =
+// click-by-selector leg.
+func (a Args) NavigateChain379b() bool {
+	return a.Action == "navigate" && (a.Selector != "" || a.Text != "")
+}
+
+// ChainType379b reports the chained type leg (selector+value).
+func (a Args) ChainType379b() bool { return a.Selector != "" && a.Value != "" }
+
+// ChainClick379b reports the chained click leg and its target:
+// text when present, else the selector when no type leg uses it.
+func (a Args) ChainClick379b() (selector, text string, ok bool) {
+	if a.Text != "" {
+		return "", a.Text, true
+	}
+	if a.Selector != "" && a.Value == "" {
+		return a.Selector, "", true
+	}
+	return "", "", false
+}
+
 // allowed fields per action: anything else is refused, so no
 // field can ride along hidden from the approval card.
 var allowed = map[string]map[string]bool{
-	"extract":  {"action": true, "url": true, "max_chars": true, "wait_ms": true},
-	"auto":     {"action": true, "url": true, "max_chars": true, "wait_ms": true},
-	"navigate": {"action": true, "url": true, "max_chars": true, "wait_ms": true},
+	"extract": {"action": true, "url": true, "max_chars": true, "wait_ms": true},
+	"auto":    {"action": true, "url": true, "max_chars": true, "wait_ms": true},
+	// navigate may chain one type and/or click leg in the same
+	// call (r379b): selector+value types, then text clicks by
+	// label; text alone or selector alone clicks. Origin binds
+	// from url, so expect_origin is never accepted here.
+	"navigate": {"action": true, "url": true, "selector": true, "text": true, "value": true, "max_chars": true, "wait_ms": true},
 	"snapshot": {"action": true, "max_chars": true, "wait_ms": true},
 	"click":    {"action": true, "selector": true, "text": true, "expect_origin": true, "wait_ms": true},
 	"type":     {"action": true, "selector": true, "value": true, "expect_origin": true, "wait_ms": true},
@@ -215,6 +243,11 @@ func Parse(raw []byte) (Args, error) {
 		if err := validateURL(a.Action, a.URL); err != nil {
 			return Args{}, err
 		}
+		if a.Action == "navigate" {
+			if err := validateNavigateChain379b(a, seen); err != nil {
+				return Args{}, err
+			}
+		}
 	case "click":
 		if (seen["selector"] && a.Selector == "") || (seen["text"] && a.Text == "") {
 			return Args{}, fmt.Errorf("%s selector/text must not be empty", a.Action)
@@ -281,6 +314,45 @@ func Parse(raw []byte) (Args, error) {
 		a.ExpectOrigin = origin
 	}
 	return a, nil
+}
+
+// validateNavigateChain379b validates the optional chained
+// type/click legs on navigate (r379b) with the same caps and
+// control/format rules as standalone click/type, so the approval
+// card shows exactly what will execute. Combinations: selector+
+// value (type), +text (then click by label), text alone or
+// selector alone (click). about:blank has no origin to bind the
+// legs' approval to, so chaining there is refused.
+func validateNavigateChain379b(a Args, seen map[string]bool) error {
+	if !seen["selector"] && !seen["text"] && !seen["value"] {
+		return nil // plain navigate, unchanged
+	}
+	if a.URL == "about:blank" {
+		return fmt.Errorf("navigate chain needs an https url: about:blank has no origin to bind type/click approval to")
+	}
+	if seen["value"] && a.Value == "" {
+		return fmt.Errorf("navigate chain value must not be empty (use action type with expect_origin to clear a field)")
+	}
+	if a.Value != "" && a.Selector == "" {
+		return fmt.Errorf("navigate chain value needs selector (the editable element to type into)")
+	}
+	if a.Selector != "" && a.Text != "" && a.Value == "" {
+		return fmt.Errorf("navigate chain click needs exactly one of selector or text (selector+value+text types first, then clicks by text)")
+	}
+	if (seen["selector"] && a.Selector == "") || (seen["text"] && a.Text == "") {
+		return fmt.Errorf("navigate chain selector/text must not be empty")
+	}
+	if len(a.Selector) > MaxSelectorByte || len(a.Text) > MaxTextBytes {
+		return fmt.Errorf("selector/text target is over the %d-byte cap", MaxSelectorByte)
+	}
+	if len(a.Value) > MaxValueBytes {
+		return fmt.Errorf("value is over the %d-byte cap", MaxValueBytes)
+	}
+	if hasControl(a.Selector) || hasControl(a.Text) || hasValueControl325b(a.Value) ||
+		hasAmbiguousFormat(a.Selector) || hasAmbiguousFormat(a.Text) || hasAmbiguousFormat(a.Value) {
+		return fmt.Errorf("selector/text/value contains control/format characters the approval card cannot show unambiguously (value may contain newline and tab only)")
+	}
+	return nil
 }
 
 func hasControl(s string) bool {
