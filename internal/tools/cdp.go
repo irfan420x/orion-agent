@@ -212,20 +212,8 @@ func (c *wsConn) writeFrameLocked(opcode byte, payload []byte, deadline time.Tim
 // fragments and answering pings inline (a ping may arrive between
 // fragments). Binary frames and oversized messages are errors:
 // CDP speaks JSON text only.
-//
-// r337: fragmentation state is enforced. Text and continuation
-// used to be treated identically, so a continuation-first frame
-// was accepted as a complete message and a new text frame
-// mid-fragment concatenated two distinct messages into garbled
-// JSON — a Fetch.requestPaused event merged into a reply was
-// lost unseen (poison + continue) and the pending call hung to
-// its timeout. Both are RFC 6455 protocol errors; returning one
-// here takes readLoop's terminal deadErr path, which drains
-// pending calls honestly instead. Control frames may still
-// interleave between fragments.
 func (c *wsConn) readMessage() ([]byte, error) {
 	var msg []byte
-	fragmented := false
 	for {
 		fin, opcode, payload, err := c.readFrame()
 		if err != nil {
@@ -239,22 +227,7 @@ func (c *wsConn) readMessage() ([]byte, error) {
 		case 0xA: // pong: nothing to do
 		case 0x8: // close
 			return nil, io.EOF
-		case 0x1: // text: only outside an open fragment
-			if fragmented {
-				return nil, fmt.Errorf("DevTools text frame inside fragmented message")
-			}
-			msg = append(msg, payload...)
-			if len(msg) > maxCDPMessageBytes {
-				return nil, fmt.Errorf("DevTools message over %d byte cap", maxCDPMessageBytes)
-			}
-			if fin {
-				return msg, nil
-			}
-			fragmented = true
-		case 0x0: // continuation: only inside an open fragment
-			if !fragmented {
-				return nil, fmt.Errorf("DevTools continuation frame without fragmented message")
-			}
+		case 0x1, 0x0: // text / continuation
 			msg = append(msg, payload...)
 			if len(msg) > maxCDPMessageBytes {
 				return nil, fmt.Errorf("DevTools message over %d byte cap", maxCDPMessageBytes)
@@ -641,12 +614,9 @@ func (c *cdpClient) dispatchEventSession(method string, params json.RawMessage, 
 				handled = c.sendOnlySession(sessionID, cmd, params)
 			}
 		}
-		if !handled && (method == "Fetch.requestPaused" ||
-			method == "network.beforeRequestSent" ||
-			method == "Fetch.authRequired" ||
-			method == "Target.attachedToTarget") {
-			// Blocked request / paused target with no verdict:
-			// teardown must not release it unseen.
+		if !handled && overflowPoisons338(method) {
+			// Blocked request / dialog / paused target with no
+			// verdict: teardown must not release it unseen.
 			c.poison()
 		}
 		return
