@@ -626,9 +626,13 @@ type bidiConn struct {
 	// removal racing its fail verdict.
 	failedCtx  map[string]bool
 	dialogs319 []string // r319 dialog evidence lines, drained into the action result
-	// fetchError361 marks the first-wins main-document
-	// load-failure evidence slot as used (r361).
-	fetchError361 bool
+	// logEntries358 counts page-error evidence slots used
+	// (r358 budget: 2 error lines + 1 capped notice).
+	// Restored r360b: the loadfail promotion (1402d514)
+	// whole-file-replaced this file from a pre-logentry base
+	// and dropped this field, the event branch and the
+	// subscribe call, leaving main compile-broken.
+	logEntries358 int
 }
 
 func (c *bidiConn) engine() string  { return "firefox" }
@@ -812,6 +816,26 @@ func (c *bidiConn) handleBiDiEvent(method string, params json.RawMessage) {
 		c.recordDialog319(handleBiDiCtxDestroyed357b(params, c.contextID))
 		return
 	}
+	if method == bidiLogEntryEvent358 {
+		// r358: evidence only, never poison — a page JS error
+		// mid-action must not be silent (browser_logentry358.go).
+		// Non-error / other-tab entries record nothing.
+		// Restored r360b (dropped by 1402d514, see field).
+		if ev, ok := handleBiDiLogEntry358(params, c.contextID); ok {
+			c.recordLogEntry358(ev)
+		}
+		return
+	}
+	if method == bidiPromptClosedEvent361b {
+		// r361b: evidence only, never poison — a dialog
+		// accepted in the browser window must not read as
+		// Orion's dismissal (browser_promptclosed361b.go).
+		// Dismissals/alerts/other tabs record nothing.
+		if ev, ok := handleBiDiPromptClosed361b(params, c.contextID); ok {
+			c.recordDialog319(ev)
+		}
+		return
+	}
 	if method == bidiDownloadEvent347b {
 		// r347b: snapshot-leg download evidence only (BiDi
 		// cannot cancel a download); drained beside dialog
@@ -819,16 +843,6 @@ func (c *bidiConn) handleBiDiEvent(method string, params json.RawMessage) {
 		// c3c044ca filedialog promotion replaced this branch
 		// instead of adding beside it.
 		c.recordDialog319(browserDownloadEvidence347b(params))
-		return
-	}
-	if method == bidiFetchErrorEvent361 {
-		// r361: evidence only, never poison — a main-document
-		// network failure must not shape as page content
-		// (browser_fetcherror361.go). Subresource / other-tab
-		// failures record nothing.
-		if ev, ok := handleBiDiFetchError361(params, c.contextID); ok {
-			c.recordFetchError361(ev)
-		}
 		return
 	}
 	if method != "network.beforeRequestSent" || c.guard == nil {
@@ -1005,6 +1019,30 @@ func connectBiDi(ctx, handlerCtx context.Context, port int, guard *browserGuard,
 			_, err := client.call(callCtx, method, params)
 			return err
 		})
+	// r358 page-error leg, best-effort like tab-destroyed:
+	// every session action subscribes log.entryAdded so a page
+	// JS error mid-action is evidence, not a silent blank page
+	// (browser_logentry358.go). Restored r360b: dropped by the
+	// loadfail promotion 1402d514 (see logEntries358 field).
+	// Wire order: main subscribe, auth, file-picker,
+	// tab-destroyed, page-error, download, addIntercept.
+	subscribeBiDiLogEntry358(ctx, conn,
+		func(callCtx context.Context, method string, params map[string]any) error {
+			_, err := client.call(callCtx, method, params)
+			return err
+		})
+	// r361b dialog-accepted leg, best-effort like page-error:
+	// every session action subscribes
+	// browsingContext.userPromptClosed so a dialog accepted in
+	// the browser window is evidence, not a false "dismissed"
+	// (browser_promptclosed361b.go). Wire order: main
+	// subscribe, auth, file-picker, tab-destroyed, page-error,
+	// dialog-accepted, download, addIntercept.
+	subscribeBiDiPromptClosed361b(ctx, conn,
+		func(callCtx context.Context, method string, params map[string]any) error {
+			_, err := client.call(callCtx, method, params)
+			return err
+		})
 	if intercept {
 		// r353b restored r358b: intercept-leg download
 		// evidence (browser_bidintercept353b.go). The helper
@@ -1031,17 +1069,6 @@ func connectBiDi(ctx, handlerCtx context.Context, port int, guard *browserGuard,
 				return err
 			})
 	}
-	// r361 load-failure leg, best-effort like tab-destroyed:
-	// every session action subscribes network.fetchError so a
-	// main-document network failure is evidence, not an error
-	// page shaping as content (browser_fetcherror361.go).
-	// Wire order: main subscribe, auth, file-picker,
-	// tab-destroyed, download, load-failure, addIntercept.
-	subscribeBiDiFetchError361(ctx, conn,
-		func(callCtx context.Context, method string, params map[string]any) error {
-			_, err := client.call(callCtx, method, params)
-			return err
-		})
 	if intercept {
 		// Fail closed: without per-request interception a
 		// navigate/click could redirect/post to loopback/private
