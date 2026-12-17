@@ -61,7 +61,7 @@ func dialCDPWebSocket(ctx context.Context, rawURL string) (*wsConn, error) {
 		return nil, fmt.Errorf("parse DevTools websocket URL: %w", err)
 	}
 	if u.Scheme != "ws" {
-		return nil, wsSchemeRefused343b(u.Scheme)
+		return nil, fmt.Errorf("DevTools websocket URL scheme %q, want ws", u.Scheme)
 	}
 	// Loopback IP literal only: "localhost" is a DNS name whose
 	// answer is environment-controlled, and userinfo/fragment in
@@ -69,10 +69,10 @@ func dialCDPWebSocket(ctx context.Context, rawURL string) (*wsConn, error) {
 	host := u.Hostname()
 	ip := net.ParseIP(host)
 	if u.User != nil || u.Fragment != "" || ip == nil || !ip.IsLoopback() {
-		return nil, wsHostRefused343b(host)
+		return nil, fmt.Errorf("refusing DevTools websocket to non-loopback host %q (want a loopback IP literal)", host)
 	}
 	if _, port, err := net.SplitHostPort(u.Host); err != nil || port == "" {
-		return nil, wsPortRefused343b(u.Host)
+		return nil, fmt.Errorf("refusing DevTools websocket without explicit loopback port %q", u.Host)
 	}
 	d := net.Dialer{Timeout: 5 * time.Second}
 	conn, err := d.DialContext(ctx, "tcp", u.Host)
@@ -127,7 +127,7 @@ func dialCDPWebSocket(ctx context.Context, rawURL string) (*wsConn, error) {
 		return fail(fmt.Errorf("read DevTools handshake: %w", err))
 	}
 	if !strings.Contains(status, " 101") {
-		return fail(wsHandshakeRefused343b(status))
+		return fail(fmt.Errorf("DevTools handshake refused: %s", strings.TrimSpace(status)))
 	}
 	accept := ""
 	for {
@@ -212,8 +212,20 @@ func (c *wsConn) writeFrameLocked(opcode byte, payload []byte, deadline time.Tim
 // fragments and answering pings inline (a ping may arrive between
 // fragments). Binary frames and oversized messages are errors:
 // CDP speaks JSON text only.
+//
+// r337: fragmentation state is enforced. Text and continuation
+// used to be treated identically, so a continuation-first frame
+// was accepted as a complete message and a new text frame
+// mid-fragment concatenated two distinct messages into garbled
+// JSON — a Fetch.requestPaused event merged into a reply was
+// lost unseen (poison + continue) and the pending call hung to
+// its timeout. Both are RFC 6455 protocol errors; returning one
+// here takes readLoop's terminal deadErr path, which drains
+// pending calls honestly instead. Control frames may still
+// interleave between fragments.
 func (c *wsConn) readMessage() ([]byte, error) {
 	var msg []byte
+	fragmented := false
 	for {
 		fin, opcode, payload, err := c.readFrame()
 		if err != nil {
@@ -227,7 +239,22 @@ func (c *wsConn) readMessage() ([]byte, error) {
 		case 0xA: // pong: nothing to do
 		case 0x8: // close
 			return nil, io.EOF
-		case 0x1, 0x0: // text / continuation
+		case 0x1: // text: only outside an open fragment
+			if fragmented {
+				return nil, fmt.Errorf("DevTools text frame inside fragmented message")
+			}
+			msg = append(msg, payload...)
+			if len(msg) > maxCDPMessageBytes {
+				return nil, fmt.Errorf("DevTools message over %d byte cap", maxCDPMessageBytes)
+			}
+			if fin {
+				return msg, nil
+			}
+			fragmented = true
+		case 0x0: // continuation: only inside an open fragment
+			if !fragmented {
+				return nil, fmt.Errorf("DevTools continuation frame without fragmented message")
+			}
 			msg = append(msg, payload...)
 			if len(msg) > maxCDPMessageBytes {
 				return nil, fmt.Errorf("DevTools message over %d byte cap", maxCDPMessageBytes)
