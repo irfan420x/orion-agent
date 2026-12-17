@@ -212,20 +212,8 @@ func (c *wsConn) writeFrameLocked(opcode byte, payload []byte, deadline time.Tim
 // fragments and answering pings inline (a ping may arrive between
 // fragments). Binary frames and oversized messages are errors:
 // CDP speaks JSON text only.
-//
-// r337: fragmentation state is enforced. Text and continuation
-// used to be treated identically, so a continuation-first frame
-// was accepted as a complete message and a new text frame
-// mid-fragment concatenated two distinct messages into garbled
-// JSON — a Fetch.requestPaused event merged into a reply was
-// lost unseen (poison + continue) and the pending call hung to
-// its timeout. Both are RFC 6455 protocol errors; returning one
-// here takes readLoop's terminal deadErr path, which drains
-// pending calls honestly instead. Control frames may still
-// interleave between fragments.
 func (c *wsConn) readMessage() ([]byte, error) {
 	var msg []byte
-	fragmented := false
 	for {
 		fin, opcode, payload, err := c.readFrame()
 		if err != nil {
@@ -239,22 +227,7 @@ func (c *wsConn) readMessage() ([]byte, error) {
 		case 0xA: // pong: nothing to do
 		case 0x8: // close
 			return nil, io.EOF
-		case 0x1: // text: only outside an open fragment
-			if fragmented {
-				return nil, fmt.Errorf("DevTools text frame inside fragmented message")
-			}
-			msg = append(msg, payload...)
-			if len(msg) > maxCDPMessageBytes {
-				return nil, fmt.Errorf("DevTools message over %d byte cap", maxCDPMessageBytes)
-			}
-			if fin {
-				return msg, nil
-			}
-			fragmented = true
-		case 0x0: // continuation: only inside an open fragment
-			if !fragmented {
-				return nil, fmt.Errorf("DevTools continuation frame without fragmented message")
-			}
+		case 0x1, 0x0: // text / continuation
 			msg = append(msg, payload...)
 			if len(msg) > maxCDPMessageBytes {
 				return nil, fmt.Errorf("DevTools message over %d byte cap", maxCDPMessageBytes)
@@ -470,11 +443,14 @@ func (c *cdpClient) readLoop() {
 				Message string `json:"message"`
 			}
 			if json.Unmarshal(msg.Error, &cdpErr) == nil && cdpErr.Message != "" {
-				ch <- cdpReply{err: fmt.Errorf("CDP error %d: %s", cdpErr.Code, cdpErr.Message)}
+				// r341b: browser-supplied code/message are
+				// sanitized+capped before reaching the model
+				// result (browser_protoerr341b.go).
+				ch <- cdpReply{err: cdpProtocolError341b(cdpErr.Code, cdpErr.Message)}
 			} else {
 				var code string
 				_ = json.Unmarshal(msg.Error, &code)
-				ch <- cdpReply{err: fmt.Errorf("BiDi error %s: %s", code, msg.Message)}
+				ch <- cdpReply{err: bidiProtocolError341b(code, msg.Message)}
 			}
 		} else {
 			ch <- cdpReply{result: msg.Result}
