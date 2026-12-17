@@ -218,8 +218,15 @@ func (s *PendingCardStore) load() {
 	if err != nil || !info.Mode().IsRegular() || info.Size() > maxPendingCardsBytes {
 		return
 	}
-	f, err := os.OpenFile(s.path, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	// O_NONBLOCK + post-open regular check (statecap18 r266)
+	// close the Lstat->Open race: a FIFO swapped in after the
+	// Lstat must refuse, not block the open.
+	f, err := os.OpenFile(s.path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
+		return
+	}
+	if info, serr := f.Stat(); serr != nil || !info.Mode().IsRegular() {
+		_ = f.Close()
 		return
 	}
 	data, err := io.ReadAll(io.LimitReader(f, maxPendingCardsBytes+1))

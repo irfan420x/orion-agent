@@ -15,6 +15,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/irfan/orion/internal/core"
@@ -63,13 +64,23 @@ const (
 var errOffsetStateTooLarge = errors.New("messaging: telegram offset state file too large")
 
 // readOffsetStateFile reads the offset state file with a hard size
-// cap (see maxOffsetStateBytes).
+// cap (see maxOffsetStateBytes). Bounded open (statecap18 r266):
+// plain os.Open blocked forever on a FIFO at the offset path,
+// wedging gateway construction; O_NONBLOCK + regular-only refuses
+// it into the existing corrupt leg. Symlink-to-regular preserved.
 func readOffsetStateFile(path string) ([]byte, error) {
-	f, err := os.Open(path)
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("state file %q is not a regular file; refusing to load", path)
+	}
 	raw, err := io.ReadAll(io.LimitReader(f, maxOffsetStateBytes+1))
 	if err != nil {
 		return nil, err

@@ -2,8 +2,10 @@ package core
 
 import (
 	"bytes"
+	"io"
 	"os"
 	"path/filepath"
+	"syscall"
 	"unicode/utf8"
 )
 
@@ -42,7 +44,21 @@ func loadPersonality(dir string) string {
 	if dir == "" {
 		return defaultPersonality
 	}
-	b, err := os.ReadFile(filepath.Join(dir, personalityFileName))
+	// Bounded read (statecap18 r266): plain os.ReadFile blocked
+	// forever on a FIFO at personality.md and loaded an
+	// arbitrarily large file whole before truncating. O_NONBLOCK
+	// open, regular file only, read at most cap+1 — truncation
+	// semantics preserved, symlink-to-regular still followed.
+	f, err := os.OpenFile(filepath.Join(dir, personalityFileName), os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return defaultPersonality
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		return defaultPersonality
+	}
+	b, err := io.ReadAll(io.LimitReader(f, maxPersonalityBytes+1))
 	if err != nil || len(bytes.TrimSpace(b)) == 0 {
 		return defaultPersonality
 	}

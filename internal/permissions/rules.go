@@ -192,12 +192,20 @@ func (s *RuleStore) readDiskRules() (map[ruleKey]Action, error) {
 	if info.Size() > maxRulesBytes {
 		return nil, fmt.Errorf("permissions: rules %q is %d bytes, over the %d-byte cap (refused)", s.path, info.Size(), maxRulesBytes)
 	}
-	f, err := os.OpenFile(s.path, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	// O_NONBLOCK + post-open regular check (statecap18 r266)
+	// close the Lstat->Open race: a FIFO swapped in after the
+	// Lstat must refuse into the error leg, not block the open
+	// under mu+flock.
+	f, err := os.OpenFile(s.path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return rules, nil
 		}
 		return nil, fmt.Errorf("permissions: read rules %q: %w", s.path, err)
+	}
+	if info, serr := f.Stat(); serr != nil || !info.Mode().IsRegular() {
+		_ = f.Close()
+		return nil, fmt.Errorf("permissions: rules %q is not a regular file (symlink or special file refused)", s.path)
 	}
 	data, err := io.ReadAll(io.LimitReader(f, maxRulesBytes+1))
 	_ = f.Close()

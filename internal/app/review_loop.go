@@ -80,6 +80,13 @@ type reviewTriggerState struct {
 // (memory.json precedent) while still bounded.
 const maxReviewTriggerStateBytes = 16 << 20
 
+// maxReviewTranscriptBytes caps the transcript read in
+// readTranscriptTurns (statecap18 r266). Transcripts are
+// append-only and one line may reach 16MiB, so the cap is
+// generous (4x max line) while still bounded; over-cap is
+// refused into the existing error leg, never truncated.
+const maxReviewTranscriptBytes = 64 << 20
+
 // reviewLoop is the App's trigger state. Created lazily by
 // ensureReviewLoop; nil when disabled or state is unreadable.
 type reviewLoop struct {
@@ -359,7 +366,7 @@ func (a *App) reviewStateKey(root, id string) string {
 // read by the nightly sweep is append-only JSONL — a torn final
 // line is skipped, exactly as session.List tolerates).
 func readTranscriptTurns(root, id string) ([]review.Turn, error) {
-	data, err := os.ReadFile(filepath.Join(session.SessionsDir(root), id+".jsonl"))
+	data, err := readAppStateFileBounded(filepath.Join(session.SessionsDir(root), id+".jsonl"), maxReviewTranscriptBytes)
 	if err != nil {
 		return nil, err
 	}
