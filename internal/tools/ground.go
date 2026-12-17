@@ -2196,7 +2196,13 @@ func installEmbeddedHelper(homeDir func() (string, error), file, source string) 
 		return "", fmt.Errorf("cannot create %s: %v", dir, err)
 	}
 	path := filepath.Join(dir, file)
-	if cur, err := os.ReadFile(path); err == nil && string(cur) == source {
+	// Bounded compare-read (statecap19 r267): plain os.ReadFile
+	// blocked forever on a FIFO at the helper path and loaded
+	// an arbitrarily large file only to compare it. An
+	// identical file is exactly len(source) bytes, so that is
+	// the cap; FIFO/oversize/different all take the existing
+	// reinstall leg (atomic rename replaces them).
+	if cur, err := readRegularFileBounded(path, int64(len(source))); err == nil && string(cur) == source {
 		return path, nil
 	}
 	tmp, err := os.CreateTemp(dir, "ground-helper-*")

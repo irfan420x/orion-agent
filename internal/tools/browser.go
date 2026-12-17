@@ -437,7 +437,13 @@ func launchBrowser(ctx context.Context, binary, profileDir string, noSandbox boo
 	portFile := filepath.Join(profileDir, "DevToolsActivePort")
 	deadline := time.Now().Add(browserLaunchTimeout)
 	for {
-		if raw, err := os.ReadFile(portFile); err == nil {
+		// Bounded read (statecap19 r267): plain os.ReadFile
+		// blocked forever on a FIFO at the port file, so the
+		// deadline/ctx check below was never reached. The
+		// file holds a port + websocket path (~100B); 64KiB
+		// is generous. Refusal takes the existing
+		// not-ready-yet leg and polls to the deadline.
+		if raw, err := readRegularFileBounded(portFile, 64<<10); err == nil {
 			lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
 			if len(lines) > 0 {
 				if port, perr := strconv.Atoi(strings.TrimSpace(lines[0])); perr == nil && port > 0 {

@@ -20,12 +20,14 @@
 package core
 
 import (
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
+	"syscall"
 )
 
 // maxDriftFilesScanned bounds the tree grep for symbol/flag checks.
@@ -264,8 +266,25 @@ func grepTree(root string, want []codeReference) map[codeReference]bool {
 			return nil
 		}
 		scanned++
-		data, err := os.ReadFile(path)
+		// Bounded read (statecap19 r267): d.Info() is Lstat,
+		// so a FIFO (size 0) or a symlink to a FIFO/over-cap
+		// target passed the size pre-check and plain
+		// os.ReadFile then blocked forever or loaded the
+		// whole target. O_NONBLOCK + regular-only + cap+1
+		// refuse into the existing skip leg; symlink-to-
+		// regular within cap is still followed, as before.
+		f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 		if err != nil {
+			return nil
+		}
+		finfo, serr := f.Stat()
+		if serr != nil || !finfo.Mode().IsRegular() {
+			_ = f.Close()
+			return nil
+		}
+		data, rerr := io.ReadAll(io.LimitReader(f, maxDriftFileBytes+1))
+		_ = f.Close()
+		if rerr != nil || int64(len(data)) > maxDriftFileBytes {
 			return nil
 		}
 		content := string(data)

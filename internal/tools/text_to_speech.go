@@ -445,7 +445,10 @@ func (t *textToSpeechTool) synthesize(ctx context.Context, text, voice, outDir s
 		return "", 0, 0, fmt.Errorf("speech synthesizer %q produced %d bytes (cap %d); nothing saved", argv[0], info.Size(), maxTTSOutputBytes)
 	}
 	head := make([]byte, 4096)
-	f, err := os.Open(tmpPath)
+	// Non-blocking regular-only open (statecap19 r267): the
+	// Stat cap check above does not bind the opened object —
+	// a FIFO swapped in after it blocked os.Open forever.
+	f, err := openRegularFile(tmpPath)
 	if err != nil {
 		return "", 0, 0, fmt.Errorf("read synthesized audio: %w", err)
 	}
@@ -635,7 +638,11 @@ const (
 // hard-clipping above 0 dBFS. Non-PCM16 WAVs are skipped.
 // The file size never changes.
 func normalizeWAVLoudness(path string) error {
-	raw, err := os.ReadFile(path)
+	// Bounded read (statecap19 r267): plain os.ReadFile
+	// blocked on a FIFO and loaded unbounded bytes; the cap
+	// is the existing synthesizer output cap. Refusal is the
+	// existing best-effort error leg — original left in place.
+	raw, err := readRegularFileBounded(path, maxTTSOutputBytes)
 	if err != nil {
 		return err
 	}
