@@ -846,6 +846,28 @@ func cleanSummaryText(v string) string {
 	}, v))
 }
 
+// cleanTypeValue325b prepares a browser type value for the card:
+// format/bidi characters are space-mapped like cleanSummaryText,
+// but LF/TAB survive (the %q rendering escapes them visibly, so
+// no raw newline can fake card lines) and nothing is trimmed —
+// leading/trailing whitespace is part of what will be typed, and
+// "a\nb" must never render identically to "a b" (r325b).
+// browserargs already refuses every other control in the value;
+// the mapping here is defense in depth.
+func cleanTypeValue325b(v string) string {
+	return strings.Map(func(r rune) rune {
+		if r == '\n' || r == '\t' {
+			return r
+		}
+		if r < 0x20 || r == 0x7f || (r >= 0x202a && r <= 0x202e) ||
+			(r >= 0x2066 && r <= 0x2069) || r == 0x200e || r == 0x200f ||
+			r == 0x061c || r == 0x2028 || r == 0x2029 || r == 0xfeff {
+			return ' '
+		}
+		return r
+	}, v)
+}
+
 // launchSummary renders the canonical launch call for the approval
 // prompt: kind, target and the whole argv (Atlas review round 1,
 // P1 — the card used to show only target, hiding kind=binary and
@@ -1002,7 +1024,7 @@ func browserSummary(argsJSON string) string {
 		// being typed, quoted (same anti-spoof order as click).
 		detail += " on " + a.ExpectOrigin + " (current Firefox tab; refused if the tab has moved to another origin);"
 		detail += fmt.Sprintf(" selector=%q value=%q",
-			security.RedactSecrets(clean(a.Selector)), security.RedactSecrets(clean(a.Value)))
+			security.RedactSecrets(clean(a.Selector)), security.RedactSecrets(cleanTypeValue325b(a.Value)))
 	case "scroll":
 		detail += " on " + a.ExpectOrigin + " (current Firefox tab; refused if the tab has moved to another origin);"
 		if a.Selector != "" {

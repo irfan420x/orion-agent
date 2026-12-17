@@ -247,9 +247,14 @@ func Parse(raw []byte) (Args, error) {
 		if len(a.Value) > MaxValueBytes {
 			return Args{}, fmt.Errorf("value is over the %d-byte cap", MaxValueBytes)
 		}
-		if hasControl(a.Selector) || hasControl(a.Value) ||
+		// r325b: the value may carry LF/TAB (multi-line textarea
+		// fill; the card renders them %q-escaped, exactly). CR
+		// and every other control stay refused so the card bytes
+		// are the executed bytes — a textarea would normalize
+		// CRLF to LF behind the card's back.
+		if hasControl(a.Selector) || hasValueControl325b(a.Value) ||
 			hasAmbiguousFormat(a.Selector) || hasAmbiguousFormat(a.Value) {
-			return Args{}, fmt.Errorf("selector/value contains control/format characters the approval card cannot show unambiguously")
+			return Args{}, fmt.Errorf("selector/value contains control/format characters the approval card cannot show unambiguously (value may contain newline and tab only)")
 		}
 		origin, err := parseExpectOrigin(strs["expect_origin"])
 		if err != nil {
@@ -280,6 +285,20 @@ func Parse(raw []byte) (Args, error) {
 
 func hasControl(s string) bool {
 	for _, r := range s {
+		if r < 0x20 || r == 0x7f {
+			return true
+		}
+	}
+	return false
+}
+
+// hasValueControl325b is hasControl for the type value, where
+// LF and TAB are legitimate content (r325b multi-line fill).
+func hasValueControl325b(s string) bool {
+	for _, r := range s {
+		if r == '\n' || r == '\t' {
+			continue
+		}
 		if r < 0x20 || r == 0x7f {
 			return true
 		}

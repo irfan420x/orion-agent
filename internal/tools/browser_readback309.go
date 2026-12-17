@@ -18,16 +18,29 @@ import "fmt"
 // Mismatch is not a refusal: the act already happened, so the
 // result carries verified=no with lengths and the next step,
 // never bare success and never a blind repeat.
+//
+// r325b: line endings are normalized (CRLF and lone CR -> LF) on
+// both sides before comparing. A textarea value IDL normalizes
+// newlines on set, so a multi-line type with CRLF/CR endings
+// landed perfectly yet read back byte-different and reported
+// verified=no — a false negative costing a snapshot probe or a
+// blind re-type. Normalization does not mask genuine transforms:
+// a single-line input stripping the newline, a trailing newline
+// gained/lost, or any content change still mismatches. Reported
+// lengths are the normalized lengths, so verified=yes always has
+// held == expected.
 
 // readback309Def is injected into the click and type scripts
 // after the find script (checked309 uses its labeledControl).
 const readback309Def = `
 /*readback309-start*/
   const readback309 = (el, value) => {
-    const held = el.isContentEditable
+    const norm325b = s => String(s).replace(/\r\n?/g, "\n");
+    const held = norm325b(el.isContentEditable
       ? String(el.textContent || "")
-      : String(el.value === undefined || el.value === null ? "" : el.value);
-    return {verified: held === value, held: held.length, expected: value.length};
+      : String(el.value === undefined || el.value === null ? "" : el.value));
+    const expected = norm325b(value);
+    return {verified: held === expected, held: held.length, expected: expected.length};
   };
   const checked309 = el => {
     const control = labeledControl(el);
