@@ -1316,13 +1316,13 @@ func browserClickScriptBound297(mode accessmode.Mode, selector, text, expectOrig
 		find = strings.Replace(find,
 			"const allowPrivatePage = false;", "const allowPrivatePage = true;", 1)
 	}
-	return `(() => {` + find + stale297GuardDef(identity) + `
+	return `(() => {` + find + actionGate306Def + stale297GuardDef(identity) + `
   // Origin first, before the element search reads anything on
   // a page the operator did not approve; validate() re-checks
   // it after scrolling, immediately before the click.
   const originErr = originGuard(` + jsLiteral(expectOrigin) + `);
   if (originErr) return JSON.stringify({ok: false, error: originErr});
-  const found = find(` + jsLiteral(selector) + `, ` + jsLiteral(text) + `);
+  const found = find306(` + jsLiteral(selector) + `, ` + jsLiteral(text) + `);
   if (found.error) return JSON.stringify({ok: false, error: found.error});
   // New-context / escape guard, whole class: effective target
   // resolves element target -> formtarget -> form target ->
@@ -1401,6 +1401,8 @@ func browserClickScriptBound297(mode accessmode.Mode, selector, text, expectOrig
   // immediately before the click, not only before scrolling.
   err = validate();
   if (err) return JSON.stringify({ok: false, error: err});
+  err = gate306(found.el);
+  if (err) return JSON.stringify({ok: false, error: err});
   found.el.click();
   return JSON.stringify(describe(found.el));
 })()`
@@ -1432,10 +1434,10 @@ func browserTypeScriptBound297(mode accessmode.Mode, selector, value, expectOrig
 		find = strings.Replace(find,
 			"const allowPrivatePage = false;", "const allowPrivatePage = true;", 1)
 	}
-	return `(() => {` + find + stale297GuardDef(identity) + `
+	return `(() => {` + find + actionGate306Def + stale297GuardDef(identity) + `
   const originErr = originGuard(` + jsLiteral(expectOrigin) + `);
   if (originErr) return JSON.stringify({ok: false, error: originErr});
-  const found = find(` + jsLiteral(selector) + `, "");
+  const found = find306(` + jsLiteral(selector) + `, "");
   if (found.error) return JSON.stringify({ok: false, error: found.error});
   const validate = () => {
     const oErr = originGuard(` + jsLiteral(expectOrigin) + `);
@@ -1456,6 +1458,8 @@ func browserTypeScriptBound297(mode accessmode.Mode, selector, value, expectOrig
   if (err) return JSON.stringify({ok: false, error: err});
   found.el.scrollIntoView({block: "center"});
   err = validate();
+  if (err) return JSON.stringify({ok: false, error: err});
+  err = gate306(found.el);
   if (err) return JSON.stringify({ok: false, error: err});
   const el = found.el, value = ` + jsLiteral(value) + `;
   el.focus();
@@ -1488,7 +1492,7 @@ func browserScrollScriptForMode(mode accessmode.Mode, selector, direction, expec
 		find = strings.Replace(find,
 			"const allowPrivatePage = false;", "const allowPrivatePage = true;", 1)
 	}
-	return `(() => {` + find + `
+	return `(() => {` + find + actionGate306Def + `
   const originErr = originGuard(` + jsLiteral(expectOrigin) + `);
   if (originErr) return JSON.stringify({ok: false, error: originErr});
   const blocked = pageGuard();
@@ -1496,7 +1500,7 @@ func browserScrollScriptForMode(mode accessmode.Mode, selector, direction, expec
   const selector = ` + jsLiteral(selector) + `;
   let out = {ok: true};
   if (selector) {
-    const found = find(selector, "");
+    const found = find306(selector, "");
     if (found.error) return JSON.stringify({ok: false, error: found.error});
     const oErr = originGuard(` + jsLiteral(expectOrigin) + `);
     if (oErr) return JSON.stringify({ok: false, error: oErr});
