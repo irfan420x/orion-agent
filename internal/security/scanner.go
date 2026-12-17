@@ -111,14 +111,11 @@ var (
 	// generic *_key: primary_key, foreign_key, sort_key,
 	// cache_key and public_key stay byte-identical. The
 	// case-insensitive leg covers camelCase encryptionKey.
-	// Bare pass/pwd final components (r239): db_pass, mysql_pass,
-	// pwd= leaked whole; final-component guard keeps compass,
-	// bypass, pass_rate innocent, value floor keeps "pass: 42".
 	// Quoted values (r233) match whole, spaces and backslash
 	// escapes included, so a passphrase
 	// {"password": "correct horse ..."} does not leak its
 	// tail; group 3 keeps the quotes, callers preserve them.
-	assignmentRe = regexp.MustCompile(`(?i)\b((?:[a-z0-9]+[_-])*(?:api[_-]?key|apikey|access[_-]?key|secret[_-]?key|private[_-]?key|(?:encryption|signing|master|session|consumer|license|licence|auth|shared)[_-]?key|session[_-]?id|phpsessid|jsessionid|token|password|passwd|pass|pwd|secret)|(?-i:[A-Za-z][A-Za-z0-9]*(?:Token|Secret|Password|Passwd)))(["']?\s*[:=]\s*)("(?:\\.|[^"\\\n]){4,}"|'(?:\\.|[^'\\\n]){4,}'|[^'"\s]{4,})`)
+	assignmentRe = regexp.MustCompile(`(?i)\b((?:[a-z0-9]+[_-])*(?:api[_-]?key|apikey|access[_-]?key|secret[_-]?key|private[_-]?key|(?:encryption|signing|master|session|consumer|license|licence|auth|shared)[_-]?key|session[_-]?id|phpsessid|jsessionid|token|password|passwd|secret)|(?-i:[A-Za-z][A-Za-z0-9]*(?:Token|Secret|Password|Passwd)))(["']?\s*[:=]\s*)("(?:\\.|[^"\\\n]){4,}"|'(?:\\.|[^'\\\n]){4,}'|[^'"\s]{4,})`)
 
 	// Credential arrays (r232): Orion's own provider-pool shape
 	// {"api_keys": ["...", "..."]} (config.go APIKeys), and the
@@ -165,8 +162,8 @@ var (
 	// Group 1 is header name, separator, optional opening quote
 	// and scheme (kept); group 2 is the token. The guard in
 	// qualifiesAuthToken keeps prose ("Authorization: required",
-	// ": authentication") byte-identical. Digest/NTLM parameter
-	// forms are not claimed.
+	// ": authentication") byte-identical. Digest params are
+	// the r238 leg; blob schemes/signature params are r240.
 	authHeaderRe = regexp.MustCompile(`(?i)\b(Authorization["']?\s*[:=]\s*["']?(?:(?:Token|ApiKey|API-Key|HMAC|OAuth|JWT|Signature)\s+)?)([A-Za-z0-9._~+/=-]{8,})`)
 
 	// Cookie / Set-Cookie header (r236): group 1 is the header
@@ -176,6 +173,34 @@ var (
 	// (session/token/auth/csrf-class) lose their value, so
 	// theme/lang and Set-Cookie attributes stay byte-identical.
 	cookieHeaderRe = regexp.MustCompile(`(?i)\b((?:Set-)?Cookie["']?\s*[:=]\s*["']?)([^\n\r"]*)`)
+
+	// Authorization blob schemes (r240): NTLM/Negotiate
+	// (SPNEGO)/Kerberos carry a base64 blob, SSWS/Splunk/Bot a
+	// bare token, under Authorization or the *-Authenticate
+	// challenge headers. authHeaderRe's scheme allowlist does
+	// not claim them and the generic leg needs a 32+ mixed-case
+	// run with no "/", so all-upper NTLM, slash-bearing SPNEGO,
+	// UUID and short tokens leaked whole. Group 1 is header,
+	// separator and scheme (kept); group 2 is the blob.
+	// qualifiesAuthBlob keeps long innocent words
+	// ("Negotiate internationalization") byte-identical.
+	// Digest params are the r238 leg, not claimed here.
+	authBlobRe = regexp.MustCompile(`(?i)\b((?:(?:Proxy-)?Authorization|WWW-Authenticate|Proxy-Authenticate)["']?\s*[:=]\s*["']?(?:NTLM|Negotiate|Kerberos|SSWS|Splunk|Bot)\s+)([A-Za-z0-9._~+/=-]{16,})`)
+
+	// Signature-class auth params (r240): AWS SigV4
+	// credential=/signature=, Hawk mac=, OAuth
+	// oauth_signature= and HTTP-Signatures signature= inside
+	// an Authorization/Signature header line. None of these
+	// names is a credential key for assignmentRe, and a
+	// lower-hex signature slips the generic leg, so they
+	// leaked whole. Group 1 is header and separator (kept),
+	// group 2 the rest of the line, scanned by
+	// redactAuthParams. The Signature header requires ":"
+	// so prose signature="..." stays byte-identical;
+	// oauth_signature_method= never matches (the "=" must
+	// follow the param name directly).
+	authParamHeaderRe = regexp.MustCompile(`(?i)\b((?:(?:Proxy-)?Authorization["']?\s*[:=]|Signature["']?\s*:)\s*["']?)([^\n\r]*)`)
+	authParamRe       = regexp.MustCompile(`(?i)\b(oauth_signature|signature|mac|credential)(\s*=\s*)("[^"\n]{8,}"|[^,\s"';]{8,})`)
 
 	// Generic high-entropy tokens: a long run of token characters.
 	// Matching is deliberately conservative and the guard in
@@ -592,6 +617,68 @@ func redactCookiePairs(pairs string) (string, []string) {
 	return strings.Join(segs, ";"), values
 }
 
+// qualifiesAuthBlob reports whether an Authorization blob-
+// scheme value looks like a credential blob rather than a
+// long innocent word (r240 FP guard): a digit, base64
+// punctuation, or 32+ characters. Hyphenated prose
+// ("Bot well-known-commands-here") stays byte-identical.
+func qualifiesAuthBlob(blob string) bool {
+	if len(blob) >= 32 || strings.ContainsAny(blob, "+/=") {
+		return true
+	}
+	for i := 0; i < len(blob); i++ {
+		if blob[i] >= '0' && blob[i] <= '9' {
+			return true
+		}
+	}
+	return false
+}
+
+// authParamValue is one signature-class param value removed
+// by redactAuthParams, for ScanSecrets.
+type authParamValue struct {
+	name  string
+	value string
+}
+
+// redactAuthParams redacts signature/oauth_signature/mac
+// param values in an Authorization/Signature header line
+// (r240), keeping names, separators and quotes verbatim.
+// credential= (AWS SigV4) loses only its first path segment
+// (the access-key id); the /date/region/service scope tail
+// is not secret and stays. Already-redacted values are left
+// alone so ScanSecrets does not report the marker.
+func redactAuthParams(line string) (string, []authParamValue) {
+	var values []authParamValue
+	out := authParamRe.ReplaceAllStringFunc(line, func(m string) string {
+		sub := authParamRe.FindStringSubmatch(m)
+		if len(sub) < 4 {
+			return m
+		}
+		name, sep, raw := strings.ToLower(sub[1]), sub[2], sub[3]
+		quote := ""
+		val := raw
+		if len(val) >= 2 && val[0] == '"' {
+			quote, val = `"`, val[1:len(val)-1]
+		}
+		if val == Redacted {
+			return m
+		}
+		tail := ""
+		if name == "credential" {
+			if i := strings.IndexByte(val, '/'); i >= 0 {
+				val, tail = val[:i], val[i:]
+			}
+			if len(val) < 8 {
+				return m
+			}
+		}
+		values = append(values, authParamValue{name, val})
+		return sub[1] + sep + quote + Redacted + tail + quote
+	})
+	return out, values
+}
+
 func hasLongTokenRun(s string) bool {
 	// A generic-token match needs a run of 32+ token characters.
 	run := 0
@@ -678,6 +765,31 @@ func RedactSecrets(text string) string {
 	if strings.Contains(lower, "basic") {
 		redacted = basicRe.ReplaceAllStringFunc(redacted, func(m string) string {
 			return redactSchemeToken("Basic", m)
+		})
+	}
+	// Authorization blob schemes + signature-class params
+	// (r240), before the r236 bare-token leg and the generic
+	// leg so blobs are redacted whole, padding included.
+	if strings.Contains(lower, "ntlm") || strings.Contains(lower, "negotiate") ||
+		strings.Contains(lower, "kerberos") || strings.Contains(lower, "ssws") ||
+		strings.Contains(lower, "splunk") || strings.Contains(lower, "bot") {
+		redacted = authBlobRe.ReplaceAllStringFunc(redacted, func(m string) string {
+			sub := authBlobRe.FindStringSubmatch(m)
+			if len(sub) < 3 || !qualifiesAuthBlob(sub[2]) {
+				return m
+			}
+			return sub[1] + Redacted
+		})
+	}
+	if strings.Contains(lower, "signature") || strings.Contains(lower, "mac=") ||
+		strings.Contains(lower, "credential") {
+		redacted = authParamHeaderRe.ReplaceAllStringFunc(redacted, func(m string) string {
+			sub := authParamHeaderRe.FindStringSubmatch(m)
+			if len(sub) < 3 {
+				return m
+			}
+			line, _ := redactAuthParams(sub[2])
+			return sub[1] + line
 		})
 	}
 	// Authorization Token/ApiKey/bare (r236), after Bearer/Basic.
@@ -903,6 +1015,37 @@ func ScanSecrets(text string) []Finding {
 		_, values := redactCookiePairs(m[2])
 		for _, v := range values {
 			add("cookie", v)
+		}
+	}
+
+	// Authorization blob schemes + signature-class params
+	// (r240). A value already reported by a specific/generic
+	// leg (or containing one, e.g. a blob whose mixed-case
+	// run the generic leg claimed) is not reported twice.
+	addAuth := func(typ, value string) {
+		for seenVal := range seen {
+			if strings.Contains(value, seenVal) || strings.Contains(seenVal, value) {
+				return
+			}
+		}
+		add(typ, value)
+	}
+	for _, m := range authBlobRe.FindAllStringSubmatch(text, -1) {
+		if len(m) >= 3 && qualifiesAuthBlob(m[2]) {
+			addAuth("authorization", m[2])
+		}
+	}
+	for _, m := range authParamHeaderRe.FindAllStringSubmatch(text, -1) {
+		if len(m) < 3 {
+			continue
+		}
+		_, values := redactAuthParams(m[2])
+		for _, v := range values {
+			typ := "signature"
+			if v.name == "credential" {
+				typ = "authorization"
+			}
+			addAuth(typ, v.value)
 		}
 	}
 
