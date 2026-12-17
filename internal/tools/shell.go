@@ -116,6 +116,20 @@ const (
 // RUBYOPT_FILE stay, and ENV is deliberately kept — ENV=production
 // is common, dropping it is an owner decision, not a scrub rule.
 //
+// The LD_AUDIT residuals (r231) close the dynamic-linker census:
+// every remaining documented ld.so(8)/dyld(1) name is dropped, not
+// just the famous preload/search-path ones — LD_AUDIT loads named
+// ELF objects into every child, the DYLD framework/versioned/root/
+// image-suffix names override which libraries load, LD_DEBUG_OUTPUT,
+// LD_PROFILE_OUTPUT and DYLD_PRINT_TO_FILE make the linker write to
+// a named file, the DYLD_PRINT_*/LD_VERBOSE/LD_SHOW_AUXV family
+// leaks load layout, and LD_POINTER_GUARD=0 / LD_DYNAMIC_WEAK /
+// binding vars weaken or alter loading semantics. GCONV_PATH
+// (iconv module load) and NODE_PATH (Node module hijack), flagged
+// in r230, ride along. Still exact names only: LD_AUDIT_FILE,
+// MY_LD_AUDIT and DYLD_FRAMEWORK_PATH_EXTRA stay byte-identical.
+// The exact-name leg is one auditable set (scrubExactEnvNames).
+//
 // Two AUTH-named variables get a conscious decision, not the
 // substring rule's accident. XAUTHORITY is preserved: it is a
 // path to the X cookie file, not a credential, and a GUI child
@@ -144,6 +158,79 @@ const (
 // Orion internals, launch's seams carry no mode (residual), and
 // hooks/MCP are external processes (ScrubEnv). Default, zero
 // and bogus modes take the historical scrub byte-identically.
+// scrubExactEnvNames is the exact-name drop leg: agent signing
+// oracles, loader/startup code-injection and hijack names
+// (r229/r230), and the full documented ld.so/dyld residual census
+// plus GCONV_PATH/NODE_PATH (r231). Exact names only — near-names
+// such as LD_AUDIT_FILE or MY_RUBYOPT are ordinary variables.
+var scrubExactEnvNames = map[string]bool{
+	"SSH_AUTH_SOCK":  true,
+	"GPG_AGENT_INFO": true,
+	// r229 loader/startup names.
+	"LD_PRELOAD":   true,
+	"NODE_OPTIONS": true,
+	"PYTHONPATH":   true,
+	"BASH_ENV":     true,
+	// r230 DYLD/env family.
+	"DYLD_INSERT_LIBRARIES":      true,
+	"DYLD_LIBRARY_PATH":          true,
+	"DYLD_FALLBACK_LIBRARY_PATH": true,
+	"LD_LIBRARY_PATH":            true,
+	"PYTHONSTARTUP":              true,
+	"RUBYOPT":                    true,
+	"RUBYLIB":                    true,
+	"PERL5OPT":                   true,
+	"PERL5LIB":                   true,
+	"JAVA_TOOL_OPTIONS":          true,
+	"_JAVA_OPTIONS":              true,
+	"JDK_JAVA_OPTIONS":           true,
+	// r231 ld.so residuals.
+	"LD_AOUT_LIBRARY_PATH":    true,
+	"LD_AOUT_PRELOAD":         true,
+	"LD_ASSUME_KERNEL":        true,
+	"LD_AUDIT":                true,
+	"LD_BIND_NOT":             true,
+	"LD_BIND_NOW":             true,
+	"LD_DEBUG":                true,
+	"LD_DEBUG_OUTPUT":         true,
+	"LD_DYNAMIC_WEAK":         true,
+	"LD_HWCAP_MASK":           true,
+	"LD_KEEPDIR":              true,
+	"LD_NOWARN":               true,
+	"LD_ORIGIN_PATH":          true,
+	"LD_POINTER_GUARD":        true,
+	"LD_PROFILE":              true,
+	"LD_PROFILE_OUTPUT":       true,
+	"LD_SHOW_AUXV":            true,
+	"LD_TRACE_LOADED_OBJECTS": true,
+	"LD_USE_LOAD_BIAS":        true,
+	"LD_VERBOSE":              true,
+	"LD_WARN":                 true,
+	// r231 dyld residuals.
+	"DYLD_BIND_AT_LAUNCH":           true,
+	"DYLD_FALLBACK_FRAMEWORK_PATH":  true,
+	"DYLD_FORCE_FLAT_NAMESPACE":     true,
+	"DYLD_FRAMEWORK_PATH":           true,
+	"DYLD_IMAGE_SUFFIX":             true,
+	"DYLD_PRINT_APIS":               true,
+	"DYLD_PRINT_BINDINGS":           true,
+	"DYLD_PRINT_ENV":                true,
+	"DYLD_PRINT_INITIALIZERS":       true,
+	"DYLD_PRINT_LIBRARIES":          true,
+	"DYLD_PRINT_LOADERS":            true,
+	"DYLD_PRINT_SEARCHING":          true,
+	"DYLD_PRINT_SEGMENTS":           true,
+	"DYLD_PRINT_TO_FILE":            true,
+	"DYLD_ROOT_PATH":                true,
+	"DYLD_SHARED_CACHE_DIR":         true,
+	"DYLD_SHARED_REGION":            true,
+	"DYLD_VERSIONED_FRAMEWORK_PATH": true,
+	"DYLD_VERSIONED_LIBRARY_PATH":   true,
+	// r231 flagged companions.
+	"GCONV_PATH": true,
+	"NODE_PATH":  true,
+}
+
 func scrubEnv() []string { return scrubEnvMode(accessmode.Default) }
 
 // scrubEnvMode is scrubEnv under an access mode (see above).
@@ -155,19 +242,7 @@ func scrubEnvMode(mode accessmode.Mode) []string {
 	for _, kv := range os.Environ() {
 		key, value, _ := strings.Cut(kv, "=")
 		upper := strings.ToUpper(key)
-		if upper == "SSH_AUTH_SOCK" || upper == "GPG_AGENT_INFO" ||
-			upper == "LD_PRELOAD" || upper == "NODE_OPTIONS" ||
-			upper == "PYTHONPATH" || upper == "BASH_ENV" ||
-			upper == "DYLD_INSERT_LIBRARIES" ||
-			upper == "DYLD_LIBRARY_PATH" ||
-			upper == "DYLD_FALLBACK_LIBRARY_PATH" ||
-			upper == "LD_LIBRARY_PATH" ||
-			upper == "PYTHONSTARTUP" ||
-			upper == "RUBYOPT" || upper == "RUBYLIB" ||
-			upper == "PERL5OPT" || upper == "PERL5LIB" ||
-			upper == "JAVA_TOOL_OPTIONS" ||
-			upper == "_JAVA_OPTIONS" ||
-			upper == "JDK_JAVA_OPTIONS" {
+		if scrubExactEnvNames[upper] {
 			continue
 		}
 		if upper != "XAUTHORITY" && (strings.HasPrefix(upper, "ORION_") ||
