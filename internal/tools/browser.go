@@ -668,6 +668,7 @@ func (t *browserTool) drivePage(ctx context.Context, proc *browserProcess, guard
 	}
 	loadCh := make(chan struct{}, 1)
 	var dialogs325 cdpDialogRecorder325
+	var auth327b cdpAuthRecorder327b
 	var client *cdpClient
 	client = newCDPClient(ws, func(method string, params json.RawMessage, sessionID string) {
 		switch method {
@@ -678,6 +679,19 @@ func (t *browserTool) drivePage(ctx context.Context, proc *browserProcess, guard
 			}
 		case "Fetch.requestPaused":
 			guard.handlePaused(ctx, client, params, sessionID)
+		case "Fetch.authRequired":
+			// r327b: cancel HTTP auth challenges (never supply
+			// credentials); unanswerable event poisons teardown.
+			ev, ok := handleCDPAuth327b(ctx, sessionID, params,
+				func(callCtx context.Context, sess, method string, prm map[string]any) error {
+					_, err := client.callWithSession(callCtx, sess, method, prm)
+					return err
+				})
+			if !ok {
+				client.poison()
+			} else {
+				auth327b.record(ev)
+			}
 		case "Target.attachedToTarget":
 			handleAttachedTarget(ctx, client, params)
 		case "Page.javascriptDialogOpening":
@@ -711,7 +725,8 @@ func (t *browserTool) drivePage(ctx context.Context, proc *browserProcess, guard
 	// Intercept every request stage so redirects and subresources
 	// pass the SSRF guard before the browser fetches them.
 	if _, err := client.call(ctx, "Fetch.enable", map[string]any{
-		"patterns": []map[string]any{{"urlPattern": "*"}},
+		"patterns":           []map[string]any{{"urlPattern": "*"}},
+		"handleAuthRequests": true,
 	}); err != nil {
 		return nil, false, fmt.Errorf("CDP Fetch.enable (SSRF interception): %w", err)
 	}
@@ -762,7 +777,7 @@ func (t *browserTool) drivePage(ctx context.Context, proc *browserProcess, guard
 
 	evalValue, err := cdpEvaluateIsolated(ctx, client, browserExtractScript)
 	if err != nil {
-		return nil, false, fmt.Errorf("CDP extraction evaluate: %w%s", err, dialogs325.drain())
+		return nil, false, fmt.Errorf("CDP extraction evaluate: %w%s%s", err, dialogs325.drain(), auth327b.drain())
 	}
 	var page browserPage
 	if err := json.Unmarshal([]byte(evalValue), &page); err != nil {
@@ -779,6 +794,7 @@ func (t *browserTool) drivePage(ctx context.Context, proc *browserProcess, guard
 		}
 	}
 	page.Dialogs325 = dialogs325.drain()
+	page.Auth327b = auth327b.drain()
 	return &page, loadTimedOut, nil
 }
 
@@ -879,6 +895,9 @@ type browserPage struct {
 	// Dialogs325 is r325 dialog evidence recorded by drivePage,
 	// never decoded from the page.
 	Dialogs325 string `json:"-"`
+	// Auth327b is r327b auth-challenge evidence recorded by
+	// drivePage, never decoded from the page.
+	Auth327b string `json:"-"`
 }
 
 // shapeBrowserResult renders the extraction for the model: header
@@ -900,6 +919,9 @@ func shapeBrowserResult(page *browserPage, maxChars int, loadTimedOut bool) stri
 	}
 	if page.Dialogs325 != "" {
 		b.WriteString(strings.TrimSpace(page.Dialogs325) + "\n")
+	}
+	if page.Auth327b != "" {
+		b.WriteString(strings.TrimSpace(page.Auth327b) + "\n")
 	}
 	text := strings.TrimSpace(page.Text)
 	if text == "" {
@@ -1280,7 +1302,8 @@ func handleAttachedTarget(handlerCtx context.Context, client *cdpClient, params 
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(handlerCtx), 5*time.Second)
 	defer cancel()
 	if _, err := client.callWithSession(ctx, p.SessionID, "Fetch.enable", map[string]any{
-		"patterns": []map[string]any{{"urlPattern": "*"}},
+		"patterns":           []map[string]any{{"urlPattern": "*"}},
+		"handleAuthRequests": true,
 	}); err != nil {
 		client.poison()
 		if p.TargetInfo.TargetID != "" {
@@ -1376,6 +1399,19 @@ func overflowVerdict(method string, params json.RawMessage) (string, any, bool) 
 		// dismiss fire-and-forget (never accept), evidence is
 		// lost on this path but the page unblocks.
 		return "Page.handleJavaScriptDialog", map[string]any{"accept": false}, true
+	case "Fetch.authRequired":
+		// r327b: a dropped auth event leaves the request paused;
+		// cancel fire-and-forget (never credentials), evidence
+		// is lost on this path but the page unblocks.
+		var p struct {
+			RequestID string `json:"requestId"`
+		}
+		if json.Unmarshal(params, &p) == nil && p.RequestID != "" {
+			return "Fetch.continueWithAuth", map[string]any{
+				"requestId":             p.RequestID,
+				"authChallengeResponse": map[string]any{"response": "CancelAuth"},
+			}, true
+		}
 	case "network.beforeRequestSent":
 		var p struct {
 			IsBlocked bool `json:"isBlocked"`

@@ -616,6 +616,7 @@ func (c *cdpClient) dispatchEventSession(method string, params json.RawMessage, 
 		}
 		if !handled && (method == "Fetch.requestPaused" ||
 			method == "network.beforeRequestSent" ||
+			method == "Fetch.authRequired" ||
 			method == "Target.attachedToTarget") {
 			// Blocked request / paused target with no verdict:
 			// teardown must not release it unseen.
