@@ -786,6 +786,13 @@ func (c *bidiConn) handleBiDiEvent(method string, params json.RawMessage) {
 		c.recordDialog319(ev)
 		return
 	}
+	if method == bidiDownloadEvent347b {
+		// r347b: snapshot-leg download evidence only (BiDi
+		// cannot cancel a download); drained beside dialog
+		// evidence in the action result.
+		c.recordDialog319(browserDownloadEvidence347b(params))
+		return
+	}
 	if method != "network.beforeRequestSent" || c.guard == nil {
 		return
 	}
@@ -938,6 +945,15 @@ func connectBiDi(ctx, handlerCtx context.Context, port int, guard *browserGuard,
 			_, err := client.call(callCtx, method, params)
 			return err
 		})
+	if !intercept {
+		// r347b: snapshot download-evidence leg, best-effort
+		// (browser_snapdownload347b.go).
+		subscribeSnapDownload347b(ctx, conn,
+			func(callCtx context.Context, method string, params map[string]any) error {
+				_, err := client.call(callCtx, method, params)
+				return err
+			})
+	}
 	if intercept {
 		// Fail closed: without per-request interception a
 		// navigate/click could redirect/post to loopback/private
