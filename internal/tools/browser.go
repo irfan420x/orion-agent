@@ -684,6 +684,7 @@ func (t *browserTool) drivePage(ctx context.Context, proc *browserProcess, guard
 	var cdpLog360 cdpLog360
 	var interstitial359 cdpInterstitial359
 	var windowOpen364b cdpWindowOpen364b
+	var frameNav368 cdpFrameNav368
 	var client *cdpClient
 	client = newCDPClient(ws, func(method string, params json.RawMessage, sessionID string) {
 		switch method {
@@ -739,11 +740,16 @@ func (t *browserTool) drivePage(ctx context.Context, proc *browserProcess, guard
 		case "Page.interstitialHidden":
 			interstitial359.hidden(sessionID)
 		case "Page.windowOpen":
-			// r364b, restored r367 (dropped by the r365
-			// redirectorder stale-base promotion): main-session
-			// popup-attempt evidence, reported never followed;
-			// url/name never echoed (browser_windowopen364b.go).
+			// r364b: main-session popup-attempt evidence,
+			// reported never followed; url/name never echoed
+			// (browser_windowopen364b.go).
 			windowOpen364b.record(sessionID, params)
+		case "Page.frameNavigated":
+			// r368: main-frame re-navigation evidence,
+			// counted inline via onEventSync below; this
+			// async case is the fallback shape if sync
+			// wiring is dropped (browser_framenavigated368.go).
+			frameNav368.record(sessionID, params)
 		case "Page.javascriptDialogOpening":
 			// r325: dismiss JS dialogs (never auto-accept) so
 			// they cannot block load/evaluate to timeout.
@@ -754,17 +760,30 @@ func (t *browserTool) drivePage(ctx context.Context, proc *browserProcess, guard
 				}))
 		}
 	})
-	// r365: record main-document status inline on the reader
-	// goroutine (wire order). Async dispatch lost ordering, so
-	// a redirect hop (301) could overwrite the final status
-	// (200/403) by goroutine schedule; awaitStatus300 polling
-	// cannot recover an overwritten final. record() is cheap
-	// and non-blocking (mutex + int status, no URL echo). The
-	// async Network.responseReceived case above stays as the
-	// fallback shape if this wiring is ever dropped.
+	// r366: record interstitial shown/hidden inline on the
+	// reader goroutine (wire order). Async dispatch lost
+	// ordering, so hidden could record before shown (dropped:
+	// still-shown wording for a hidden interstitial) or a
+	// re-shown interstitial kept weaker shown+hidden wording.
+	// The recorder is cheap and non-blocking (mutex + bools;
+	// params never decoded, no browser string echoed) and
+	// keeps the main-session filter. The async cases above
+	// stay as the fallback shape if this wiring is dropped.
+	// UNION (redirectorder365): merge its Network case into
+	// THIS closure — exactly one onEventSync assignment may
+	// exist, a second would overwrite the first (pin-tested).
 	client.onEventSync = func(method string, params json.RawMessage, sessionID string) bool {
-		if method == "Network.responseReceived" && sessionID == "" {
-			docStatus.record(params)
+		switch method {
+		case "Page.interstitialShown":
+			interstitial359.shown(sessionID)
+			return true
+		case "Page.interstitialHidden":
+			interstitial359.hidden(sessionID)
+			return true
+		case "Page.frameNavigated":
+			// r368: cheap count inline (wire order, never
+			// overflow-dropped); frame url/id never decoded.
+			frameNav368.record(sessionID, params)
 			return true
 		}
 		return false
@@ -888,7 +907,7 @@ func (t *browserTool) drivePage(ctx context.Context, proc *browserProcess, guard
 		if ev := interstitial359.drain(); ev != "" {
 			interEv = "; " + ev
 		}
-		return nil, false, fmt.Errorf("CDP extraction evaluate: %w%s%s%s%s%s%s", err, crashEv, interEv, dialogs325.drain(), auth327b.drain(), guard.drainContinueFailed328b(), loadFail358b.drain()+cdpLog360.drain()+windowOpen364b.drain())
+		return nil, false, fmt.Errorf("CDP extraction evaluate: %w%s%s%s%s%s%s", err, crashEv, interEv, dialogs325.drain(), auth327b.drain(), guard.drainContinueFailed328b(), loadFail358b.drain()+cdpLog360.drain()+windowOpen364b.drain()+frameNav368.drain())
 	}
 	var page browserPage
 	if err := json.Unmarshal([]byte(evalValue), &page); err != nil {
@@ -905,7 +924,7 @@ func (t *browserTool) drivePage(ctx context.Context, proc *browserProcess, guard
 	if err := checkBrowserFinalURL346(ctx, guard, page.URL); err != nil {
 		return nil, false, err
 	}
-	page.Dialogs325 = dialogs325.drain() + guard.drainContinueFailed328b() + loadFail358b.drain() + cdpLog360.drain() + windowOpen364b.drain()
+	page.Dialogs325 = dialogs325.drain() + guard.drainContinueFailed328b() + loadFail358b.drain() + cdpLog360.drain() + windowOpen364b.drain() + frameNav368.drain()
 	page.Auth327b = auth327b.drain()
 	page.Interstitial359 = interstitial359.drain()
 	return &page, loadTimedOut, nil
