@@ -41,12 +41,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 )
 
 //go:embed defaults/*.md
@@ -163,13 +165,63 @@ func contentHash(content string) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// maxBuiltinManifestBytes caps the seeding manifest read. The
+// writer stores one small entry per builtin default, so 1 MiB is
+// generous while still bounded (statecap17 r265).
+const maxBuiltinManifestBytes = 1 << 20
+
+// errSkillStateRefused marks a bounded-read refusal (over-cap or
+// non-regular/symlink where refused): callers whose existing
+// semantics already skip such files map it onto their skip leg,
+// distinct from a genuine read error.
+var errSkillStateRefused = errors.New("skills: state file refused")
+
+// Bounded state-file read (statecap17 r265): plain os.ReadFile
+// blocked forever on a FIFO at the manifest path and loaded an
+// arbitrarily large file into memory; the .md legs Lstat-checked
+// then loaded whole, so a race-swapped or huge regular file was
+// read unbounded. O_NONBLOCK open, regular file only, cap+1
+// read, refuse over-cap (never truncate, never repair). The
+// manifest leg follows symlinks (current behaviour); the .md
+// legs refuse them (their Lstat pre-checks already did, matching
+// parseFile policy), closing the check/read race.
+func readSkillStateBounded(path string, capBytes int64, followSymlink bool) ([]byte, error) {
+	flags := os.O_RDONLY | syscall.O_NONBLOCK
+	if !followSymlink {
+		flags |= syscall.O_NOFOLLOW
+	}
+	f, err := os.OpenFile(path, flags, 0)
+	if err != nil {
+		if errors.Is(err, syscall.ELOOP) {
+			return nil, fmt.Errorf("%w: state file %q is not a regular file; refusing to load", errSkillStateRefused, path)
+		}
+		return nil, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("%w: state file %q is not a regular file; refusing to load", errSkillStateRefused, path)
+	}
+	data, err := io.ReadAll(io.LimitReader(f, capBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > capBytes {
+		return nil, fmt.Errorf("%w: state file %q over %d byte cap; refusing to load", errSkillStateRefused, path, capBytes)
+	}
+	return data, nil
+}
+
 // readBuiltinManifest loads the manifest in skillDir. A missing
 // manifest is an empty one (first run); a corrupt, newer-version,
 // or versionless (null / version < 1) manifest is an error, so
 // seeding fails closed instead of guessing what the user deleted
 // or edited.
 func readBuiltinManifest(skillDir string) (*builtinManifest, error) {
-	data, err := os.ReadFile(filepath.Join(skillDir, BuiltinManifestName))
+	data, err := readSkillStateBounded(filepath.Join(skillDir, BuiltinManifestName), maxBuiltinManifestBytes, true)
 	if errors.Is(err, os.ErrNotExist) {
 		return &builtinManifest{Version: builtinManifestVersion, Skills: map[string]builtinEntry{}}, nil
 	}
@@ -256,8 +308,8 @@ func existingSkillNames(skillDir string) map[string]string {
 		if err != nil || !info.Mode().IsRegular() {
 			continue
 		}
-		data, err := os.ReadFile(path)
-		if err != nil || len(data) > maxFileSize {
+		data, err := readSkillStateBounded(path, maxFileSize, false)
+		if err != nil {
 			continue
 		}
 		parsed, _ := parseSkill(entry.Name(), string(data))
@@ -335,7 +387,15 @@ func seedDefaultsFrom(skillDir string, defaults []BuiltinSkill) (SeedResult, err
 				res.Skipped++
 				continue
 			}
-			data, err := os.ReadFile(path)
+			data, err := readSkillStateBounded(path, maxFileSize, false)
+			if errors.Is(err, errSkillStateRefused) {
+				// Over-cap/non-regular: the seeded content and
+				// the manifest hash are of the small embedded
+				// default, so this file can match neither —
+				// user-edited leg, never overwritten.
+				res.Skipped++
+				continue
+			}
 			if err != nil {
 				errs = append(errs, fmt.Errorf("skills: read %q: %w", path, err))
 				continue

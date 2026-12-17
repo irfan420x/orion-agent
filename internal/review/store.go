@@ -232,6 +232,11 @@ func (s *Store) AppendLog(e LogEntry) error {
 	return f.Close()
 }
 
+// maxProposalBytes caps one proposals/*.json read (statecap17
+// r265). Proposal bodies are validated to <=8000 runes on the
+// store paths, so 1 MiB per file is generous while still bounded.
+const maxProposalBytes = 1 << 20
+
 func (s *Store) listLocked() ([]Proposal, error) {
 	entries, err := os.ReadDir(s.proposalsDir)
 	if err != nil {
@@ -246,7 +251,7 @@ func (s *Store) listLocked() ([]Proposal, error) {
 			strings.HasPrefix(entry.Name(), ".tmp-") {
 			continue
 		}
-		data, err := os.ReadFile(filepath.Join(s.proposalsDir, entry.Name()))
+		data, err := readReviewFileBounded(filepath.Join(s.proposalsDir, entry.Name()), maxProposalBytes)
 		if err != nil {
 			return nil, fmt.Errorf("review: read proposal %q: %w", entry.Name(), err)
 		}

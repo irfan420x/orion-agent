@@ -181,13 +181,14 @@ type Ledger struct {
 
 const maxLedgerBytes = 8 << 20
 
-// Bounded state-file read (statecap12 r260): plain os.ReadFile
-// blocked forever on a FIFO at the mistake-ledger path and loaded an
+// Bounded state-file read (statecap12 r260, reused for proposals
+// statecap17 r265): plain os.ReadFile blocked forever on a FIFO
+// at the state path and loaded an
 // arbitrarily large file into memory. O_NONBLOCK open, regular
 // file only, cap+1 read, refuse over-cap (never truncate).
 // Symlink-to-regular preserved (follow variant, statecap3/6/7
 // policy; local helper until internal/statefile promotes).
-func readLedgerFileBounded(path string, capBytes int64) ([]byte, error) {
+func readReviewFileBounded(path string, capBytes int64) ([]byte, error) {
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, err
@@ -223,7 +224,7 @@ func NewLedger(store *Store) (*Ledger, error) {
 		now:     time.Now,
 		entries: map[string]*ledgerEntry{},
 	}
-	data, err := readLedgerFileBounded(l.path, maxLedgerBytes)
+	data, err := readReviewFileBounded(l.path, maxLedgerBytes)
 	if errors.Is(err, os.ErrNotExist) {
 		return l, nil
 	}

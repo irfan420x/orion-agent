@@ -74,6 +74,12 @@ type reviewTriggerState struct {
 	deliveredSet map[string]bool
 }
 
+// maxReviewTriggerStateBytes caps the trigger-state.json read
+// (statecap17 r265). The reviewed-watermark map and delivered-id
+// list grow by count and are never pruned, so the cap is generous
+// (memory.json precedent) while still bounded.
+const maxReviewTriggerStateBytes = 16 << 20
+
 // reviewLoop is the App's trigger state. Created lazily by
 // ensureReviewLoop; nil when disabled or state is unreadable.
 type reviewLoop struct {
@@ -151,7 +157,7 @@ func (a *App) ensureReviewLoop() *reviewLoop {
 	loop := &reviewLoop{statePath: path, claimed: map[string]bool{}}
 	loop.state.Reviewed = map[string]int{}
 	loop.state.deliveredSet = map[string]bool{}
-	data, err := os.ReadFile(path)
+	data, err := readAppStateFileBounded(path, maxReviewTriggerStateBytes)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
 		// Fresh state.
