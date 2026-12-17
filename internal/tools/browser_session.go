@@ -786,11 +786,11 @@ func (c *bidiConn) handleBiDiEvent(method string, params json.RawMessage) {
 		c.recordDialog319(ev)
 		return
 	}
-	if method == bidiDownloadEvent347b {
-		// r347b: snapshot-leg download evidence only (BiDi
-		// cannot cancel a download); drained beside dialog
-		// evidence in the action result.
-		c.recordDialog319(browserDownloadEvidence347b(params))
+	if method == bidiFileDialogEvent350b {
+		// r350b: evidence only, never poison/setFiles — a
+		// script-opened picker must not be silent success
+		// (browser_filedialog350b.go).
+		c.recordDialog319(handleBiDiFileDialog350b(params, c.contextID))
 		return
 	}
 	if method != "network.beforeRequestSent" || c.guard == nil {
@@ -945,15 +945,16 @@ func connectBiDi(ctx, handlerCtx context.Context, port int, guard *browserGuard,
 			_, err := client.call(callCtx, method, params)
 			return err
 		})
-	if !intercept {
-		// r347b: snapshot download-evidence leg, best-effort
-		// (browser_snapdownload347b.go).
-		subscribeSnapDownload347b(ctx, conn,
-			func(callCtx context.Context, method string, params map[string]any) error {
-				_, err := client.call(callCtx, method, params)
-				return err
-			})
-	}
+	// r350b file-picker leg, best-effort like auth: every
+	// session action subscribes input.fileDialogOpened so a
+	// script-opened picker is evidence, not silent success
+	// (browser_filedialog350b.go). Wire order: main subscribe,
+	// auth subscribe, file-picker subscribe, addIntercept.
+	subscribeBiDiFileDialog350b(ctx, conn,
+		func(callCtx context.Context, method string, params map[string]any) error {
+			_, err := client.call(callCtx, method, params)
+			return err
+		})
 	if intercept {
 		// Fail closed: without per-request interception a
 		// navigate/click could redirect/post to loopback/private

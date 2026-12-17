@@ -53,6 +53,12 @@ func browserSubscribeEvents326b(intercept bool) []string {
 // is the verdict. Every other method delegates to
 // overflowVerdict (network/Fetch legs unchanged).
 func (c *bidiConn) overflowVerdict326b(method string, params json.RawMessage) (string, any, bool) {
+	if method == bidiFileDialogEvent350b {
+		// r350b: evidence-only leg blocked nothing — no verdict
+		// is owed and there is no close-picker command to send;
+		// overflow evidence is lost (browser_filedialog350b.go).
+		return "", nil, false
+	}
 	if method == bidiAuthEvent329 && !c.interceptLeg {
 		// r344b: read-only leg blocked nothing — no verdict is
 		// owed and a fire-and-forget cancel could steal another
