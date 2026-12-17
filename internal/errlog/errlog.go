@@ -41,6 +41,11 @@ const (
 	maxMessageBytes     = 8 << 10
 	maxDedupeEntries    = 256
 	fileName            = "errors.log"
+	// maxReadTailFileBytes bounds how much of one log file
+	// ReadTail scans (r256): rotation caps a legit file at
+	// MaxBytes (5 MiB default), so a larger file is planted or
+	// hand-grown and only its tail window is searched.
+	maxReadTailFileBytes = 16 << 20
 )
 
 // Entry is one structured error-log line.
@@ -375,11 +380,37 @@ func ReadTail(dir string, n int, filter Filter) ([]Entry, error) {
 	var out []Entry
 	contains := strings.ToLower(filter.Contains)
 	for _, path := range files {
-		f, err := os.Open(path)
+		// Match the writer's policy (r256): O_NOFOLLOW +
+		// regular-file only, O_NONBLOCK so a FIFO planted at
+		// the log path cannot block the reader forever on
+		// open. Refused files skip like a missing file.
+		f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 		if err != nil {
 			continue // missing current file = no errors yet
 		}
-		sc := bufio.NewScanner(f)
+		fi, err := f.Stat()
+		if err != nil || !fi.Mode().IsRegular() {
+			_ = f.Close()
+			continue
+		}
+		br := bufio.NewReaderSize(f, 64<<10)
+		if fi.Size() > maxReadTailFileBytes {
+			// Oversized: scan only the tail window so the
+			// newest entries still return with bounded work.
+			if _, err := f.Seek(fi.Size()-maxReadTailFileBytes, io.SeekStart); err != nil {
+				_ = f.Close()
+				continue
+			}
+			// Discard the partial first line in fragments
+			// (it may exceed the scanner's line cap).
+			for {
+				_, rerr := br.ReadSlice('\n')
+				if rerr != bufio.ErrBufferFull {
+					break
+				}
+			}
+		}
+		sc := bufio.NewScanner(br)
 		sc.Buffer(make([]byte, 0, 64<<10), 1<<20)
 		for sc.Scan() {
 			var e Entry
