@@ -102,6 +102,11 @@ const (
 	launchMaxArgs       = 16
 	launchMaxArgLen     = 256
 	launchQueryTimeout  = 2 * time.Second
+	// statecap33 r282: .desktop reads are bounded — a FIFO plant
+	// in a user applications dir blocked plain os.ReadFile
+	// forever and a huge/symlinked file loaded unbounded. Real
+	// .desktop files are a few KiB; 1 MiB is generous.
+	launchDesktopMaxBytes = 1 << 20
 )
 
 type launchTool struct {
@@ -150,7 +155,12 @@ func newLaunchTool() *launchTool {
 		startShell: launchStartShell,
 		lookPath:   exec.LookPath,
 		readDir:    os.ReadDir,
-		readFile:   os.ReadFile,
+		// statecap33 r282: bounded regular-file read; follows
+		// symlink-to-regular (flatpak/snap exports) exactly as
+		// os.ReadFile did, refuses FIFO/non-regular/over-cap.
+		readFile: func(path string) ([]byte, error) {
+			return readRegularFileBounded(path, launchDesktopMaxBytes)
+		},
 		stat:       os.Stat,
 		procScan:   launchScanProcs,
 		pidAlive:   launchPIDAlive,
