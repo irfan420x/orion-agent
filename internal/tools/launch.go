@@ -241,7 +241,10 @@ func realLaunchSessionProbe() launchSessionProbe {
 // both the open and its verification fail however healthy the
 // desktop is (CLI Downloads verify FAIL, 2026-12-16).
 func launchEnv() ([]string, launchSessionState) {
-	env, recovered := fillSessionEnv(scrubEnv(), realLaunchSessionProbe())
+	// r254: DBUS_SESSION_BUS_ADDRESS kept by name — a GUI app
+	// needs the daemon's own session bus; fillSessionEnv only
+	// recovers a default runtime-dir bus when it is missing.
+	env, recovered := fillSessionEnv(scrubEnvKeeping("DBUS_SESSION_BUS_ADDRESS"), realLaunchSessionProbe())
 	st := launchSessionState{recovered: recovered}
 	for _, kv := range env {
 		if strings.HasPrefix(kv, "DISPLAY=") || strings.HasPrefix(kv, "WAYLAND_DISPLAY=") {

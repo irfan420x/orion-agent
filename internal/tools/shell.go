@@ -241,55 +241,6 @@ const (
 // ANSIBLE_LIBRARY_EXTRA and ENV/DISPLAY/JAVA_HOME/MAGICK_HOME/
 // WINEPREFIX stay byte-identical.
 //
-// The r250 residuals (restored r253: envres4 stale-base
-// promotion 07b7c1c7 dropped all 49 legs; envres250 test was
-// red on main) are envres3's named next census plus direct
-// twins: CPATH/C_INCLUDE_PATH/CPLUS_INCLUDE_PATH/OBJC_INCLUDE_PATH/
-// LIBRARY_PATH/GCC_EXEC_PREFIX/COMPILER_PATH and PKG_CONFIG_PATH/
-// PKG_CONFIG_LIBDIR hijack header/library/tool lookup (CPATH and
-// LIBRARY_PATH probe-verified), ASAN/UBSAN/MSAN/TSAN/LSAN_OPTIONS
-// carry log_path file writes and external_symbolizer_path programs
-// (UBSAN log_path probe-verified), MAKEFILES/GNUMAKEFLAGS (make
-// 4.4+)/CONFIG_SITE/CONFIG_SHELL are build startup code
-// (MAKEFILES $(shell) probe-verified), the ERL_*/ELIXIR_ERL_OPTIONS/
-// MIX_HOME, GHC_*/CABAL_*/STACK_YAML, JULIA_LOAD_PATH/
-// JULIA_DEPOT_PATH/JULIA_PROJECT, NIX_CONFIG/NIX_PATH/NIX_CONF_DIR/
-// NIX_REMOTE/NIX_SSL_CERT_FILE/NIX_USER_CONF_FILES and
-// CAML_LD_LIBRARY_PATH/OCAMLPATH/PLTCOLLECTS/GUIX_LOAD_PATH names
-// are language load-path/config/daemon substitution, and
-// NODE_REPL_EXTERNAL_MODULE plus NPM_CONFIG_SCRIPT_SHELL/
-// USERCONFIG/GLOBALCONFIG/CAFILE/STRICT_SSL and PIP_CONFIG_FILE
-// are module load or config that itself names programs/TLS trust
-// (node REPL module and npm script-shell/userconfig
-// probe-verified). Exact names only: CPATH_EXTRA, MY_CPATH,
-// ASAN_OPTIONS_EXTRA, NPM_CONFIG_LOGLEVEL, NPM_CONFIG_REGISTRY
-// (registry mirrors stay owner residuals), PIP_INDEX_URL, GOPROXY
-// and ENV stay byte-identical.
-//
-// The r253 residuals are the r251 note's named next census plus
-// direct twins: SALT/PUPPET/GSETTINGS/GTK/ALSA/PIPEWIRE/HELM/
-// TEXMF/GEMRC/BUNDLE/VAGRANT/AZURE/CLOUDSDK/DBT/AIRFLOW/SPARK/
-// HADOOP/YARN/HIVE/BLENDER/MPV/VLC/LYNX/SCREEN/ZELLIJ/KITTY/
-// WEZTERM/STARSHIP/COMPOSER/GUILE/CL_SOURCE_REGISTRY/RCLONE/
-// SVN/GNUTLS/SOFTHSM2/P4 config names substitute configuration
-// that itself names programs, credentials or plugin/script load
-// (WEZTERM_CONFIG_FILE is Lua code, AIRFLOW_HOME and VAGRANT_HOME
-// and COMPOSER_HOME carry plugins, LYNX_CFG names downloader/
-// printer programs, SCREENRC is startup commands), P4EDITOR/
-// P4MERGE/P4DIFF/MYSQL_PAGER/
-// PSQL_PAGER/BAT_PAGER/BORG_RSH are programs other tools launch,
-// VAULT_ADDR/NOMAD_ADDR/CONSUL_HTTP_ADDR/ETCDCTL_ENDPOINTS/
-// CUPS_SERVER/P4PORT/BORG_REPO/RESTIC_REPOSITORY/TMUX_TMPDIR
-// redirect the daemon/session a child talks to, and
-// BORG_PASSPHRASE/GNUPG_PASSPHRASE/SSH_PASSPHRASE are plain
-// secrets no substring leg catches (PASSPHRASE is not a PASS
-// component). Exact names only: BROWSER_EXTRA, MY_BROWSER,
-// VAULT_ADDR_EXTRA, GEMRC_EXTRA, SCREENRC_EXTRA,
-// AIRFLOW_HOME_EXTRA and ENV/DISPLAY/JAVA_HOME/TERMINAL/
-// BROWSER/DATABASE_URL stay byte-identical (BROWSER kept by
-// r236/r245 kept-legs; xdg-open exec probe in r253 note,
-// Atlas decision).
-//
 // Two AUTH-named variables get a conscious decision, not the
 // substring rule's accident. XAUTHORITY is preserved: it is a
 // path to the X cookie file, not a credential, and a GUI child
@@ -325,9 +276,8 @@ const (
 // build-tool/runtime-hook residuals (r233), the GIT_* family
 // (r234), the non-GIT twins/plugin/config/build bypass
 // residuals (r236) and the JVM-opts/config/daemon/startup/
-// transport residuals (r245) the driver/module/config/
-// notebook/build-plugin/daemon residuals (r251) and the
-// config/plugin/program/daemon/passphrase residuals (r253). Exact names only — near-names such as
+// transport residuals (r245) and the driver/module/config/
+// notebook/build-plugin/daemon residuals (r251). Exact names only — near-names such as
 // LD_AUDIT_FILE or MY_RUBYOPT are ordinary variables.
 var scrubExactEnvNames = map[string]bool{
 	"SSH_AUTH_SOCK":  true,
@@ -671,134 +621,6 @@ var scrubExactEnvNames = map[string]bool{
 	"DBUS_SYSTEM_BUS_ADDRESS": true,
 	"SYSTEMD_UNIT_PATH":       true,
 	"SYSTEMD_SYSVINIT_PATH":   true,
-	// r250 compiler (restored r253, dropped by 07b7c1c7)/pkg-config paths.
-	"CPATH":              true,
-	"C_INCLUDE_PATH":     true,
-	"CPLUS_INCLUDE_PATH": true,
-	"OBJC_INCLUDE_PATH":  true,
-	"LIBRARY_PATH":       true,
-	"GCC_EXEC_PREFIX":    true,
-	"COMPILER_PATH":      true,
-	"PKG_CONFIG_PATH":    true,
-	"PKG_CONFIG_LIBDIR":  true,
-	// r250 sanitizer options (log_path/external_symbolizer_path).
-	"ASAN_OPTIONS":  true,
-	"UBSAN_OPTIONS": true,
-	"MSAN_OPTIONS":  true,
-	"TSAN_OPTIONS":  true,
-	"LSAN_OPTIONS":  true,
-	// r250 build startup (GNUMAKEFLAGS is make 4.4+).
-	"MAKEFILES":    true,
-	"GNUMAKEFLAGS": true,
-	"CONFIG_SITE":  true,
-	"CONFIG_SHELL": true,
-	// r250 Erlang/Elixir load path/config.
-	"ERL_FLAGS":          true,
-	"ERL_AFLAGS":         true,
-	"ERL_ZFLAGS":         true,
-	"ERL_LIBS":           true,
-	"ELIXIR_ERL_OPTIONS": true,
-	"MIX_HOME":           true,
-	// r250 Haskell config/load path.
-	"GHC_ENVIRONMENT":  true,
-	"GHC_PACKAGE_PATH": true,
-	"CABAL_CONFIG":     true,
-	"CABAL_DIR":        true,
-	"STACK_YAML":       true,
-	// r250 Julia load path/project.
-	"JULIA_LOAD_PATH":  true,
-	"JULIA_DEPOT_PATH": true,
-	"JULIA_PROJECT":    true,
-	// r250 Nix config/daemon/TLS (NIX_REMOTE daemon redirect).
-	"NIX_CONFIG":          true,
-	"NIX_PATH":            true,
-	"NIX_CONF_DIR":        true,
-	"NIX_REMOTE":          true,
-	"NIX_SSL_CERT_FILE":   true,
-	"NIX_USER_CONF_FILES": true,
-	// r250 Node/npm/pip module/config (registry stays owner).
-	"NODE_REPL_EXTERNAL_MODULE": true,
-	"NPM_CONFIG_SCRIPT_SHELL":   true,
-	"NPM_CONFIG_USERCONFIG":     true,
-	"NPM_CONFIG_GLOBALCONFIG":   true,
-	"NPM_CONFIG_CAFILE":         true,
-	"NPM_CONFIG_STRICT_SSL":     true,
-	"PIP_CONFIG_FILE":           true,
-	// r250 OCaml/Racket/Guix load paths.
-	"CAML_LD_LIBRARY_PATH": true,
-	"OCAMLPATH":            true,
-	"PLTCOLLECTS":          true,
-	"GUIX_LOAD_PATH":       true,
-	// r253 config/plugin/script load.
-	"SALT_CONFIG_DIR":             true,
-	"PUPPET_CONFDIR":              true,
-	"PUPPET_CODEDIR":              true,
-	"GSETTINGS_SCHEMA_DIR":        true,
-	"GTK_EXE_PREFIX":              true,
-	"GTK_DATA_PREFIX":             true,
-	"GTK_IM_MODULE_FILE":          true,
-	"ALSA_CONFIG_PATH":            true,
-	"PIPEWIRE_CONFIG_DIR":         true,
-	"PIPEWIRE_MODULE_DIR":         true,
-	"WIREPLUMBER_CONFIG_DIR":      true,
-	"HELM_CONFIG_HOME":            true,
-	"HELM_DATA_HOME":              true,
-	"TEXMFVAR":                    true,
-	"TEXMFCONFIG":                 true,
-	"GEMRC":                       true,
-	"BUNDLE_PATH":                 true,
-	"VAGRANT_HOME":                true,
-	"AZURE_CONFIG_DIR":            true,
-	"CLOUDSDK_CONFIG":             true,
-	"DBT_PROFILES_DIR":            true,
-	"AIRFLOW_HOME":                true,
-	"AIRFLOW_CONFIG":              true,
-	"SPARK_CONF_DIR":              true,
-	"HADOOP_CONF_DIR":             true,
-	"YARN_CONF_DIR":               true,
-	"HIVE_CONF_DIR":               true,
-	"BLENDER_USER_SCRIPTS":        true,
-	"BLENDER_SYSTEM_SCRIPTS":      true,
-	"MPV_HOME":                    true,
-	"MPLAYER_HOME":                true,
-	"VLC_PLUGIN_PATH":             true,
-	"LYNX_CFG":                    true,
-	"SCREENRC":                    true,
-	"ZELLIJ_CONFIG_DIR":           true,
-	"KITTY_CONFIG_DIRECTORY":      true,
-	"WEZTERM_CONFIG_FILE":         true,
-	"STARSHIP_CONFIG":             true,
-	"COMPOSER_HOME":               true,
-	"GUILE_LOAD_PATH":             true,
-	"GUILE_LOAD_COMPILED_PATH":    true,
-	"CL_SOURCE_REGISTRY":          true,
-	"RCLONE_CONFIG":               true,
-	"SVN_CONFIG_DIR":              true,
-	"GNUTLS_SYSTEM_PRIORITY_FILE": true,
-	"SOFTHSM2_CONF":               true,
-	"P4CONFIG":                    true,
-	// r253 program vars.
-	"P4EDITOR":    true,
-	"P4MERGE":     true,
-	"P4DIFF":      true,
-	"MYSQL_PAGER": true,
-	"PSQL_PAGER":  true,
-	"BAT_PAGER":   true,
-	"BORG_RSH":    true,
-	// r253 daemon/session redirect.
-	"VAULT_ADDR":        true,
-	"NOMAD_ADDR":        true,
-	"CONSUL_HTTP_ADDR":  true,
-	"ETCDCTL_ENDPOINTS": true,
-	"CUPS_SERVER":       true,
-	"P4PORT":            true,
-	"BORG_REPO":         true,
-	"RESTIC_REPOSITORY": true,
-	"TMUX_TMPDIR":       true,
-	// r253 plain secrets.
-	"BORG_PASSPHRASE":  true,
-	"GNUPG_PASSPHRASE": true,
-	"SSH_PASSPHRASE":   true,
 }
 
 // scrubEnvNamePrefix reports whether an upper-cased name belongs
@@ -816,8 +638,29 @@ func scrubEnvNamePrefix(upper string) bool {
 
 func scrubEnv() []string { return scrubEnvMode(accessmode.Default) }
 
+// scrubEnvKeeping is scrubEnv for Orion's own exec sites whose
+// documented contract needs specific daemon session variables the
+// exact-name legs drop for model-driven shell/code children
+// (r254: DBUS_SESSION_BUS_ADDRESS for browser/desktop helpers/
+// launch, SSL_CERT_*/FONTCONFIG_* for Chromium). Only the
+// exact-name leg is bypassed, only for the listed names; every
+// other leg — secret-name substrings, credential proxy, URL
+// password, query credential, secret-shaped value — still
+// applies, so a secret-shaped value under a kept name drops.
+func scrubEnvKeeping(keep ...string) []string {
+	set := make(map[string]bool, len(keep))
+	for _, k := range keep {
+		set[strings.ToUpper(k)] = true
+	}
+	return scrubEnvModeKeep(accessmode.Default, set)
+}
+
 // scrubEnvMode is scrubEnv under an access mode (see above).
 func scrubEnvMode(mode accessmode.Mode) []string {
+	return scrubEnvModeKeep(mode, nil)
+}
+
+func scrubEnvModeKeep(mode accessmode.Mode, keep map[string]bool) []string {
 	if mode.Full() {
 		return os.Environ()
 	}
@@ -825,7 +668,7 @@ func scrubEnvMode(mode accessmode.Mode) []string {
 	for _, kv := range os.Environ() {
 		key, value, _ := strings.Cut(kv, "=")
 		upper := strings.ToUpper(key)
-		if scrubExactEnvNames[upper] || scrubEnvNamePrefix(upper) {
+		if (scrubExactEnvNames[upper] && !keep[upper]) || scrubEnvNamePrefix(upper) {
 			continue
 		}
 		if upper != "XAUTHORITY" && (strings.HasPrefix(upper, "ORION_") ||

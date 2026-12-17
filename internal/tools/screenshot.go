@@ -392,9 +392,9 @@ func defaultExecCmd(ctx context.Context, name string, args ...string) (string, e
 	cmd := exec.CommandContext(ctx, name, args...)
 	// Scrubbed env (audit P1-3/P2-5): capture backends need
 	// the desktop session (DISPLAY/WAYLAND_DISPLAY/
-	// XDG_RUNTIME_DIR/DBUS_SESSION_BUS_ADDRESS survive
-	// scrubEnv) but never the daemon's credentials.
-	cmd.Env = scrubEnv()
+	// XDG_RUNTIME_DIR survive scrubEnv; DBUS_SESSION_BUS_ADDRESS
+	// is kept by name, r254) but never the daemon's credentials.
+	cmd.Env = scrubEnvKeeping("DBUS_SESSION_BUS_ADDRESS")
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error {
 		if cmd.Process != nil {

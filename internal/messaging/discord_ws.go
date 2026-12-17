@@ -116,7 +116,28 @@ func dialDiscordWebSocket(ctx context.Context, rawURL string) (*discordWSConn, e
 		return fail(fmt.Errorf("discord: write gateway handshake: %w", err))
 	}
 	br := bufio.NewReader(conn)
-	status, err := br.ReadString('\n')
+	// Bounded handshake (statecap7 r255, CDP twin in
+	// internal/tools/cdp.go): the deadline bounds time, not bytes —
+	// a fast peer streaming one huge line was buffered whole by
+	// ReadString and echoed in the refusal error. ReadSlice
+	// fragments cut at a 16KiB total budget instead.
+	readLine := func(budget *int) (string, error) {
+		var line []byte
+		for {
+			frag, err := br.ReadSlice('\n')
+			if len(frag) > *budget {
+				return "", fmt.Errorf("discord: gateway handshake headers over cap")
+			}
+			*budget -= len(frag)
+			line = append(line, frag...)
+			if err == bufio.ErrBufferFull {
+				continue
+			}
+			return string(line), err
+		}
+	}
+	budget := 16 << 10
+	status, err := readLine(&budget)
 	if err != nil {
 		return fail(fmt.Errorf("discord: read gateway handshake: %w", err))
 	}
@@ -125,7 +146,7 @@ func dialDiscordWebSocket(ctx context.Context, rawURL string) (*discordWSConn, e
 	}
 	accept := ""
 	for {
-		line, err := br.ReadString('\n')
+		line, err := readLine(&budget)
 		if err != nil {
 			return fail(fmt.Errorf("discord: read gateway handshake headers: %w", err))
 		}

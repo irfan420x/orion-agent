@@ -14,10 +14,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -317,8 +319,46 @@ type crashState struct {
 	LastStallNotify int64 `json:"last_stall_notify_unix,omitempty"`
 }
 
+// Bounded state-file reads (statecap7 r255). loadCrashState and
+// CheckOffsetState run on daemon startup paths; the plain
+// os.ReadFile they used blocked forever on a FIFO at the state
+// path and loaded an arbitrarily large file into memory. The open
+// is O_NONBLOCK, the opened file must be regular, and the read is
+// capped at cap+1 (refuse, never truncate). Symlinks to regular
+// files keep working (follow variant, statecap3/6 policy; local
+// helper until internal/statefile promotes to main).
+const (
+	maxCrashStateBytes  = 64 << 10
+	maxOffsetStateBytes = 256 << 10 // = gateway loader cap (messaging)
+)
+
+var errStateOverCap = errors.New("state file over cap")
+
+func readStateFileBounded(path string, cap int64) ([]byte, error) {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("state file %q is not a regular file; refusing to load", path)
+	}
+	data, err := io.ReadAll(io.LimitReader(f, cap+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > cap {
+		return nil, errStateOverCap
+	}
+	return data, nil
+}
+
 func loadCrashState(path string) crashState {
-	raw, err := os.ReadFile(path)
+	raw, err := readStateFileBounded(path, maxCrashStateBytes)
 	if err != nil {
 		return crashState{}
 	}
@@ -546,9 +586,12 @@ func DecideStall(snap PollSnapshot, daemonStart, now time.Time, th StallThreshol
 // startup self-check can report offset integrity in one line
 // before polling starts. The error never echoes file content.
 func CheckOffsetState(path string) error {
-	raw, err := os.ReadFile(path)
+	raw, err := readStateFileBounded(path, maxOffsetStateBytes)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
+	}
+	if errors.Is(err, errStateOverCap) {
+		return errors.New("offset state is corrupt (over cap)")
 	}
 	if err != nil {
 		return fmt.Errorf("offset state unreadable: %w", err)

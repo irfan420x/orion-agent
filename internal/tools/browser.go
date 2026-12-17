@@ -526,7 +526,11 @@ func reapBrowser(cmd *exec.Cmd) error {
 // the choke-point already removes every credential class we
 // know how to name.
 func browserChildEnv() []string {
-	env := scrubEnv()
+	// r254: the FONTCONFIG_*/SSL_CERT_*/DBUS legs above are
+	// exact-name drops for shell children; Chromium's documented
+	// need keeps them here (value legs still apply).
+	env := scrubEnvKeeping("DBUS_SESSION_BUS_ADDRESS", "SSL_CERT_FILE",
+		"SSL_CERT_DIR", "FONTCONFIG_FILE", "FONTCONFIG_PATH")
 	out := env[:0]
 	for _, kv := range env {
 		if strings.HasPrefix(kv, "DISPLAY=") || strings.HasPrefix(kv, "WAYLAND_DISPLAY=") {
