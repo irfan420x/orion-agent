@@ -210,7 +210,14 @@ var nonPublicIPNets = func() []*net.IPNet {
 		"240.0.0.0/4",   // reserved (includes 255.255.255.255)
 		"2001:db8::/32", // IPv6 documentation
 		"64:ff9b::/96",  // IPv6 NAT64 well-known prefix
-		"198.18.0.0/15", // benchmarking (RFC 2544) — non-public by
+		// r339 embedding/site-local ranges net.IP misses:
+		// each can carry or reach a non-public IPv4/LAN
+		// target while looking like a public IPv6 literal.
+		"fec0::/10",      // IPv6 site-local (deprecated, RFC 3879)
+		"2002::/16",      // 6to4: embeds an IPv4 (2002:7f00:1:: = 127.0.0.1)
+		"64:ff9b:1::/48", // NAT64 local-use (RFC 6052): embeds an IPv4
+		"2001::/32",      // Teredo (RFC 4380): embeds an IPv4
+		"198.18.0.0/15",  // benchmarking (RFC 2544) — non-public by
 		// default. The old global exception for this range (this
 		// deployment's egress DNS maps public hosts there) now lives
 		// in deployment configuration instead: config
