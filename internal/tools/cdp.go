@@ -361,7 +361,17 @@ type cdpClient struct {
 	nextID  int
 	pending map[int]chan cdpReply
 	onEvent func(method string, params json.RawMessage, sessionID string)
-	done    chan struct{}
+	// onEventSync, when set, is offered every event on the
+	// reader goroutine before async dispatch (r365): returning
+	// true handles it inline, in wire order. Only for cheap,
+	// non-blocking, order-sensitive recorders — the handler
+	// must never call back into the client (reply routing is
+	// this goroutine; it would deadlock), resolve DNS, or
+	// block. Async handlers lose wire order (goroutine per
+	// event), which let a redirect 301 overwrite the final
+	// 200 in mainDocStatus300 (browser_redirectorder365).
+	onEventSync func(method string, params json.RawMessage, sessionID string) bool
+	done        chan struct{}
 	// closing/inflight/cond are the deterministic teardown state
 	// machine (guarded by mu): quiesceEvents sets closing and
 	// waits for inflight handlers to reach zero before the
@@ -631,6 +641,12 @@ func (c *cdpClient) dispatchEvent(method string, params json.RawMessage) {
 }
 
 func (c *cdpClient) dispatchEventSession(method string, params json.RawMessage, sessionID string) {
+	// r365: sync recorders first, inline on the reader, so
+	// their state follows wire order; they owe no verdict, so
+	// they are not inflight-tracked and never overflow-dropped.
+	if c.onEventSync != nil && c.onEventSync(method, params, sessionID) {
+		return
+	}
 	if c.onEvent == nil {
 		return
 	}

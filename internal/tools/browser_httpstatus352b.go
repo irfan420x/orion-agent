@@ -78,9 +78,10 @@ func (s *mainDocStatus300) status(frameID string) int {
 	return 0
 }
 
-// awaitStatus300 closes the async-handler race: event handlers
-// run on their own goroutines, so the responseReceived record
-// can lag the load event by scheduling, not by wire order. For
+// awaitStatus300 closes the late-final-hop race: since r365
+// the record runs inline on the reader in wire order, but a
+// final-hop responseReceived can still arrive after load and
+// evaluate. For
 // http/https navigations, poll briefly (bounded, ctx-aware)
 // while no status is recorded yet OR the recorded status is a
 // 3xx redirect hop whose final-hop handler may still lag
