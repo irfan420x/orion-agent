@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -92,5 +93,19 @@ func TestBrowserInterstitial359ExtractEvidence(t *testing.T) {
 	}
 	if !strings.Contains(out, "interstitial") || !strings.Contains(out, "not the requested content") {
 		t.Fatalf("result missing interstitial evidence:\n%s", out)
+	}
+}
+
+func TestBrowserInterstitial359WiringPin362(t *testing.T) {
+	// r362: ca2fca56 restored loadfail/cdplog by dropping these
+	// legs; pin drivePage wiring so the next drop fails loudly.
+	src, err := os.ReadFile("browser.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`"Page.interstitialShown"`, `"Page.interstitialHidden"`, "interstitial359.shown(sessionID)", "interstitial359.hidden(sessionID)", "page.Interstitial359 = interstitial359.drain()", "loadFail358b.record(sessionID, params)", "cdpLog360.record(sessionID, params)"} {
+		if !strings.Contains(string(src), want) {
+			t.Fatalf("browser.go missing wiring %q", want)
+		}
 	}
 }

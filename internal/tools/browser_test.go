@@ -58,6 +58,10 @@ type fakeCDP struct {
 	docStatuses    []int
 	subDocStatus   int
 	childDocStatus int
+	// docLoadFail358b (r358b, restored r362): when non-empty, a
+	// main-session Network.loadingFailed Document event with
+	// this errorText is emitted before load.
+	docLoadFail358b string
 }
 
 func newFakeCDP(t *testing.T) *fakeCDP {
@@ -198,6 +202,15 @@ func (f *fakeCDP) serveWS(w http.ResponseWriter, r *http.Request) {
 						},
 					})
 					<-f.verdictCh // wait for continue/fail before load
+				}
+				if f.docLoadFail358b != "" {
+					sendJSON(map[string]any{
+						"method": "Network.loadingFailed",
+						"params": map[string]any{
+							"requestId": "doc-1", "type": "Document",
+							"errorText": f.docLoadFail358b,
+						},
+					})
 				}
 				if f.interstitial359 {
 					sendJSON(map[string]any{
