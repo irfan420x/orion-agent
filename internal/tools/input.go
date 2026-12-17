@@ -175,6 +175,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 	"unicode/utf8"
 
@@ -217,6 +218,11 @@ const (
 	inputMoveSettle     = 100 * time.Millisecond
 	inputYdotoolTimeout = 10 * time.Second
 	inputKWinTimeout    = 5 * time.Second // same as ground's KWin timeout
+	// inputKWinMaxOutput caps the KWin oracle's stdout (r320):
+	// cursor+screen+window JSON is ~200 bytes/window, so 1 MiB
+	// is thousands of windows; past it the helper is spewing,
+	// not reporting, and a truncated oracle must never parse.
+	inputKWinMaxOutput  = 1 << 20
 	inputKWinHelperFile = "input-kwin-helper.py"
 	// inputScreenCacheTTL bounds how long the cached screen size
 	// may be trusted for the fail-fast coordinate check
@@ -1138,6 +1144,25 @@ func (t *inputTool) checkDaemon() error {
 	return nil
 }
 
+// armInputGroupKill puts an input child in its own process
+// group and kills the whole group on context cancel (r320,
+// mirroring screenshot defaultExecCmd): bare CommandContext
+// kills only the direct child, then Run blocks on pipe EOF
+// until a pipe-holding grandchild exits — the KWin helper
+// spawns journalctl — defeating the timeout and orphaning the
+// grandchild. WaitDelay bounds the pipe wait regardless. Kill
+// scope is the child's own new group only; no argv/env change.
+func armInputGroupKill(cmd *exec.Cmd) {
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error {
+		if cmd.Process != nil {
+			return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		}
+		return nil
+	}
+	cmd.WaitDelay = 2 * time.Second
+}
+
 // defaultYdotool runs the ydotool client with a per-call timeout.
 // stdin is passed through only for `type --file -`; every other
 // call passes "".
@@ -1149,6 +1174,7 @@ func (t *inputTool) defaultYdotool(ctx context.Context, stdin string, args ...st
 	cctx, cancel := context.WithTimeout(ctx, inputYdotoolTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(cctx, path, args...)
+	armInputGroupKill(cmd)
 	// Scrubbed env (audit P1-3/P2-5) with session recovery
 	// (r302): YDOTOOL_SOCKET / XDG_RUNTIME_DIR survive scrubEnv,
 	// DBUS_SESSION_BUS_ADDRESS is kept by name (r254), and
@@ -1219,25 +1245,33 @@ func (t *inputTool) defaultRunKWinHelper(ctx context.Context, helperPath string)
 	hctx, cancel := context.WithTimeout(ctx, inputKWinTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(hctx, "python3", append([]string{helperPath}, sensitiveWindowTitles...)...)
+	armInputGroupKill(cmd)
 	// Scrubbed env (audit P1-3/P2-5) with session recovery
 	// (r302), as in ground's helper: the KWin oracle needs the
 	// session bus/display even when the daemon started outside
 	// the session.
 	cmd.Env = t.sessionChildEnv()
-	var stdout bytes.Buffer
+	// Stdout is the oracle JSON; cap it (r320) like stderr —
+	// a spewing helper must not buffer unboundedly in the
+	// daemon, and truncated JSON must never reach the parser.
+	stdout := &cappedWriter{buf: &bytes.Buffer{}, limit: inputKWinMaxOutput}
 	// Stderr rides inside the error the model reads; cap its
 	// capture (M-G2), as in ground's runHelperProcess.
 	stderr := &cappedWriter{buf: &bytes.Buffer{}, limit: 16 * 1024}
-	cmd.Stdout = &stdout
+	cmd.Stdout = stdout
 	cmd.Stderr = stderr
 	if err := cmd.Run(); err != nil {
 		stderrText, _, _ := stderr.snapshot()
 		return nil, fmt.Errorf("KWin cursor helper failed: %v (stderr: %s)", err, strings.TrimSpace(stderrText))
 	}
-	if stdout.Len() == 0 {
+	out, exceeded, total := stdout.snapshot()
+	if exceeded {
+		return nil, fmt.Errorf("KWin cursor helper output exceeds %d bytes (total %d): refusing truncated oracle", inputKWinMaxOutput, total)
+	}
+	if len(out) == 0 {
 		return nil, fmt.Errorf("KWin cursor helper produced no output")
 	}
-	return stdout.Bytes(), nil
+	return []byte(out), nil
 }
 
 // readCursor asks KWin for the true cursor position (plus screen
