@@ -1,6 +1,7 @@
 package core
 
 import (
+	"bytes"
 	"fmt"
 	"strings"
 
@@ -230,8 +231,35 @@ func trimHistoryToBudget(msgs []model.Message, budget int) ([]model.Message, tri
 	}
 	var stats trimStats
 	drop := make([]bool, len(out))
-	// Phase 1: drop the oldest droppable units until the window
-	// fits or nothing droppable remains. Units are oldest-first,
+	// Chunked eviction (round 247, cache prefix): the drop
+	// amount is rounded UP to a quarter-budget block multiple,
+	// anchored at the start of the transcript. Dropping exactly
+	// the excess slides the history front by the new content's
+	// size on EVERY over-budget step, so message[1] changes
+	// every call and a provider prompt cache match stops at the
+	// system prompt (measured 4.5k hit / 76k prompt). A plain
+	// low-water mark does not fix it either: the trim is
+	// recomputed from the full transcript each step, so it
+	// slides at the lower total instead. Block quantization
+	// pins the front while the excess grows within its block —
+	// those steps are append-only and the whole prefix can hit
+	// — and the front moves in one chunk per block of growth.
+	// The in-turn transcript is append-only, so the anchor is
+	// stable exactly where this binds. The cost is the oldest
+	// context leaving in one chunk up to a quarter-budget
+	// earlier than the slide would have dropped it, and the
+	// average prompt shrinks (it oscillates cap-block..cap
+	// instead of sitting at the cap). Small budgets keep the
+	// old exact-fit behaviour: the cacheable prefix there is
+	// too small to trade context for.
+	dropTarget := total - budget
+	if block := budget / 4; block >= 1024 {
+		dropTarget = (dropTarget + block - 1) / block * block
+	}
+	droppedTokens := 0
+	// Phase 1: drop the oldest droppable units until the drop
+	// target is met or nothing droppable remains.
+	// Units are oldest-first,
 	// so the most recent turns survive longest. Three units are
 	// never dropped: any unit holding system-role content (the
 	// system prompt, the recall sections), the unit holding the
@@ -241,7 +269,7 @@ func trimHistoryToBudget(msgs []model.Message, budget int) ([]model.Message, tri
 	// exceeds the budget, phase 2 truncates it instead).
 	units := historyUnits(out)
 	for ui, u := range units {
-		if total <= budget {
+		if droppedTokens >= dropTarget {
 			break
 		}
 		system := false
@@ -263,6 +291,7 @@ func trimHistoryToBudget(msgs []model.Message, budget int) ([]model.Message, tri
 		for i := u[0]; i < u[1]; i++ {
 			drop[i] = true
 			total -= costs[i]
+			droppedTokens += costs[i]
 			stats.dropped++
 		}
 	}
@@ -333,13 +362,9 @@ func trimHistoryToBudget(msgs []model.Message, budget int) ([]model.Message, tri
 // recentWindowBudget is the token budget for the recent-history
 // window fed to the model each turn (M-H6): an eighth of the
 // history budget, floored so a tiny configured budget still
-// carries a few turns and capped flat at 4096 so a huge context
-// window does not re-inflate per-turn cost (histcap r245: the
-// saturated derived leg, 65536/8 = 8192, was 62.4% of every
-// call and is resent on every step; 4096 keeps a simple turn
-// under 25k while recall covers older facts). Budgets at or
-// below 32768 already yielded at most 4096 and are unchanged.
-// The window is continuity, not archive, and the rest of the
+// carries a few turns and capped so a huge context window does
+// not re-inflate per-turn cost. The window is continuity, not
+// archive — recall covers older facts — and the rest of the
 // history budget is headroom for the system prompt, recall, and
 // in-turn tool results. trimHistoryToBudget remains the
 // per-step backstop.
@@ -348,41 +373,231 @@ func recentWindowBudget(maxHistory int) int {
 	if budget < 1024 {
 		budget = 1024
 	}
-	if budget > 4096 {
-		budget = 4096
+	if budget > 8192 {
+		budget = 8192
 	}
 	return budget
 }
 
 // selectRecentWindow picks the recent-history window by token
-// budget instead of the old fixed last-10 messages (M-H6):
-// newest units first until the budget or the maxRecentMessages
-// ceiling is reached. Units are historyUnits, so an assistant
-// tool-call message and its tool results are kept or dropped
-// together — the window never orphans a tool result or dangles
-// a call (repairHistory remains the backstop for stored damage).
-// The most recent unit is always kept whole even when it alone
-// exceeds the budget: dropping the latest turn loses continuity,
-// and trimHistoryToBudget truncates its content per step if the
+// budget instead of the old fixed last-10 messages (M-H6).
+// Units are historyUnits, so an assistant tool-call message and
+// its tool results are kept or dropped together — the window
+// never orphans a tool result or dangles a call (repairHistory
+// remains the backstop for stored damage). The most recent unit
+// is always kept whole even when it alone exceeds the budget:
+// dropping the latest turn loses continuity, and
+// trimHistoryToBudget truncates its content per step if the
 // request still does not fit.
+//
+// The front is block-quantized (round 247, cache prefix): the
+// old newest-first fill to exactly the budget slid the front by
+// one unit every turn once the window was full, so the first
+// history message changed every call and no provider prompt
+// cache could match past the system prompt. Instead the front
+// offset (in cumulative tokens from the start of history, and
+// likewise in message count for the maxRecentMessages ceiling)
+// is rounded up to a block boundary — half the token budget,
+// 8 messages — so the front stays pinned while new turns
+// append, and moves in one chunk per block of new history.
+// The window never exceeds the budget or the ceiling; it
+// oscillates between roughly half and full. Stateless: the
+// same history always selects the same window, and appending
+// a turn changes the front only at a block boundary.
 func selectRecentWindow(msgs []model.Message, budget int) []model.Message {
 	if len(msgs) == 0 {
 		return nil
 	}
 	units := historyUnits(msgs)
-	start := len(msgs)
-	used := 0
-	for ui := len(units) - 1; ui >= 0; ui-- {
-		u := units[ui]
-		cost := 0
+	// Cumulative token offset of each unit's first message.
+	offsets := make([]int, len(units))
+	total := 0
+	for ui, u := range units {
+		offsets[ui] = total
 		for i := u[0]; i < u[1]; i++ {
-			cost += messageTokens(msgs[i])
+			total += messageTokens(msgs[i])
 		}
-		if ui < len(units)-1 && (used+cost > budget || (len(msgs)-u[0]) > maxRecentMessages) {
+	}
+	// Minimum front offset each leg demands, rounded up to its
+	// block boundary. A leg that does not bind demands nothing.
+	dropTokens := 0
+	if excess := total - budget; excess > 0 {
+		block := budget / 2
+		if block < 1 {
+			block = 1
+		}
+		dropTokens = (excess + block - 1) / block * block
+	}
+	dropMsgs := 0
+	if excess := len(msgs) - maxRecentMessages; excess > 0 {
+		const countBlock = 8
+		dropMsgs = (excess + countBlock - 1) / countBlock * countBlock
+	}
+	// First unit at or past both demanded offsets, but never
+	// past the most recent unit (kept whole, see above).
+	start := units[len(units)-1][0]
+	for ui, u := range units {
+		if offsets[ui] >= dropTokens && u[0] >= dropMsgs {
+			start = u[0]
 			break
 		}
-		used += cost
-		start = u[0]
 	}
 	return append([]model.Message(nil), msgs[start:]...)
+}
+
+// windowPinLen is how many leading window messages the pin
+// remembers: enough that an identical sequence elsewhere in
+// history is vanishingly unlikely, few enough to compare cheap.
+const windowPinLen = 4
+
+// selectRecentWindowPinned is selectRecentWindow with a pinned
+// front across turns (round 247, cache prefix). The stateless
+// block quantization in selectRecentWindow anchors to the start
+// of retained history, but the memory store FIFO-caps retained
+// history (memory.MaxMessages), so once the store is full the
+// anchor itself slides every turn and the window front slides
+// with it. The pin anchors to content instead: the first
+// windowPinLen messages of last turn's window are re-found in
+// this turn's history (at a unit boundary), and while the
+// window from there fits the budget and the message ceiling it
+// is kept verbatim — the request prefix then only appends.
+// When it no longer fits, the front advances in one chunk to
+// half the budget (and 8 messages under the ceiling) and
+// re-pins. When the pin is absent or not found — first turn,
+// compaction rewrote history, session boundary, agent rebuilt
+// on a provider switch — it falls back to selectRecentWindow
+// and pins that front: one slide, then pinned again.
+//
+// Called only from run() while runMu is held; a.windowPin
+// needs no lock of its own.
+func (a *Agent) selectRecentWindowPinned(msgs []model.Message, budget int) []model.Message {
+	if len(msgs) == 0 {
+		a.windowPin = nil
+		return nil
+	}
+	if start, ok := a.findWindowPin(msgs, budget); ok {
+		win := msgs[start:]
+		if windowFits(win, budget) {
+			return append([]model.Message(nil), win...)
+		}
+		// Chunk-advance: drop oldest units until half budget /
+		// ceiling-8, never past the most recent unit.
+		units := historyUnits(win)
+		// Suffix token sums per unit, computed once: recounting
+		// each suffix would re-scan every large tool result.
+		suffixTokens := make([]int, len(units)+1)
+		for ui := len(units) - 1; ui >= 0; ui-- {
+			suffixTokens[ui] = suffixTokens[ui+1]
+			for i := units[ui][0]; i < units[ui][1]; i++ {
+				suffixTokens[ui] += messageTokens(win[i])
+			}
+		}
+		adv := units[len(units)-1][0]
+		for ui, u := range units {
+			if suffixTokens[ui] <= budget/2 && len(win)-u[0] <= maxRecentMessages-8 {
+				adv = u[0]
+				break
+			}
+		}
+		win = win[adv:]
+		a.pinWindow(win)
+		return append([]model.Message(nil), win...)
+	}
+	win := selectRecentWindow(msgs, budget)
+	a.pinWindow(win)
+	return win
+}
+
+// findWindowPin locates the pinned front in msgs: the earliest
+// unit boundary whose following messages match the pin AND
+// whose suffix fits the budget and ceiling (an identical
+// sequence earlier in history with an over-budget suffix is
+// not the pin), or, when no match fits, the latest match —
+// the caller chunk-advances from there. ok=false when the pin
+// is empty or absent from msgs.
+func (a *Agent) findWindowPin(msgs []model.Message, budget int) (int, bool) {
+	if len(a.windowPin) == 0 {
+		return 0, false
+	}
+	latest := -1
+	for _, u := range historyUnits(msgs) {
+		start := u[0]
+		if start+len(a.windowPin) > len(msgs) {
+			break
+		}
+		match := true
+		for i, pin := range a.windowPin {
+			if !sameMessage(msgs[start+i], pin) {
+				match = false
+				break
+			}
+		}
+		if !match {
+			continue
+		}
+		if windowFits(msgs[start:], budget) {
+			return start, true
+		}
+		latest = start
+	}
+	if latest >= 0 {
+		return latest, true
+	}
+	return 0, false
+}
+
+// pinWindow remembers win's first windowPinLen messages as the
+// front to re-find next turn. The copies share immutable
+// strings with history; only the slice is new.
+func (a *Agent) pinWindow(win []model.Message) {
+	n := len(win)
+	if n > windowPinLen {
+		n = windowPinLen
+	}
+	a.windowPin = append([]model.Message(nil), win[:n]...)
+}
+
+// windowFits reports whether win is within the token budget
+// and the message ceiling — or is a single unit, which is
+// always kept whole even over budget (selectRecentWindow's
+// newest-unit rule, applied here to a pinned suffix that has
+// shrunk to one unit).
+func windowFits(win []model.Message, budget int) bool {
+	if len(historyUnits(win)) <= 1 {
+		return true
+	}
+	return len(win) <= maxRecentMessages && windowTokensOf(win) <= budget
+}
+
+func windowTokensOf(msgs []model.Message) int {
+	n := 0
+	for _, m := range msgs {
+		n += messageTokens(m)
+	}
+	return n
+}
+
+// sameMessage is exact message equality for pin matching:
+// role, content, tool-call identity and arguments, and image
+// bytes. Anything less exact could pin the window to a
+// look-alike message and silently change the prefix.
+func sameMessage(x, y model.Message) bool {
+	if x.Role != y.Role || x.Content != y.Content || x.ToolCallID != y.ToolCallID {
+		return false
+	}
+	if len(x.ToolCalls) != len(y.ToolCalls) || len(x.Images) != len(y.Images) {
+		return false
+	}
+	for i := range x.ToolCalls {
+		if x.ToolCalls[i] != y.ToolCalls[i] {
+			return false
+		}
+	}
+	for i := range x.Images {
+		if x.Images[i].MIMEType != y.Images[i].MIMEType ||
+			!bytes.Equal(x.Images[i].Data, y.Images[i].Data) {
+			return false
+		}
+	}
+	return true
 }

@@ -147,8 +147,16 @@ type Agent struct {
 	// runMu is held, so at most one run's handler is live.
 	runHandler   EventHandler
 	runHandlerMu sync.RWMutex // guards runHandler
-	shutMu       sync.Mutex   // guards shutDown
-	shutDown     bool
+	// windowPin is the first messages of the recent-history
+	// window selected last turn (round 247, cache prefix):
+	// selectRecentWindowPinned re-finds them in this turn's
+	// history and keeps the same window front while it fits,
+	// so consecutive requests are append-only and a provider
+	// prompt cache can match past the system prompt. Only
+	// touched inside run() while runMu is held.
+	windowPin []model.Message
+	shutMu    sync.Mutex // guards shutDown
+	shutDown  bool
 	// Recall v2 / drift / extraction state (see recall_v2.go,
 	// drift.go, extraction.go). typedMu guards the wired sources
 	// and roots; surfaced/stale/recentTools have their own locks.
@@ -834,7 +842,7 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 				allHistory = r2
 			}
 		}
-		recent = selectRecentWindow(allHistory, recentWindowBudget(a.maxHistoryTokens()))
+		recent = a.selectRecentWindowPinned(allHistory, recentWindowBudget(a.maxHistoryTokens()))
 		// Repair the window before it is sent: an earlier run that
 		// ended after storing an assistant tool-call message but
 		// before its tool result (cancelled in between, crashed,
