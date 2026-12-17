@@ -62,8 +62,13 @@ var (
 	// ordinary dotted words.
 	jwtRe = regexp.MustCompile(`eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}`)
 	// Credentials embedded in a URL: group 1 is "scheme://user:" (kept),
-	// group 2 is the password (redacted).
-	urlCredsRe = regexp.MustCompile(`(?i)(https?://[^\s/@:]+:)([^\s/@]+)@`)
+	// group 2 is the password (redacted). Any scheme (r236): DB/cache/
+	// queue DSNs (postgres://, mongodb+srv://, redis://, amqp://) carry
+	// the same userinfo password as https and leaked whole when the
+	// scheme was https?-only. FP guard unchanged: a userinfo colon and
+	// "@" are required, so port URLs (https://host:8080/@user) and
+	// password-less ssh://git@host stay byte-identical.
+	urlCredsRe = regexp.MustCompile(`(?i)([a-z][a-z0-9+.-]*://[^\s/@:]+:)([^\s/@]+)@`)
 
 	// Discord bot tokens: three base64url segments
 	// (24-28 . 6 . 27-38). No prefix identifies them, and each
@@ -110,7 +115,7 @@ var (
 	// escapes included, so a passphrase
 	// {"password": "correct horse ..."} does not leak its
 	// tail; group 3 keeps the quotes, callers preserve them.
-	assignmentRe = regexp.MustCompile(`(?i)\b((?:[a-z0-9]+[_-])*(?:api[_-]?key|apikey|access[_-]?key|secret[_-]?key|private[_-]?key|(?:encryption|signing|master|session|consumer|license|licence|auth|shared)[_-]?key|token|password|passwd|secret)|(?-i:[A-Za-z][A-Za-z0-9]*(?:Token|Secret|Password|Passwd)))(["']?\s*[:=]\s*)("(?:\\.|[^"\\\n]){4,}"|'(?:\\.|[^'\\\n]){4,}'|[^'"\s]{4,})`)
+	assignmentRe = regexp.MustCompile(`(?i)\b((?:[a-z0-9]+[_-])*(?:api[_-]?key|apikey|access[_-]?key|secret[_-]?key|private[_-]?key|(?:encryption|signing|master|session|consumer|license|licence|auth|shared)[_-]?key|session[_-]?id|phpsessid|jsessionid|token|password|passwd|secret)|(?-i:[A-Za-z][A-Za-z0-9]*(?:Token|Secret|Password|Passwd)))(["']?\s*[:=]\s*)("(?:\\.|[^"\\\n]){4,}"|'(?:\\.|[^'\\\n]){4,}'|[^'"\s]{4,})`)
 
 	// Credential arrays (r232): Orion's own provider-pool shape
 	// {"api_keys": ["...", "..."]} (config.go APIKeys), and the
@@ -133,22 +138,6 @@ var (
 	// Same key set and counter guard as the flow form.
 	blockArrayRe = regexp.MustCompile(`(?im)^([ \t]*(?:-[ \t]+)?)((?:[a-z0-9]+[_-])*(?:api[_-]?keys?|access[_-]?keys?|secret[_-]?keys?|private[_-]?keys?|(?:encryption|signing|master|session|consumer|license|licence|auth|shared)[_-]?keys?|tokens?|passwords?|passwd|secrets?)|(?-i:[A-Za-z][A-Za-z0-9]*(?:Tokens?|Secrets?|Passwords?|Passwd)))(["']?[ \t]*:[ \t]*\n)((?:[ \t]*-[ \t]+[^\n]*(?:\n|$))+)`)
 
-	// Credential XML elements (r235): <apiKey>...</apiKey>,
-	// <ns:password type="plain">...</ns:password>, CDATA and
-	// multiline passphrase forms. XML config/SOAP dumps have
-	// no ':'/'=' separator, so the assignment leg never sees
-	// the value. Group 1 is the full tag name (namespace
-	// included), group 2 the attributes plus '>', group 3 the
-	// element text, group 4 the closing tag name. RE2 has no
-	// backreferences, so callers compare groups 1 and 4
-	// exactly (XML names are case-sensitive) and apply the
-	// same counter guard as the array legs, so
-	// <total_tokens>12345</total_tokens> stays byte-identical.
-	// Same credential key set as the array leg; nested
-	// elements never match as content (only the inner
-	// credential element does).
-	xmlElementRe = regexp.MustCompile(`(?i)<((?:[a-z_][a-z0-9_.-]*:)?(?:(?:[a-z0-9]+[_-])*(?:api[_-]?keys?|access[_-]?keys?|secret[_-]?keys?|private[_-]?keys?|(?:encryption|signing|master|session|consumer|license|licence|auth|shared)[_-]?keys?|tokens?|passwords?|passwd|secrets?)|(?-i:[A-Za-z][A-Za-z0-9]*(?:Tokens?|Secrets?|Passwords?|Passwd))))((?:\s[^>]*)?>)((?:<!\[CDATA\[[\s\S]*?\]\]>|[^<])*)</([A-Za-z_][A-Za-z0-9_.:-]*)>`)
-
 	// Credentials carried in a URL query/fragment parameter
 	// (F-24): ?api_key=..., &access_token=..., #access_token=...
 	// (OAuth implicit flow), ?key=..., ?sig=... . Group 1 is the
@@ -165,6 +154,25 @@ var (
 	// also covers path parameters (;jsessionid=...) and the
 	// HTML-escaped form (&amp;api_key=...).
 	urlQueryCredRe = regexp.MustCompile(`(?i)([?&#;](?:x[_-])?(?:api[_-]?key|access[_-]?token|auth[_-]?token|refresh[_-]?token|id[_-]?token|client[_-]?secret|private[_-]?key|session[_-]?key|access[_-]?key|session[_-]?id|jsessionid|credentials?|authorization|password|passwd|signature|token|secret|auth|sig|key)=)([^&;\s'"<>]+)`)
+
+	// Authorization header, non-Bearer/Basic schemes and bare
+	// form (r236): "Authorization: Token <v>", "ApiKey <v>", or a
+	// bare token. Bearer/Basic have their own legs above and run
+	// first ([REDACTED] cannot re-match this token class).
+	// Group 1 is header name, separator, optional opening quote
+	// and scheme (kept); group 2 is the token. The guard in
+	// qualifiesAuthToken keeps prose ("Authorization: required",
+	// ": authentication") byte-identical. Digest/NTLM parameter
+	// forms are not claimed.
+	authHeaderRe = regexp.MustCompile(`(?i)\b(Authorization["']?\s*[:=]\s*["']?(?:(?:Token|ApiKey|API-Key|HMAC|OAuth|JWT|Signature)\s+)?)([A-Za-z0-9._~+/=-]{8,})`)
+
+	// Cookie / Set-Cookie header (r236): group 1 is the header
+	// name and separator, group 2 the pair list to end of line
+	// (or closing quote in JSON form). Pairs are scanned by
+	// redactCookiePairs; only credential-named cookies
+	// (session/token/auth/csrf-class) lose their value, so
+	// theme/lang and Set-Cookie attributes stay byte-identical.
+	cookieHeaderRe = regexp.MustCompile(`(?i)\b((?:Set-)?Cookie["']?\s*[:=]\s*["']?)([^\n\r"]*)`)
 
 	// Generic high-entropy tokens: a long run of token characters.
 	// Matching is deliberately conservative and the guard in
@@ -487,31 +495,6 @@ func redactArrayBody(body string) string {
 	return b.String()
 }
 
-// xmlElementValue inspects credential-element text (r235):
-// it returns the text with its trimmed core replaced by
-// Redacted, the core value itself, and ok=false when the
-// core is under 4 characters or already redacted. Surrounding
-// whitespace and a CDATA wrapper are preserved verbatim.
-func xmlElementValue(content string) (string, string, bool) {
-	lead := len(content) - len(strings.TrimLeft(content, " \t\r\n"))
-	trail := len(content) - len(strings.TrimRight(content, " \t\r\n"))
-	if lead+trail >= len(content) {
-		return content, "", false
-	}
-	core := content[lead : len(content)-trail]
-	if strings.HasPrefix(core, "<![CDATA[") && strings.HasSuffix(core, "]]>") {
-		inner := strings.TrimSpace(core[len("<![CDATA[") : len(core)-len("]]>")])
-		if len(inner) < 4 || inner == Redacted {
-			return content, "", false
-		}
-		return content[:lead] + "<![CDATA[" + Redacted + "]]>" + content[len(content)-trail:], inner, true
-	}
-	if len(core) < 4 || core == Redacted {
-		return content, "", false
-	}
-	return content[:lead] + Redacted + content[len(content)-trail:], core, true
-}
-
 // "[REDACTED]". Generic assignments keep the key name and separator and
 // redact only the value (e.g. `api_key = hunter2secret` becomes
 // `api_key = [REDACTED]`). Bearer/Basic keep the auth scheme and redact
@@ -534,6 +517,78 @@ func xmlElementValue(content string) (string, string, bool) {
 // detectors use cheap byte scans instead of regexes. (Audit 3,
 // Workstream 1: a 3 MiB file_read was eating the agent step budget
 // in redaction alone.)
+// qualifiesAuthToken reports whether an Authorization-header
+// token looks like a credential rather than prose (r236): the
+// Bearer/Basic looksLikeToken guard, or 20+ characters (a bare
+// long alpha token is a credential in this header context,
+// while "authentication"/"administrators" prose stays clean).
+func qualifiesAuthToken(tok string) bool {
+	return len(tok) >= 20 || looksLikeToken(tok)
+}
+
+// isCredentialCookieName reports whether a cookie name is a
+// session/auth-class name whose value is a credential (r236).
+// Normalised-name substring checks for the unambiguous stems;
+// "auth"/"sid" only as a whole component or suffix, so author=
+// and consider= cookies stay byte-identical. Counter names
+// (session_count) are excluded.
+func isCredentialCookieName(name string) bool {
+	var norm strings.Builder
+	for _, r := range strings.ToLower(name) {
+		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' {
+			norm.WriteRune(r)
+		}
+	}
+	n := norm.String()
+	if strings.Contains(n, "count") || strings.Contains(n, "total") {
+		return false
+	}
+	for _, stem := range []string{"session", "sessid", "token", "csrf", "xsrf", "jwt"} {
+		if strings.Contains(n, stem) {
+			return true
+		}
+	}
+	// auth_token/authkey already match via the token stem or
+	// assignment leg; bare auth/authid only here, so author=
+	// stays innocent.
+	if n == "auth" || n == "authid" || n == "sid" || strings.HasSuffix(n, "sid") {
+		return true
+	}
+	return false
+}
+
+// redactCookiePairs redacts credential-cookie values in a
+// Cookie/Set-Cookie pair list, returning the rewritten list
+// and the values removed (for ScanSecrets). Structure,
+// innocent pairs and attributes are preserved verbatim.
+func redactCookiePairs(pairs string) (string, []string) {
+	var values []string
+	segs := strings.Split(pairs, ";")
+	for i, seg := range segs {
+		eq := strings.IndexByte(seg, '=')
+		if eq < 0 || !isCredentialCookieName(strings.TrimSpace(seg[:eq])) {
+			continue
+		}
+		raw := seg[eq+1:]
+		lead := len(raw) - len(strings.TrimLeft(raw, " \t"))
+		trail := len(raw) - len(strings.TrimRight(raw, " \t"))
+		if lead+trail >= len(raw) {
+			continue
+		}
+		val := raw[lead : len(raw)-trail]
+		quote := ""
+		if len(val) >= 2 && val[0] == '\'' && val[len(val)-1] == '\'' {
+			quote, val = "'", val[1:len(val)-1]
+		}
+		if len(val) < 4 || val == Redacted {
+			continue
+		}
+		values = append(values, val)
+		segs[i] = seg[:eq+1] + raw[:lead] + quote + Redacted + quote + raw[len(raw)-trail:]
+	}
+	return strings.Join(segs, ";"), values
+}
+
 func hasLongTokenRun(s string) bool {
 	// A generic-token match needs a run of 32+ token characters.
 	run := 0
@@ -622,6 +677,16 @@ func RedactSecrets(text string) string {
 			return redactSchemeToken("Basic", m)
 		})
 	}
+	// Authorization Token/ApiKey/bare (r236), after Bearer/Basic.
+	if strings.Contains(lower, "authorization") {
+		redacted = authHeaderRe.ReplaceAllStringFunc(redacted, func(m string) string {
+			sub := authHeaderRe.FindStringSubmatch(m)
+			if len(sub) < 3 || !qualifiesAuthToken(sub[2]) {
+				return m
+			}
+			return sub[1] + Redacted
+		})
+	}
 	if strings.Contains(text, "eyJ") {
 		redacted = jwtRe.ReplaceAllString(redacted, Redacted)
 	}
@@ -642,6 +707,18 @@ func RedactSecrets(text string) string {
 	// Bare high-entropy tokens, guarded by looksLikeHighEntropyToken.
 	if hasLongTokenRun(text) {
 		redacted = redactGenericTokens(redacted)
+	}
+	// Cookie/Set-Cookie credential pairs (r236), before the
+	// query/assignment legs so pair structure is judged whole.
+	if strings.Contains(lower, "cookie") {
+		redacted = cookieHeaderRe.ReplaceAllStringFunc(redacted, func(m string) string {
+			sub := cookieHeaderRe.FindStringSubmatch(m)
+			if len(sub) < 3 {
+				return m
+			}
+			pairs, _ := redactCookiePairs(sub[2])
+			return sub[1] + pairs
+		})
 	}
 	// URL query/fragment credentials (F-24): keep "?api_key=",
 	// redact only the value, preserve innocent neighbouring
@@ -672,27 +749,10 @@ func RedactSecrets(text string) string {
 		strings.Contains(lower, "auth-key") ||
 		strings.Contains(lower, "sharedkey") || strings.Contains(lower, "shared_key") ||
 		strings.Contains(lower, "shared-key") ||
+		strings.Contains(lower, "session") ||
 		strings.Contains(lower, "token") ||
 		strings.Contains(lower, "password") || strings.Contains(lower, "passwd") ||
 		strings.Contains(lower, "secret") {
-		// Credential XML elements (r235) before the assignment
-		// leg, so an attribute assignment inside the open tag
-		// is handled after the element text. Marker: a closing
-		// tag must be present. Counter keys skipped, closing
-		// tag must equal the opening tag exactly.
-		if strings.Contains(text, "</") {
-			redacted = xmlElementRe.ReplaceAllStringFunc(redacted, func(m string) string {
-				sub := xmlElementRe.FindStringSubmatch(m)
-				if len(sub) < 5 || sub[1] != sub[4] || isCounterArrayKey(sub[1]) {
-					return m
-				}
-				content, _, ok := xmlElementValue(sub[3])
-				if !ok {
-					return m
-				}
-				return "<" + sub[1] + sub[2] + content + "</" + sub[4] + ">"
-			})
-		}
 		// Credential arrays first (r232 flow, r233 YAML block):
 		// redact each element, keep the structure. Counter
 		// keys skipped.
@@ -825,6 +885,24 @@ func ScanSecrets(text string) []Finding {
 		add("url_query_credential", value)
 	}
 
+	// Authorization header (r236): token only, same guard as
+	// RedactSecrets; dedups against bearer/basic by value.
+	for _, m := range authHeaderRe.FindAllStringSubmatch(text, -1) {
+		if len(m) >= 3 && qualifiesAuthToken(m[2]) {
+			add("authorization", m[2])
+		}
+	}
+	// Cookie/Set-Cookie credential pairs (r236).
+	for _, m := range cookieHeaderRe.FindAllStringSubmatch(text, -1) {
+		if len(m) < 3 {
+			continue
+		}
+		_, values := redactCookiePairs(m[2])
+		for _, v := range values {
+			add("cookie", v)
+		}
+	}
+
 	// Credential arrays (r232 flow, r233 YAML block): one
 	// generic finding per distinct element; elements already
 	// seen under a specific type (sk-... pool keys) dedup by
@@ -845,17 +923,6 @@ func ScanSecrets(text string) []Finding {
 			if start, end, ok := blockItemValue(line); ok {
 				add("generic", line[start:end])
 			}
-		}
-	}
-
-	// Credential XML elements (r235): one generic finding per
-	// distinct element value, same guards as RedactSecrets.
-	for _, m := range xmlElementRe.FindAllStringSubmatch(text, -1) {
-		if len(m) < 5 || m[1] != m[4] || isCounterArrayKey(m[1]) {
-			continue
-		}
-		if _, value, ok := xmlElementValue(m[3]); ok {
-			add("generic", value)
 		}
 	}
 
