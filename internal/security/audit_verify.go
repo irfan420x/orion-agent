@@ -130,7 +130,7 @@ func ReadVerifiedAuditEntries(path string) ([]Entry, VerifyReport, error) {
 			rep.HeadSeq = head.Seq
 		}
 	}
-	data, err := os.ReadFile(path)
+	data, err := readAuditStateFileBounded(path, maxAuditLogBytes)
 	if err != nil {
 		return nil, rep, fmt.Errorf("security: open audit log %s: %w", path, err)
 	}

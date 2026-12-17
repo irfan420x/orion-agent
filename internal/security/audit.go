@@ -87,6 +87,18 @@ const (
 // promotion order without colliding.
 const maxAuditAppendLineBytes = 1 << 20
 
+// maxAuditLogBytes caps the whole audit log at load (statecap20
+// r268): statecap15 bounded the key/head but the log itself still
+// loaded whole via os.ReadFile at recoverTornTail, readLogEntries
+// and ReadVerifiedAuditEntries — a FIFO at audit.jsonl hung daemon
+// startup / `orion audit verify`, and a planted huge log loaded
+// unbounded (and torn-tail recovery could truncate it). 64 MiB
+// matches the tool-journal / review-transcript precedent; there
+// is no rotation, so the trade-off is named: a legit log past the
+// cap is refused whole, fail-closed, never truncated — rotation
+// is a separate owner-visible decision.
+const maxAuditLogBytes = 64 << 20
+
 // Entry is one audit-log record. Hash chains this entry to the previous
 // one via PrevHash; the first (genesis) entry has an empty PrevHash.
 // Version selects the hash scheme: 0 (absent) is the legacy unkeyed
@@ -267,7 +279,10 @@ func NewAuditLog(path string) (*AuditLog, error) {
 		return nil, err
 	}
 	// Ensure the file exists with private permissions.
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY, 0o600)
+	// O_NONBLOCK: a FIFO planted at the log path must error
+	// (ENXIO, no reader) instead of hanging startup on the
+	// write-only open (statecap20 r268); regular files unaffected.
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|syscall.O_NONBLOCK, 0o600)
 	if err != nil {
 		return nil, fmt.Errorf("security: create audit log %s: %w", path, err)
 	}
@@ -321,7 +336,7 @@ func NewAuditLog(path string) (*AuditLog, error) {
 // with a newline is not a torn write: it is corruption or tampering
 // and is left untouched for readAndVerify to reject.
 func recoverTornTail(path string) error {
-	data, err := os.ReadFile(path)
+	data, err := readAuditStateFileBounded(path, maxAuditLogBytes)
 	if err != nil {
 		return fmt.Errorf("security: read audit log %s: %w", path, err)
 	}
@@ -480,7 +495,7 @@ func readHead(path string, key []byte) (head auditHead, ok bool, err error) {
 // the entries. It does not consult the head checkpoint.
 func (a *AuditLog) readLogEntries(tolerateTornTail bool) ([]Entry, error) {
 	path := a.path
-	data, err := os.ReadFile(path)
+	data, err := readAuditStateFileBounded(path, maxAuditLogBytes)
 	if err != nil {
 		return nil, fmt.Errorf("security: open audit log %s: %w", path, err)
 	}

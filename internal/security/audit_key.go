@@ -71,6 +71,9 @@ func readAuditStateFileBounded(path string, capBytes int64) ([]byte, error) {
 	if !info.Mode().IsRegular() {
 		return nil, fmt.Errorf("audit state file %q is not a regular file; refusing to load", path)
 	}
+	if info.Size() > capBytes {
+		return nil, fmt.Errorf("audit state file %q over the %d byte cap; refusing to load", path, capBytes)
+	}
 	data, err := io.ReadAll(io.LimitReader(f, capBytes+1))
 	if err != nil {
 		return nil, err
