@@ -113,6 +113,9 @@ type toolTurnState struct {
 	// ff is the round-305 launch+browser fail-fast state
 	// (browserfailfast305.go).
 	ff desktopFailFastState
+	// rv is the round-310 same-action/same-verdict repetition
+	// state (browserrepeat310.go).
+	rv repeatVerdictState
 }
 
 // FailLoopError stops a turn whose model kept retrying an
@@ -142,12 +145,23 @@ type FailLoopError struct {
 	// steering stub, and screenshot/ground was requested again.
 	// LastError carries both failure reasons.
 	DesktopFailFast bool
+	// RepeatVerdict marks the round-310 stop: the identical
+	// browser/input action returned the identical non-progress
+	// verdict twice, was refused once with a steering stub, and
+	// was requested again unchanged. Attempts is how many
+	// identical action+verdict successes preceded the stop;
+	// LastError carries the bounded verdict text.
+	RepeatVerdict bool
 }
 
 func (e *FailLoopError) Error() string {
 	if e.DesktopFailFast {
 		return fmt.Sprintf("core: stopped by desktop fail-fast: launch and browser both failed this turn and observation was requested again after a no-retry warning (last tool %q); whether the page opened is unknown; failure reasons: %s — report the failure to the owner or change the approach",
 			e.Tool, e.LastError)
+	}
+	if e.RepeatVerdict {
+		return fmt.Sprintf("core: stopped a same-verdict action loop: tool %q returned the identical non-progress verdict %d times with identical arguments and was requested again unchanged after a no-repeat warning; last verdict: %s — snapshot to see the current state, change the approach, or ask the owner how to proceed",
+			e.Tool, e.Attempts, e.LastError)
 	}
 	if e.ObservationLoop {
 		return fmt.Sprintf("core: stopped an observation loop: %d consecutive screenshot/ground captures returned unchanged evidence with no intervening action and observation was requested again after a no-progress warning (last tool %q) — act on the evidence already gathered, change the approach, or ask the owner how to proceed",
@@ -533,6 +547,10 @@ func (s *toolTurnState) recordOutcome(toolName, arguments string, countAsFailure
 	s.recordDesktopOutcome(toolName, countAsFailure, resultText)
 	key := failKey(toolName, arguments)
 	if countAsFailure {
+		// Round 310: a failure is a different outcome; the
+		// fail-loop/same-error guards own it, so disarm the
+		// same-verdict arm rather than let it go stale.
+		s.rv = repeatVerdictState{}
 		s.failures[key]++
 		s.lastFail[key] = boundFailText(resultText)
 		if countSameError {
@@ -546,6 +564,10 @@ func (s *toolTurnState) recordOutcome(toolName, arguments string, countAsFailure
 	// (observation success may arm it; any other success is progress
 	// and resets it).
 	s.recordObservationSuccess(toolName, arguments, resultText)
+	// Round 310: fold the success into the same-action/
+	// same-verdict repetition guard (a non-progress verdict on
+	// browser/input may arm it; any other success resets it).
+	s.recordRepeatVerdictSuccess(toolName, arguments, resultText)
 	// Round 221 dedup bookkeeping on success: a dedupable
 	// success arms the stub for an identical repeat; any other
 	// success may have changed the world (a write, a launch, a

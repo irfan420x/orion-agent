@@ -386,6 +386,33 @@ func (a *Agent) executeToolWave(ctx context.Context, step int, wave []model.Tool
 			}
 			continue
 		}
+		// Same-verdict action-loop guard (round 310): the identical
+		// browser/input action already returned the identical
+		// non-progress verdict twice with no intervening progress.
+		// Refused here, before the gate (no repeat approval card)
+		// and execution (no repeated side effect). First refusal is
+		// a steering stub, not a failure (deduped bookkeeping); a
+		// further identical request trips the typed loop error.
+		if stub, loopErr := state.checkRepeatVerdict(tc.Name, tc.Arguments); loopErr != nil {
+			a.logf("step %d: same-verdict action-loop guard stopped the turn: tool %q requested again after identical non-progress verdicts", step, tools.BoundEchoedName(foldedName))
+			prepared[i] = &preparedToolCall{
+				tc: tc, eventName: tc.Name,
+				result:      tools.TextOnly(fmt.Sprintf("Error: tool %q was not executed: the turn was stopped by the same-verdict action-loop guard (identical action returned the identical non-progress verdict twice and was requested again unchanged). Snapshot to see the current state or report the verdict to the owner.", tools.BoundEchoedName(foldedName))),
+				failed:      true,
+				done:        true,
+				loopRefused: true,
+			}
+			continue
+		} else if stub {
+			a.logf("step %d: same-verdict action-loop guard refused identical repeat of tool %q (same non-progress verdict, no intervening progress)", step, tools.BoundEchoedName(foldedName))
+			prepared[i] = &preparedToolCall{
+				tc: tc, eventName: tc.Name,
+				result:  tools.TextOnly(repeatVerdictStubResult(tc.Name)),
+				done:    true,
+				deduped: true,
+			}
+			continue
+		}
 		// Fetch budget (P2-9): decided in call order, before the
 		// gate — a fetch over budget never prompts and never
 		// executes; the model gets the graceful budget result.
