@@ -5,6 +5,7 @@ import (
 
 	"github.com/irfan/orion/internal/config"
 	"github.com/irfan/orion/internal/model"
+	"github.com/irfan/orion/internal/permissions"
 )
 
 // Per-turn token ceiling (Atlas assignment 2026-12-16; token
@@ -82,9 +83,14 @@ func (a *Agent) perTurnCeiling() int {
 // plus the pre-step projection stripped tools after ~3-4 steps
 // at a realistic prompt, mid-login, before submit/verify, while
 // max_steps (40), the soft budget (8) and the capture budget
-// (15/turn) all assume longer computer-use turns.
+// (15/turn) all assume longer computer-use turns. Round 309
+// (Vega FIX-NEEDED e24cc924): match the folded identity —
+// execution folds the model-supplied name via
+// permissions.NormalizeToolName in prepareToolCall, so
+// "BROWSER"/" browser " drive the real browser tool and must
+// get the same grace, never a mid-login ceiling death.
 func interactiveFlowTool(name string) bool {
-	switch name {
+	switch permissions.NormalizeToolName(name) {
 	case "browser", "ground", "screenshot", "input":
 		return true
 	}
