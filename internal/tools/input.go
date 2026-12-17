@@ -346,7 +346,10 @@ type inputSummary struct {
 	ClickVerified        bool       `json:"click_verified,omitempty"`
 	ClickNoVisibleEffect bool       `json:"click_no_visible_effect,omitempty"`
 	ClickMayHaveLanded   bool       `json:"click_may_have_landed,omitempty"`
-	Warning              string     `json:"warning,omitempty"`
+	// SetTextVerified (atspiact308): true only when the AT-SPI
+	// helper read the field back and it matched exactly.
+	SetTextVerified bool   `json:"set_text_verified,omitempty"`
+	Warning         string `json:"warning,omitempty"`
 }
 
 type inputElement struct {
@@ -484,6 +487,8 @@ type inputTool struct {
 	// test seam for the before/after images. Nil means the real
 	// capture through the embedded screenshot tool.
 	diffCapture func(ctx context.Context) (image.Image, error)
+	// runAtspiSetText is the set_text helper seam (atspiact308).
+	runAtspiSetText func(ctx context.Context, req atspiSetTextRequest) (atspiSetTextResult, error)
 }
 
 func newInputTool() *inputTool {
@@ -523,6 +528,7 @@ func newInputToolWithBudgetMode(budget *CaptureBudget, owner bool, mode accessmo
 	t.runKWinHelper = t.defaultRunKWinHelper
 	t.writeKWinHelper = t.defaultWriteKWinHelper
 	t.socketPath = defaultYdotoolSocketPath
+	t.runAtspiSetText = t.defaultRunAtspiSetText
 	// The embedded screenshot tool supplies input's xdotool
 	// title legs: it must classify the same effective session
 	// input's gate saw (r302; desktopenv300 makes this the
@@ -574,7 +580,7 @@ func sleepCtx(ctx context.Context, d time.Duration) error {
 func (t *inputTool) Name() string { return "input" }
 
 func (t *inputTool) Description() string {
-	return "Act on the desktop: move the cursor, click, scroll, drag, type text or press a single key (ydotool). move takes absolute {x, y} and corrects itself against the compositor's cursor position until it lands within a few pixels or gives up honestly; click takes {button, clicks} plus either {x, y} or {snapshot_id, element_id} from a ground call (the snapshot form is preferred — it clicks a grounded element, never a guessed coordinate; a coordinate click needs a grounding from the last 60 s (10 min in full access), or it is refused — ground first); type takes printable {text} (no control characters — Tab/Return only via key); scroll takes {delta_x, delta_y} wheel notches (positive delta_y = down, at most 20 per axis) plus a target like click ({x, y} with a fresh grounding, or {snapshot_id, element_id}); drag takes a from and a to (each {from_x, from_y}/{to_x, to_y} with a fresh grounding, or snapshot element ids), optional {button, steps (1–50), duration_ms (0–5000)}; a failed drag is cancelled (return + Escape) before release; key takes one allowlisted key (Return, Escape, Tab, BackSpace, Delete, Home, End, PageUp, PageDown, arrows, Space, F1–F12) or one chord of up to 3 modifiers (ctrl/alt/shift/super) plus such a key, a letter, or a digit (e.g. ctrl+c, ctrl+shift+t, alt+tab); session/lock/close/terminal/launcher/move-resize chords (ctrl+alt+delete, super+l, alt+f4, alt+f2, super+digit) are denied. Gated (destructive): click/scroll/drag/type/key can activate, close or submit things. Refuses on sensitive windows (password manager / bank / payment / one-time-code), in unattended (cron) turns, when the ydotool daemon is not running, and on Plasma/unknown Wayland when the KWin window list cannot verify the screen."
+	return "Act on the desktop: move the cursor, click, scroll, drag, type text or press a single key (ydotool). move takes absolute {x, y} and corrects itself against the compositor's cursor position until it lands within a few pixels or gives up honestly; click takes {button, clicks} plus either {x, y} or {snapshot_id, element_id} from a ground call (the snapshot form is preferred — it clicks a grounded element, never a guessed coordinate; a coordinate click needs a grounding from the last 60 s (10 min in full access), or it is refused — ground first); type takes printable {text} (no control characters — Tab/Return only via key); set_text takes {snapshot_id, element_id, text} and sets that grounded field directly via AT-SPI (no ydotool daemon needed), reporting set_text_verified only when the field reads back exactly — credential fields are refused; scroll takes {delta_x, delta_y} wheel notches (positive delta_y = down, at most 20 per axis) plus a target like click ({x, y} with a fresh grounding, or {snapshot_id, element_id}); drag takes a from and a to (each {from_x, from_y}/{to_x, to_y} with a fresh grounding, or snapshot element ids), optional {button, steps (1–50), duration_ms (0–5000)}; a failed drag is cancelled (return + Escape) before release; key takes one allowlisted key (Return, Escape, Tab, BackSpace, Delete, Home, End, PageUp, PageDown, arrows, Space, F1–F12) or one chord of up to 3 modifiers (ctrl/alt/shift/super) plus such a key, a letter, or a digit (e.g. ctrl+c, ctrl+shift+t, alt+tab); session/lock/close/terminal/launcher/move-resize chords (ctrl+alt+delete, super+l, alt+f4, alt+f2, super+digit) are denied. Gated (destructive): click/scroll/drag/type/key can activate, close or submit things. Refuses on sensitive windows (password manager / bank / payment / one-time-code), in unattended (cron) turns, when the ydotool daemon is not running, and on Plasma/unknown Wayland when the KWin window list cannot verify the screen."
 }
 
 func (t *inputTool) Definition() model.ToolDefinition {
@@ -584,7 +590,7 @@ func (t *inputTool) Definition() model.ToolDefinition {
 		Parameters: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
-				"op":             map[string]any{"type": "string", "enum": []string{"move", "click", "type", "key", "scroll", "drag"}, "description": "Which input action to perform."},
+				"op":             map[string]any{"type": "string", "enum": []string{"move", "click", "type", "key", "scroll", "drag", "set_text"}, "description": "Which input action to perform."},
 				"x":              map[string]any{"type": "integer", "description": "Target x in screen pixels (move, or click by coordinates — a coordinate click needs a grounding from the last 60 s, 10 min in full access)."},
 				"y":              map[string]any{"type": "integer", "description": "Target y in screen pixels (move, or click by coordinates — a coordinate click needs a grounding from the last 60 s, 10 min in full access)."},
 				"button":         map[string]any{"type": "string", "enum": []string{"left", "right", "middle"}, "description": "Click button (default left)."},
@@ -719,6 +725,7 @@ func (t *inputTool) ExecuteResult(ctx context.Context, args json.RawMessage) (re
 	dragSteps, dragMs := inputDragDefaultSteps, inputDragDefaultMs
 	deltaX, deltaY := 0, 0
 	var chord keyChord
+	var setTextRole, setTextName string
 	button := a.Button
 	clicks := 1
 	switch strings.ToLower(strings.TrimSpace(a.Op)) {
@@ -848,8 +855,32 @@ func (t *inputTool) ExecuteResult(ctx context.Context, args json.RawMessage) (re
 			return invalid("%v", err)
 		}
 		chord = parsed
+	case "set_text":
+		if a.SnapshotID == "" || a.ElementID == nil {
+			return invalid("set_text needs snapshot_id + element_id from a ground call, plus text")
+		}
+		if a.Text == "" {
+			return invalid("set_text needs non-empty text")
+		}
+		if n := utf8.RuneCountInString(a.Text); n > inputMaxTypeRunes {
+			return invalid("text is %d runes, over the %d-rune cap for one set_text call: split it across calls", n, inputMaxTypeRunes)
+		}
+		for _, r := range a.Text {
+			if r < 0x20 || r == 0x7F {
+				return invalid("text contains a control character (U+%04X): set_text takes printable text only", r)
+			}
+		}
+		snap, err := groundSnapshots.lookupTTL(a.SnapshotID, chatIDFromContext(ctx), *a.ElementID, time.Now(), groundSnapshotTTLFor(t.mode))
+		if err != nil {
+			return invalid("cannot set text on element %d in snapshot %s: %v", *a.ElementID, a.SnapshotID, err)
+		}
+		want := snap.details[*a.ElementID]
+		if want.Role == "" && want.Name == "" {
+			return invalid("element %d in snapshot %s has no recorded identity to match in the accessibility tree — ground again", *a.ElementID, a.SnapshotID)
+		}
+		setTextRole, setTextName = want.Role, want.Name
 	default:
-		return invalid("op must be move, click, type, key, scroll or drag, got %q", a.Op)
+		return invalid("op must be move, click, type, key, scroll, drag or set_text, got %q", a.Op)
 	}
 	op := strings.ToLower(strings.TrimSpace(a.Op))
 
@@ -868,8 +899,12 @@ func (t *inputTool) ExecuteResult(ctx context.Context, args json.RawMessage) (re
 	// fails with a clear error instead of a confusing ydotool
 	// failure halfway through a move. The tool never starts the
 	// daemon itself.
-	if err := t.checkDaemon(); err != nil {
-		return failed("%v", err)
+	// set_text actuates via AT-SPI, not ydotool: it is the
+	// fallback when the daemon is down, so it skips this check.
+	if op != "set_text" {
+		if err := t.checkDaemon(); err != nil {
+			return failed("%v", err)
+		}
 	}
 
 	// Rate limits (M1 discipline): min 1s between calls, max 15
@@ -1026,6 +1061,36 @@ func (t *inputTool) ExecuteResult(ctx context.Context, args json.RawMessage) (re
 			return failed("ydotool key failed: %v (keys released)", err)
 		}
 		summary.Key = chord.name
+	case "set_text":
+		// Same screen-wide sensitive gate as type/key
+		// (fail-closed), plus the credential-field refusal:
+		// a password or one-time-code field is never set,
+		// even on an otherwise clean screen. The helper
+		// re-checks both on the live node.
+		if _, err := t.checkTypeSensitive(ctx); err != nil {
+			return denied("%v", err)
+		}
+		if strings.EqualFold(strings.TrimSpace(setTextRole), "password text") || otpFieldName(setTextName) {
+			return denied("refusing to set text on a credential field (%s %q)", setTextRole, setTextName)
+		}
+		run := t.runAtspiSetText
+		if run == nil {
+			run = t.defaultRunAtspiSetText
+		}
+		res, err := run(ctx, atspiSetTextRequest{Role: setTextRole, Name: setTextName, Text: a.Text})
+		if err != nil {
+			return failed("set_text failed: %v", err)
+		}
+		summary.CharsTyped = utf8.RuneCountInString(a.Text)
+		summary.SetTextVerified = res.Verified
+		summary.Element = &inputElement{SnapshotID: a.SnapshotID, ElementID: *a.ElementID}
+		if !res.Verified {
+			reason := res.Reason
+			if reason == "" {
+				reason = "read-back did not match the set text"
+			}
+			summary.Warning = "set_text was sent but NOT verified: " + reason + " — verify on screen before retrying."
+		}
 	}
 
 	text, err := json.Marshal(summary)
