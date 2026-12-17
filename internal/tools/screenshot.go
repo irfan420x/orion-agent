@@ -387,7 +387,14 @@ func newScreenshotToolWithBudgetMode(budget *CaptureBudget, owner bool, mode acc
 // CommandContext kills only the direct child, then Run blocks
 // on pipe EOF until a pipe-holding grandchild exits — defeating
 // the timeout and orphaning the grandchild (M-F6 re-review P2).
-// WaitDelay bounds the pipe wait regardless.
+// WaitDelay bounds the pipe wait regardless. Cancel only fires
+// while the direct child is still running, so a helper that
+// forks a grandchild and exits first orphaned it — pipe-holding
+// after WaitDelay, pipe-detached on a clean return (r327, same
+// class Vega probe-proved in launch/ground r326). No caller
+// (backend probe/capture, xdotool, loginctl, AT-SPI import
+// probe) has a legitimate surviving descendant, so the group is
+// killed unconditionally after Run, before any return.
 func defaultExecCmd(ctx context.Context, name string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, name, args...)
 	// Scrubbed env (audit P1-3/P2-5): capture backends need
@@ -409,6 +416,12 @@ func defaultExecCmd(ctx context.Context, name string, args ...string) (string, e
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
 	err := cmd.Run()
+	// r327: kill the group unconditionally (ESRCH-safe no-op when
+	// empty). Error semantics unchanged: ErrWaitDelay is still
+	// returned for a pipe-holding grandchild, as r326 kept.
+	if cmd.Process != nil {
+		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+	}
 	stdoutStr, stdoutExceeded, _ := stdout.snapshot()
 	stderrStr, stderrExceeded, _ := stderr.snapshot()
 	out := stdoutStr + stderrStr
