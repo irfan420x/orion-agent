@@ -568,6 +568,9 @@ func launchEnvMode(mode accessmode.Mode) ([]string, launchSessionState) {
 	// needs the daemon's own session bus; fillSessionEnv only
 	// recovers a default runtime-dir bus when it is missing.
 	env, recovered := fillSessionEnv(scrubEnvKeepingMode(mode, "DBUS_SESSION_BUS_ADDRESS"), realLaunchSessionProbe())
+	// r307: launched children must register on AT-SPI (see
+	// launch_a11y307.go) — normalize in both modes.
+	env = normalizeLaunchA11yEnv(env)
 	return env, launchSessionStateFromEnv(env, recovered)
 }
 
@@ -3202,7 +3205,9 @@ func launchStartDetachedMode(mode accessmode.Mode, cmd string, args []string, ex
 	// internal-only and appended after, so an explicit override
 	// wins over the base.
 	base, _ := launchEnvMode(mode)
-	c.Env = append(base, extraEnv...)
+	// r307: re-normalize after extraEnv so a desktop Exec
+	// env-prefix cannot re-disable AT-SPI for the child.
+	c.Env = normalizeLaunchA11yEnv(append(base, extraEnv...))
 	if err := c.Start(); err != nil {
 		if r != nil {
 			_ = r.Close()
