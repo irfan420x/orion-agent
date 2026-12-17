@@ -67,6 +67,17 @@ type persistedPendingCards struct {
 	Cards   []PendingCard `json:"cards"`
 }
 
+// Load caps (r237): a planted huge store/key file must not load
+// whole into memory at startup before any MAC check can drop
+// records — the bound neighbouring state files already have
+// (planning 32 MiB, telegram offset 256 KiB). 4 MiB is orders
+// above any legitimate pending set (one redacted summary or
+// question per card); the legit key is 64 hex chars + newline.
+const (
+	maxPendingCardsBytes   = 4 << 20
+	maxPendingCardKeyBytes = 4 << 10
+)
+
 // PendingCardStore is the atomic 0600 card store. An empty path is
 // in-memory only (tests, hand-built apps): cards still restore
 // within the process lifetime of the store object, nothing hits
@@ -144,8 +155,8 @@ func (s *PendingCardStore) loadOrCreateKey() []byte {
 	if f, err := os.OpenFile(kp, os.O_RDWR|syscall.O_NOFOLLOW, 0); err == nil {
 		defer f.Close()
 		_ = f.Chmod(0o600)
-		data, rerr := io.ReadAll(f)
-		if rerr == nil {
+		data, rerr := io.ReadAll(io.LimitReader(f, maxPendingCardKeyBytes+1))
+		if rerr == nil && len(data) <= maxPendingCardKeyBytes {
 			if key, derr := hex.DecodeString(strings.TrimSpace(string(data))); derr == nil && len(key) >= 32 {
 				return key
 			}
@@ -196,8 +207,24 @@ func (s *PendingCardStore) load() {
 	if s.path == "" {
 		return
 	}
-	data, err := os.ReadFile(s.path)
-	if err != nil || len(strings.TrimSpace(string(data))) == 0 {
+	// Refuse a symlinked/non-regular store and cap the read
+	// (r237, planning readStateFile precedent): plain os.ReadFile
+	// followed a planted link and loaded a planted huge file
+	// whole into memory before any MAC check. Refusal is the
+	// existing corrupt-file semantics: no cards, never a startup
+	// failure, never a granted approval. The next save's rename
+	// replaces the planted file itself, never writes through it.
+	info, err := os.Lstat(s.path)
+	if err != nil || !info.Mode().IsRegular() || info.Size() > maxPendingCardsBytes {
+		return
+	}
+	f, err := os.OpenFile(s.path, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxPendingCardsBytes+1))
+	_ = f.Close()
+	if err != nil || len(data) > maxPendingCardsBytes || len(strings.TrimSpace(string(data))) == 0 {
 		return
 	}
 	var p persistedPendingCards
