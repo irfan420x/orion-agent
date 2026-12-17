@@ -75,14 +75,60 @@ func (a *Agent) perTurnCeiling() int {
 	}
 }
 
+// interactiveFlowTool reports whether a tool drives a live
+// screen/session whose steps cannot be batched — each step
+// depends on the previous screen (browser login, grounding,
+// input). Round 289 root cause: the flow-blind default ceiling
+// plus the pre-step projection stripped tools after ~3-4 steps
+// at a realistic prompt, mid-login, before submit/verify, while
+// max_steps (40), the soft budget (8) and the capture budget
+// (15/turn) all assume longer computer-use turns.
+func interactiveFlowTool(name string) bool {
+	switch name {
+	case "browser", "ground", "screenshot", "input":
+		return true
+	}
+	return false
+}
+
+// effectiveTurnCeiling is the ceiling actually enforced this
+// step. Inside an active interactive flow (the last executed
+// batch, or the pending calls, drive a live screen/session) the
+// BUILT-IN default ceiling doubles once — 65,536 -> 131,072,
+// enough for a ~6-8 step login at a 15-20k prompt, still a hard
+// token bound with the projection forcing a tool-free final
+// before it. An explicit owner ceiling (config > 0) is respected
+// exactly, grace or not; a disabled ceiling stays disabled;
+// non-interactive turns keep the base ceiling exactly.
+func (a *Agent) effectiveTurnCeiling(flowActive bool) int {
+	ceiling := a.perTurnCeiling()
+	if !flowActive || ceiling <= 0 {
+		return ceiling
+	}
+	if a != nil && a.cfg != nil && a.cfg.PerTurnTokenCeiling > 0 {
+		return ceiling // explicit owner ceiling: no grace
+	}
+	return saturatingAdd(ceiling, ceiling)
+}
+
+// ceilingGraceNotice is the one in-flight notice when a flow
+// crosses the base ceiling inside the grace window. It carries
+// the soft-budget marker, so transcript copies strip it.
+func ceilingGraceNotice(used, base, grace int) string {
+	return fmt.Sprintf("%s — not from the user] This turn has used ~%d tokens, past its %d base ceiling, "+
+		"but a browser/computer flow is mid-flight, so the ceiling is extended once to %d to finish it. "+
+		"Finish the current browser/computer flow only — no new subtasks — and wrap up as soon as it is done or clearly blocked.",
+		softBudgetNoticeMarker, used, base, grace)
+}
+
 // checkTurnCeiling reports a TurnCeilingError when the turn's
 // cumulative usage (main loop plus side-channel so far, folded
 // saturating like finishTurn) has reached the ceiling. The
 // caller decides delivery: it is only consulted when the model
 // wants more work (tool calls pending), never to suppress a
 // final answer already paid for.
-func (a *Agent) checkTurnCeiling(usage model.Usage, messages []model.Message) error {
-	ceiling := a.perTurnCeiling()
+func (a *Agent) checkTurnCeiling(usage model.Usage, messages []model.Message, flowActive bool) error {
+	ceiling := a.effectiveTurnCeiling(flowActive)
 	if ceiling <= 0 {
 		return nil
 	}
@@ -120,8 +166,8 @@ func (a *Agent) ceilingUsedSoFar(usage model.Usage) int {
 // for pending calls the ceiling would discard. A disabled
 // ceiling or an unreported last prompt (0) never forces: the
 // post-response check remains the backstop, exactly as before.
-func (a *Agent) ceilingProjectionForcesFinal(usage model.Usage, lastPromptTokens int) (force bool, used, ceiling int) {
-	ceiling = a.perTurnCeiling()
+func (a *Agent) ceilingProjectionForcesFinal(usage model.Usage, lastPromptTokens int, flowActive bool) (force bool, used, ceiling int) {
+	ceiling = a.effectiveTurnCeiling(flowActive)
 	if ceiling <= 0 || lastPromptTokens <= 0 {
 		return false, 0, ceiling
 	}

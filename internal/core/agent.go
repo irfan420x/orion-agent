@@ -958,6 +958,14 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 	// notice to one copy however many steps the projection spans.
 	lastPromptTokens := 0
 	ceilingNoticeSent := false
+	// Interactive-flow grace state (r289): flowActive means the
+	// last executed batch drove a live screen/session (browser,
+	// ground, screenshot, input), so the default ceiling doubles
+	// once (effectiveTurnCeiling) instead of the projection
+	// stripping tools mid-login. graceNoticeSent keeps the
+	// crossing notice to one copy.
+	flowActive := false
+	graceNoticeSent := false
 
 	for step := 0; step < a.maxSteps(); step++ {
 		lastStep = step + 1
@@ -1013,7 +1021,7 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 		// if the model returns tool calls anyway.
 		forceFinalStep := false
 		if step > 0 {
-			if force, used, ceiling := a.ceilingProjectionForcesFinal(usage, lastPromptTokens); force {
+			if force, used, ceiling := a.ceilingProjectionForcesFinal(usage, lastPromptTokens, flowActive); force {
 				forceFinalStep = true
 				if !ceilingNoticeSent {
 					ceilingNoticeSent = true
@@ -1023,6 +1031,18 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 					})
 				}
 				a.logf("step %d: ceiling projection %d used + ~%d prompt >= ceiling %d; forcing tool-free final answer", step+1, used, lastPromptTokens, ceiling)
+			} else if flowActive && !graceNoticeSent {
+				// Crossing the base ceiling inside the grace
+				// window: one notice to finish the current flow
+				// only, no new subtasks (r289).
+				if base := a.perTurnCeiling(); base > 0 && ceiling > base && used > 0 && saturatingAdd(used, lastPromptTokens) >= base {
+					graceNoticeSent = true
+					messages = append(messages, model.Message{
+						Role:    "user",
+						Content: ceilingGraceNotice(used, base, ceiling),
+					})
+					a.logf("step %d: interactive-flow grace: %d used past base ceiling %d, extended once to %d", step+1, used, base, ceiling)
+				}
 			}
 		}
 		// The request window is trimmed to the history budget
@@ -1244,7 +1264,14 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 		// A final answer (no tool calls) is delivered even over
 		// the ceiling: that spend is already done.
 		if len(resp.Message.ToolCalls) > 0 {
-			if cerr := a.checkTurnCeiling(usage, messages); cerr != nil {
+			pendingFlow := flowActive
+			for _, tc := range resp.Message.ToolCalls {
+				if interactiveFlowTool(tc.Name) {
+					pendingFlow = true
+					break
+				}
+			}
+			if cerr := a.checkTurnCeiling(usage, messages, pendingFlow); cerr != nil {
 				a.logf("step %d: %v", step+1, cerr)
 				finishTurn(cerr)
 				return "", cerr
@@ -1383,6 +1410,13 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 			messages = append(messages, toolMsg)
 			a.recordMessage(toolMsg)
 		})
+		flowActive = false
+		for _, tc := range toolCalls {
+			if interactiveFlowTool(tc.Name) {
+				flowActive = true
+				break
+			}
+		}
 		turnToolCalls += batchStats.calls
 		turnGateDeniedCalls += batchStats.gateDenied
 		turnToolErrors += batchStats.toolErrors
