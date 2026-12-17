@@ -44,6 +44,7 @@ type fakeCDP struct {
 	fragmentReply bool     // fragment the Runtime.evaluate reply + ping first
 	navError      string
 	neverLoad     bool
+	contErr328    bool // r328b: error reply to Fetch.continueRequest
 }
 
 func newFakeCDP(t *testing.T) *fakeCDP {
@@ -180,6 +181,10 @@ func (f *fakeCDP) serveWS(w http.ResponseWriter, r *http.Request) {
 				reply(result)
 			}
 		case "Fetch.continueRequest", "Fetch.failRequest":
+			if f.contErr328 && msg.Method == "Fetch.continueRequest" {
+				sendJSON(map[string]any{"id": msg.ID, "error": map[string]any{"code": -32000, "message": "continue refused"}})
+				continue
+			}
 			var p struct {
 				RequestID string `json:"requestId"`
 			}

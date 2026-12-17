@@ -96,8 +96,13 @@ func browserDialogEvidence319(conn browserSessionConn) string {
 
 func (c *bidiConn) drainDialogs319() string {
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	out := strings.Join(c.dialogs319, "")
 	c.dialogs319 = nil
+	c.mu.Unlock()
+	// r328b: continue-verdict failure evidence drains at the
+	// same seam (every action result already drains here).
+	if c.guard != nil {
+		out += c.guard.drainContinueFailed328b()
+	}
 	return out
 }

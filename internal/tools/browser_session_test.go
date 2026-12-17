@@ -43,6 +43,7 @@ type fakeSessionServer struct {
 	dialogSent    bool
 	subscribed326 map[string]bool // r326b: events from session.subscribe
 	verdicts      int             // network.fail/continueRequest calls recorded
+	contErr328    bool            // r328b: error reply to network.continueRequest
 }
 
 func (f *fakeSessionServer) port(t *testing.T) int {
@@ -245,6 +246,12 @@ func (f *fakeSessionServer) serveWS(w http.ResponseWriter, r *http.Request) {
 				{"context": "ctx-1", "url": page, "children": []any{}},
 				{"context": "ctx-2", "url": "https://example.com/other", "children": []any{}},
 			}})
+		case "network.continueRequest":
+			if f.contErr328 {
+				sendJSON(map[string]any{"id": msg.ID, "type": "error", "error": "no such request", "message": "continue refused"})
+				continue
+			}
+			reply(map[string]any{})
 		case "browsingContext.navigate":
 			reply(map[string]any{"navigation": "n1", "url": "https://example.com/"})
 		case "script.evaluate":

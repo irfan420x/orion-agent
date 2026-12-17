@@ -781,10 +781,12 @@ func (c *bidiConn) handleBiDiEvent(method string, params json.RawMessage) {
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(c.handlerCtx), interceptVerdictTimeout)
 	defer cancel()
-	fail := func() {
+	fail := func() bool {
 		if _, err := c.client.call(ctx, "network.failRequest", map[string]any{"request": p.Request.Request}); err != nil {
 			c.client.poison()
+			return false
 		}
+		return true
 	}
 	if c.client.isClosing() {
 		fail() // teardown: verdict must land before removal, no DNS
@@ -812,7 +814,16 @@ func (c *bidiConn) handleBiDiEvent(method string, params json.RawMessage) {
 		fail()
 		return
 	}
-	_, _ = c.client.call(ctx, "network.continueRequest", map[string]any{"request": p.Request.Request})
+	if _, err := c.client.call(ctx, "network.continueRequest", map[string]any{"request": p.Request.Request}); err != nil {
+		// r328b: continue verdict undelivered — the approved
+		// request is still blocked and intercept removal at
+		// close would release it late, unobserved. Fail it
+		// closed in-browser (poison via fail() if that also
+		// fails, so teardown neutralises instead) and record
+		// evidence. Not markFailed: a successfully failed
+		// request needs no blank-before-removal.
+		c.guard.recordContinueFailed328b(fail())
+	}
 }
 
 func connectBiDi(ctx, handlerCtx context.Context, port int, guard *browserGuard, intercept bool) (browserSessionConn, error) {
