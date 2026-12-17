@@ -770,7 +770,9 @@ func (t *browserTool) drivePage(ctx context.Context, proc *browserProcess, guard
 	}
 	_ = json.Unmarshal(navRaw, &nav)
 	if nav.ErrorText != "" {
-		return nil, false, fmt.Errorf("navigation to %s failed: %s", redactBrowserURL(rawURL), nav.ErrorText)
+		// r342b: errorText is browser-supplied; shape it like
+		// every sibling browser string (browser_naverr342b.go).
+		return nil, false, fmt.Errorf("navigation to %s failed: %s", redactBrowserURL(rawURL), browserNavErrorText342b(nav.ErrorText))
 	}
 
 	loadTimedOut := false
