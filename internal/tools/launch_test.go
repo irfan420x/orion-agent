@@ -30,6 +30,9 @@ func launchTestTool() *launchTool {
 	// guard; tests get a fresh isolated one so an unknown in one
 	// case cannot refuse a same-target launch in another.
 	lt.guard = &launchUnknownGuardState{}
+	// r305: no 15s cold-start floor in tests unless a case sets
+	// it — wait_ms governs, as before.
+	lt.coldStartWait = 0
 	lt.startShell = func(ctx context.Context, script string) (int, error) {
 		return 0, errors.New("shell launch not configured in this test")
 	}

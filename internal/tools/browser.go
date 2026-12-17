@@ -218,14 +218,26 @@ type browserTool struct {
 }
 
 func newBrowserTool(deps BrowserDeps, trusted []*net.IPNet) (*browserTool, error) {
-	return &browserTool{deps: deps, trusted: trusted, start: launchBrowser, launchURL: browserLaunchURL,
+	return &browserTool{deps: deps, trusted: trusted, start: launchBrowser,
+		// r305: the fallback launch carries the owner access
+		// mode — full access launches with the intact desktop
+		// session env (the old no-mode tool forced the Default
+		// scrub on the groq login path).
+		launchURL: func(ctx context.Context, rawURL string) (string, error) {
+			return browserLaunchURLMode(ctx, deps.AccessMode, rawURL)
+		},
 		firefoxRunning: firefoxRunningReal, launchFirefox: launchFirefoxReal, now: time.Now}, nil
 }
 
 // browserLaunchURL is the real-browser-window fallback used by the
 // auto ladder: the launch tool's URL chain.
 func browserLaunchURL(ctx context.Context, rawURL string) (string, error) {
+	return browserLaunchURLMode(ctx, accessmode.Default, rawURL)
+}
+
+func browserLaunchURLMode(ctx context.Context, mode accessmode.Mode, rawURL string) (string, error) {
 	lt := newLaunchTool()
+	lt.mode = mode
 	return lt.launchTarget(ctx, "url", rawURL, nil, 1500)
 }
 

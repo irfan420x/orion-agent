@@ -826,11 +826,20 @@ func scrubEnv() []string { return scrubEnvMode(accessmode.Default) }
 // password, query credential, secret-shaped value — still
 // applies, so a secret-shaped value under a kept name drops.
 func scrubEnvKeeping(keep ...string) []string {
+	return scrubEnvKeepingMode(accessmode.Default, keep...)
+}
+
+// scrubEnvKeepingMode is scrubEnvKeeping under an access mode
+// (r305): full access returns os.Environ() intact — the owner's
+// desktop session env exactly as a manual launch inherits it;
+// scrubEnvModeKeep already implements that leg, this seam just
+// stops launch sites forcing Default in full mode.
+func scrubEnvKeepingMode(mode accessmode.Mode, keep ...string) []string {
 	set := make(map[string]bool, len(keep))
 	for _, k := range keep {
 		set[strings.ToUpper(k)] = true
 	}
-	return scrubEnvModeKeep(accessmode.Default, set)
+	return scrubEnvModeKeep(mode, set)
 }
 
 // scrubEnvMode is scrubEnv under an access mode (see above).

@@ -36,6 +36,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/irfan/orion/internal/accessmode"
 	"github.com/irfan/orion/internal/browserargs"
 )
 
@@ -53,10 +54,11 @@ func firefoxLaunchArgs(port int) []string {
 	return []string{"--remote-debugging-port", strconv.Itoa(port)}
 }
 
-// launchFirefoxReal starts the real Firefox detached (scrubbed +
-// recovered session env, own session — launchStartDetached), so
-// it survives the daemon turn and shows on the operator's
-// desktop like a manual start.
+// launchFirefoxReal starts the real Firefox detached (own
+// session — launchStartDetachedMode), so it survives the daemon
+// turn and shows on the operator's desktop like a manual start.
+// Full access only (gate in ensureFirefoxSession), so it gets
+// the intact desktop session env (r305 recipe).
 func launchFirefoxReal(ctx context.Context, port int) error {
 	bin := ""
 	for _, cand := range []string{"firefox", "firefox-esr"} {
@@ -68,7 +70,7 @@ func launchFirefoxReal(ctx context.Context, port int) error {
 	if bin == "" {
 		return fmt.Errorf("no firefox or firefox-esr binary in PATH")
 	}
-	_, err := launchStartDetached(bin, firefoxLaunchArgs(port), nil)
+	_, err := launchStartDetachedMode(accessmode.Full, bin, firefoxLaunchArgs(port), nil)
 	return err
 }
 

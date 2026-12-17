@@ -47,14 +47,20 @@ func TestLaunchProcMatchArgv0Only(t *testing.T) {
 }
 
 // P2-1 integration: an unrelated baseline process mentioning
-// chrome is not "already running".
+// chrome is not "already running". r305: the URL launch is one
+// started attempt ending honest unknown — the grep mention must
+// not turn it into verified/already-running.
 func TestLaunchBaselineArgvMentionNotAlreadyRunning(t *testing.T) {
 	lt, starts := urlHandlerTool("/usr/bin/google-chrome-stable %U", "/usr/bin/grep -r chrome /etc")
 	args, _ := json.Marshal(map[string]any{"target": "https://example.com/", "kind": "url", "wait_ms": 250})
 	msg, err := lt.Execute(context.Background(), args)
-	if err == nil && *starts == 1 {
-		t.Errorf("grep mentioning chrome read as already-running: starts=1 msg=%q", msg)
+	if err != nil {
+		t.Fatalf("launch: %v", err)
 	}
+	if *starts != 1 {
+		t.Errorf("starts=%d, want exactly 1 (r305 one attempt): %q", *starts, msg)
+	}
+	wantContains(t, msg, "verification: unverified", "do NOT claim it opened")
 }
 
 // P2-2: wrapper/helper Exec sustained pid is honest unverified

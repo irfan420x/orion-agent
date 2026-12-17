@@ -155,11 +155,16 @@ func TestLaunchURLDelegatePidAloneIsNotVerification(t *testing.T) {
 	lt.pidAlive = func(int) bool { return true } // hung delegate, no browser ever
 	lt.procScan = func() []launchProc { return nil }
 	args, _ := json.Marshal(map[string]any{"target": "https://example.com/", "kind": "url", "wait_ms": 250})
-	_, err := lt.Execute(context.Background(), args)
-	if err == nil {
-		t.Fatal("a sustained xdg-open pid with no browser process must not report a launch")
+	msg, err := lt.Execute(context.Background(), args)
+	if err != nil {
+		t.Fatalf("r305 one-attempt unknown is a result, not an error: %v", err)
 	}
-	wantContains(t, err.Error(), "xdg-open", "no matching process")
+	// Core intent unchanged: a sustained delegate pid alone is
+	// never verification / never "launched".
+	wantContains(t, msg, "xdg-open", "verification: unverified", "do NOT claim it opened")
+	if strings.Contains(msg, "launched") {
+		t.Fatalf("delegate pid alone reported as launched: %q", msg)
+	}
 }
 
 func TestLaunchURLWindowBindsByHostWhenBrowserAlreadyRunning(t *testing.T) {

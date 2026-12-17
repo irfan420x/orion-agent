@@ -80,21 +80,20 @@ func TestLaunchDelegateHandlerVerifiesViaNewUnlistedBrowser(t *testing.T) {
 	wantContains(t, msg, "launched", "verification: process", "opera")
 }
 
-// Innocent positive: no browser running and the delegate
-// hand-off produces nothing — the chain still falls through
-// to a real browser binary and launches it (the fix must not
-// stop conservatively at a dead delegate).
-func TestLaunchDeadDelegateStillFallsThroughToBrowser(t *testing.T) {
+// r305 supersedes the old fallthrough expectation (Atlas recipe
+// da0a4724): a URL launch is ONE started attempt. A dead
+// delegate hand-off is honest unknown — never a respawn chain
+// (the groq 6-method loop). Start failures still fall through
+// (TestLaunchFallsThroughToNextCandidate).
+func TestLaunchDeadDelegateURLIsOneAttemptUnknown(t *testing.T) {
 	lt, starts := urlHandlerTool("/usr/bin/xdg-open %U", "/usr/bin/unrelated-daemon")
 	lt.procScan = func() []launchProc { return nil }
-	// Only the google-chrome binary candidate (4th start:
-	// handler, xdg-open, gio, browser) stays alive.
-	lt.pidAlive = func(pid int) bool { return pid == 71004 }
+	lt.pidAlive = func(pid int) bool { return false }
 	msg := launchExec(t, lt, "https://example.com/", "url")
-	if *starts != 4 {
-		t.Fatalf("started %d candidates, want 4 (handler, xdg-open, gio, browser): %q", *starts, msg)
+	if *starts != 1 {
+		t.Fatalf("started %d candidates, want exactly 1 (no spawn loop): %q", *starts, msg)
 	}
-	wantContains(t, msg, "launched", "via browser google-chrome", "verification: process")
+	wantContains(t, msg, "started", "verification: unverified", "do NOT claim it opened")
 }
 
 // P2-4: the gtk-launch app candidate inherited a nil expect

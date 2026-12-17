@@ -31,15 +31,18 @@
 // repeat the same call; switch method (kind=binary with a full
 // path, a different target spelling) or report it missing.
 //
-// Detached start: setsid, stdio to /dev/null, wait reaped in a
-// goroutine. The environment is the daemon's own through the
-// scrubEnv choke-point (DISPLAY / WAYLAND_DISPLAY /
-// DBUS_SESSION_BUS_ADDRESS / XAUTHORITY survive scrubbing and
-// are what makes a GUI app appear on the owner's screen; the
-// daemon's credentials do not — the browser auto fallback
-// reaches a real chrome/firefox through this path, so an
-// unscrubbed env here reopens audit P1-3); nothing is launched
-// with a model-supplied environment. When Orion itself runs
+// Detached start: setsid, stdin/stdout to /dev/null, stderr
+// captured bounded with the exit status (r305 — a failure names
+// its reason), wait reaped in a goroutine. The environment is
+// the daemon's own through the scrubEnv choke-point in default
+// access (DISPLAY / WAYLAND_DISPLAY / DBUS_SESSION_BUS_ADDRESS /
+// XAUTHORITY survive scrubbing and are what makes a GUI app
+// appear on the owner's screen; the daemon's credentials do not
+// — the browser auto fallback reaches a real chrome/firefox
+// through this path, so an unscrubbed env here reopens audit
+// P1-3); in full access it is os.Environ() intact, the owner's
+// proven manual-launch recipe (r305). Nothing is launched with
+// a model-supplied environment. When Orion itself runs
 // outside the desktop session (CLI over SSH/systemd), missing
 // session vars are recovered from the user's runtime dir
 // (launchEnv/fillSessionEnv); with no session to recover, GUI
@@ -52,7 +55,11 @@
 // matching the candidate, still present after a settle period
 // inside wait_ms. A candidate whose pid exited with no matching
 // process by the deadline is a failure and the chain falls
-// through to the next method. A new window title bound to the
+// through to the next method — except kind=url, which is ONE
+// started attempt verified up to a 15s cold-start wait, then
+// honest unknown with the child's stderr reason (r305; the
+// child is never killed on verify timeout). A new window title
+// bound to the
 // app (AT-SPI title+app on Wayland, wmctrl on X11, each the
 // other's fallback, one source pinned per launch — r291) is
 // reported separately; tab/media playback is
@@ -228,6 +235,14 @@ type launchTool struct {
 	// because Orion's own environment lacked them (CLI run
 	// outside the desktop session).
 	sessionEnv func() launchSessionState
+	// coldStartWait floors the URL verify wait (r305): a snap
+	// browser stub exits at once and the main process can take
+	// seconds to appear; 5s read that as died and respawned the
+	// next method. Production 15s; zero (tests) = wait_ms only.
+	coldStartWait time.Duration
+	// childReason reports a started child's bounded stderr tail
+	// + exit status (r305), "" when nothing was captured.
+	childReason func(pid int) string
 }
 
 type launchProc struct {
@@ -247,25 +262,37 @@ func (t *launchTool) guardState() *launchUnknownGuardState {
 
 func newLaunchTool() *launchTool {
 	lt := &launchTool{
-		guard:      launchUnknownGuardShared,
-		start:      launchStartDetached,
-		startShell: launchStartShell,
-		lookPath:   exec.LookPath,
-		readDir:    os.ReadDir,
+		guard:         launchUnknownGuardShared,
+		coldStartWait: 15 * time.Second,
+		childReason:   launchChildReason,
+		lookPath:      exec.LookPath,
+		readDir:       os.ReadDir,
 		// statecap33 r282: bounded regular-file read; follows
 		// symlink-to-regular (flatpak/snap exports) exactly as
 		// os.ReadFile did, refuses FIFO/non-regular/over-cap.
 		readFile: func(path string) ([]byte, error) {
 			return readRegularFileBounded(path, launchDesktopMaxBytes)
 		},
-		stat:       os.Stat,
-		procScan:   launchScanProcs,
-		pidAlive:   launchPIDAlive,
-		now:        time.Now,
-		runQuery:   launchRunQuery,
-		getenv:     os.Getenv,
-		sessionEnv: func() launchSessionState { _, st := launchEnv(); return st },
+		stat:     os.Stat,
+		procScan: launchScanProcs,
+		pidAlive: launchPIDAlive,
+		now:      time.Now,
+		getenv:   os.Getenv,
 	}
+	// Mode-aware seams read lt.mode at call time (r305): the
+	// factory sets it after construction, and full access must
+	// launch with the intact desktop session env, not the
+	// Default scrub.
+	lt.start = func(cmd string, args []string, extraEnv []string) (int, error) {
+		return launchStartDetachedMode(lt.mode, cmd, args, extraEnv)
+	}
+	lt.startShell = func(ctx context.Context, script string) (int, error) {
+		return launchStartShellMode(ctx, lt.mode, script)
+	}
+	lt.runQuery = func(ctx context.Context, name string, args ...string) (string, error) {
+		return launchRunQueryMode(ctx, lt.mode, name, args...)
+	}
+	lt.sessionEnv = func() launchSessionState { _, st := launchEnvMode(lt.mode); return st }
 	lt.windowScan = lt.scanWindowTitles
 	lt.atspiScan = lt.scanAtspiWindows
 	return lt
@@ -387,7 +414,7 @@ func (t *launchTool) scanAtspiWindows() ([]atspiWindow, bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), launchAtspiTimeout)
 	defer cancel()
 	cmd := exec.Command(py, helper, "0", "1")
-	cmd.Env, _ = launchEnv()
+	cmd.Env, _ = launchEnvMode(t.mode)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	stdoutBuf := &bytes.Buffer{}
 	stdout := &cappedWriter{buf: stdoutBuf, limit: launchAtspiMaxOutput}
@@ -524,10 +551,23 @@ func realLaunchSessionProbe() launchSessionProbe {
 // both the open and its verification fail however healthy the
 // desktop is (CLI Downloads verify FAIL, 2026-12-16).
 func launchEnv() ([]string, launchSessionState) {
+	return launchEnvMode(accessmode.Default)
+}
+
+// launchEnvMode is launchEnv under an access mode (r305, Atlas
+// recipe): full access gets os.Environ() intact — DISPLAY /
+// WAYLAND_DISPLAY / XDG_RUNTIME_DIR / DBUS / XDG_CURRENT_DESKTOP
+// exactly as the owner's manual launch inherits them; the old
+// code forced the Default scrub even in full mode, so the child
+// env differed from the proven manual recipe. fillSessionEnv
+// only ADDS missing session vars (socket evidence), never
+// removes or overrides, so intact stays intact. Default mode
+// keeps scrub + fill unchanged (audit P1-3).
+func launchEnvMode(mode accessmode.Mode) ([]string, launchSessionState) {
 	// r254: DBUS_SESSION_BUS_ADDRESS kept by name — a GUI app
 	// needs the daemon's own session bus; fillSessionEnv only
 	// recovers a default runtime-dir bus when it is missing.
-	env, recovered := fillSessionEnv(scrubEnvKeeping("DBUS_SESSION_BUS_ADDRESS"), realLaunchSessionProbe())
+	env, recovered := fillSessionEnv(scrubEnvKeepingMode(mode, "DBUS_SESSION_BUS_ADDRESS"), realLaunchSessionProbe())
 	return env, launchSessionStateFromEnv(env, recovered)
 }
 
@@ -736,6 +776,18 @@ func (t *launchTool) launchTarget(ctx context.Context, kind, target string, extr
 		return "", fmt.Errorf("launch %q: nothing to try (kind=%s). %s", target, kind, launchHint(target, kind))
 	}
 
+	// r305: a URL launch verifies up to the cold-start wait
+	// (15s production): a snap browser stub exits immediately
+	// and the main process appears seconds later; the old 5s
+	// cap read that as died and spawned the next method (the
+	// 6-method groq loop). The child is never killed on verify
+	// timeout — verify only polls.
+	effectiveWaitMs := waitMs
+	if kind == "url" && t.coldStartWait > 0 {
+		if cw := int(t.coldStartWait / time.Millisecond); cw > effectiveWaitMs {
+			effectiveWaitMs = cw
+		}
+	}
 	baseline := t.procScan()
 	// r291: fresh window-source pin for this launch.
 	t.windowSource, t.windowBaselineTaken, t.windowMethod = "", false, ""
@@ -817,20 +869,30 @@ func (t *launchTool) launchTarget(ctx context.Context, kind, target string, extr
 				}
 			}
 		}
-		v := t.verify(pid, pidMode, c.expect, bind, bindAlso, c.hostBind, c.requireHost, c.exactTitle, baseline, baseWindows, baseWindowsOK, time.Duration(waitMs)*time.Millisecond)
-		if v.state == launchDied && v.windowTitle == "" {
+		v := t.verify(pid, pidMode, c.expect, bind, bindAlso, c.hostBind, c.requireHost, c.exactTitle, baseline, baseWindows, baseWindowsOK, time.Duration(effectiveWaitMs)*time.Millisecond)
+		if v.state == launchDied && v.windowTitle == "" && kind != "url" {
 			// Started, then exited with no matching process and
 			// no new bound window: that method failed (the
 			// 2026-12-15 snap death). Fall through instead of
 			// reporting a launch. A bound window means the app
 			// opened (hand-off) — retrying would double-launch.
-			why := fmt.Sprintf("started pid %d exited, no matching process within %dms", pid, waitMs)
+			// URL launches never fall through once started
+			// (r305 one-attempt rule below).
+			why := fmt.Sprintf("started pid %d exited, no matching process within %dms", pid, effectiveWaitMs)
 			if v.windowUnbound != "" {
 				why += fmt.Sprintf("; new window %q seen but not bound to this app", v.windowUnbound)
+			}
+			if reason := t.childReasonText(pid); reason != "" {
+				why += "; child: " + reason
 			}
 			fails = append(fails, launchFail{c.mode, why})
 			continue
 		}
+		// r305: a URL launch is ONE started attempt. Candidates
+		// that failed to start above may fall through (nothing
+		// spawned); once one starts, the outcome is verified or
+		// honest unknown with the child's stderr reason — never
+		// another spawn (Atlas recipe; groq 6-method loop).
 		var b strings.Builder
 		headline := "started"
 		if v.state == launchVerified || v.windowTitle != "" {
@@ -840,7 +902,12 @@ func (t *launchTool) launchTarget(ctx context.Context, kind, target string, extr
 		if c.note != "" {
 			fmt.Fprintf(&b, " (%s)", c.note)
 		}
-		b.WriteString(launchVerifyReport(v, waitMs, sess))
+		b.WriteString(launchVerifyReport(v, effectiveWaitMs, sess))
+		if v.state != launchVerified && v.windowTitle == "" {
+			if reason := t.childReasonText(pid); reason != "" {
+				fmt.Fprintf(&b, "; child: %s", reason)
+			}
+		}
 		if len(sess.recovered) > 0 {
 			fmt.Fprintf(&b, "; session env recovered from the desktop session (missing from Orion's own environment): %s", strings.Join(sess.recovered, ", "))
 		}
@@ -858,6 +925,14 @@ func (t *launchTool) launchTarget(ctx context.Context, kind, target string, extr
 	return "", fmt.Errorf(
 		"launch %q failed — tried %d method(s): %s. next: %s (do not repeat this same call; pick another method or tell the owner it is not installed)",
 		target, len(fails), launchFormatFails(fails), launchHint(target, kind))
+}
+
+// childReasonText is the nil-safe childReason seam read.
+func (t *launchTool) childReasonText(pid int) string {
+	if t.childReason == nil {
+		return ""
+	}
+	return launchOneLine(t.childReason(pid))
 }
 
 type launchFail struct{ mode, why string }
@@ -2929,27 +3004,134 @@ func lastSegment(id string) string {
 // launchShellScript builds the nohup fallback: command -v proves
 // the program exists (a missing one is an error, not a silent
 // background failure), nohup starts it detached, and $! is echoed
-// for process verification.
+// for process verification. The child's stderr goes to a mktemp
+// file echoed after the pid (r305): discarding it made every
+// failure reason guesswork. Reads are bounded-tail; the file is
+// removed when the capture is pruned.
 func launchShellScript(cmd string, args []string) string {
 	var b strings.Builder
 	b.WriteString("command -v ")
 	b.WriteString(launchShellQuote(cmd))
-	b.WriteString(" >/dev/null 2>&1 || { echo 'launch: command not found' >&2; exit 127; }; nohup ")
+	b.WriteString(" >/dev/null 2>&1 || { echo 'launch: command not found' >&2; exit 127; }; f=$(mktemp \"${TMPDIR:-/tmp}/orion-launch-stderr.XXXXXX\" 2>/dev/null) || f=/dev/null; nohup ")
 	b.WriteString(launchShellQuote(cmd))
 	if len(args) > 0 {
 		b.WriteString(" ")
 		b.WriteString(launchShellArgs(args))
 	}
-	b.WriteString(" >/dev/null 2>&1 & echo $!")
+	b.WriteString(" >/dev/null 2>\"$f\" & echo $! $f")
 	return b.String()
+}
+
+// ---- child stderr/exit capture (r305) ------------------------------
+//
+// Every started launch child registers a bounded stderr tail +
+// exit status by pid, so a died/unknown result names WHY (snap
+// stub error, missing library, profile lock) instead of "pid
+// exited". Bounded: 4KiB tail per child, 32 children kept,
+// oldest pruned (temp file removed). The drain goroutine means a
+// chatty child never blocks on a full pipe; the child is never
+// killed to collect this.
+const (
+	launchChildStderrCap = 4096
+	launchChildKeep      = 32
+)
+
+type launchChildCapture struct {
+	mu      sync.Mutex
+	tail    []byte
+	exitErr error
+	done    chan struct{} // closed when Wait returns; nil for shell children
+	file    string        // shell-child stderr temp file
+}
+
+var launchChildCaptures = struct {
+	sync.Mutex
+	m     map[int]*launchChildCapture
+	order []int
+}{m: map[int]*launchChildCapture{}}
+
+func launchRegisterChild(pid int, c *launchChildCapture) {
+	launchChildCaptures.Lock()
+	defer launchChildCaptures.Unlock()
+	if _, dup := launchChildCaptures.m[pid]; !dup {
+		launchChildCaptures.order = append(launchChildCaptures.order, pid)
+	}
+	launchChildCaptures.m[pid] = c
+	for len(launchChildCaptures.order) > launchChildKeep {
+		old := launchChildCaptures.order[0]
+		launchChildCaptures.order = launchChildCaptures.order[1:]
+		if oc := launchChildCaptures.m[old]; oc != nil && oc.file != "" && oc.file != "/dev/null" {
+			_ = os.Remove(oc.file)
+		}
+		delete(launchChildCaptures.m, old)
+	}
+}
+
+func (c *launchChildCapture) appendTail(p []byte) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.tail = append(c.tail, p...)
+	if len(c.tail) > launchChildStderrCap {
+		c.tail = append([]byte{}, c.tail[len(c.tail)-launchChildStderrCap:]...)
+	}
+}
+
+// launchChildReason returns "exit status N; stderr: <tail>" for a
+// registered child, whichever parts exist, "" when nothing was
+// captured. A dead child whose Wait has not landed yet gets a
+// brief bounded wait so the exit status is not lost to a race.
+func launchChildReason(pid int) string {
+	launchChildCaptures.Lock()
+	c := launchChildCaptures.m[pid]
+	launchChildCaptures.Unlock()
+	if c == nil {
+		return ""
+	}
+	if c.done != nil && !launchPIDAlive(pid) {
+		select {
+		case <-c.done:
+		case <-time.After(250 * time.Millisecond):
+		}
+	}
+	c.mu.Lock()
+	tail := string(c.tail)
+	exitErr := c.exitErr
+	c.mu.Unlock()
+	if tail == "" && c.file != "" && c.file != "/dev/null" {
+		if f, err := os.Open(c.file); err == nil {
+			if fi, err := f.Stat(); err == nil && fi.Size() > 0 {
+				off := fi.Size() - launchChildStderrCap
+				if off < 0 {
+					off = 0
+				}
+				buf := make([]byte, fi.Size()-off)
+				if _, err := f.ReadAt(buf, off); err == nil {
+					tail = string(buf)
+				}
+			}
+			_ = f.Close()
+		}
+	}
+	var parts []string
+	if exitErr != nil {
+		parts = append(parts, exitErr.Error())
+	}
+	if s := strings.TrimSpace(tail); s != "" {
+		parts = append(parts, "stderr: "+s)
+	}
+	return strings.Join(parts, "; ")
 }
 
 // launchStartShell runs the nohup script synchronously just long
 // enough to learn the background pid (or the script's failure),
 // then returns; the started program is not waited on.
 func launchStartShell(ctx context.Context, script string) (int, error) {
+	return launchStartShellMode(ctx, accessmode.Default, script)
+}
+
+func launchStartShellMode(ctx context.Context, mode accessmode.Mode, script string) (int, error) {
 	c := exec.CommandContext(ctx, "/bin/sh", "-c", script)
-	c.Env, _ = launchEnv() // scrubbed (audit P1-3) + recovered session env
+	c.Env, _ = launchEnvMode(mode)
 	out, err := c.Output()
 	if err != nil {
 		var ee *exec.ExitError
@@ -2962,9 +3144,17 @@ func launchStartShell(ctx context.Context, script string) (int, error) {
 		}
 		return 0, fmt.Errorf("shell: %s", launchOneLine(reason))
 	}
-	pid, perr := strconv.Atoi(strings.TrimSpace(string(out)))
+	// "<pid> <stderr-file>" (r305); a bare pid still parses.
+	fields := strings.Fields(strings.TrimSpace(string(out)))
+	if len(fields) == 0 {
+		return 0, fmt.Errorf("shell: no pid from the launcher (%q)", strings.TrimSpace(string(out)))
+	}
+	pid, perr := strconv.Atoi(fields[0])
 	if perr != nil || pid <= 0 {
 		return 0, fmt.Errorf("shell: no pid from the launcher (%q)", strings.TrimSpace(string(out)))
+	}
+	if len(fields) > 1 {
+		launchRegisterChild(pid, &launchChildCapture{file: fields[1]})
 	}
 	return pid, nil
 }
@@ -2986,23 +3176,66 @@ func launchShellArgs(args []string) string {
 
 // ---- process helpers ------------------------------------------------
 
-// launchStartDetached starts cmd with setsid and stdio on /dev/null,
-// returns the pid and reaps it in the background (no zombies).
+// launchStartDetached starts cmd with setsid, stdin/stdout on
+// /dev/null and stderr captured bounded (r305), returns the pid
+// and reaps it in the background (no zombies), recording the
+// exit status for launchChildReason.
 func launchStartDetached(cmd string, args []string, extraEnv []string) (int, error) {
+	return launchStartDetachedMode(accessmode.Default, cmd, args, extraEnv)
+}
+
+func launchStartDetachedMode(mode accessmode.Mode, cmd string, args []string, extraEnv []string) (int, error) {
 	c := exec.Command(cmd, args...)
 	c.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	c.Stdin, c.Stdout, c.Stderr = nil, nil, nil
-	// Base is always the scrubbed env (audit P1-3) — never nil
-	// (full inheritance) and never os.Environ(). extraEnv is
+	c.Stdin, c.Stdout = nil, nil
+	// Own pipe (not StderrPipe): Wait must not close the read
+	// side before the drain goroutine has the tail.
+	r, w, perr := os.Pipe()
+	if perr != nil {
+		c.Stderr = nil
+	} else {
+		c.Stderr = w
+	}
+	// Base env by access mode (r305): default = scrubbed (audit
+	// P1-3) + recovered session vars; full = os.Environ() intact
+	// + fill of missing session vars only. extraEnv is
 	// internal-only and appended after, so an explicit override
-	// wins over the scrubbed base.
-	base, _ := launchEnv() // scrubbed (audit P1-3) + recovered session env
+	// wins over the base.
+	base, _ := launchEnvMode(mode)
 	c.Env = append(base, extraEnv...)
 	if err := c.Start(); err != nil {
+		if r != nil {
+			_ = r.Close()
+			_ = w.Close()
+		}
 		return 0, err
 	}
 	pid := c.Process.Pid
-	go func() { _ = c.Wait() }()
+	capChild := &launchChildCapture{done: make(chan struct{})}
+	launchRegisterChild(pid, capChild)
+	if r != nil {
+		_ = w.Close() // parent copy; EOF when child side closes
+		go func() {
+			buf := make([]byte, 4096)
+			for {
+				n, err := r.Read(buf)
+				if n > 0 {
+					capChild.appendTail(buf[:n])
+				}
+				if err != nil {
+					break
+				}
+			}
+			_ = r.Close()
+		}()
+	}
+	go func() {
+		err := c.Wait()
+		capChild.mu.Lock()
+		capChild.exitErr = err
+		capChild.mu.Unlock()
+		close(capChild.done)
+	}()
 	return pid, nil
 }
 
@@ -3047,12 +3280,16 @@ func launchPIDAlive(pid int) bool {
 }
 
 func launchRunQuery(ctx context.Context, name string, args ...string) (string, error) {
+	return launchRunQueryMode(ctx, accessmode.Default, name, args...)
+}
+
+func launchRunQueryMode(ctx context.Context, mode accessmode.Mode, name string, args ...string) (string, error) {
 	path, err := exec.LookPath(name)
 	if err != nil {
 		return "", err
 	}
 	c := exec.CommandContext(ctx, path, args...)
-	c.Env, _ = launchEnv() // scrubbed (audit P1-3) + session env, so wmctrl can reach the display
+	c.Env, _ = launchEnvMode(mode) // session env, so wmctrl can reach the display
 	out, err := c.Output()
 	return string(out), err
 }
