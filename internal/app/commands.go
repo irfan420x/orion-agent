@@ -72,7 +72,8 @@ func (a *App) activeModel() string {
 // installed on the shared agent: two chats running concurrently on
 // one App each receive exactly their own run's events (Audit 4
 // B P1-2 — the old SetEventHandler swap let a second chat steal the
-// first chat's TurnFinished). The turn is audited exactly like Handle.
+// first chat's TurnFinished). The turn is audited exactly like Handle,
+// and metered to budget bucket 0 exactly like Handle (locks 6b).
 func (a *App) HandleStream(ctx context.Context, input string, emit func(core.ProgressEvent)) (string, *core.TurnStats, error) {
 	if a == nil || a.agent() == nil {
 		err := errors.New("app: HandleStream called on uninitialised App (nil Agent)")
@@ -83,7 +84,21 @@ func (a *App) HandleStream(ctx context.Context, input string, emit func(core.Pro
 		a.logTurnRefused(0, err)
 		return "", nil, err
 	}
+	// Serialise global turns (locks 6b): the mid-turn budget
+	// hook lives on the shared global agent, so concurrent
+	// global turns must not overwrite/clear each other's hook.
+	// Lock 0 is never a Telegram chat; per-chat turns take
+	// their own locks and are unaffected.
+	lock := a.turnLock(globalBudgetChatID)
+	lock.Lock()
+	defer lock.Unlock()
 	agent := a.agent()
+	clearBudgetCheck, err := a.checkGlobalTurnBudget(agent, input)
+	if err != nil {
+		a.logTurnRefused(globalBudgetChatID, err)
+		return "", nil, err
+	}
+	defer clearBudgetCheck()
 	providerName := ""
 	if p := a.provider(); p != nil {
 		providerName = p.Name()
@@ -154,8 +169,10 @@ func (a *App) HandleStream(ctx context.Context, input string, emit func(core.Pro
 		}
 	}
 	reply, err := agent.RunWithEventHandler(ctx, input, wrapped)
-	// M-A1 (P1-4, P2-20): the streaming global path logs its
-	// turn usage like every other finished turn (chat 0: no chat).
+	// Locks 6b: record the turn's spend to bucket 0 (even on
+	// error — the tokens were spent), then log like every
+	// other finished turn (M-A1, chat 0: no chat).
+	a.recordGlobalTurnUsage(ctx, stats)
 	a.stampTrustState(stats)
 	a.logTurnUsage(0, stats, err)
 	if stats != nil && err == nil && len(stats.FallbackHops) > 0 {
@@ -1163,34 +1180,27 @@ func (a *App) compressWith(ctx context.Context, keepRecent int, sessionMemory st
 	// Check the projected summarisation input against the
 	// Budget BEFORE the provider call. The CLI has no chat, so
 	// its compress spend is checked against the unattributed
-	// bucket (cliCompressChatID) — the same chatID 0 CLI
+	// bucket (globalBudgetChatID) — the same chatID 0 CLI
 	// subagent spawns use. A nil Budget means unbudgeted.
 	if a.Budget != nil {
-		if err := a.Budget.Check(cliCompressChatID, projectedCompressTokens(a.Memory, keepRecent, sessionMemory)); err != nil {
+		if err := a.Budget.Check(globalBudgetChatID, projectedCompressTokens(a.Memory, keepRecent, sessionMemory)); err != nil {
 			return 0, 0, 0, err
 		}
 	}
 	// Metering (F-A6-1, F-A8-1): the CLI/global /compress runs
 	// outside any turn, so its tokens never pass through
-	// TurnFinished either — the sink reports them to the global
-	// agent's side-channel usage, which the next turn folds
-	// into its usage (the F-A5-5 side-channel mechanism), and
-	// the CLI budget sink records them to the unattributed
-	// bucket (cliCompressChatID) the pre-flight check above
-	// reads, so repeated CLI compresses past the limit are
-	// refused instead of spending without limit. Recording to
-	// the Budget is not double-counting: the CLI/global turn
-	// path never touches the Budget, so the side-channel
-	// folding carries the tokens into turn stats only, never
-	// into a second Budget record. A Record error (the
-	// compress pushed bucket 0 over its limit) is logged by
-	// the sink, never fatal: the summary already happened, and
-	// the NEXT /compress is the one that gets refused.
-	var sink func(model.Usage)
-	if ag := a.agent(); ag != nil {
-		sink = ag.AddSideChannelUsage
-	}
-	before, after, summaryLen, summary, err := compressWithOn(ctx, a.Memory, a.compressSideRoute(a.agent(), a.provider()), keepRecent, sessionMemory, sink, a.cliCompressUsageSink())
+	// TurnFinished — the CLI budget sink records them to the
+	// unattributed bucket (globalBudgetChatID) the pre-flight
+	// check above reads, so repeated CLI compresses past the
+	// limit are refused instead of spending without limit.
+	// Budget sink ONLY, mirroring per-chat /compress: since
+	// locks 6b (D5(i)) CLI turns record their stats to bucket
+	// 0, also folding compress into the next turn's
+	// side-channel usage would charge it twice. A Record error
+	// (the compress pushed bucket 0 over its limit) is logged
+	// by the sink, never fatal: the summary already happened,
+	// and the NEXT /compress is the one that gets refused.
+	before, after, summaryLen, summary, err := compressWithOn(ctx, a.Memory, a.compressSideRoute(a.agent(), a.provider()), keepRecent, sessionMemory, a.cliCompressUsageSink())
 	if err == nil && summaryLen > 0 {
 		// A successful manual /compress clears the auto-compaction
 		// circuit breaker: the operator just proved summarisation
@@ -1210,21 +1220,88 @@ func (a *App) compressWith(ctx context.Context, keepRecent int, sessionMemory st
 	return before, after, summaryLen, err
 }
 
-// cliCompressChatID is the budget bucket the CLI/global /compress
-// is checked against AND recorded to (F-A7-1, F-A8-1): the CLI has
-// no chat, so its compress spend is checked against and recorded
-// to the unattributed bucket, chatID 0 — the same bucket CLI
-// subagent spawns use (internal/subagent: Spawn starts
-// unattributed tasks at chatID 0). Checking without recording
-// (the rc12 state) left the gate dead: the bucket stayed empty
-// no matter how much CLI /compress spent. cliCompressUsageSink
-// is the record half; the pre-flight Check in compressWith is
-// the refusal half.
-const cliCompressChatID = 0
+// globalBudgetChatID is the budget bucket every CLI/global spend
+// is checked against AND recorded to: CLI turns (locks 6b,
+// D5(i)), CLI /compress (F-A7-1, F-A8-1), and CLI subagent
+// spawns (internal/subagent: Spawn starts unattributed tasks at
+// chatID 0). The CLI has no chat, so its spend goes to the
+// unattributed bucket, chatID 0. Checking without recording
+// (the rc12 compress state) left the gate dead: the bucket
+// stayed empty no matter how much was spent.
+const globalBudgetChatID = 0
+
+// projectedGlobalTurnTokens is projectedTurnTokens for the
+// CLI/global path: the retained global history plus the new
+// input, in the same CountTokens units. It reads a.Memory
+// directly — never chatSessionFor(0), which would create a
+// phantom chat-0 session/store. A nil Memory or a store read
+// failure degrades to the input alone, never to refusing the
+// turn on a missing estimate.
+func (a *App) projectedGlobalTurnTokens(input string) int {
+	n := model.CountTokens(input) + 4
+	if a == nil || a.Memory == nil {
+		return n
+	}
+	all, err := a.Memory.RecentMessages(0)
+	if err != nil {
+		return n
+	}
+	for _, m := range all {
+		n += model.CountTokens(m.Content) + 4
+		for _, tc := range m.ToolCalls {
+			n += model.CountTokens(tc.Name) + model.CountTokens(tc.Arguments) + 4
+		}
+	}
+	return n
+}
+
+// checkGlobalTurnBudget is the CLI/global turn pre-flight (locks
+// 6b, D5(i)), mirroring runChatTurn: Check the projected input
+// against bucket 0 before the provider call, and install the
+// mid-turn abort hook on the global agent for this turn only.
+// The caller holds turnLock(globalBudgetChatID), so concurrent
+// global turns cannot overwrite or clear each other's hook, and
+// must call the returned clear func when the turn ends. A nil
+// Budget means unbudgeted (clear is a no-op). Fetched subagent
+// spend folds into the turn stats via the global agent and is
+// recorded with the turn; there is no bucket-0 unfetched sweep
+// (it would need a phantom chat-0 session — named residual).
+func (a *App) checkGlobalTurnBudget(agent *core.Agent, input string) (clear func(), err error) {
+	clear = func() {}
+	if a == nil || a.Budget == nil {
+		return clear, nil
+	}
+	if err := a.Budget.Check(globalBudgetChatID, a.projectedGlobalTurnTokens(input)); err != nil {
+		return clear, err
+	}
+	if agent != nil {
+		agent.SetTurnUsageLimitCheck(func(u model.Usage) error {
+			return a.Budget.Check(globalBudgetChatID, u.TotalTokens)
+		})
+		clear = func() { agent.SetTurnUsageLimitCheck(nil) }
+	}
+	return clear, nil
+}
+
+// recordGlobalTurnUsage records a finished CLI/global turn's
+// spend to bucket 0 and runs the daily-alert check, mirroring
+// runChatTurn's post-turn record: even failed turns record (the
+// tokens were spent), an over-budget record is logged never
+// fatal, and the NEXT turn is the one refused. Nil stats (turn
+// never ran) or a nil Budget records nothing.
+func (a *App) recordGlobalTurnUsage(ctx context.Context, stats *core.TurnStats) {
+	if a == nil || a.Budget == nil || stats == nil {
+		return
+	}
+	if recErr := a.recordTurnUsage(globalBudgetChatID, stats); recErr != nil && a.Logger != nil {
+		a.Logger.Printf("app: chat %d: turn recorded %d tokens, over daily budget: %v", globalBudgetChatID, stats.Tokens, recErr)
+	}
+	a.maybeAlertBudget(ctx, globalBudgetChatID)
+}
 
 // cliCompressUsageSink returns the metering sink for the CLI/global
 // /compress summarisation call (F-A8-1): it records the reported
-// usage to the unattributed bucket (cliCompressChatID) at the
+// usage to the unattributed bucket (globalBudgetChatID) at the
 // daemon default provider/model, mirroring compressUsageSink for
 // per-chat /compress. It does NOT go through chatProviderInfo:
 // the CLI has no chat session, and resolving one for chatID 0
@@ -1240,7 +1317,7 @@ func (a *App) cliCompressUsageSink() func(model.Usage) {
 		if a == nil || a.Budget == nil {
 			return
 		}
-		if err := a.Budget.RecordUsageForModel(cliCompressChatID, a.providerName(), a.activeModel(), u, 0); err != nil && a.Logger != nil {
+		if err := a.Budget.RecordUsageForModel(globalBudgetChatID, a.providerName(), a.activeModel(), u, 0); err != nil && a.Logger != nil {
 			a.Logger.Printf("app: CLI /compress recorded %d tokens, over daily budget: %v", u.TotalTokens, err)
 		}
 	}
@@ -1317,8 +1394,9 @@ func projectedCompressTokens(store memory.Store, keepRecent int, sessionMemory s
 // caller can charge it — /compress runs outside any turn, so its
 // tokens never pass through TurnFinished and must be recorded
 // directly. The per-chat caller passes a sink that records to the
-// chat's Budget; the CLI caller passes a sink that reports to the
-// global agent's side-channel usage, folded into the next turn.
+// chat's Budget; the CLI caller passes a sink that records to
+// budget bucket 0 (locks 6b: no side-channel fold, or the next
+// CLI turn's record would charge the compress twice).
 // Every production caller passes a sink: a /compress with no sink
 // is an unmetered summarisation call, the F-A6-1 hole.
 // compressMaxInputTokens bounds one /compress summarisation

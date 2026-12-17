@@ -643,12 +643,12 @@ func (a *App) runChatTurnWithImages(ctx context.Context, chatID int64, input str
 	// in the same chat and interleaving that chat's history.
 	// Different chats take different locks and still run in
 	// parallel.
-	// This lock covers per-chat turns only (F-C23): the
-	// interactive CLI channel (`orion chat` / `orion run`) runs
-	// on the global agent via App.Handle and never takes this
-	// lock, so there is no CLI turn in a chat for it to block —
-	// the lock serialises Telegram user turns against scheduled
-	// turns, never the CLI channel. User-vs-user serialisation
+	// This lock covers per-chat turns (F-C23): the interactive
+	// CLI channel (`orion chat` / `orion run`) runs on the
+	// global agent via App.Handle and takes only lock 0
+	// (locks 6b), so there is no CLI turn in a chat for a chat
+	// lock to block — chat locks serialise Telegram user turns
+	// against scheduled turns, never the CLI channel. User-vs-user serialisation
 	// is unchanged by this lock: PollStream already serialises
 	// user turns per chat, so the lock only adds the
 	// scheduled-vs-user case it was introduced for.

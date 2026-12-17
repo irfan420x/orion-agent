@@ -156,14 +156,18 @@ func TestW3HandleCompressMetering(t *testing.T) {
 	}
 }
 
-// TestW3GlobalCompressReportsSideChannelUsage proves the F-A6-1
-// audit of the other compressWithOn caller (commands.go): the
-// CLI/global /compress reports its summarisation tokens to the
-// global agent's side-channel usage, so the next turn's usage
-// carries them instead of dropping them.
-func TestW3GlobalCompressReportsSideChannelUsage(t *testing.T) {
+// TestW3GlobalCompressMetersBucket0NotSideChannel proves the
+// F-A6-1 audit of the other compressWithOn caller (commands.go)
+// under locks 6b (D5(i)): the CLI/global /compress records its
+// summarisation tokens to budget bucket 0 directly and does NOT
+// fold them into the next turn's side-channel usage — CLI turns
+// now record their own stats to bucket 0, so the fold would
+// charge the compress twice. (Pre-6b this test asserted the
+// fold, when CLI turns never touched the Budget.)
+func TestW3GlobalCompressMetersBucket0NotSideChannel(t *testing.T) {
 	a := testApp(t)
 	defer a.Close()
+	a.Budget = budget.New(100000)
 	prov := &compressScriptProvider{usage: model.Usage{PromptTokens: 1000, CompletionTokens: 500, TotalTokens: 1500}}
 	a.Provider = prov
 	for i := 0; i < 12; i++ {
@@ -178,9 +182,13 @@ func TestW3GlobalCompressReportsSideChannelUsage(t *testing.T) {
 	if before != 12 || after != 10 || summaryLen == 0 {
 		t.Fatalf("Compress: before=%d after=%d summaryLen=%d, want 12/10/>0", before, after, summaryLen)
 	}
+	if got := a.Budget.Usage(0); got != 1500 {
+		t.Fatalf("Budget.Usage(0) after /compress = %d, want 1500", got)
+	}
 	// The next turn runs on the stub provider (zero usage), so
-	// its TurnFinished total must be exactly the 1500 side
-	// tokens the /compress reported.
+	// its TurnFinished total must be 0: the /compress tokens
+	// were already charged to bucket 0 and must not ride this
+	// turn's stats into a second record.
 	var finishedTokens = -1
 	_, _, err = a.HandleStream(context.Background(), "hi", func(ev core.ProgressEvent) {
 		if ev.Kind == core.EventTurnFinished {
@@ -190,8 +198,11 @@ func TestW3GlobalCompressReportsSideChannelUsage(t *testing.T) {
 	if err != nil {
 		t.Fatalf("HandleStream after /compress: %v", err)
 	}
-	if finishedTokens != 1500 {
-		t.Errorf("next turn's TurnFinished tokens = %d, want 1500 (the /compress side-channel tokens, folded into the next turn)", finishedTokens)
+	if finishedTokens != 0 {
+		t.Errorf("next turn's TurnFinished tokens = %d, want 0 (no /compress side-channel fold since locks 6b)", finishedTokens)
+	}
+	if got := a.Budget.Usage(0); got != 1500 {
+		t.Errorf("Budget.Usage(0) after compress+turn = %d, want 1500 (compress charged exactly once)", got)
 	}
 }
 

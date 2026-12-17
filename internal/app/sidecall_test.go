@@ -74,7 +74,7 @@ func TestCompressSideCallRouting(t *testing.T) {
 		if cheap.calls != 1 || main.calls != 1 {
 			t.Errorf("calls cheap=%d main=%d, want 1/1 (degenerate cheap summary escalates once)", cheap.calls, main.calls)
 		}
-		if got := a.Budget.Usage(cliCompressChatID); got != 1100 {
+		if got := a.Budget.Usage(globalBudgetChatID); got != 1100 {
 			t.Errorf("budget usage = %d, want 1100 (cheap+escalation both metered)", got)
 		}
 	})

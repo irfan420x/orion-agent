@@ -170,8 +170,8 @@ func (a *Agent) sideChannelUsageSoFar() model.Usage {
 // non-nil error aborts the turn. Passing nil removes the check.
 // It is safe for concurrent use with a running turn: the next
 // provider response sees the new check. The per-chat turn path
-// installs a check against the chat's Budget; the CLI path
-// installs none, so local runs are unbudgeted as before.
+// installs a check against the chat's Budget; the CLI/global
+// path installs one against budget bucket 0 (locks 6b).
 // SetHandoffDigest installs the provider of the S3b handoff block
 // (child results that finished unfetched since the last turn). It is
 // called once at the start of each turn; an empty return injects

@@ -187,7 +187,8 @@ type App struct {
 	// ~100 bytes per chat.
 	// The CLI channel is not a chat turn (F-C23): `orion chat`
 	// and `orion run` use the global agent via App.Handle and
-	// never take this lock.
+	// take only lock 0 (locks 6b metering serialisation),
+	// never a chat's lock.
 	turnMu    sync.Mutex
 	turnLocks map[int64]*sync.Mutex
 	// gate is the permission/confirmation gate (P1-O2), installed
@@ -1181,6 +1182,11 @@ func (a *App) Handle(ctx context.Context, input string) (string, error) {
 // proof turn's token count is readable from the CLI output
 // itself, including on a ceiling/same-error stop (stats are
 // captured from TurnFinished, which fires on every exit path).
+// The turn is metered to budget bucket 0 (locks 6b, D5(i)):
+// pre-flight Check with projection, mid-turn abort, post-turn
+// record — the same enforcement runChatTurn gives Telegram
+// chats, so a finite daily cap can no longer be bypassed by
+// running the turn from the CLI instead.
 func (a *App) HandleWithStats(ctx context.Context, input string) (string, *core.TurnStats, error) {
 	if a == nil || a.agent() == nil {
 		err := errors.New("app: Handle called on uninitialised App (nil Agent)")
@@ -1190,16 +1196,34 @@ func (a *App) HandleWithStats(ctx context.Context, input string) (string, *core.
 		a.logTurnRefused(0, err)
 		return "", nil, err
 	}
+	// Serialise global turns (locks 6b): the mid-turn budget
+	// hook lives on the shared global agent, so concurrent
+	// global turns must not overwrite/clear each other's hook.
+	// Lock 0 is never a Telegram chat; per-chat turns take
+	// their own locks and are unaffected.
+	lock := a.turnLock(globalBudgetChatID)
+	lock.Lock()
+	defer lock.Unlock()
+	// Capture the agent once: the budget hook, skill/hook
+	// re-assertion and the run itself must all land on the
+	// same agent even if a provider switch lands mid-turn.
+	agent := a.agent()
+	clearBudgetCheck, err := a.checkGlobalTurnBudget(agent, input)
+	if err != nil {
+		a.logTurnRefused(globalBudgetChatID, err)
+		return "", nil, err
+	}
+	defer clearBudgetCheck()
 	// Re-assert the skill registry on the current agent: a provider
 	// switch rebuilds the agent (see SwitchProvider), and the
 	// rebuild path must not silently drop skill discovery. This is
 	// idempotent — SetSkills just installs the pointer.
-	a.applySkillWiring(a.agent())
+	a.applySkillWiring(agent)
 	// Same for the hook bus: a provider switch rebuilds the agent
 	// (see SwitchProvider in commands.go, which does not re-apply
 	// hooks itself), so re-assert it here on every turn — a switch
 	// must never silently drop the hook policy.
-	a.agent().SetHooks(a.Hooks)
+	agent.SetHooks(a.Hooks)
 	// M-D4: attribute mistake-ledger findings from this turn to
 	// the live global session.
 	ctx = a.withGlobalMistakeSource(ctx)
@@ -1225,7 +1249,7 @@ func (a *App) HandleWithStats(ctx context.Context, input string) (string, *core.
 	// otherwise, and no agent-wide handler is installed on the
 	// global agent in production, so no events are diverted.
 	var stats *core.TurnStats
-	reply, err := a.agent().RunWithEventHandler(ctx, input, func(ev core.ProgressEvent) {
+	reply, err := agent.RunWithEventHandler(ctx, input, func(ev core.ProgressEvent) {
 		if ev.Kind == core.EventTurnFinished {
 			servingProvider, servingModel := ev.ServingProvider, ev.ServingModel
 			if servingProvider == "" {
@@ -1271,7 +1295,10 @@ func (a *App) HandleWithStats(ctx context.Context, input string) (string, *core.
 		}
 	})
 	// Chat 0 is the global (non-chat) turn path: `orion run` and
-	// `orion chat` have no chat ID.
+	// `orion chat` have no chat ID. Record the spend to bucket
+	// 0 first (locks 6b; even on error — the tokens were
+	// spent), then log it.
+	a.recordGlobalTurnUsage(ctx, stats)
 	a.stampTrustState(stats)
 	a.logTurnUsage(0, stats, err)
 	if a.Audit != nil {
