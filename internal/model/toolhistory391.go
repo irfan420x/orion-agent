@@ -22,6 +22,20 @@ import "strings"
 // no tool artifacts is returned unchanged (same slice), so
 // history-free tool-free calls (compaction side call, r243) and
 // every tool-using request stay byte-identical.
+//
+// r393: the flattened shape must also strictly alternate. Each
+// tool result becomes a user turn, so result + final instruction
+// (and parallel results) produced consecutive user turns, which
+// strict chat templates reject with 400 — the Anthropic seam
+// already merges same-role turns for exactly this reason, the
+// OpenAI/Ollama seams did not (post-391b scaledown leg still
+// 400'd on the tool-free final; exact body UNVERIFIED). Merging
+// here covers all three seams at once. Empty user/assistant
+// turns are dropped for the same strict-template reason. Images
+// keep only the last turn of a merged run (earlier ones become
+// the [ছবি] placeholder): a screenshot followed by a text turn
+// no longer rides as image_url to a possibly text-only leg,
+// while a run ending on the screenshot keeps it.
 func flattenToolHistoryForToolFree(msgs []Message) []Message {
 	hasArtifacts := false
 	for _, m := range msgs {
@@ -53,9 +67,7 @@ func flattenToolHistoryForToolFree(msgs []Message) []Message {
 			if strings.TrimSpace(m.Content) != "" {
 				content += "\n" + m.Content
 			}
-			// Images (screenshots) ride along: they are the
-			// evidence the final answer may need.
-			out = append(out, Message{Role: "user", Content: content, Images: m.Images})
+			out = appendFlattened393(out, Message{Role: "user", Content: content, Images: m.Images})
 		case len(m.ToolCalls) > 0:
 			var b strings.Builder
 			b.WriteString(m.Content)
@@ -69,12 +81,46 @@ func flattenToolHistoryForToolFree(msgs []Message) []Message {
 				}
 				b.WriteString("]")
 			}
-			out = append(out, Message{Role: m.Role, Content: b.String(), Images: m.Images})
+			out = appendFlattened393(out, Message{Role: m.Role, Content: b.String(), Images: m.Images})
 		default:
-			out = append(out, m)
+			out = appendFlattened393(out, m)
 		}
 	}
 	return out
+}
+
+// appendFlattened393 appends one flattened turn, merging it into
+// the previous turn when both share a non-system role and
+// dropping empty user/assistant turns (r393, see above).
+func appendFlattened393(out []Message, m Message) []Message {
+	if m.Role != "system" && strings.TrimSpace(m.Content) == "" && len(m.Images) == 0 {
+		return out
+	}
+	if n := len(out); n > 0 && m.Role != "system" && out[n-1].Role == m.Role {
+		prev := &out[n-1]
+		content := prev.Content
+		if len(prev.Images) > 0 {
+			// Only the last turn of the run keeps its
+			// images; earlier ones degrade to the
+			// placeholder so no new image surface is
+			// created for a possibly text-only leg.
+			if content != "" {
+				content += "\n"
+			}
+			content += imagePlaceholder
+			prev.Images = nil
+		}
+		if m.Content != "" {
+			if content != "" {
+				content += "\n"
+			}
+			content += m.Content
+		}
+		prev.Content = content
+		prev.Images = m.Images
+		return out
+	}
+	return append(out, m)
 }
 
 // toolFreeMessages returns req.Messages flattened when the request
