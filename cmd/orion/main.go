@@ -830,11 +830,11 @@ func cmdConfig(args []string) error {
 		// echoed.
 		keyValue := args[2]
 		if keyValue == "-" {
-			raw, err := io.ReadAll(os.Stdin)
+			raw, err := readAPIKeyStdin(os.Stdin)
 			if err != nil {
 				return fmt.Errorf("config set-api-key: read key from stdin: %w", err)
 			}
-			keyValue = strings.TrimSpace(string(raw))
+			keyValue = raw
 		}
 		p := cfg.Providers[key]
 		if strings.TrimSpace(keyValue) == "" {
@@ -857,6 +857,24 @@ func cmdConfig(args []string) error {
 	default:
 		return fmt.Errorf("config: unknown subcommand %q (try: show, set-provider, set-model, set-api-key)", args[0])
 	}
+}
+
+// maxAPIKeyStdinBytes caps the stdin api-key read (statecap21
+// r270): the value is a single provider key, so 64 KiB is generous
+// while a piped infinite/huge stdin can no longer OOM the CLI
+// before validation. Over-cap input is refused, never truncated
+// (a truncated key would silently store a wrong credential).
+const maxAPIKeyStdinBytes = 64 << 10
+
+func readAPIKeyStdin(r io.Reader) (string, error) {
+	raw, err := io.ReadAll(io.LimitReader(r, maxAPIKeyStdinBytes+1))
+	if err != nil {
+		return "", err
+	}
+	if len(raw) > maxAPIKeyStdinBytes {
+		return "", fmt.Errorf("stdin key exceeds %d bytes; refusing", maxAPIKeyStdinBytes)
+	}
+	return strings.TrimSpace(string(raw)), nil
 }
 
 func cmdStatus(args []string) error {

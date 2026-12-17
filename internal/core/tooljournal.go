@@ -276,9 +276,19 @@ func (j *ToolJournal) Record(updateID int64, tool, canonicalArgs, result string,
 		j.lastPrune = time.Now()
 	}
 	path := filepath.Join(j.dir, strconv.FormatInt(updateID, 10)+".jsonl")
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
+	// statecap21 r270: write side matches readJournalFile — a FIFO
+	// at <updateID>.jsonl blocked this O_WRONLY open forever under
+	// j.mu; a symlink redirected the append. Refuse non-regular.
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_APPEND|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {
 		return fmt.Errorf("core: tool journal: open %s: %w", path, err)
+	}
+	if fi, serr := f.Stat(); serr != nil || !fi.Mode().IsRegular() {
+		_ = f.Close()
+		if serr != nil {
+			return fmt.Errorf("core: tool journal: stat %s: %w", path, serr)
+		}
+		return fmt.Errorf("core: tool journal %q is not a regular file; refusing to record", path)
 	}
 	if _, err := f.Write(append(line, '\n')); err != nil {
 		_ = f.Close()

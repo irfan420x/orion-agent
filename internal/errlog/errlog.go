@@ -112,7 +112,10 @@ func Open(dir string, opts Options) (*Log, error) {
 }
 
 func (l *Log) openLocked() error {
-	f, err := os.OpenFile(Path(l.dir), os.O_CREATE|os.O_APPEND|os.O_WRONLY|syscall.O_NOFOLLOW, 0o600)
+	// statecap21 r270: O_NONBLOCK so a FIFO at the log path errors
+	// (ENXIO, no reader) instead of blocking Open forever before
+	// the regular-file check below can refuse it.
+	f, err := os.OpenFile(Path(l.dir), os.O_CREATE|os.O_APPEND|os.O_WRONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0o600)
 	if err != nil {
 		return err
 	}

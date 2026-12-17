@@ -772,9 +772,21 @@ func (a *AuditLog) Append(actor, action, detail string) (Entry, error) {
 	if len(line) > maxAuditAppendLineBytes {
 		return Entry{}, fmt.Errorf("security: audit entry encodes to %d bytes, over the %d byte line cap; refusing to append", len(line), maxAuditAppendLineBytes)
 	}
-	f, err := os.OpenFile(a.path, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600)
+	// statecap21 r270: append open matches the r268 create open —
+	// O_NONBLOCK so a FIFO swapped in after the re-read errors
+	// instead of blocking under a.mu; O_NOFOLLOW + regular-only
+	// refuse so the entry cannot land through a symlink/pipe.
+	// Refusal consumes no sequence number (lastSeq untouched).
+	f, err := os.OpenFile(a.path, os.O_WRONLY|os.O_APPEND|os.O_CREATE|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {
 		return Entry{}, fmt.Errorf("security: open audit log %s for append: %w", a.path, err)
+	}
+	if fi, serr := f.Stat(); serr != nil || !fi.Mode().IsRegular() {
+		_ = f.Close()
+		if serr != nil {
+			return Entry{}, fmt.Errorf("security: stat audit log %s: %w", a.path, serr)
+		}
+		return Entry{}, fmt.Errorf("security: audit log %s is not a regular file; refusing to append", a.path)
 	}
 	if _, err := f.Write(append(line, '\n')); err != nil {
 		_ = f.Close()

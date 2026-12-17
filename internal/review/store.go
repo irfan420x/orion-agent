@@ -217,9 +217,19 @@ func (s *Store) AppendLog(e LogEntry) error {
 	if err != nil {
 		return fmt.Errorf("review: marshal log entry: %w", err)
 	}
-	f, err := os.OpenFile(s.logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	// statecap21 r270: a FIFO at the review log path blocked this
+	// O_WRONLY open forever under s.mu; a symlink redirected the
+	// append. O_NONBLOCK|O_NOFOLLOW + regular-only refuse.
+	f, err := os.OpenFile(s.logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {
 		return fmt.Errorf("review: open review log: %w", err)
+	}
+	if fi, serr := f.Stat(); serr != nil || !fi.Mode().IsRegular() {
+		_ = f.Close()
+		if serr != nil {
+			return fmt.Errorf("review: stat review log: %w", serr)
+		}
+		return fmt.Errorf("review: review log is not a regular file; refusing to append")
 	}
 	if _, err := f.Write(append(data, '\n')); err != nil {
 		_ = f.Close()

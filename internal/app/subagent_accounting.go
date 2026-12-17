@@ -34,6 +34,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"syscall"
 	"time"
 )
 
@@ -169,7 +170,21 @@ func (a *App) appendSubagentLedger(cs *chatSession, chatID int64, taskID string,
 		return
 	}
 	line = append(line, '\n')
-	f, err := os.OpenFile(filepath.Join(cs.dir, subagentLedgerFile), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	// statecap21 r270: O_NONBLOCK|O_NOFOLLOW + regular-only refuse —
+	// a FIFO at the ledger path blocked this O_WRONLY open forever
+	// (no reader), a symlink redirected the append. Refusal lands
+	// in the same logged best-effort leg as an open failure.
+	f, err := os.OpenFile(filepath.Join(cs.dir, subagentLedgerFile), os.O_CREATE|os.O_WRONLY|os.O_APPEND|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0o600)
+	if err == nil {
+		if fi, serr := f.Stat(); serr != nil || !fi.Mode().IsRegular() {
+			_ = f.Close()
+			if serr != nil {
+				err = serr
+			} else {
+				err = fmt.Errorf("ledger is not a regular file; refusing to append")
+			}
+		}
+	}
 	if err != nil {
 		if a.Logger != nil {
 			a.Logger.Printf("app: chat %d: subagent ledger: %v", chatID, err)
