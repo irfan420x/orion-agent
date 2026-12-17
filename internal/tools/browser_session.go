@@ -802,11 +802,19 @@ func (c *bidiConn) handleBiDiEvent(method string, params json.RawMessage) {
 		c.recordDialog319(handleBiDiFileDialog350b(params, c.contextID))
 		return
 	}
+	if method == bidiCtxDestroyedEvent357b {
+		// r357b: evidence only, never poison — a tab dying
+		// mid-action must not be a silent generic failure
+		// (browser_ctxdestroyed357b.go).
+		c.recordDialog319(handleBiDiCtxDestroyed357b(params, c.contextID))
+		return
+	}
 	if method == bidiDownloadEvent347b {
-		// r347b snapshot leg + r353b intercept leg: download
-		// evidence only (BiDi cannot cancel a download);
-		// drained beside dialog evidence in the action
-		// result. ONE branch for both legs (r356 union).
+		// r347b: snapshot-leg download evidence only (BiDi
+		// cannot cancel a download); drained beside dialog
+		// evidence in the action result. Restored r352: the
+		// c3c044ca filedialog promotion replaced this branch
+		// instead of adding beside it.
 		c.recordDialog319(browserDownloadEvidence347b(params))
 		return
 	}
@@ -972,20 +980,23 @@ func connectBiDi(ctx, handlerCtx context.Context, port int, guard *browserGuard,
 			_, err := client.call(callCtx, method, params)
 			return err
 		})
-	// Download-evidence subscribe on BOTH legs (r356 union):
-	// snapshot r347b (!intercept) and intercept actions r353b.
-	// Whole-file promotions kept replacing one leg with the
-	// other (f20c53d0 dropped snapshot, a2e54484 dropped
-	// intercept); both must coexist, mutually exclusive per
-	// action so no double-subscribe. Wire order: main, auth,
-	// file-picker, download, addIntercept.
-	if intercept {
-		subscribeInterceptDownload353b(ctx, conn,
-			func(callCtx context.Context, method string, params map[string]any) error {
-				_, err := client.call(callCtx, method, params)
-				return err
-			})
-	} else {
+	// r357b tab-destroyed leg, best-effort like file-picker:
+	// every session action subscribes
+	// browsingContext.contextDestroyed so a tab dying
+	// mid-action is evidence, not a silent generic failure
+	// (browser_ctxdestroyed357b.go). Wire order: main
+	// subscribe, auth, file-picker, tab-destroyed, snapshot
+	// download, addIntercept.
+	subscribeBiDiCtxDestroyed357b(ctx, conn,
+		func(callCtx context.Context, method string, params map[string]any) error {
+			_, err := client.call(callCtx, method, params)
+			return err
+		})
+	if !intercept {
+		// r347b: snapshot download-evidence leg, best-effort
+		// (browser_snapdownload347b.go). Restored r352: the
+		// c3c044ca filedialog promotion replaced this leg
+		// instead of adding beside it.
 		subscribeSnapDownload347b(ctx, conn,
 			func(callCtx context.Context, method string, params map[string]any) error {
 				_, err := client.call(callCtx, method, params)
@@ -1049,12 +1060,27 @@ func (c *bidiConn) evaluate(ctx context.Context, expr string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	// r342: non-string / non-success result fails closed
-	// naming the type instead of returning "" nil, which
-	// currentURL turned into a false tab-moved refusal
-	// (browser_evaltype342.go; restored r356 after the
-	// a2e54484 whole-file promotion dropped this call).
-	return decodeBiDiEvaluate342(raw)
+	var res struct {
+		Type   string `json:"type"`
+		Result struct {
+			Type  string `json:"type"`
+			Value string `json:"value"`
+		} `json:"result"`
+		ExceptionDetails *struct {
+			Text string `json:"text"`
+		} `json:"exceptionDetails"`
+	}
+	if err := json.Unmarshal(raw, &res); err != nil {
+		return "", fmt.Errorf("decode BiDi evaluate reply: %w", err)
+	}
+	if res.Type == "exception" || res.ExceptionDetails != nil {
+		text := "page script exception"
+		if res.ExceptionDetails != nil && res.ExceptionDetails.Text != "" {
+			text = sanitizeSessionField(res.ExceptionDetails.Text, 300)
+		}
+		return "", fmt.Errorf("%s", text)
+	}
+	return res.Result.Value, nil
 }
 
 // ---- snapshot shaping ------------------------------------------------
