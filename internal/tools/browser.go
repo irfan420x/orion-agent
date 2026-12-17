@@ -312,16 +312,16 @@ func (t *browserTool) ExecuteResult(ctx context.Context, args json.RawMessage) (
 // headless browser and shapes the extraction. Args are already
 // validated by browserargs.Parse.
 func (t *browserTool) executeExtract(ctx context.Context, a browserargs.Args) (string, error) {
-	text, _, err := t.executeExtractStatus(ctx, a)
+	text, _, err := t.executeExtractPage302(ctx, a)
 	return text, err
 }
 
-// executeExtractStatus is executeExtract plus the main
-// document's HTTP status (0 = unknown/data:), for the auto
-// ladder's bot-wall fallthrough (r300, restored r352b).
-func (t *browserTool) executeExtractStatus(ctx context.Context, a browserargs.Args) (string, int, error) {
+// executeExtractPage302 is executeExtract plus the structured
+// page, so auto can decide on content evidence (r302,
+// browser_empty302.go) instead of transport success alone.
+func (t *browserTool) executeExtractPage302(ctx context.Context, a browserargs.Args) (string, *browserPage, error) {
 	if !t.deps.Enabled {
-		return "", 0, &ToolError{Tool: t.Name(), Kind: "execution", Err: fmt.Errorf(
+		return "", nil, &ToolError{Tool: t.Name(), Kind: "execution", Err: fmt.Errorf(
 			"browser is not configured: add a browser section to ~/.orion/config.json (\"browser\": {} enables the local headless Chromium) to enable it")}
 	}
 	rawURL, maxChars, waitMs := a.URL, a.MaxChars, a.WaitMs
@@ -333,31 +333,31 @@ func (t *browserTool) executeExtractStatus(ctx context.Context, a browserargs.Ar
 	// browser process.
 	guard := newBrowserGuard(t.trusted)
 	if err := guard.checkMainURL(runCtx, rawURL); err != nil {
-		return "", 0, &ToolError{Tool: t.Name(), Kind: "denied", Err: err}
+		return "", nil, &ToolError{Tool: t.Name(), Kind: "denied", Err: err}
 	}
 
 	binary, err := resolveBrowserBinary(t.deps.Binary)
 	if err != nil {
-		return "", 0, &ToolError{Tool: t.Name(), Kind: "execution", Err: err}
+		return "", nil, &ToolError{Tool: t.Name(), Kind: "execution", Err: err}
 	}
 	profileDir, cleanupProfile, err := makeBrowserProfileDir()
 	if err != nil {
-		return "", 0, &ToolError{Tool: t.Name(), Kind: "execution", Err: err}
+		return "", nil, &ToolError{Tool: t.Name(), Kind: "execution", Err: err}
 	}
 	defer cleanupProfile()
 
 	proc, err := t.start(runCtx, binary, profileDir, t.deps.NoSandbox)
 	if err != nil {
-		return "", 0, &ToolError{Tool: t.Name(), Kind: "execution", Err: err}
+		return "", nil, &ToolError{Tool: t.Name(), Kind: "execution", Err: err}
 	}
 	// Always reaped, whatever happens below.
 	defer proc.close()
 
 	page, loadTimedOut, err := t.drivePage(runCtx, proc, guard, rawURL, time.Duration(waitMs)*time.Millisecond)
 	if err != nil {
-		return "", 0, &ToolError{Tool: t.Name(), Kind: "execution", Err: err}
+		return "", nil, &ToolError{Tool: t.Name(), Kind: "execution", Err: err}
 	}
-	return shapeBrowserResult(page, maxChars, loadTimedOut), page.HTTPStatus, nil
+	return shapeBrowserResult(page, maxChars, loadTimedOut), page, nil
 }
 
 // resolveBrowserBinary resolves the configured binary (a PATH name
@@ -489,7 +489,7 @@ func launchBrowser(ctx context.Context, binary, profileDir string, noSandbox boo
 		}
 		if time.Now().After(deadline) || ctx.Err() != nil {
 			proc.close()
-			tail := browserLaunchStderr354(stderr.String()) // r354: shaped, never raw
+			tail := strings.TrimSpace(stderr.String())
 			if tail != "" {
 				return nil, fmt.Errorf("browser %q did not open its DevTools port within %s: %s", binary, browserLaunchTimeout, tail)
 			}
@@ -500,7 +500,7 @@ func launchBrowser(ctx context.Context, binary, profileDir string, noSandbox boo
 			// Leader exited before the port opened; kill any
 			// group stragglers and report the real cause now.
 			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-			tail := browserLaunchStderr354(stderr.String()) // r354: shaped, never raw
+			tail := strings.TrimSpace(stderr.String())
 			if tail != "" {
 				return nil, fmt.Errorf("browser %q exited before opening its DevTools port (%v): %s", binary, werr, tail)
 			}
@@ -684,9 +684,9 @@ func (t *browserTool) drivePage(ctx context.Context, proc *browserProcess, guard
 	client = newCDPClient(ws, func(method string, params json.RawMessage, sessionID string) {
 		switch method {
 		case "Network.responseReceived":
-			// r300/r352b: passive main-document HTTP status;
-			// main session only — a child popup Document must
-			// not overwrite the main frame's status.
+			// r300/r352b, restored r355: passive main-document
+			// HTTP status; main session only — a child popup
+			// Document must not overwrite the main frame's.
 			if sessionID == "" {
 				docStatus.record(params)
 			}
@@ -749,12 +749,11 @@ func (t *browserTool) drivePage(ctx context.Context, proc *browserProcess, guard
 	if _, err := client.call(ctx, "Inspector.enable", map[string]any{}); err != nil {
 		return nil, false, fmt.Errorf("CDP Inspector.enable: %w", err)
 	}
-	// Passive main-document HTTP status observation (r300,
-	// restored r352b): a 403 bot wall must not shape like a
-	// 200. Failure to enable degrades to status-unknown
-	// (pre-r300 behaviour), never to a failed extract; the
-	// Fetch guard below is the fail-closed leg and is
-	// unaffected.
+	// Passive main-document HTTP status observation (r300/
+	// r352b, restored r355): a 403 bot wall must not shape
+	// like a 200. Failure to enable degrades to
+	// status-unknown, never a failed extract; the Fetch
+	// guard below is the fail-closed leg, unaffected.
 	_, _ = client.call(ctx, "Network.enable", map[string]any{})
 	// Intercept every request stage so redirects and subresources
 	// pass the SSRF guard before the browser fetches them.
@@ -794,8 +793,8 @@ func (t *browserTool) drivePage(ctx context.Context, proc *browserProcess, guard
 	}
 	_ = json.Unmarshal(navRaw, &nav)
 	if nav.ErrorText != "" {
-		// r342b: errorText is browser-supplied; shape it like
-		// every sibling browser string (browser_naverr342b.go).
+		// r342b, restored r355: errorText is browser-supplied;
+		// shape it like every sibling browser string.
 		return nil, false, fmt.Errorf("navigation to %s failed: %s", redactBrowserURL(rawURL), browserNavErrorText342b(nav.ErrorText))
 	}
 
@@ -846,6 +845,8 @@ func (t *browserTool) drivePage(ctx context.Context, proc *browserProcess, guard
 	}
 	// Set after decode: the page script cannot forge the
 	// status (its JSON has no such field honoured here).
+	// awaitStatus300 polls past a 3xx redirect hop so the
+	// recorded status is the chain's final hop (r355).
 	page.HTTPStatus = docStatus.awaitStatus300(ctx, nav.FrameID, rawURL)
 	// Final-URL sanity (r346, browser_finalurl346.go): fail
 	// closed on unparseable/private/credentialed final URLs,
@@ -949,8 +950,9 @@ type browserPage struct {
 	URL   string `json:"url"`
 	Text  string `json:"text"`
 	// HTTPStatus is the main document's final HTTP status
-	// (r300, restored r352b), set by drivePage from Network
-	// events after decode — never from page JSON. 0 = unknown.
+	// (r300/r352b, restored r355), set by drivePage from
+	// Network events after decode — never from page JSON.
+	// 0 = unknown.
 	HTTPStatus int `json:"-"`
 	Links      []struct {
 		Text string `json:"text"`
@@ -1458,22 +1460,9 @@ func cdpEvaluateIsolated(ctx context.Context, client *cdpClient, expr string) (s
 	if err != nil {
 		return "", err
 	}
-	var eval struct {
-		Result struct {
-			Type  string `json:"type"`
-			Value string `json:"value"`
-		} `json:"result"`
-		ExceptionDetails *struct {
-			Text string `json:"text"`
-		} `json:"exceptionDetails"`
-	}
-	if err := json.Unmarshal(raw, &eval); err != nil {
-		return "", fmt.Errorf("decode CDP evaluate reply: %w", err)
-	}
-	if eval.ExceptionDetails != nil {
-		return "", fmt.Errorf("page script exception: %s", sanitizeSessionField(eval.ExceptionDetails.Text, 300))
-	}
-	return eval.Result.Value, nil
+	// r342: non-string result fails closed naming the type
+	// instead of returning "" nil (browser_evaltype342.go).
+	return decodeCDPEvaluate342(raw)
 }
 
 // overflowVerdict turns an intercept event that arrived while

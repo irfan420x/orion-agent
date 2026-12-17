@@ -41,18 +41,30 @@ func (t *browserTool) executeAuto(ctx context.Context, a browserargs.Args) (Tool
 		return ToolResult{}, cerr
 	}
 	headless, headlessPage, err := t.executeExtractPage302(ctx, a)
-	if err == nil && !headlessContentless302(headlessPage) {
+	// Union r355: headless success needs content evidence
+	// (empty302) AND a non-wall HTTP status (httpstatus352b:
+	// 401/403/429/5xx is a bot-wall/auth/rate-limit/server
+	// error page, not the content). Either failing keeps the
+	// ladder going to the session / real-window legs.
+	headlessStatus := 0
+	if headlessPage != nil {
+		headlessStatus = headlessPage.HTTPStatus
+	}
+	if err == nil && !headlessContentless302(headlessPage) && !headlessStatusFallsThrough300(headlessStatus) {
 		return ToolResult{Text: "Browser auto: headless extract worked.\n" + headless}, nil
 	}
 	if cerr := autoCtxDone(ctx, "during headless extract"); cerr != nil {
 		return ToolResult{}, cerr
 	}
 	if err == nil {
-		// r302: rendered but contentless (JS shell / consent /
-		// bot wall on 200) — not "worked"; fall through to the
-		// session / real-window legs like a headless failure.
-		err = errors.New(headlessContentlessReason302)
-		attempts = append(attempts, "headless extract: "+headlessContentlessReason302)
+		// Rendered but not content: status wall (r352b) takes
+		// precedence in the reason, else contentless (r302).
+		reason := headlessContentlessReason302
+		if headlessStatusFallsThrough300(headlessStatus) {
+			reason = fmt.Sprintf("HTTP %d error response (bot wall, auth, rate limit or server error page, not the requested content)", headlessStatus)
+		}
+		err = errors.New(reason)
+		attempts = append(attempts, "headless extract: "+reason)
 	} else {
 		if autoGuardRefusal(err) && !autoPrivateFallthrough(t, err) {
 			return ToolResult{}, autoDenied(err)
