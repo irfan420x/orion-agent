@@ -181,6 +181,14 @@ const (
 	// vision_only (live 2026-11-15 20:31). 10 s keeps a bound
 	// against a hung walk while leaving headroom for heavier pages.
 	groundHelperTimeout = 10 * time.Second
+	// groundHelperMaxOutput caps helper stdout (r321b): legit
+	// output is bounded by construction (1000 nodes, names
+	// capped 256 chars, titles 200 — well under 1 MiB; KWin/
+	// portal JSON is a window list), so 4 MiB is generous.
+	// Oversized output is refused whole, never parsed as a
+	// prefix; callers degrade honestly (vision_only, or
+	// KWin-unverified fail-closed where required).
+	groundHelperMaxOutput = 4 << 20
 	// Ground time budget: 30 s (raised from the 3 s design target
 	// 2026-11-15, then from 10 s 2026-12-14). Measured floor
 	// ~8.1 s: AT-SPI walk 5.44 s (D-Bus round-trip bound,
@@ -2413,13 +2421,18 @@ func runHelperProcess(ctx context.Context, name string, args []string, timeout t
 	// r254) but never the daemon's credentials.
 	cmd.Env = scrubEnvKeeping("DBUS_SESSION_BUS_ADDRESS")
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	var stdout bytes.Buffer
+	// Stdout capped too (r321b): it was a bare bytes.Buffer, so
+	// a spewing helper buffered unbounded in the daemon for the
+	// full timeout. cappedWriter discards past the cap; the
+	// exceeded flag refuses the result below.
+	stdoutBuf := &bytes.Buffer{}
+	stdout := &cappedWriter{buf: stdoutBuf, limit: groundHelperMaxOutput}
 	// Stderr rides inside the error the model reads; cap its
 	// capture (M-G2) so a spewing helper cannot buffer unbounded
 	// text in memory before the registry cap ever sees it.
 	stderrBuf := &bytes.Buffer{}
 	stderr := &cappedWriter{buf: stderrBuf, limit: 16 * 1024}
-	cmd.Stdout = &stdout
+	cmd.Stdout = stdout
 	cmd.Stderr = stderr
 	if err := cmd.Start(); err != nil {
 		return nil, fmt.Errorf("cannot start %s: %v", name, err)
@@ -2439,7 +2452,10 @@ func runHelperProcess(ctx context.Context, name string, args []string, timeout t
 			stderrText, _, _ := stderr.snapshot()
 			return nil, fmt.Errorf("%v (stderr: %s)", err, strings.TrimSpace(stderrText))
 		}
-		return stdout.Bytes(), nil
+		if _, exceeded, total := stdout.snapshot(); exceeded {
+			return nil, fmt.Errorf("helper output %d bytes exceeds %d-byte cap; refusing truncated result", total, groundHelperMaxOutput)
+		}
+		return stdoutBuf.Bytes(), nil
 	}
 }
 

@@ -128,6 +128,11 @@ const (
 	// bounded output from a subprocess, never unbounded).
 	launchAtspiMaxWindows = 256
 	launchAtspiMaxOutput  = 256 * 1024
+	// launchQueryMaxOutput caps launchRunQueryMode stdout
+	// (r321b): wmctrl/xdg-mime answers are lines, flatpak/snap
+	// lists are far under 1 MiB. Oversized output is refused
+	// whole; callers already treat an error as unavailable.
+	launchQueryMaxOutput = 1 << 20
 )
 
 // launchUnknownGuardState is the r286 no-relaunch guard state:
@@ -3309,6 +3314,29 @@ func launchRunQueryMode(ctx context.Context, mode accessmode.Mode, name string, 
 	}
 	c := exec.CommandContext(ctx, path, args...)
 	c.Env = launchQueryEnv() // scrubbed session env, so wmctrl can reach the display
-	out, err := c.Output()
-	return string(out), err
+	// Group-kill on cancel + bounded pipe wait (r321b, mirrors
+	// screenshot defaultExecCmd / inputkill320b): bare
+	// CommandContext kills only the direct child, then Output()
+	// blocked on pipe EOF until a pipe-holding grandchild
+	// exited — defeating the 2s query timeout and orphaning it.
+	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	c.Cancel = func() error {
+		if c.Process != nil {
+			return syscall.Kill(-c.Process.Pid, syscall.SIGKILL)
+		}
+		return nil
+	}
+	c.WaitDelay = 2 * time.Second
+	stdoutBuf := &bytes.Buffer{}
+	stdout := &cappedWriter{buf: stdoutBuf, limit: launchQueryMaxOutput}
+	stderr := &cappedWriter{buf: &bytes.Buffer{}, limit: 16 * 1024}
+	c.Stdout = stdout
+	c.Stderr = stderr
+	if err := c.Run(); err != nil {
+		return "", err
+	}
+	if _, exceeded, total := stdout.snapshot(); exceeded {
+		return "", fmt.Errorf("query %s output %d bytes exceeds %d-byte cap; refusing truncated result", name, total, launchQueryMaxOutput)
+	}
+	return stdoutBuf.String(), nil
 }
