@@ -55,6 +55,22 @@ const maxFeedbackMemories = 2
 // selector call: it only has to return a short JSON list of names.
 const maxSelectorTokens = 256
 
+// Selector input bounds (r253): the selector was the only side
+// channel with no input cap — extraction caps at 10x2000 runes and
+// compaction at 16k tokens, but selectorPrompt embedded the full
+// user input and uncapped manifest descriptions, so a long paste
+// was paid for whole a second time every turn (on the main model
+// when side_calls is unconfigured). Relevance needs the topic, not
+// the paste: the input excerpt keeps head+tail (the request usually
+// leads, the question after a paste usually trails) and each
+// description is display-only, so truncating it cannot break name
+// parsing. At or under the caps the prompt is byte-identical.
+const (
+	maxSelectorInputRunes       = 2000
+	selectorInputHeadRunes      = 1500
+	maxSelectorDescriptionRunes = 240
+)
+
 // Provenance values for TypedMemory.Provenance (see
 // internal/memory.MemoryProvenance; core keeps plain strings so the
 // recall types stay decoupled from the store types).
@@ -666,9 +682,9 @@ func selectorPrompt(manifest []TypedMemory, input string, recentTools []string, 
 	var b strings.Builder
 	b.WriteString("Saved memories (newest first):\n")
 	for _, m := range manifest {
-		fmt.Fprintf(&b, "- %q (type %s, updated %s): %s\n", m.Name, m.Type, m.UpdatedAt.Format("2006-01-02"), m.Description)
+		fmt.Fprintf(&b, "- %q (type %s, updated %s): %s\n", m.Name, m.Type, m.UpdatedAt.Format("2006-01-02"), boundSelectorDescription(m.Description))
 	}
-	fmt.Fprintf(&b, "\nCurrent user message: %q\n", input)
+	fmt.Fprintf(&b, "\nCurrent user message: %q\n", boundSelectorInput(input))
 	if len(recentTools) > 0 {
 		fmt.Fprintf(&b, "Tools recently in active use: %s.\n", strings.Join(recentTools, ", "))
 	}
@@ -680,6 +696,33 @@ func selectorPrompt(manifest []TypedMemory, input string, recentTools []string, 
 		`Do NOT re-surface usage documentation for a tool already in active use, but DO surface a memory if it contains a warning, gotcha or pitfall about such a tool. ` +
 		`Reply with ONLY a JSON array of memory names.`)
 	return b.String()
+}
+
+// boundSelectorInput caps the user input sent to the selector at
+// maxSelectorInputRunes, keeping the head and tail with an explicit
+// marker naming the dropped rune count. Short input is returned
+// unchanged. Rune-based so multibyte text is never split.
+func boundSelectorInput(input string) string {
+	runes := []rune(input)
+	if len(runes) <= maxSelectorInputRunes {
+		return input
+	}
+	tail := maxSelectorInputRunes - selectorInputHeadRunes
+	dropped := len(runes) - maxSelectorInputRunes
+	return string(runes[:selectorInputHeadRunes]) +
+		fmt.Sprintf("\n[... %d runes truncated for memory selection ...]\n", dropped) +
+		string(runes[len(runes)-tail:])
+}
+
+// boundSelectorDescription caps one manifest description in the
+// selector prompt. Descriptions are display-only there (selection
+// returns names), so truncation cannot break parsing.
+func boundSelectorDescription(desc string) string {
+	runes := []rune(desc)
+	if len(runes) <= maxSelectorDescriptionRunes {
+		return desc
+	}
+	return string(runes[:maxSelectorDescriptionRunes]) + "…"
 }
 
 // parseSelectorResponse extracts a JSON array of strings from the
