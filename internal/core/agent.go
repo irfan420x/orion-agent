@@ -957,13 +957,10 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 	plan = estimateTurnPlan(planMessages, a.toolDefinitions(), a.cfg.SoftStepBudget, a.maxSteps())
 	softBase := plan.SoftStepBudget
 	softNoticeSent := false
-	// Ceiling projection state (r222 design, wiring restored
-	// r249 after a promotion dropped this leg): lastPromptTokens
-	// is the last step's reported prompt size (0 = unreported,
-	// projection inert); ceilingNoticeSent keeps the forced-final
-	// notice to one copy however many steps the projection spans.
+	// Ceiling projection state: lastPromptTokens is the last
+	// step's reported prompt size (0 = unreported; the r384 hard
+	// stop then projects from the history+tools estimate alone).
 	lastPromptTokens := 0
-	ceilingNoticeSent := false
 	// Interactive-flow grace state (r289): flowActive means the
 	// last executed batch drove a live screen/session (browser,
 	// ground, screenshot, input), so the default ceiling doubles
@@ -1028,21 +1025,19 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 			})
 			a.logf("step %d: past soft step budget %d (pre-turn est. ~%d prompt tokens); wrap-up notice injected", step+1, plan.SoftStepBudget, plan.EstPromptTokens)
 		}
-		// Pre-step ceiling projection (r222, wiring restored
-		// r249): when cumulative usage (main + side-channel +
-		// subagent) plus the last prompt size reaches the
-		// per-turn ceiling, this step is tool-free and carries
-		// one wrap-up notice, so the model answers from evidence
-		// in hand instead of the ceiling discarding its pending
-		// calls after the same prompt is paid again. Step 0 is
-		// excluded — no reported prompt exists yet and
-		// search-first must get its first call. The
-		// post-response checkTurnCeiling remains the backstop
-		// if the model returns tool calls anyway.
+		// Pre-step hard budget stop (r384, replacing the r222
+		// forced-final projection): when cumulative usage
+		// (main + side-channel + subagent) plus the next prompt
+		// estimate reaches the per-turn ceiling, the turn stops
+		// before any further provider call with partial
+		// findings. Step 0 is excluded — no reported prompt
+		// exists yet and search-first must get its first call.
+		// The post-response checkTurnCeiling remains the
+		// backstop for usage jumps inside a step.
 		forceFinalStep := false
 		withholdExpensive := false
 		// Simple-browser budget enforcement (r314 P0-5): before the
-		// general ceiling projection, because 25,000 binds first.
+		// general hard budget stop, because 25,000 binds first.
 		// Already over budget: stop with partial findings, zero
 		// further spend. Reserve-final projection (used + 2*prompt
 		// >= 25,000): tool-free final now, so the answer prompt
@@ -1063,7 +1058,6 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 				return "", cerr
 			case lastPromptTokens > 0 && saturatingAdd(used, saturatingAdd(lastPromptTokens, lastPromptTokens)) >= simpleBrowserBudgetTokens:
 				forceFinalStep = true
-				ceilingNoticeSent = true // one wrap-up notice only
 				messages = append(messages, model.Message{
 					Role:    "user",
 					Content: simpleBrowserFinalNotice(used, lastPromptTokens),
@@ -1090,16 +1084,20 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 			}
 		}
 		if step > 0 && !forceFinalStep {
-			if force, used, ceiling := a.ceilingProjectionForcesFinal(usage, lastPromptTokens, flowActive); force {
-				forceFinalStep = true
-				if !ceilingNoticeSent {
-					ceilingNoticeSent = true
-					messages = append(messages, model.Message{
-						Role:    "user",
-						Content: ceilingFinalNotice(used, ceiling, lastPromptTokens),
-					})
+			// Hard budget stop (r384): projected cost (used +
+			// next prompt estimate incl. appended tool results)
+			// reaching the effective ceiling stops the turn
+			// before any further provider call, with partial
+			// findings — never a crossing forced-final spend.
+			if stop, used, ceiling, nextEst := a.ceilingHardStop(usage, messages, lastPromptTokens, flowActive); stop {
+				cerr := &TurnCeilingError{
+					Ceiling:  ceiling,
+					Used:     used,
+					Messages: append([]model.Message(nil), messages...),
 				}
-				a.logf("step %d: ceiling projection %d used + ~%d prompt >= ceiling %d; forcing tool-free final answer", step+1, used, lastPromptTokens, ceiling)
+				a.logf("step %d: hard budget stop: %d used + ~%d next prompt >= ceiling %d; stopping before further spend", step+1, used, nextEst, ceiling)
+				finishTurn(cerr)
+				return "", cerr
 			} else if flowActive && !graceNoticeSent {
 				// Crossing the base ceiling inside the grace
 				// window: one notice to finish the current flow

@@ -11,6 +11,7 @@ package core
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"strings"
@@ -69,7 +70,8 @@ func TestBudgetCheckpointNotice289(t *testing.T) {
 // Loop (non-flow): 10k/step tool turn. Cumulative 40k (61% of
 // 65,536) before call 5 -> 50% checkpoint rides call 5 once, tools
 // still offered; 50k (76%) before call 6 -> 75% checkpoint; 60k
-// projection forces final on call 7 with no third checkpoint copy.
+// used + 10k next prompt hard-stops before call 7 (r384), no
+// third checkpoint copy and no crossing call.
 // Per-step log lines carry prompt/cumulative/ceiling accounting.
 func TestBudgetCheckpointLoop289(t *testing.T) {
 	tool := &ceilingTool{}
@@ -96,14 +98,15 @@ func TestBudgetCheckpointLoop289(t *testing.T) {
 	a, _, _ := budgetTestAgent(t, prov, tool)
 	var logBuf bytes.Buffer
 	a.SetLogger(log.New(&logBuf, "", 0))
-	out, err := a.Run(context.Background(), "browser task many steps")
-	if err != nil || out != "answer from evidence" {
-		t.Fatalf("turn = %q, %v; want delivered answer, nil", out, err)
+	_, err := a.Run(context.Background(), "browser task many steps")
+	var cerr *TurnCeilingError
+	if !errors.As(err, &cerr) || cerr.Ceiling != 65536 || cerr.Used != 60000 {
+		t.Fatalf("turn err = %v, want TurnCeilingError 65536/60000", err)
 	}
 	// Calls 1-4: no checkpoint (cum <=30k <50% before call 4).
 	// Call 5: one (50%). Call 6: two in history (50+75, each once).
-	// Call 7: forced final, still two — no duplicate checkpoint.
-	want := []int{0, 0, 0, 0, 1, 2, 2}
+	// No call 7: hard stop before the ceiling.
+	want := []int{0, 0, 0, 0, 1, 2}
 	if fmt.Sprint(noticesAt) != fmt.Sprint(want) {
 		t.Errorf("checkpoint notices per call = %v, want %v", noticesAt, want)
 	}

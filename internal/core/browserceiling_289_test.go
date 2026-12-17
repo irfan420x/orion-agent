@@ -10,6 +10,7 @@ package core
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"sync/atomic"
@@ -81,9 +82,9 @@ func TestBrowserLoginFlowSurvivesCeilingProjection289(t *testing.T) {
 	}
 }
 
-// The grace is bounded: at 30k/step the projection must still
-// force a tool-free final before the 131,072 grace ceiling
-// (call 5: 120k used + 30k prompt >= 131,072).
+// The grace is bounded: at 30k/step the r384 hard stop must bind
+// before the 131,072 grace ceiling (step 5: 120k used + 30k next
+// prompt >= 131,072, so no 5th provider call is spent).
 func TestBrowserFlowGraceStillBounded289(t *testing.T) {
 	tool := &browserStubTool289{}
 	prov := &fakeProvider{chatFn: func(call int, req model.ChatRequest) (*model.ChatResponse, error) {
@@ -96,12 +97,13 @@ func TestBrowserFlowGraceStillBounded289(t *testing.T) {
 	}}
 	a, _, _ := budgetTestAgent(t, prov, tool)
 	a.RestoreRevealedTools([]string{"browser"})
-	out, err := a.Run(context.Background(), "endless browser loop")
-	if err != nil || out != "wrapped up at grace ceiling" {
-		t.Fatalf("bounded grace = %q, %v; want forced final delivered, nil", out, err)
+	_, err := a.Run(context.Background(), "endless browser loop")
+	var cerr *TurnCeilingError
+	if !errors.As(err, &cerr) || cerr.Ceiling != 131072 || cerr.Used != 120000 {
+		t.Fatalf("bounded grace err = %v, want TurnCeilingError 131072/120000", err)
 	}
-	if prov.calls() != 5 {
-		t.Errorf("provider calls = %d, want 5 (projection forces final at grace ceiling)", prov.calls())
+	if prov.calls() != 4 {
+		t.Errorf("provider calls = %d, want 4 (hard stop before grace ceiling)", prov.calls())
 	}
 	if tool.calls.Load() != 4 {
 		t.Errorf("browser executions = %d, want 4", tool.calls.Load())
@@ -123,12 +125,13 @@ func TestExplicitCeilingNoBrowserGrace289(t *testing.T) {
 	a, _, _ := budgetTestAgent(t, prov, tool)
 	a.RestoreRevealedTools([]string{"browser"})
 	a.cfg.PerTurnTokenCeiling = 65536
-	out, err := a.Run(context.Background(), "log in, explicit ceiling")
-	if err != nil || out != "stopped at explicit ceiling" {
-		t.Fatalf("explicit ceiling = %q, %v; want forced final at 65,536, nil", out, err)
+	_, err := a.Run(context.Background(), "log in, explicit ceiling")
+	var cerr *TurnCeilingError
+	if !errors.As(err, &cerr) || cerr.Ceiling != 65536 || cerr.Used != 60000 {
+		t.Fatalf("explicit ceiling err = %v, want TurnCeilingError 65536/60000", err)
 	}
-	// 15k steps: projection forces final at call 5 (60k+15k>=65,536).
-	if prov.calls() != 5 || tool.calls.Load() != 4 {
-		t.Errorf("calls/executions = %d/%d, want 5/4 (no grace on explicit ceiling)", prov.calls(), tool.calls.Load())
+	// 15k steps: r384 hard stop before call 5 (60k+15k>=65,536).
+	if prov.calls() != 4 || tool.calls.Load() != 4 {
+		t.Errorf("calls/executions = %d/%d, want 4/4 (no grace on explicit ceiling)", prov.calls(), tool.calls.Load())
 	}
 }

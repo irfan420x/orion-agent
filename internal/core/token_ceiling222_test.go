@@ -11,51 +11,35 @@ package core
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	"strings"
 	"testing"
 
 	"github.com/irfan/orion/internal/model"
 )
 
-// Negative (pre-fix FAIL): 30k + 30k tool steps; projecting the
-// next prompt (60k used + 30k last prompt >= 65,536 ceiling)
-// must make step 3 tool-free with a ceiling wrap-up notice, and
-// the resulting final answer is delivered instead of a
-// TurnCeilingError with discarded pending calls.
+// Negative: 30k + 30k tool steps; projecting the next prompt
+// (60k used + 30k next prompt >= 65,536 ceiling) must hard-stop
+// before step 3 (r384: the old forced-final step spent a crossing
+// prompt and delivered at 90k, 137% of ceiling). Terminal is a
+// TurnCeilingError with partial findings, total under ceiling.
 func TestCeilingProjectionForcesFinalAnswer222(t *testing.T) {
 	tool := &ceilingTool{}
-	noticeSeen := false
 	prov := &fakeProvider{chatFn: func(call int, req model.ChatRequest) (*model.ChatResponse, error) {
-		if call <= 2 {
-			if len(req.Tools) == 0 {
-				t.Errorf("call %d: tools stripped before projection crossed ceiling", call)
-			}
-			return usageToolResponse(fmt.Sprintf("c%d", call), 30000), nil
+		if len(req.Tools) == 0 {
+			t.Errorf("call %d: tools stripped before projection crossed ceiling", call)
 		}
-		for _, m := range req.Messages {
-			if strings.Contains(m.Content, "token ceiling") {
-				noticeSeen = true
-			}
-		}
-		if len(req.Tools) > 0 {
-			return usageToolResponse(fmt.Sprintf("c%d", call), 30000), nil
-		}
-		r := textResponse("answer from evidence")
-		r.Usage = model.Usage{PromptTokens: 30000, TotalTokens: 30000}
-		return r, nil
+		return usageToolResponse(fmt.Sprintf("c%d", call), 30000), nil
 	}}
 	a, _, _ := budgetTestAgent(t, prov, tool)
-	out, err := a.Run(context.Background(), "simple turn that wanders")
-	if err != nil || out != "answer from evidence" {
-		t.Fatalf("projected-ceiling turn = %q, %v; want delivered final answer, nil", out, err)
+	_, err := a.Run(context.Background(), "simple turn that wanders")
+	var cerr *TurnCeilingError
+	if !errors.As(err, &cerr) || cerr.Ceiling != 65536 || cerr.Used != 60000 {
+		t.Fatalf("projected-ceiling err = %v, want TurnCeilingError 65536/60000", err)
 	}
-	if prov.calls() != 3 || tool.calls.Load() != 2 {
-		t.Errorf("provider/tool calls = %d/%d, want 3/2 (no extra step, no discarded-call execution)",
+	if prov.calls() != 2 || tool.calls.Load() != 2 {
+		t.Errorf("provider/tool calls = %d/%d, want 2/2 (no extra call after crossing)",
 			prov.calls(), tool.calls.Load())
-	}
-	if !noticeSeen {
-		t.Error("forced-final step carried no token-ceiling wrap-up notice")
 	}
 }
 
@@ -101,8 +85,8 @@ func TestCeilingProjectionInnocent222(t *testing.T) {
 // Side-channel + subagent legs: usage added outside the main loop
 // counts in the projection, not only after the next full prompt
 // is paid (subagent tokens were finishTurn-only, invisible to the
-// ceiling). 20k main + 15k side + 15k subagent + 20k last prompt
-// projects past 65,536, so step 2 is already tool-free.
+// ceiling). 20k main + 15k side + 15k subagent + 20k next prompt
+// projects past 65,536, so the r384 hard stop binds before step 2.
 func TestCeilingProjectionCountsSideChannel222(t *testing.T) {
 	tool := &ceilingTool{}
 	var a *Agent
@@ -120,11 +104,12 @@ func TestCeilingProjectionCountsSideChannel222(t *testing.T) {
 	}}
 	a, _, _ = budgetTestAgent(t, prov, tool)
 	a.AddSideChannelUsage(model.Usage{PromptTokens: 15000, TotalTokens: 15000})
-	out, err := a.Run(context.Background(), "task with subagent spend")
-	if err != nil || out != "side-aware answer" {
-		t.Fatalf("side-channel projection turn = %q, %v; want delivered answer, nil", out, err)
+	_, err := a.Run(context.Background(), "task with subagent spend")
+	var cerr *TurnCeilingError
+	if !errors.As(err, &cerr) || cerr.Ceiling != 65536 || cerr.Used != 50000 {
+		t.Fatalf("side-channel projection err = %v, want TurnCeilingError 65536/50000", err)
 	}
-	if prov.calls() != 2 || tool.calls.Load() != 1 {
-		t.Errorf("provider/tool calls = %d/%d, want 2/1", prov.calls(), tool.calls.Load())
+	if prov.calls() != 1 || tool.calls.Load() != 1 {
+		t.Errorf("provider/tool calls = %d/%d, want 1/1", prov.calls(), tool.calls.Load())
 	}
 }

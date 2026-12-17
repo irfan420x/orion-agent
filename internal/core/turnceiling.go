@@ -102,8 +102,7 @@ func interactiveFlowTool(name string) bool {
 // batch, or the pending calls, drive a live screen/session) the
 // BUILT-IN default ceiling doubles once — 65,536 -> 131,072,
 // enough for a ~6-8 step login at a 15-20k prompt, still a hard
-// token bound with the projection forcing a tool-free final
-// before it. An explicit owner ceiling (config > 0) is respected
+// token bound with the r384 hard budget stop binding before it. An explicit owner ceiling (config > 0) is respected
 // exactly, grace or not; a disabled ceiling stays disabled;
 // non-interactive turns keep the base ceiling exactly.
 func (a *Agent) effectiveTurnCeiling(flowActive bool) int {
@@ -158,35 +157,48 @@ func (a *Agent) ceilingUsedSoFar(usage model.Usage) int {
 	return saturatingAdd(usage.TotalTokens, a.subagentUsageSoFar())
 }
 
-// ceilingProjectionForcesFinal is the pre-step projection (round
-// 222 root cause: the ceiling was checked only AFTER a response,
-// and the step-count soft budget fires at step 9, past the
-// ceiling at any prompt above ~7.3k — so a simple ~14k/step turn
-// died at 75,486 with pending calls discarded and no answer).
-// Before a provider call, project cumulative usage plus the last
-// step's reported prompt size (the next prompt is at least that
-// large; tool results only grow it). When the projection reaches
-// the ceiling, the caller makes this step tool-free so the model
-// answers from evidence in hand — delivered even if it crosses,
-// per the final-answer rule — instead of paying the same prompt
-// for pending calls the ceiling would discard. A disabled
-// ceiling or an unreported last prompt (0) never forces: the
-// post-response check remains the backstop, exactly as before.
-func (a *Agent) ceilingProjectionForcesFinal(usage model.Usage, lastPromptTokens int, flowActive bool) (force bool, used, ceiling int) {
+// ceilingHardStop is the pre-step hard budget stop (round 384,
+// Atlas fail2: DDG click+type ran to 112,313 tokens, 171% of the
+// base ceiling, budget reserve failed). Root causes it closes:
+// the r222 projection reserved one prompt and then SPENT another
+// prompt on a tool-free forced final that itself crossed the
+// ceiling (delivered per the final-answer rule), and it projected
+// from the last reported prompt only, ignoring tool results
+// appended since (a browser snapshot grows the next prompt past
+// the last one). Now, before a provider call, the projected cost
+// is cumulative usage plus the next prompt estimate — the larger
+// of the last reported prompt and the history+tool-catalogue
+// estimate of the exact trimmed request, appended tool results
+// included. When the projection reaches the effective ceiling
+// (or usage already has), the turn stops BEFORE any further
+// spend with a TurnCeilingError terminal carrying partial
+// findings; no extra model call is made after crossing. A
+// disabled ceiling never stops; an unreported prompt with an
+// empty estimate stays inert and the post-response check remains
+// the backstop. The estimate is only computed near the ceiling
+// (used+lastPrompt at least half of it, or no reported prompt),
+// so the innocent under-budget path is unchanged.
+func (a *Agent) ceilingHardStop(usage model.Usage, messages []model.Message, lastPromptTokens int, flowActive bool) (stop bool, used, ceiling, nextEst int) {
 	ceiling = a.effectiveTurnCeiling(flowActive)
-	if ceiling <= 0 || lastPromptTokens <= 0 {
-		return false, 0, ceiling
+	if ceiling <= 0 {
+		return false, 0, ceiling, 0
 	}
 	used = a.ceilingUsedSoFar(usage)
-	return saturatingAdd(used, lastPromptTokens) >= ceiling, used, ceiling
-}
-
-// ceilingFinalNotice is the one in-flight wrap-up notice riding
-// the forced-final step. It carries the soft-budget marker, so
-// every transcript copy strips it exactly like the M-H7 notice.
-func ceilingFinalNotice(used, ceiling, lastPromptTokens int) string {
-	return fmt.Sprintf("%s — not from the user] This turn has used ~%d of its %d token ceiling, "+
-		"and the next prompt alone is ~%d tokens, so no further tool calls are available this turn. "+
-		"Answer now from the evidence already gathered above; if something is still unknown, say so plainly instead of guessing.",
-		softBudgetNoticeMarker, used, ceiling, lastPromptTokens)
+	nextEst = lastPromptTokens
+	if used >= ceiling {
+		return true, used, ceiling, nextEst
+	}
+	if lastPromptTokens <= 0 || saturatingAdd(used, lastPromptTokens) >= ceiling/2 {
+		trimmed := messages
+		if t, _ := trimHistoryToBudget(messages, a.maxHistoryTokens()); t != nil {
+			trimmed = t
+		}
+		if est := estimateTurnPlan(trimmed, a.toolDefinitions(), 0, 0).EstPromptTokens; est > nextEst {
+			nextEst = est
+		}
+	}
+	if nextEst <= 0 {
+		return false, used, ceiling, nextEst
+	}
+	return saturatingAdd(used, nextEst) >= ceiling, used, ceiling, nextEst
 }

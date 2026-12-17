@@ -24,8 +24,8 @@ import "fmt"
 //     ceiling, pct) so journal/stats can attribute burn per step;
 //   - one planning checkpoint notice per tier (50%, 75% of the
 //     ceiling) injected before a step whose tools are still
-//     available — never on the projection-forced final step, where
-//     ceilingFinalNotice already speaks. It rides the soft-budget
+//     available — never on a forced-final step, where that
+//     notice already speaks. It rides the soft-budget
 //     marker, so transcript stripping/extraction rules apply
 //     unchanged. A disabled ceiling or unreported usage is inert,
 //     exactly like the projection.

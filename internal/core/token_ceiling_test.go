@@ -81,11 +81,13 @@ func TestPerTurnCeilingStopsBeforeNextSpend(t *testing.T) {
 	if !errors.As(err, &ceilErr) {
 		t.Fatalf("err = %v (%T), want *TurnCeilingError", err, err)
 	}
-	if ceilErr.Ceiling != 65536 || ceilErr.Used < 65536 {
-		t.Errorf("ceiling/used = %d/%d, want 65536/>=65536", ceilErr.Ceiling, ceilErr.Used)
+	// r384 hard stop: 60k used + 30k next prompt projects past
+	// 65,536, so step 3 never happens and total stays under it.
+	if ceilErr.Ceiling != 65536 || ceilErr.Used != 60000 {
+		t.Errorf("ceiling/used = %d/%d, want 65536/60000 (stopped before ceiling)", ceilErr.Ceiling, ceilErr.Used)
 	}
-	if prov.calls() != 3 {
-		t.Errorf("provider calls = %d, want 3 (30k+30k+30k crosses ceiling)", prov.calls())
+	if prov.calls() != 2 {
+		t.Errorf("provider calls = %d, want 2 (no extra call after crossing)", prov.calls())
 	}
 	if tool.calls.Load() != 2 {
 		t.Errorf("tool executions = %d, want 2 (pending call at ceiling not executed)", tool.calls.Load())

@@ -7,11 +7,12 @@ package core
 // This guard covers the interaction the 222 tests miss: deferred
 // tool calls pending when the projection forces the final step
 // must not trigger the deferred-reminder loop (which would pay
-// another full prompt past the ceiling); the forced answer is
-// delivered as-is.
+// another full prompt past the ceiling); r384 hard-stops before
+// that step instead, partial findings terminal.
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
@@ -40,22 +41,18 @@ func TestCeilingProjectionDeferredPending249(t *testing.T) {
 			}
 			return usageToolResponse("c2-249", 30000), nil
 		default:
-			// Projection 60k+30k >= 65,536: tool-free forced final.
-			if len(req.Tools) > 0 {
-				return usageToolResponse("cx-249", 30000), nil
-			}
-			r := textResponse("forced answer, deferred dropped honestly")
-			r.Usage = model.Usage{PromptTokens: 30000, TotalTokens: 30000}
-			return r, nil
+			t.Errorf("call %d: provider called after projection crossed ceiling", call)
+			return usageToolResponse("cx-249", 30000), nil
 		}
 	}}
 	a, _, _ := budgetTestAgent(t, prov, tool)
-	out, err := a.Run(context.Background(), "batch task near ceiling")
-	if err != nil || out != "forced answer, deferred dropped honestly" {
-		t.Fatalf("deferred+projection turn = %q, %v; want delivered forced answer, nil", out, err)
+	_, err := a.Run(context.Background(), "batch task near ceiling")
+	var cerr *TurnCeilingError
+	if !errors.As(err, &cerr) || cerr.Ceiling != 65536 || cerr.Used != 60000 {
+		t.Fatalf("deferred+projection err = %v, want TurnCeilingError 65536/60000", err)
 	}
-	if prov.calls() != 3 {
-		t.Errorf("provider calls = %d, want 3 (no reminder loop past ceiling)", prov.calls())
+	if prov.calls() != 2 {
+		t.Errorf("provider calls = %d, want 2 (hard stop, no reminder loop past ceiling)", prov.calls())
 	}
 	if reminderSeen {
 		t.Error("deferred-reminder injected on/after forced-final step")
