@@ -137,11 +137,14 @@ func TestTranscriptSecondOpenSharesHandleAndSeqs(t *testing.T) {
 }
 
 func TestTranscriptFlockExcludesOtherProcesses(t *testing.T) {
-	// F-A5-P2-6: the flock is held for the handle's life, so a
-	// second process cannot open the same transcript for writing
-	// (proved here with a raw flock on a separately opened fd —
-	// the kernel enforces it regardless of process). Releasing
-	// the last reference frees it again.
+	// F-A5-P2-6, revised r292: the flock is no longer held for
+	// the handle's life (that locked the CLI out of its own
+	// session whenever oriond was up). Exclusion now applies
+	// per append/read critical section: an idle open handle
+	// holds no flock, a second process may open and append
+	// (interleaving is covered by
+	// TestTranscriptTwoProcessHandlesInterleave), and reopening
+	// after Close resumes the sequence.
 	root := t.TempDir()
 	id := NewID()
 	tr := mustOpen(t, root, id)
@@ -150,18 +153,16 @@ func TestTranscriptFlockExcludesOtherProcesses(t *testing.T) {
 		t.Fatalf("open second fd: %v", err)
 	}
 	defer other.Close()
-	if err := syscall.Flock(int(other.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err == nil {
-		t.Fatal("second flock succeeded while the transcript is open; want EWOULDBLOCK")
+	if err := syscall.Flock(int(other.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		t.Fatalf("flock while transcript merely open failed: %v; idle handle must hold no lifetime flock", err)
 	}
+	syscall.Flock(int(other.Fd()), syscall.LOCK_UN)
 	if err := tr.Close(); err != nil {
 		t.Fatalf("Close: %v", err)
 	}
-	if err := syscall.Flock(int(other.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-		t.Fatalf("flock after Close failed: %v", err)
-	}
-	syscall.Flock(int(other.Fd()), syscall.LOCK_UN)
 	// Reopening after close resumes the sequence.
 	tr2 := mustOpen(t, root, id)
+	defer tr2.Close()
 	if err := tr2.AppendMessage(model.Message{Role: "user", Content: "after close"}); err != nil {
 		t.Fatalf("AppendMessage after reopen: %v", err)
 	}

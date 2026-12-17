@@ -250,36 +250,59 @@ const maxTranscriptLineBytes = 16 * 1024 * 1024
 // by absolute path. Open returns the existing handle for a path
 // that is already open here — one file, one sequence counter — so
 // two handles can never assign the same seq (Audit 5 F-A5-P2-6).
-// Across processes the flock on the held fd enforces the same
-// single-owner discipline: a second process's Open fails instead
-// of interleaving records with duplicate seqs.
+// Across processes a per-append flock enforces the same seq
+// discipline (r292): the daemon and the CLI both hold the live
+// session open, and each append takes the flock briefly,
+// resyncs seq/count from whatever the other process appended,
+// then writes its whole line — neither process is locked out
+// for its whole life, which used to cost every CLI run its
+// entire turn record while oriond was up.
 var openTranscriptsMu sync.Mutex
 var openTranscripts = map[string]*Transcript{}
 
+// ErrTranscriptLockTimeout reports that the transcript flock was
+// still held by another process after the bounded wait: the
+// append/read was refused rather than written unlocked or
+// blocked forever. A pre-r292 binary holding the old lifetime
+// flock produces this until it is replaced.
+var ErrTranscriptLockTimeout = errors.New("session: transcript lock held by another process past the bounded wait")
+
+// transcriptLockWait bounds how long an append/read waits for
+// the cross-process flock. A live writer holds it only for one
+// line write + fsync, so 2s is generous; a var so tests can
+// shorten it.
+var transcriptLockWait = 2 * time.Second
+
 // Transcript is one session's append-only JSONL file. It is safe
-// for concurrent use.
+// for concurrent use, including from another process holding the
+// same session open (daemon + CLI).
 //
-// The file is held open for the handle's life (O_APPEND) under an
-// exclusive flock, taken on Open and released on Close: the lock
-// serialises writers across processes, and the held fd means the
-// in-memory seq/count can never drift from the file. Close when a
-// handle is no longer needed (session rotation/resume); a handle
-// that is never closed keeps its lock until the process exits.
+// The file is held open for the handle's life (O_APPEND), but
+// the exclusive flock is taken only around each append/read
+// critical section (bounded wait, see ErrTranscriptLockTimeout),
+// never for the handle's life. Before assigning a seq, an
+// append resyncs from the bytes another process appended since
+// this handle's known offset, so seqs stay unique and monotonic
+// across processes and file order is lock order. Close when a
+// handle is no longer needed (session rotation/resume).
 // Open returns the already-open in-process handle for the same
 // path (reference-counted), so reopening a live session in this
 // process — a daemon restart in-process, a CLI sharing the App —
 // never conflicts with itself.
 type Transcript struct {
-	mu      sync.Mutex
-	dir     string
-	id      string
-	path    string
-	f       *os.File // held O_APPEND fd, flocked LOCK_EX
-	refs    int      // in-process Open references; 0 releases lock + fd
-	closed  bool
-	seq     int
-	count   int
-	corrupt int
+	mu        sync.Mutex
+	dir       string
+	id        string
+	path      string
+	f         *os.File // held O_APPEND fd; flocked only per operation
+	refs      int      // in-process Open references; 0 closes the fd
+	closed    bool
+	seq       int
+	count     int
+	corrupt   int
+	offset    int64 // bytes of the file reflected in seq/count/corrupt
+	needSep   bool  // file tail has no trailing newline: next append prefixes one
+	lockDepth int   // flock re-entry depth on this fd (guarded by mu)
 }
 
 // Open opens (or creates) the transcript for id under root's
@@ -290,8 +313,11 @@ type Transcript struct {
 // Existing records are counted and the sequence resumes after the
 // highest seen seq, so reopening after a restart never reuses a
 // sequence number. A corrupt line is skipped and counted (see
-// CorruptLines), never fatal. Opening a transcript another process
-// already holds is an error: one owner per file.
+// CorruptLines), never fatal. Opening a transcript another
+// process also holds open succeeds (r292): the initial scan is
+// read-only and unlocked, and the first append resyncs under
+// the flock before assigning a seq, so a stale scan can never
+// duplicate a sequence number.
 //
 // An already-open path in this process returns the existing
 // handle (with its reference count raised); call Close once per
@@ -331,13 +357,8 @@ func Open(root, id string) (*Transcript, error) {
 		_ = f.Close()
 		return nil, fmt.Errorf("session: transcript %q is not a regular file; refusing", path)
 	}
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-		f.Close()
-		return nil, fmt.Errorf("session: transcript %q is already open in another process: %w", path, err)
-	}
 	t := &Transcript{dir: dir, id: id, path: path, f: f, refs: 1}
 	if err := t.scanLocked(); err != nil {
-		syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
 		f.Close()
 		return nil, err
 	}
@@ -346,10 +367,10 @@ func Open(root, id string) (*Transcript, error) {
 }
 
 // Close releases one Open reference to the transcript. When the
-// last reference closes, the flock is released and the held fd
-// closed; the file itself is untouched. Appends after the last
-// close fail; reads still work (they re-read the file). Close is
-// idempotent and safe to call on a nil transcript.
+// last reference closes, the held fd is closed; the file itself
+// is untouched. Appends after the last close fail; reads still
+// work (they re-read the file). Close is idempotent and safe to
+// call on a nil transcript.
 func (t *Transcript) Close() error {
 	if t == nil {
 		return nil
@@ -372,7 +393,10 @@ func (t *Transcript) Close() error {
 	t.closed = true
 	delete(openTranscripts, abs)
 	if t.f != nil {
-		syscall.Flock(int(t.f.Fd()), syscall.LOCK_UN)
+		if t.lockDepth > 0 {
+			syscall.Flock(int(t.f.Fd()), syscall.LOCK_UN)
+			t.lockDepth = 0
+		}
 		err := t.f.Close()
 		t.f = nil
 		return err
@@ -386,8 +410,11 @@ func (t *Transcript) ID() string { return t.id }
 // Path returns the transcript file path.
 func (t *Transcript) Path() string { return t.path }
 
-// Count returns how many records the transcript holds (messages +
-// summaries).
+// Count returns how many records this handle knows the
+// transcript holds (messages + summaries). Records another
+// process appended since this handle's last append are folded
+// in at the next append's resync, so Count can lag the file
+// between appends; Records always reads the file itself.
 func (t *Transcript) Count() int {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -402,8 +429,20 @@ func (t *Transcript) CorruptLines() int {
 	return t.corrupt
 }
 
-// scanLines reads f line by line, calling fn for each line
-// (without its trailing newline). A line longer than
+// scanResult reports what a scanLines pass consumed: total
+// bytes read, and whether the stream ended in an unterminated
+// tail fragment (a torn write, or a live writer mid-append).
+// consumed is total minus the fragment's bytes — the offset up
+// to which complete lines were seen.
+type scanResult struct {
+	total        int64
+	consumed     int64
+	tailFragment bool
+}
+
+// scanLines reads r line by line, calling fn for each line
+// (without its trailing newline). terminated is false only for
+// a final fragment with no trailing newline. A line longer than
 // maxTranscriptLineBytes is reported once with overlong=true and
 // empty bytes — the rest of the line is consumed so scanning
 // resumes at the next line, and the line is one corrupt line, not
@@ -414,28 +453,42 @@ func (t *Transcript) CorruptLines() int {
 // overlong line arrives with nil bytes, so a TrimSpace-then-empty
 // check would silently swallow it without counting it (Audit 6
 // F-A6-P2-4).
-func scanLines(f *os.File, fn func(line []byte, overlong bool) error) error {
-	r := bufio.NewReaderSize(f, 64*1024)
+func scanLines(r io.Reader, fn func(line []byte, overlong, terminated bool) error) (scanResult, error) {
+	var res scanResult
+	br := bufio.NewReaderSize(r, 64*1024)
 	for {
-		line, overlong, done, err := readLine(r)
+		line, overlong, terminated, rawLen, done, err := readLine(br)
 		if err != nil {
-			return err
+			return res, err
 		}
 		if done {
-			return nil
+			res.consumed = res.total
+			return res, nil
 		}
-		if err := fn(line, overlong); err != nil {
-			return err
+		res.total += rawLen
+		if !terminated {
+			res.tailFragment = true
+			res.consumed = res.total - rawLen
+		}
+		if err := fn(line, overlong, terminated); err != nil {
+			return res, err
+		}
+		if !terminated {
+			return res, nil
 		}
 	}
 }
 
-// readLine reads one line from r. done is true when the file is
-// exhausted with no line left. Overlong lines are consumed in
-// fragments and reported with overlong=true and no bytes.
-func readLine(r *bufio.Reader) (line []byte, overlong bool, done bool, err error) {
+// readLine reads one line from r. done is true when the stream
+// is exhausted with no line left; terminated is false for a
+// final fragment ending at EOF without a newline; rawLen is
+// the line's byte count including its newline when present.
+// Overlong lines are consumed in fragments and reported with
+// overlong=true and no bytes.
+func readLine(r *bufio.Reader) (line []byte, overlong, terminated bool, rawLen int64, done bool, err error) {
 	for {
 		frag, rerr := r.ReadSlice('\n')
+		rawLen += int64(len(frag))
 		if len(frag) > 0 && !overlong {
 			if len(line)+len(frag) > maxTranscriptLineBytes {
 				overlong = true
@@ -450,16 +503,16 @@ func readLine(r *bufio.Reader) (line []byte, overlong bool, done bool, err error
 			if n := len(line); n > 0 && line[n-1] == '\n' {
 				line = line[:n-1]
 			}
-			return line, overlong, false, nil
+			return line, overlong, true, rawLen, false, nil
 		case bufio.ErrBufferFull:
 			continue
 		case io.EOF:
-			if len(line) == 0 && !overlong {
-				return nil, false, true, nil
+			if rawLen == 0 {
+				return nil, false, false, 0, true, nil
 			}
-			return line, overlong, false, nil
+			return line, overlong, false, rawLen, false, nil
 		default:
-			return nil, false, false, rerr
+			return nil, false, false, rawLen, false, rerr
 		}
 	}
 }
@@ -484,10 +537,46 @@ func openTranscriptRead(path string) (*os.File, error) {
 	return f, nil
 }
 
-// scanLocked recounts the file: highest seq, record count, corrupt
-// lines. Callers must hold t.mu.
+// countLineLocked folds one scanned line into seq/count/corrupt.
+func (t *Transcript) countLineLocked(line []byte, overlong bool) {
+	// Overlong first: the line arrives with nil bytes, so
+	// the emptiness check below would swallow it uncounted
+	// (Audit 6 F-A6-P2-4).
+	if overlong {
+		t.corrupt++
+		return
+	}
+	line = bytes.TrimSpace(line)
+	if len(line) == 0 {
+		return
+	}
+	var r Record
+	if err := json.Unmarshal(line, &r); err != nil {
+		t.corrupt++
+		return
+	}
+	t.count++
+	if r.Seq > t.seq {
+		t.seq = r.Seq
+	}
+}
+
+// scanLocked recounts the whole file: highest seq, record count,
+// corrupt lines, and the byte offset they reflect. Callers must
+// hold t.mu.
+//
+// An unterminated tail fragment is NOT counted and offset stops
+// at its first byte: unlocked (Open), it may be a live writer
+// mid-append whose completed line the next append's resync
+// must count whole, seq included. Under the flock the fragment
+// is provably permanent (a live writer holds the flock while
+// writing), so resyncLocked counts it there instead. An
+// overlong tail fragment is the exception: it can never parse,
+// so it is counted corrupt immediately and offset passes it —
+// otherwise every append would rescan an unbounded fragment.
 func (t *Transcript) scanLocked() error {
 	t.seq, t.count, t.corrupt = 0, 0, 0
+	t.offset, t.needSep = 0, false
 	f, err := openTranscriptRead(t.path)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -496,31 +585,25 @@ func (t *Transcript) scanLocked() error {
 		return fmt.Errorf("session: open transcript %q: %w", t.path, err)
 	}
 	defer f.Close()
-	err = scanLines(f, func(line []byte, overlong bool) error {
-		// Overlong first: the line arrives with nil bytes, so
-		// the emptiness check below would swallow it uncounted
-		// (Audit 6 F-A6-P2-4).
-		if overlong {
-			t.corrupt++
-			return nil
+	var tailOverlong bool
+	res, err := scanLines(f, func(line []byte, overlong, terminated bool) error {
+		if !terminated && !overlong {
+			return nil // live-or-torn fragment: resync decides
 		}
-		line = bytes.TrimSpace(line)
-		if len(line) == 0 {
-			return nil
+		if !terminated {
+			tailOverlong = true
 		}
-		var r Record
-		if err := json.Unmarshal(line, &r); err != nil {
-			t.corrupt++
-			return nil
-		}
-		t.count++
-		if r.Seq > t.seq {
-			t.seq = r.Seq
-		}
+		t.countLineLocked(line, overlong)
 		return nil
 	})
 	if err != nil {
 		return fmt.Errorf("session: scan transcript %q: %w", t.path, err)
+	}
+	if res.tailFragment && !tailOverlong {
+		t.offset = res.consumed
+	} else {
+		t.offset = res.total
+		t.needSep = res.tailFragment
 	}
 	return nil
 }
@@ -529,9 +612,104 @@ func (t *Transcript) scanLocked() error {
 // failed append: the bytes may have landed despite the error, so
 // the in-memory counters must reflect the file, never a guess.
 // A scan failure leaves the counters as they were (a gap in seq is
-// safe; a reuse is not).
+// safe; a reuse is not). Callers hold the flock (append path),
+// so a tail fragment here is permanent: resyncLocked counts it.
 func (t *Transcript) rescanLocked() {
-	_ = t.scanLocked()
+	if err := t.scanLocked(); err == nil {
+		_ = t.resyncLocked()
+	}
+}
+
+// lockFileLocked takes the cross-process flock on the held fd
+// with a bounded wait (transcriptLockWait), re-entrant via
+// lockDepth so MigrateFrom can hold it across its batch while
+// appendLocked re-enters. Callers must hold t.mu. On timeout
+// nothing is written unlocked: ErrTranscriptLockTimeout.
+func (t *Transcript) lockFileLocked() error {
+	if t.lockDepth > 0 {
+		t.lockDepth++
+		return nil
+	}
+	deadline := time.Now().Add(transcriptLockWait)
+	for {
+		err := syscall.Flock(int(t.f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		if err == nil {
+			t.lockDepth = 1
+			return nil
+		}
+		if !errors.Is(err, syscall.EWOULDBLOCK) {
+			return fmt.Errorf("session: lock transcript %q: %w", t.path, err)
+		}
+		if !time.Now().Before(deadline) {
+			return fmt.Errorf("%w: %q", ErrTranscriptLockTimeout, t.path)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// unlockFileLocked releases one lockFileLocked level.
+func (t *Transcript) unlockFileLocked() {
+	if t.lockDepth == 0 {
+		return
+	}
+	t.lockDepth--
+	if t.lockDepth == 0 && t.f != nil {
+		syscall.Flock(int(t.f.Fd()), syscall.LOCK_UN)
+	}
+}
+
+// resyncLocked folds bytes another process appended since
+// t.offset into seq/count/corrupt. Callers must hold t.mu and
+// the flock, so the tail is stable: an unterminated fragment
+// here is a crashed writer's torn line — counted once, and
+// needSep makes the next append prefix a separator newline so
+// the fragment and the new record never merge. Only the delta
+// is scanned (streaming, line-capped); a file that shrank or
+// was replaced falls back to a full recount.
+func (t *Transcript) resyncLocked() error {
+	info, err := t.f.Stat()
+	if err != nil {
+		return fmt.Errorf("session: stat transcript %q: %w", t.path, err)
+	}
+	size := info.Size()
+	if size == t.offset {
+		return nil
+	}
+	if size < t.offset {
+		if err := t.scanLocked(); err != nil {
+			return err
+		}
+		if t.offset == size {
+			return nil
+		}
+		// scanLocked stopped at a tail fragment; fall through
+		// to count it now that the flock proves it permanent.
+	}
+	f, err := openTranscriptRead(t.path)
+	if err != nil {
+		return fmt.Errorf("session: open transcript %q: %w", t.path, err)
+	}
+	defer f.Close()
+	// The delta is read via the path but appended via the held
+	// fd: if the path was replaced (different inode) the delta
+	// belongs to another file and folding it in could duplicate
+	// a seq. Refuse, never repair.
+	if readInfo, serr := f.Stat(); serr != nil || !os.SameFile(info, readInfo) {
+		return fmt.Errorf("session: transcript %q was replaced under the open handle; refusing to append", t.path)
+	}
+	if _, err := f.Seek(t.offset, io.SeekStart); err != nil {
+		return fmt.Errorf("session: seek transcript %q: %w", t.path, err)
+	}
+	res, err := scanLines(io.LimitReader(f, size-t.offset), func(line []byte, overlong, terminated bool) error {
+		t.countLineLocked(line, overlong)
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("session: scan transcript %q: %w", t.path, err)
+	}
+	t.offset += res.total
+	t.needSep = res.tailFragment
+	return nil
 }
 
 // recordsLocked reads every parseable record in order. Corrupt
@@ -548,7 +726,7 @@ func (t *Transcript) recordsLocked() ([]Record, int, error) {
 	defer f.Close()
 	var out []Record
 	corrupt := 0
-	err = scanLines(f, func(line []byte, overlong bool) error {
+	_, err = scanLines(f, func(line []byte, overlong, terminated bool) error {
 		// Overlong first: the line arrives with nil bytes, so
 		// the emptiness check below would swallow it uncounted
 		// (Audit 6 F-A6-P2-4).
@@ -612,12 +790,26 @@ func scrubRecord(r *Record) {
 // already set by the caller) as a single JSON line, fsynced, on
 // the held fd. Callers must hold t.mu.
 //
+// Cross-process discipline (r292): the flock is taken with a
+// bounded wait, seq/count are resynced from the other process's
+// appends, and only then is the seq assigned and the whole line
+// written in one O_APPEND Write — so daemon and CLI turns
+// interleave in one file with unique monotonic seqs and no
+// partial-line merging. A lock timeout writes nothing.
+//
 // A write/sync failure never decrements seq: the bytes may already
 // be on disk, and reusing the seq would duplicate it. Instead the
 // file is re-scanned so seq/count reflect what is actually stored.
 func (t *Transcript) appendLocked(r Record) error {
 	if t.closed || t.f == nil {
 		return errors.New("session: transcript is closed")
+	}
+	if err := t.lockFileLocked(); err != nil {
+		return err
+	}
+	defer t.unlockFileLocked()
+	if err := t.resyncLocked(); err != nil {
+		return err
 	}
 	t.seq++
 	r.Seq = t.seq
@@ -627,6 +819,10 @@ func (t *Transcript) appendLocked(r Record) error {
 	if err != nil {
 		t.seq--
 		return fmt.Errorf("session: encode transcript record: %w", err)
+	}
+	if t.needSep {
+		// Torn tail: keep the fragment its own line.
+		data = append([]byte{'\n'}, data...)
 	}
 	data = append(data, '\n')
 	if _, err := t.f.Write(data); err != nil {
@@ -638,6 +834,8 @@ func (t *Transcript) appendLocked(r Record) error {
 		return fmt.Errorf("session: sync transcript %q: %w", t.path, err)
 	}
 	t.count++
+	t.offset += int64(len(data))
+	t.needSep = false
 	return nil
 }
 
@@ -680,13 +878,21 @@ func (t *Transcript) AppendSummary(text string) error {
 
 // Records returns every parseable record in order. Corrupt lines
 // are skipped and counted (see CorruptLines); only a read error
-// fails the call.
+// fails the call. The read runs under the bounded flock (when
+// the handle is open) so it never observes another process's
+// half-written line.
 func (t *Transcript) Records() ([]Record, error) {
 	if t == nil {
 		return nil, errors.New("session: transcript is nil")
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	if !t.closed && t.f != nil {
+		if err := t.lockFileLocked(); err != nil {
+			return nil, err
+		}
+		defer t.unlockFileLocked()
+	}
 	recs, corrupt, err := t.recordsLocked()
 	if err != nil {
 		return nil, err
@@ -785,6 +991,17 @@ func (t *Transcript) MigrateFrom(msgs []model.Message, importedAt time.Time) (in
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	if t.closed || t.f == nil {
+		return 0, errors.New("session: transcript is closed")
+	}
+	// Hold the flock across the read+append batch (r292,
+	// depth-counted re-entry in appendLocked) so a live turn
+	// from another process cannot interleave into the import
+	// or invalidate the already-imported multiset mid-batch.
+	if err := t.lockFileLocked(); err != nil {
+		return 0, err
+	}
+	defer t.unlockFileLocked()
 	recs, _, err := t.recordsLocked()
 	if err != nil {
 		return 0, err
@@ -883,7 +1100,7 @@ func statTranscript(path, id string) (Info, error) {
 		return info, err
 	}
 	defer f.Close()
-	err = scanLines(f, func(line []byte, overlong bool) error {
+	_, err = scanLines(f, func(line []byte, overlong, terminated bool) error {
 		line = bytes.TrimSpace(line)
 		if len(line) == 0 {
 			return nil
