@@ -119,9 +119,6 @@ func (l *Log) openLocked() error {
 	if err != nil {
 		return err
 	}
-	// Tighten a pre-existing loose file; failure is non-fatal (the
-	// data dir itself is 0700 in production).
-	_ = f.Chmod(0o600)
 	fi, err := f.Stat()
 	if err != nil || !fi.Mode().IsRegular() {
 		_ = f.Close()
@@ -130,6 +127,11 @@ func (l *Log) openLocked() error {
 		}
 		return &os.PathError{Op: "open", Path: Path(l.dir), Err: syscall.EINVAL}
 	}
+	// Tighten a pre-existing loose file; failure is non-fatal (the
+	// data dir itself is 0700 in production). After the regular
+	// check (statecap32 r281): a FIFO with a reader held opens
+	// O_WRONLY|O_NONBLOCK fine and was chmodded before refusal.
+	_ = f.Chmod(0o600)
 	l.f, l.size = f, fi.Size()
 	return nil
 }

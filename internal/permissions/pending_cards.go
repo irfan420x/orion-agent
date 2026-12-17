@@ -136,6 +136,29 @@ func (s *PendingCardStore) keyPath() string {
 // semantics). On any I/O failure an ephemeral key is used and
 // the failure logged: cards then simply do not survive restart,
 // never a silently granted approval.
+// openPendingCardKey opens an existing key file for read/replace.
+// statecap32 r281: the Lstat-remove in loadOrCreateKey is not the
+// check — a regular->FIFO swap between Lstat and open gave an
+// O_RDWR FIFO fd that was chmodded, then ReadAll blocked forever
+// (self is writer, no EOF; O_NONBLOCK alone does not help, Go's
+// poller waits on the read). Refuse non-regular on the fd, before
+// any chmod/read/truncate; the caller's create leg then removes
+// the plant via its Lstat on recursion.
+func openPendingCardKey(kp string) (*os.File, error) {
+	f, err := os.OpenFile(kp, os.O_RDWR|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	if info, serr := f.Stat(); serr != nil || !info.Mode().IsRegular() {
+		_ = f.Close()
+		if serr != nil {
+			return nil, serr
+		}
+		return nil, fmt.Errorf("permissions: pending-card key %s is not a regular file; refusing", kp)
+	}
+	return f, nil
+}
+
 func (s *PendingCardStore) loadOrCreateKey() []byte {
 	fresh := func() []byte {
 		key := make([]byte, 32)
@@ -152,7 +175,7 @@ func (s *PendingCardStore) loadOrCreateKey() []byte {
 		// Symlink or special file: never follow it.
 		_ = os.Remove(kp)
 	}
-	if f, err := os.OpenFile(kp, os.O_RDWR|syscall.O_NOFOLLOW, 0); err == nil {
+	if f, err := openPendingCardKey(kp); err == nil {
 		defer f.Close()
 		_ = f.Chmod(0o600)
 		data, rerr := io.ReadAll(io.LimitReader(f, maxPendingCardKeyBytes+1))
