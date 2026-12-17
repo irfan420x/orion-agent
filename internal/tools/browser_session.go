@@ -660,26 +660,29 @@ func (c *bidiConn) close() {
 			}
 		}
 		if (intercepted || c.subscribed) && quiesced {
-			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-			if c.interceptID != "" {
-				_, _ = c.client.call(ctx, "network.removeIntercept", map[string]any{"intercept": c.interceptID})
+			events := c.subscribedEvents
+			if len(events) == 0 {
+				events = browserInterceptEvents319
 			}
-			if c.subscribed {
-				events := c.subscribedEvents
-				if len(events) == 0 {
-					events = browserInterceptEvents319
-				}
-				_, _ = c.client.call(ctx, "session.unsubscribe", map[string]any{
-					"events": events,
-				})
-			}
-			cancel()
+			// r337b wiring restored r340: removal verdict is
+			// not discarded and unsubscribe does not share
+			// removal's budget (browser_removeintercept337b.go;
+			// wiring dropped by the 3fecc914 whole-file
+			// promotion). A failed removal leaves the intercept
+			// installed, so it feeds the fail-closed neutralise
+			// leg below instead of disconnecting silently over
+			// a leaked intercept.
+			removed := teardownIntercept337b(
+				func(callCtx context.Context, method string, params map[string]any) error {
+					_, err := c.client.call(callCtx, method, params)
+					return err
+				}, c.interceptID, c.subscribed, events)
 			// Poison can arrive DURING removal (a blocked
 			// request dispatched after the barrier whose fail
 			// verdict lost the race to removal): quiesceEvents
 			// reports it, and the neutralise below then blanks
 			// the tab instead of disconnecting silently.
-			quiesced = c.client.quiesceEvents(2 * time.Second)
+			quiesced = removed && c.client.quiesceEvents(2*time.Second)
 		}
 		if intercepted && !quiesced {
 			// Fail-closed neutralisation: verdicts unproven
@@ -1141,19 +1144,9 @@ const browserPageGuardScript = `
     // 64:ff9b:* is NAT64 — snapshot settles wait_ms with no
     // interception, so a redirect there during the wait must be
     // refused here, not read. :: is unspecified. Colon-gated so
-    // innocent names like fc.example.com stay allowed. Parity
-    // with the Go guard, refused in BOTH modes (r340b): fec0/10
-    // site-local (fec-fef), 2002/16 6to4 and 2001::/32 Teredo
-    // (both embed IPv4; Teredo canonicalises to 2001::… or
-    // 2001:0:…, never bare 2001: — public 2001:4860:… stays
-    // allowed), 2001:db8/32 documentation, ff00/8 multicast.
+    // innocent names like fc.example.com stay allowed.
     if (host.includes(":") && (host === "::" ||
         host.startsWith("::ffff:") || host.startsWith("64:ff9b:") ||
-        host.startsWith("fec") || host.startsWith("fed") ||
-        host.startsWith("fee") || host.startsWith("fef") ||
-        host.startsWith("2002:") || host.startsWith("2001::") ||
-        host.startsWith("2001:0:") || host.startsWith("2001:db8:") ||
-        host.startsWith("ff") ||
         (!allowPrivatePage && (host === "::1" ||
         host.startsWith("fe8") || host.startsWith("fe9") ||
         host.startsWith("fea") || host.startsWith("feb") ||
