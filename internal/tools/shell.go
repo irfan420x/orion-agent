@@ -167,6 +167,32 @@ const (
 // near-names (GIT_DIR_EXTRA, GIT_TRACEY) stay byte-identical;
 // GIT_AUTHOR_* already falls to the AUTH substring leg.
 //
+// The r236 residuals are the non-GIT twins and bypasses of the
+// families above: SSH_ASKPASS/SUDO_ASKPASS/EDITOR/VISUAL/PAGER/
+// MANPAGER/LESSOPEN/LESSCLOSE are programs other tools launch,
+// PROMPT_COMMAND/IFS/FPATH/VIMINIT/EXINIT are shell/editor startup
+// code (ENV still stays — owner decision), the GIO/GTK/QT/GST
+// plugin paths load native modules (GST_PLUGIN_SCANNER is a helper
+// program), TCL_LIBRARY/BUNDLE_GEMFILE/ELECTRON_RUN_AS_NODE/
+// CORECLR_PROFILER_PATH/DOTNET_ADDITIONAL_DEPS/DOTNET_SHARED_STORE
+// and the versioned LUA_INIT_5_x/LUA_PATH_5_x/LUA_CPATH_5_x forms
+// (which take priority over the dropped unversioned names) load
+// interpreter/runtime code, SSL_CERT_FILE/SSL_CERT_DIR/
+// NODE_EXTRA_CA_CERTS override TLS trust, OPENSSL_CONF_INCLUDE/
+// KUBECONFIG/DOCKER_CONFIG/HGRCPATH substitute config that itself
+// names programs (exec credential plugin, credential helpers,
+// extensions), SVN_SSH/CVS_RSH/CVS_SSH are transport programs,
+// MYSQL_PWD is a plain password no substring leg catches and
+// PGPASSFILE names the password file, and MAKEFLAGS/
+// CMAKE_TOOLCHAIN_FILE/GOENV/GOWORK/GOTOOLCHAIN/GOPACKAGESDRIVER/
+// CARGO_HOME/the CARGO_BUILD_RUSTC*_WRAPPER and
+// RUSTC_WORKSPACE_WRAPPER names/MAVEN_OPTS are build-tool code
+// execution or bypasses of dropped names (GOENV re-sets GOFLAGS,
+// CARGO_HOME config re-sets rustc-wrapper, MAVEN_OPTS re-adds
+// -javaagent). Exact names only: MY_EDITOR, EDITOR_EXTRA,
+// GST_PLUGIN_PATH_EXTRA and ENV stay byte-identical; GOROOT,
+// RUSTFLAGS, CC/CXX and SHELL remain owner/Atlas decisions.
+//
 // Two AUTH-named variables get a conscious decision, not the
 // substring rule's accident. XAUTHORITY is preserved: it is a
 // path to the X cookie file, not a credential, and a GUI child
@@ -199,9 +225,10 @@ const (
 // oracles, loader/startup code-injection and hijack names
 // (r229/r230), and the full documented ld.so/dyld residual census
 // plus GCONV_PATH/NODE_PATH (r231), the libc/interpreter/
-// build-tool/runtime-hook residuals (r233) and the GIT_* family
-// (r234). Exact names only — near-names such as LD_AUDIT_FILE or
-// MY_RUBYOPT are ordinary variables.
+// build-tool/runtime-hook residuals (r233), the GIT_* family
+// (r234) and the non-GIT twins/plugin/config/build bypass
+// residuals (r236). Exact names only — near-names such as
+// LD_AUDIT_FILE or MY_RUBYOPT are ordinary variables.
 var scrubExactEnvNames = map[string]bool{
 	"SSH_AUTH_SOCK":  true,
 	"GPG_AGENT_INFO": true,
@@ -354,6 +381,75 @@ var scrubExactEnvNames = map[string]bool{
 	"GIT_SSL_CAPATH":         true,
 	"GIT_SSL_CERT":           true,
 	"GIT_CURL_VERBOSE":       true,
+	// r236 command-exec twins.
+	"SSH_ASKPASS":  true,
+	"SUDO_ASKPASS": true,
+	"EDITOR":       true,
+	"VISUAL":       true,
+	"PAGER":        true,
+	"MANPAGER":     true,
+	"LESSOPEN":     true,
+	"LESSCLOSE":    true,
+	// r236 shell/editor startup (ENV stays — owner decision).
+	"PROMPT_COMMAND": true,
+	"IFS":            true,
+	"FPATH":          true,
+	"VIMINIT":        true,
+	"EXINIT":         true,
+	// r236 plugin/module load.
+	"GIO_MODULE_DIR":              true,
+	"GIO_EXTRA_MODULES":           true,
+	"GTK_PATH":                    true,
+	"GTK_MODULES":                 true,
+	"QT_PLUGIN_PATH":              true,
+	"QT_QPA_PLATFORM_PLUGIN_PATH": true,
+	"GST_PLUGIN_PATH":             true,
+	"GST_PLUGIN_PATH_1_0":         true,
+	"GST_PLUGIN_SYSTEM_PATH":      true,
+	"GST_PLUGIN_SYSTEM_PATH_1_0":  true,
+	"GST_PLUGIN_SCANNER":          true,
+	"GST_PLUGIN_SCANNER_1_0":      true,
+	// r236 interpreter/runtime residuals.
+	"TCL_LIBRARY":            true,
+	"BUNDLE_GEMFILE":         true,
+	"ELECTRON_RUN_AS_NODE":   true,
+	"CORECLR_PROFILER_PATH":  true,
+	"DOTNET_ADDITIONAL_DEPS": true,
+	"DOTNET_SHARED_STORE":    true,
+	"LUA_INIT_5_2":           true,
+	"LUA_PATH_5_2":           true,
+	"LUA_CPATH_5_2":          true,
+	"LUA_INIT_5_3":           true,
+	"LUA_PATH_5_3":           true,
+	"LUA_CPATH_5_3":          true,
+	"LUA_INIT_5_4":           true,
+	"LUA_PATH_5_4":           true,
+	"LUA_CPATH_5_4":          true,
+	// r236 TLS trust / config code load / secret names.
+	"SSL_CERT_FILE":        true,
+	"SSL_CERT_DIR":         true,
+	"NODE_EXTRA_CA_CERTS":  true,
+	"OPENSSL_CONF_INCLUDE": true,
+	"KUBECONFIG":           true,
+	"DOCKER_CONFIG":        true,
+	"HGRCPATH":             true,
+	"SVN_SSH":              true,
+	"CVS_RSH":              true,
+	"CVS_SSH":              true,
+	"MYSQL_PWD":            true,
+	"PGPASSFILE":           true,
+	// r236 build-tool code exec / bypasses of dropped names.
+	"MAKEFLAGS":                           true,
+	"CMAKE_TOOLCHAIN_FILE":                true,
+	"GOENV":                               true,
+	"GOWORK":                              true,
+	"GOTOOLCHAIN":                         true,
+	"GOPACKAGESDRIVER":                    true,
+	"CARGO_HOME":                          true,
+	"CARGO_BUILD_RUSTC_WRAPPER":           true,
+	"RUSTC_WORKSPACE_WRAPPER":             true,
+	"CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER": true,
+	"MAVEN_OPTS":                          true,
 }
 
 // scrubEnvNamePrefix reports whether an upper-cased name belongs
