@@ -686,7 +686,7 @@ func (t *browserTool) drivePage(ctx context.Context, proc *browserProcess, guard
 	var windowOpen364b cdpWindowOpen364b
 	var frameNav368 cdpFrameNav368
 	var withinDoc370 cdpWithinDoc370
-	var frameAttach372 cdpFrameAttach372
+	var wsHandshakeResp375 cdpWSHandshakeResp375
 	var client *cdpClient
 	client = newCDPClient(ws, func(method string, params json.RawMessage, sessionID string) {
 		switch method {
@@ -764,14 +764,12 @@ func (t *browserTool) drivePage(ctx context.Context, proc *browserProcess, guard
 			// fallback shape if sync wiring is dropped
 			// (browser_withindoc370.go).
 			withinDoc370.record(sessionID, params)
-		case "Page.frameAttached":
-			// r372, restored r374 (dropped by the 7b306902
-			// withindocwire whole-file promotion): embedded-
-			// frame attach evidence, counted inline via
-			// onEventSync below; this async case is the
-			// fallback shape if sync wiring is dropped
-			// (browser_frameattach372.go).
-			frameAttach372.record(sessionID, params)
+		case "Network.webSocketHandshakeResponseReceived":
+			// r375: main-session refused WebSocket upgrade
+			// evidence (browser_wshandshakeresp375.go);
+			// passive, status int only, headers never
+			// decoded, nothing blocked, no verdict owed.
+			wsHandshakeResp375.record(sessionID, params)
 		case "Page.javascriptDialogOpening":
 			// r325: dismiss JS dialogs (never auto-accept) so
 			// they cannot block load/evaluate to timeout.
@@ -803,9 +801,6 @@ func (t *browserTool) drivePage(ctx context.Context, proc *browserProcess, guard
 	// restored here too (dropped by b6a783b9 framenavwire
 	// stale-base promotion); r370 scoped union pin guards
 	// all four legs inside this closure.
-	// r374: frameattach372's frameAttached case restored
-	// here too (dropped by 7b306902 withindocwire whole-
-	// file promotion); scoped pin guards all five legs.
 	client.onEventSync = func(method string, params json.RawMessage, sessionID string) bool {
 		if method == "Network.responseReceived" && sessionID == "" {
 			docStatus.record(params)
@@ -831,13 +826,6 @@ func (t *browserTool) drivePage(ctx context.Context, proc *browserProcess, guard
 			// never decoded, frameId attribution
 			// internal only.
 			withinDoc370.record(sessionID, params)
-			return true
-		case "Page.frameAttached":
-			// r372/r374: cheap count inline (wire order,
-			// never overflow-dropped); frameId never
-			// decoded, parentFrameId presence only,
-			// never echoed.
-			frameAttach372.record(sessionID, params)
 			return true
 		}
 		return false
@@ -965,7 +953,7 @@ func (t *browserTool) drivePage(ctx context.Context, proc *browserProcess, guard
 		if ev := interstitial359.drain(); ev != "" {
 			interEv = "; " + ev
 		}
-		return nil, false, fmt.Errorf("CDP extraction evaluate: %w%s%s%s%s%s%s", err, crashEv, interEv, dialogs325.drain(), auth327b.drain(), guard.drainContinueFailed328b(), loadFail358b.drain()+cdpLog360.drain()+windowOpen364b.drain()+frameNav368.drain()+withinDoc370.drain()+frameAttach372.drain())
+		return nil, false, fmt.Errorf("CDP extraction evaluate: %w%s%s%s%s%s%s", err, crashEv, interEv, dialogs325.drain(), auth327b.drain(), guard.drainContinueFailed328b(), loadFail358b.drain()+cdpLog360.drain()+windowOpen364b.drain()+frameNav368.drain()+withinDoc370.drain()+wsHandshakeResp375.drain())
 	}
 	var page browserPage
 	if err := json.Unmarshal([]byte(evalValue), &page); err != nil {
@@ -982,7 +970,7 @@ func (t *browserTool) drivePage(ctx context.Context, proc *browserProcess, guard
 	if err := checkBrowserFinalURL346(ctx, guard, page.URL); err != nil {
 		return nil, false, err
 	}
-	page.Dialogs325 = dialogs325.drain() + guard.drainContinueFailed328b() + loadFail358b.drain() + cdpLog360.drain() + windowOpen364b.drain() + frameNav368.drain() + withinDoc370.drain() + frameAttach372.drain()
+	page.Dialogs325 = dialogs325.drain() + guard.drainContinueFailed328b() + loadFail358b.drain() + cdpLog360.drain() + windowOpen364b.drain() + frameNav368.drain() + withinDoc370.drain() + wsHandshakeResp375.drain()
 	page.Auth327b = auth327b.drain()
 	page.Interstitial359 = interstitial359.drain()
 	return &page, loadTimedOut, nil
