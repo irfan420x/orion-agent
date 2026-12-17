@@ -31,6 +31,10 @@ package tools
 // never decoded or echoed (popup URLs may carry tokens,
 // go-security-audit); userGesture only shapes the wording.
 // Innocent path (no popup attempt) is byte-identical.
+// r367: the drivePage wiring below was dropped by the r365
+// redirectorder stale-base promotion (2ed8e0d4) and restored
+// verbatim; pin now requires both drain sites + a fakeCDP
+// extract-evidence test so the next drop fails loudly.
 // Residuals: whether Chromium fires windowOpen for a
 // popup-blocker-blocked attempt is live-proof territory —
 // wording claims an observed attempt only (hint != proof);

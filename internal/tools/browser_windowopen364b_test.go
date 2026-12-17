@@ -1,10 +1,12 @@
 package tools
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"strings"
 	"testing"
+	"time"
 )
 
 // r364 lane B: a page script opening a popup during CDP
@@ -81,12 +83,45 @@ func TestBrowserWindowOpen364bWiringPin(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, pin := range []string{
+		"var windowOpen364b cdpWindowOpen364b",
 		`case "Page.windowOpen":`,
 		"windowOpen364b.record(sessionID, params)",
-		"windowOpen364b.drain()",
 	} {
 		if !strings.Contains(string(src), pin) {
 			t.Fatalf("browser.go missing wiring pin %q", pin)
+		}
+	}
+	// r367: evidence must drain at BOTH sites (extraction-
+	// evaluate error and page.Dialogs325 header); the r365
+	// redirectorder promotion dropped all four hunks and a
+	// single-drain pin would miss a partial re-drop.
+	if n := strings.Count(string(src), "windowOpen364b.drain()"); n < 2 {
+		t.Fatalf("browser.go windowOpen364b.drain() sites = %d, want >= 2", n)
+	}
+}
+
+// r367 behaviour seam: Page.windowOpen on the wire during a
+// CDP extract surfaces as popup evidence in the result, with
+// the popup URL/name/features never echoed.
+func TestBrowserWindowOpenWire367ExtractEvidence(t *testing.T) {
+	swapResolver(t, publicResolver())
+	f := newFakeCDP(t)
+	f.windowOpen367 = true
+	tool, _, _, _ := browserToolForTest(t, f)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	out, err := tool.Execute(ctx, json.RawMessage(`{"url":"https://example.com/","wait_ms":0}`))
+	if err != nil {
+		t.Fatalf("extract err = %v", err)
+	}
+	for _, want := range []string{"Popup", "not followed", "script-initiated"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("result missing %q evidence:\n%s", want, out)
+		}
+	}
+	for _, leak := range []string{"SECRET367", "ads.example", "pop367", "width=400"} {
+		if strings.Contains(out, leak) {
+			t.Fatalf("result leaks popup param %q:\n%s", leak, out)
 		}
 	}
 }

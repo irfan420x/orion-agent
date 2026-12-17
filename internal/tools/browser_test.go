@@ -47,6 +47,7 @@ type fakeCDP struct {
 	contErr328      bool // r328b: error reply to Fetch.continueRequest
 	crashOnNavigate bool // r329b: send Inspector.targetCrashed instead of load
 	interstitial359 bool // r359: send Page.interstitialShown before load
+	windowOpen367   bool // r367: send Page.windowOpen before load
 	dlBrowserErr334 bool // r334: error reply to Browser.setDownloadBehavior
 	dlPageErr334    bool // r334: error reply to Page.setDownloadBehavior
 	// docStatuses (r300, restored r352b): Network.responseReceived
@@ -216,6 +217,17 @@ func (f *fakeCDP) serveWS(w http.ResponseWriter, r *http.Request) {
 					sendJSON(map[string]any{
 						"method": "Page.interstitialShown",
 						"params": map[string]any{},
+					})
+				}
+				if f.windowOpen367 {
+					sendJSON(map[string]any{
+						"method": "Page.windowOpen",
+						"params": map[string]any{
+							"url":            "https://ads.example/pop?token=SECRET367",
+							"windowName":     "pop367",
+							"windowFeatures": []string{"width=400"},
+							"userGesture":    false,
+						},
 					})
 				}
 				if f.crashOnNavigate {

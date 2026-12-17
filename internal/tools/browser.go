@@ -739,9 +739,10 @@ func (t *browserTool) drivePage(ctx context.Context, proc *browserProcess, guard
 		case "Page.interstitialHidden":
 			interstitial359.hidden(sessionID)
 		case "Page.windowOpen":
-			// r364b: main-session popup-attempt evidence,
-			// reported never followed; url/name never echoed
-			// (browser_windowopen364b.go).
+			// r364b, restored r367 (dropped by the r365
+			// redirectorder stale-base promotion): main-session
+			// popup-attempt evidence, reported never followed;
+			// url/name never echoed (browser_windowopen364b.go).
 			windowOpen364b.record(sessionID, params)
 		case "Page.javascriptDialogOpening":
 			// r325: dismiss JS dialogs (never auto-accept) so
@@ -753,25 +754,17 @@ func (t *browserTool) drivePage(ctx context.Context, proc *browserProcess, guard
 				}))
 		}
 	})
-	// r366: record interstitial shown/hidden inline on the
-	// reader goroutine (wire order). Async dispatch lost
-	// ordering, so hidden could record before shown (dropped:
-	// still-shown wording for a hidden interstitial) or a
-	// re-shown interstitial kept weaker shown+hidden wording.
-	// The recorder is cheap and non-blocking (mutex + bools;
-	// params never decoded, no browser string echoed) and
-	// keeps the main-session filter. The async cases above
-	// stay as the fallback shape if this wiring is dropped.
-	// UNION (redirectorder365): merge its Network case into
-	// THIS closure — exactly one onEventSync assignment may
-	// exist, a second would overwrite the first (pin-tested).
+	// r365: record main-document status inline on the reader
+	// goroutine (wire order). Async dispatch lost ordering, so
+	// a redirect hop (301) could overwrite the final status
+	// (200/403) by goroutine schedule; awaitStatus300 polling
+	// cannot recover an overwritten final. record() is cheap
+	// and non-blocking (mutex + int status, no URL echo). The
+	// async Network.responseReceived case above stays as the
+	// fallback shape if this wiring is ever dropped.
 	client.onEventSync = func(method string, params json.RawMessage, sessionID string) bool {
-		switch method {
-		case "Page.interstitialShown":
-			interstitial359.shown(sessionID)
-			return true
-		case "Page.interstitialHidden":
-			interstitial359.hidden(sessionID)
+		if method == "Network.responseReceived" && sessionID == "" {
+			docStatus.record(params)
 			return true
 		}
 		return false
