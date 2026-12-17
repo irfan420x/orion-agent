@@ -312,11 +312,14 @@ const (
 // session vars and secret-named vars alike, exactly as the
 // owner's terminal has them. Credential-value protection then
 // sits on output: the registry RedactSecrets every tool result
-// and error before the model or Telegram sees it. Every other
-// child keeps the scrub even in full, by named exception: the
-// browser renders untrusted content, desktop helpers/TTS are
-// Orion internals, launch's seams carry no mode (residual), and
-// hooks/MCP are external processes (ScrubEnv). Default, zero
+// and error before the model or Telegram sees it. Launched apps
+// (launch child, real-browser fallback, Full-gated Firefox
+// autolaunch) also get the verbatim env in full (r305 recipe).
+// Every other child keeps the scrub even in full, by named
+// exception: the headless browser renders untrusted content,
+// desktop helpers/TTS and launch's internal query helpers are
+// Orion internals (r314), and hooks/MCP are external processes
+// (ScrubEnv). Default, zero
 // and bogus modes take the historical scrub byte-identically.
 // scrubExactEnvNames is the exact-name drop leg: agent signing
 // oracles, loader/startup code-injection and hijack names

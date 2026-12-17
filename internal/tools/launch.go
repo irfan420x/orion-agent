@@ -414,7 +414,7 @@ func (t *launchTool) scanAtspiWindows() ([]atspiWindow, bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), launchAtspiTimeout)
 	defer cancel()
 	cmd := exec.Command(py, helper, "0", "1")
-	cmd.Env, _ = launchEnvMode(t.mode)
+	cmd.Env = launchQueryEnv()
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	stdoutBuf := &bytes.Buffer{}
 	stdout := &cappedWriter{buf: stdoutBuf, limit: launchAtspiMaxOutput}
@@ -572,6 +572,20 @@ func launchEnvMode(mode accessmode.Mode) ([]string, launchSessionState) {
 	// launch_a11y307.go) — normalize in both modes.
 	env = normalizeLaunchA11yEnv(env)
 	return env, launchSessionStateFromEnv(env, recovered)
+}
+
+// launchQueryEnv is the environment for launch's internal query
+// helpers (wmctrl, xdg-mime, flatpak/snap list, AT-SPI scan):
+// scrubbed in BOTH modes (r314 P0-4 env split). These are Orion
+// internals like the desktop screenshot/ground/input helpers,
+// not the owner's launched app, so the r305 full-access verbatim
+// recipe does not apply to them — secret-named vars and
+// SSH_AUTH_SOCK never reach a query helper. Session vars survive
+// the scrub (DBUS kept by name) and missing ones are recovered
+// by fillSessionEnv, so display/bus reach is unchanged.
+func launchQueryEnv() []string {
+	env, _ := fillSessionEnv(scrubEnvKeeping("DBUS_SESSION_BUS_ADDRESS"), realLaunchSessionProbe())
+	return normalizeLaunchA11yEnv(env)
 }
 
 // fillSessionEnv adds only allowlisted session vars that are
@@ -3294,7 +3308,7 @@ func launchRunQueryMode(ctx context.Context, mode accessmode.Mode, name string, 
 		return "", err
 	}
 	c := exec.CommandContext(ctx, path, args...)
-	c.Env, _ = launchEnvMode(mode) // session env, so wmctrl can reach the display
+	c.Env = launchQueryEnv() // scrubbed session env, so wmctrl can reach the display
 	out, err := c.Output()
 	return string(out), err
 }

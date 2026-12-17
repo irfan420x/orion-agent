@@ -73,8 +73,9 @@ func (c *AccessCard) isOwner(senderID, chatID int64) bool {
 // names the exceptions that remain in full mode (P0-9, verified in
 // code at r216): fresh approval for critical actions, catastrophic
 // hard-block, sensitive-window and credential-page refusals,
-// embedded-credential refusal, env scrub for browser/launch/
-// desktop/hooks/MCP, desktop budget caps, cron gated-denied.
+// embedded-credential refusal, env scrub for headless browser/
+// desktop/hooks/MCP (shell/code + launched apps verbatim in
+// full, r305/r314), desktop budget caps, cron gated-denied.
 func accessCardText(current, pending accessmode.Mode) string {
 	mark := func(m accessmode.Mode) string {
 		if current.Normalize() == m {
@@ -86,7 +87,7 @@ func accessCardText(current, pending accessmode.Mode) string {
 	if pending != "" && pending.Normalize() != current.Normalize() {
 		pendingLine = fmt.Sprintf("\n⏳ saved: %s — restart pending; still running %s.", pending.Normalize(), current.Normalize())
 	}
-	return fmt.Sprintf("🔐 Access mode: %s%s\n\n🛡 Default%s — strong security, sensitive paths blocked/gated.\n🔓 Full%s — main-user access, with named exceptions:\n• critical actions: fresh approval every time (never always-allow); catastrophic commands (rm -rf /, disk wipe, fork bomb) hard-blocked\n• sensitive window (bank / password-manager / OTP) capture refused; browser click/type on password/OTP/payment pages refused; embedded-credential URLs refused\n• env scrub stays for browser/launch/desktop/hooks/MCP (shell/code get your env)\n• desktop budget caps (15/turn, 120/hour); cron turns: gated tools denied\n\nTap to switch. Orion restarts to apply; until then the ● mode stays in force.", current.Normalize(), pendingLine, mark(accessmode.Default), mark(accessmode.Full))
+	return fmt.Sprintf("🔐 Access mode: %s%s\n\n🛡 Default%s — strong security, sensitive paths blocked/gated.\n🔓 Full%s — main-user access, with named exceptions:\n• critical actions: fresh approval every time (never always-allow); catastrophic commands (rm -rf /, disk wipe, fork bomb) hard-blocked\n• sensitive window (bank / password-manager / OTP) capture refused; browser click/type on password/OTP/payment pages refused; embedded-credential URLs refused\n• env scrub stays for headless browser/desktop/hooks/MCP (shell/code and apps launched in full get your env)\n• desktop budget caps (15/turn, 120/hour); cron turns: gated tools denied\n\nTap to switch. Orion restarts to apply; until then the ● mode stays in force.", current.Normalize(), pendingLine, mark(accessmode.Default), mark(accessmode.Full))
 }
 
 func accessCardKeyboard() tools.InlineKeyboard {
