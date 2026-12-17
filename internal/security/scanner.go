@@ -99,7 +99,26 @@ var (
 	gitlabRe         = regexp.MustCompile(`glpat-[A-Za-z0-9_-]{20,}`)
 	shopifyRe        = regexp.MustCompile(`shp(?:at|ss|ca|pa)_[A-Fa-f0-9]{32,}`)
 	discordWebhookRe = regexp.MustCompile(`(https://discord(?:app)?\.com/api/webhooks/\d+/)[A-Za-z0-9_-]{20,}`)
-	cryptRe          = regexp.MustCompile(`\$(?:apr1|1|5|6)\$(?:rounds=\d+\$)?[A-Za-z0-9./]{1,16}\$[A-Za-z0-9./]{16,}|\$2[aby]\$\d{2}\$[A-Za-z0-9./]{53}`)
+	cryptRe          = regexp.MustCompile(`\$(?:apr1|1|5|6)\$(?:rounds=\d+\$)?[A-Za-z0-9./]{1,16}\$[A-Za-z0-9./]{16,}|\$2[aby]\$\d{2}\$[A-Za-z0-9./]{53}|\$y\$[A-Za-z0-9./]+\$[A-Za-z0-9./]{1,64}\$[A-Za-z0-9./]{16,}|\$7\$[A-Za-z0-9./]+\$[A-Za-z0-9./]{16,}|\$argon2(?:id|i|d)\$(?:v=\d+\$)?m=\d+,t=\d+,p=\d+\$[A-Za-z0-9+/]{8,}={0,2}\$[A-Za-z0-9+/]{16,}={0,2}`)
+
+	// Provider-prefixed tokens (r244): exact prefix plus a
+	// length floor is the FP guard, as with gitlab/shopify
+	// (r238). These leaked whole when the tail was lower-case,
+	// hex or dot-segmented, slipping the generic leg's
+	// upper+lower+digit guard. Open upper ends, as with
+	// telegramRe. Short/prose forms (npm_install, hf_model,
+	// xai-grok-...) stay byte-identical.
+	sendgridRe      = regexp.MustCompile(`\bSG\.[A-Za-z0-9_-]{22,}\.[A-Za-z0-9_-]{43,}`)
+	digitalOceanRe  = regexp.MustCompile(`\bdop_v[12]_[a-f0-9]{64,}`)
+	stripeWebhookRe = regexp.MustCompile(`\bwhsec_[A-Za-z0-9]{24,}`)
+	npmTokenRe      = regexp.MustCompile(`\bnpm_[A-Za-z0-9]{36,}`)
+	huggingFaceRe   = regexp.MustCompile(`\bhf_[A-Za-z0-9]{30,}`)
+	xaiRe           = regexp.MustCompile(`\bxai-[A-Za-z0-9]{40,}`)
+	dockerPatRe     = regexp.MustCompile(`\bdckr_pat_[A-Za-z0-9_-]{20,}`)
+	supabaseRe      = regexp.MustCompile(`\bsbp_[a-f0-9]{40,}`)
+	ageKeyRe        = regexp.MustCompile(`\bAGE-SECRET-KEY-1[QPZRY9X8GF2TVDW0S3JN54KHCE6MUA7L]{58,}`)
+	vaultTokenRe    = regexp.MustCompile(`\bhv[bs]\.[A-Za-z0-9_-]{24,}`)
+	mailgunRe       = regexp.MustCompile(`\bkey-[a-f0-9]{32,}`)
 
 	// Digest auth (r238): header name, separator and scheme in
 	// groups 1-2 (kept), the name=value parameter list in
@@ -171,7 +190,7 @@ var (
 	// escapes included, so a passphrase
 	// {"password": "correct horse ..."} does not leak its
 	// tail; group 3 keeps the quotes, callers preserve them.
-	assignmentRe = regexp.MustCompile(`(?i)\b((?:[a-z0-9]+[_-])*(?:api[_-]?key|apikey|access[_-]?key|secret[_-]?key|private[_-]?key|(?:encryption|signing|master|session|consumer|license|licence|auth|shared)[_-]?key|session[_-]?id|phpsessid|jsessionid|token|password|passwd|pass|pwd|secret)|(?-i:[A-Za-z][A-Za-z0-9]*(?:Token|Secret|Password|Passwd)))(["']?\s*[:=]\s*)("""[\s\S]{4,}?"""|\'\'\'[\s\S]{4,}?\'\'\'|"(?:\\.|[^"\\\n]){4,}"|'(?:\\.|[^'\\\n]){4,}'|[^'"\s]{4,})`)
+	assignmentRe = regexp.MustCompile(`(?i)\b((?:[a-z0-9]+[_-])*(?:api[_-]?key|apikey|access[_-]?key|secret[_-]?key|private[_-]?key|(?:encryption|signing|master|session|consumer|license|licence|auth|shared)[_-]?key|session[_-]?id|phpsessid|jsessionid|token|password|passwd|pass|pwd|secret)|(?-i:[A-Za-z][A-Za-z0-9]*(?:Token|Secret|Password|Passwd))|(?-i:[A-Z][A-Z0-9]*(?:PASSWORD|PASSWD|SECRET|TOKEN)))(["']?\s*[:=]\s*)("""[\s\S]{4,}?"""|\'\'\'[\s\S]{4,}?\'\'\'|"(?:\\.|[^"\\\n]){4,}"|'(?:\\.|[^'\\\n]){4,}'|[^'"\s]{4,})`)
 
 	// Credential arrays (r232): Orion's own provider-pool shape
 	// {"api_keys": ["...", "..."]} (config.go APIKeys), and the
@@ -189,7 +208,7 @@ var (
 	// depth — RE2 has no recursion) so a partially redacted or
 	// nested array does not truncate at the first inner "]"
 	// and leak later elements.
-	arrayAssignmentRe = regexp.MustCompile(`(?i)\b((?:[a-z0-9]+[_-])*(?:api[_-]?keys?|access[_-]?keys?|secret[_-]?keys?|private[_-]?keys?|(?:encryption|signing|master|session|consumer|license|licence|auth|shared)[_-]?keys?|tokens?|passwords?|passwd|secrets?)|(?-i:[A-Za-z][A-Za-z0-9]*(?:Tokens?|Secrets?|Passwords?|Passwd)))(["']?\s*[:=]\s*\[)((?:\[(?:[^\[\]]|\[(?:[^\[\]]|\[[^\[\]]*\])*\])*\]|[^\]])*)\]`)
+	arrayAssignmentRe = regexp.MustCompile(`(?i)\b((?:[a-z0-9]+[_-])*(?:api[_-]?keys?|access[_-]?keys?|secret[_-]?keys?|private[_-]?keys?|(?:encryption|signing|master|session|consumer|license|licence|auth|shared)[_-]?keys?|tokens?|passwords?|passwd|secrets?)|(?-i:[A-Za-z][A-Za-z0-9]*(?:Tokens?|Secrets?|Passwords?|Passwd)))((?:["']?\s*:\s*(?:(?:&[A-Za-z0-9_-]+|!!?[A-Za-z][A-Za-z0-9]*)[ \t]+)?\[|["']?\s*=\s*\[))((?:\[(?:[^\[\]]|\[(?:[^\[\]]|\[[^\[\]]*\])*\])*\]|[^\]])*)\]`)
 
 	// Credential arrays in YAML block form (r233):
 	//   api_keys:
@@ -201,7 +220,22 @@ var (
 	// not end a YAML block sequence, so they are part of the
 	// item group and pass through verbatim; a following
 	// mapping key line still ends the match.
-	blockArrayRe = regexp.MustCompile(`(?im)^([ \t]*(?:-[ \t]+)?)((?:[a-z0-9]+[_-])*(?:api[_-]?keys?|access[_-]?keys?|secret[_-]?keys?|private[_-]?keys?|(?:encryption|signing|master|session|consumer|license|licence|auth|shared)[_-]?keys?|tokens?|passwords?|passwd|secrets?)|(?-i:[A-Za-z][A-Za-z0-9]*(?:Tokens?|Secrets?|Passwords?|Passwd)))(["']?[ \t]*:[ \t]*\n)((?:(?:[ \t]*(?:#[^\n]*)?\n)*[ \t]*-[ \t]+[^\n]*(?:\n|$))+)`)
+	blockArrayRe = regexp.MustCompile(`(?im)^([ \t]*(?:-[ \t]+)?)((?:[a-z0-9]+[_-])*(?:api[_-]?keys?|access[_-]?keys?|secret[_-]?keys?|private[_-]?keys?|(?:encryption|signing|master|session|consumer|license|licence|auth|shared)[_-]?keys?|tokens?|passwords?|passwd|secrets?)|(?-i:[A-Za-z][A-Za-z0-9]*(?:Tokens?|Secrets?|Passwords?|Passwd)))(["']?[ \t]*:[ \t]*(?:(?:&[A-Za-z0-9_-]+|!!?[A-Za-z][A-Za-z0-9]*)[ \t]*)?\n)((?:(?:[ \t]*(?:#[^\n]*)?\n)*[ \t]*-[ \t]+[^\n]*(?:\n|$))+)`)
+
+	// YAML block-scalar and anchor/tag credential values
+	// (r244): "password: |\n  <v>", "api_key: >-\n  <v>",
+	// "password: &a <v>", "password: !!str <v>" leaked whole
+	// (the block indicator is under the assignment value
+	// floor and indented lines are never scanned; the
+	// anchor/tag token itself was redacted instead of the
+	// value). Same credential key set as assignmentRe.
+	// yamlBlockHeaderRe matches one header line; the
+	// indented body is judged by redactYAMLBlockScalars
+	// (indent-aware, so a dedented sibling key survives).
+	// yamlAnchorRe group 3 is the rest of the line, judged
+	// by redactYAMLAnchorValues (quoted/plain/comment).
+	yamlBlockHeaderRe = regexp.MustCompile(`(?i)^([ \t]*)(?:-[ \t]+)?["']?(?:(?:[a-z0-9]+[_-])*(?:api[_-]?key|access[_-]?key|secret[_-]?key|private[_-]?key|(?:encryption|signing|master|session|consumer|license|licence|auth|shared)[_-]?key|session[_-]?id|token|password|passwd|pass|pwd|secret)|(?-i:[A-Za-z][A-Za-z0-9]*(?:Token|Secret|Password|Passwd)))["']?[ \t]*:[ \t]*(?:(?:&[A-Za-z0-9_-]+|!!?[A-Za-z][A-Za-z0-9]*)[ \t]+)?[|>](?:[+-][0-9]?|[0-9][+-]?)?[ \t]*(?:#[^\n]*)?$`)
+	yamlAnchorRe      = regexp.MustCompile(`(?i)\b((?:(?:[a-z0-9]+[_-])*(?:api[_-]?key|access[_-]?key|secret[_-]?key|private[_-]?key|(?:encryption|signing|master|session|consumer|license|licence|auth|shared)[_-]?key|session[_-]?id|token|password|passwd|pass|pwd|secret)|(?-i:[A-Za-z][A-Za-z0-9]*(?:Token|Secret|Password|Passwd))))(["']?[ \t]*:[ \t]*(?:&[A-Za-z0-9_-]+|!!?[A-Za-z][A-Za-z0-9]*)[ \t]+)([^\n]+)`)
 
 	// Credential XML elements (r235, restored r238: lost in
 	// redact2 promotion to main 38856bca): <apiKey>...</apiKey>,
@@ -323,6 +357,17 @@ var secretPatterns = []secretPattern{
 	{"shopify", shopifyRe},
 	{"discord", discordWebhookRe},
 	{"password_hash", cryptRe},
+	{"sendgrid", sendgridRe},
+	{"digitalocean", digitalOceanRe},
+	{"stripe", stripeWebhookRe},
+	{"npm", npmTokenRe},
+	{"huggingface", huggingFaceRe},
+	{"xai", xaiRe},
+	{"docker", dockerPatRe},
+	{"supabase", supabaseRe},
+	{"age", ageKeyRe},
+	{"vault", vaultTokenRe},
+	{"mailgun", mailgunRe},
 	{"generic_token", genericTokenRe},
 }
 
@@ -516,6 +561,162 @@ func quotedSpan(s string, i int) (start, end, next int, ok bool) {
 	return 0, 0, len(s), false
 }
 
+// tripleSpan scans a triple-quoted string starting at s[i]
+// (r244: array/block elements keep their triple quotes, as
+// assignment values do since r241). Returns the content span
+// and the index just past the closing triple.
+func tripleSpan(s string, i int) (start, end, next int, ok bool) {
+	if i+3 > len(s) || (s[i:i+3] != `"""` && s[i:i+3] != "'''") {
+		return 0, 0, i, false
+	}
+	q := s[i : i+3]
+	if j := strings.Index(s[i+3:], q); j >= 0 {
+		return i + 3, i + 3 + j, i + 3 + j + 3, true
+	}
+	return 0, 0, len(s), false
+}
+
+// isYAMLAnchorToken reports whether an assignment value is a
+// YAML anchor/tag/alias token rather than the secret itself
+// (r244): "password: &anchor [REDACTED]" must keep the
+// anchor, and "password: *shared" is an alias reference, not
+// a value. Colon separator only, so an env value that merely
+// starts with & or * (password=&hunter2) still redacts.
+func isYAMLAnchorToken(sep, value string) bool {
+	if !strings.Contains(sep, ":") || len(value) < 2 {
+		return false
+	}
+	switch value[0] {
+	case '&', '*':
+		for i := 1; i < len(value); i++ {
+			c := value[i]
+			if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '-') {
+				return false
+			}
+		}
+		return true
+	case '!':
+		return true
+	}
+	return false
+}
+
+// redactYAMLBlockScalars redacts the indented body of a YAML
+// block scalar under a credential key (r244), returning the
+// rewritten text and the values removed (for ScanSecrets).
+// The first non-blank body line sets the content indent;
+// blank lines and lines at or past it are body, a dedented
+// line (sibling key) ends the block and survives verbatim.
+// A header with no indented body is left byte-identical.
+func redactYAMLBlockScalars(text string) (string, []string) {
+	lines := blockItemLines(text)
+	var values []string
+	changed := false
+	for i := 0; i < len(lines); i++ {
+		m := yamlBlockHeaderRe.FindStringSubmatch(strings.TrimRight(lines[i], "\r\n"))
+		if m == nil {
+			continue
+		}
+		keyIndent := len(m[1])
+		contentIndent := -1
+		var body []int
+		for j := i + 1; j < len(lines); j++ {
+			line := strings.TrimRight(lines[j], "\r\n")
+			trimmed := strings.TrimLeft(line, " \t")
+			if trimmed == "" {
+				if contentIndent >= 0 {
+					body = append(body, j)
+				}
+				continue
+			}
+			indent := len(line) - len(trimmed)
+			if contentIndent < 0 {
+				if indent <= keyIndent {
+					break
+				}
+				contentIndent = indent
+			}
+			if indent < contentIndent {
+				break
+			}
+			body = append(body, j)
+		}
+		var cores []string
+		for _, j := range body {
+			core := strings.TrimSpace(lines[j])
+			if core != "" && core != Redacted {
+				cores = append(cores, core)
+			}
+		}
+		if len(cores) == 0 || len(strings.Join(cores, "\n")) < 4 {
+			continue
+		}
+		values = append(values, strings.Join(cores, "\n"))
+		for _, j := range body {
+			line := lines[j]
+			lead := len(line) - len(strings.TrimLeft(line, " \t"))
+			trail := len(line) - len(strings.TrimRight(line, " \t\r\n"))
+			if lead+trail >= len(line) {
+				continue
+			}
+			lines[j] = line[:lead] + Redacted + line[len(line)-trail:]
+			changed = true
+		}
+		if len(body) > 0 {
+			i = body[len(body)-1]
+		}
+	}
+	if !changed {
+		return text, nil
+	}
+	return strings.Join(lines, ""), values
+}
+
+// redactYAMLAnchorValues redacts a credential value carrying
+// a YAML anchor or tag (r244): "password: &a <v>" /
+// "password: !!str <v>". The anchor/tag is kept; a quoted
+// value keeps its quotes, a plain scalar is redacted whole
+// (passphrase spaces included) minus a trailing comment or
+// flow closers. A block-scalar indicator as the value is
+// left to redactYAMLBlockScalars.
+func redactYAMLAnchorValues(text string) (string, []string) {
+	var values []string
+	out := yamlAnchorRe.ReplaceAllStringFunc(text, func(m string) string {
+		sub := yamlAnchorRe.FindStringSubmatch(m)
+		if len(sub) < 4 {
+			return m
+		}
+		raw := strings.TrimRight(sub[3], " \t\r")
+		suffix := sub[3][len(raw):]
+		switch raw {
+		case "|", ">", "|-", ">-", "|+", ">+":
+			return m
+		}
+		if len(raw) >= 2 && (raw[0] == '"' || raw[0] == '\'') {
+			start, end, next, ok := quotedSpan(raw, 0)
+			if !ok || end-start < 4 || raw[start:end] == Redacted {
+				return m
+			}
+			values = append(values, raw[start:end])
+			return sub[1] + sub[2] + raw[:1] + Redacted + raw[:1] + raw[next:] + suffix
+		}
+		if i := strings.Index(raw, " #"); i >= 0 {
+			suffix = raw[i:] + suffix
+			raw = strings.TrimRight(raw[:i], " \t")
+		}
+		for len(raw) > 0 && strings.IndexByte(",}]", raw[len(raw)-1]) >= 0 {
+			suffix = raw[len(raw)-1:] + suffix
+			raw = raw[:len(raw)-1]
+		}
+		if len(raw) < 4 || raw == Redacted {
+			return m
+		}
+		values = append(values, raw)
+		return sub[1] + sub[2] + Redacted + suffix
+	})
+	return out, values
+}
+
 // bracketWrapped reports whether elem is one balanced "[...]"
 // element (r243): the opening bracket's match is the final
 // byte, quote-aware so a "]" inside quotes does not close it.
@@ -525,10 +726,16 @@ func bracketWrapped(elem string) bool {
 	}
 	depth := 0
 	var quote byte
+	triple := false
 	for i := 0; i < len(elem); i++ {
 		c := elem[i]
 		if quote != 0 {
-			if c == '\\' {
+			if triple {
+				if i+3 <= len(elem) && elem[i:i+3] == strings.Repeat(string(quote), 3) {
+					quote, triple = 0, false
+					i += 2
+				}
+			} else if c == '\\' {
 				i++
 			} else if c == quote || c == '\n' {
 				quote = 0
@@ -538,6 +745,10 @@ func bracketWrapped(elem string) bool {
 		switch c {
 		case '"', '\'':
 			quote = c
+			if i+3 <= len(elem) && elem[i:i+3] == strings.Repeat(string(c), 3) {
+				triple = true
+				i += 2
+			}
 		case '[':
 			depth++
 		case ']':
@@ -583,6 +794,15 @@ func arrayElementSpans(body string) [][2]int {
 			core := elem[:elementValueEnd(elem)]
 			for _, sp := range arrayElementSpans(core[1 : len(core)-1]) {
 				spans = append(spans, [2]int{s + 1 + sp[0], s + 1 + sp[1]})
+			}
+		case strings.HasPrefix(elem, `"""`) || strings.HasPrefix(elem, "'''"):
+			start, end, next, ok := tripleSpan(elem, 0)
+			if ok && strings.TrimSpace(elem[next:]) == "" {
+				if end-start >= 4 && !strings.EqualFold(strings.Trim(elem[start:end], "[]"), "redacted") {
+					spans = append(spans, [2]int{s + start, s + end})
+				}
+			} else if qualifiesUnquotedElement(elem) {
+				spans = append(spans, [2]int{s, e})
 			}
 		case strings.Contains(elem, "{"):
 			for i := 0; i < len(elem); {
@@ -648,10 +868,16 @@ func arrayElementSpans(body string) [][2]int {
 	}
 	depth := 0
 	var quote byte
+	triple := false
 	for i := 0; i < len(body); i++ {
 		c := body[i]
 		if quote != 0 {
-			if c == '\\' {
+			if triple {
+				if i+3 <= len(body) && body[i:i+3] == strings.Repeat(string(quote), 3) {
+					quote, triple = 0, false
+					i += 2
+				}
+			} else if c == '\\' {
 				i++
 			} else if c == quote || c == '\n' {
 				quote = 0
@@ -661,6 +887,10 @@ func arrayElementSpans(body string) [][2]int {
 		switch c {
 		case '"', '\'':
 			quote = c
+			if i+3 <= len(body) && body[i:i+3] == strings.Repeat(string(c), 3) {
+				triple = true
+				i += 2
+			}
 		case '{', '[':
 			depth++
 		case '}', ']':
@@ -685,6 +915,16 @@ func arrayElementSpans(body string) [][2]int {
 // assignment leg handles itself) or fails the element guards.
 func blockItemSpan(value string) (int, int, bool) {
 	if value == "" {
+		return 0, 0, false
+	}
+	if strings.HasPrefix(value, `"""`) || strings.HasPrefix(value, "'''") {
+		start, end, next, ok := tripleSpan(value, 0)
+		if ok && strings.TrimSpace(value[next:]) == "" {
+			return start, end, end-start >= 4 && !strings.EqualFold(strings.Trim(value[start:end], "[]"), "redacted")
+		}
+		if qualifiesUnquotedElement(value) {
+			return 0, len(value), true
+		}
 		return 0, 0, false
 	}
 	if value[0] == '"' || value[0] == '\'' {
@@ -1184,6 +1424,41 @@ func RedactSecrets(text string) string {
 	if strings.Contains(text, "$") {
 		redacted = cryptRe.ReplaceAllString(redacted, Redacted)
 	}
+	// Provider-prefixed tokens (r244), marker-gated like the
+	// other prefixed detectors, before the generic leg.
+	if strings.Contains(text, "SG.") {
+		redacted = sendgridRe.ReplaceAllString(redacted, Redacted)
+	}
+	if strings.Contains(text, "dop_v") {
+		redacted = digitalOceanRe.ReplaceAllString(redacted, Redacted)
+	}
+	if strings.Contains(text, "whsec_") {
+		redacted = stripeWebhookRe.ReplaceAllString(redacted, Redacted)
+	}
+	if strings.Contains(text, "npm_") {
+		redacted = npmTokenRe.ReplaceAllString(redacted, Redacted)
+	}
+	if strings.Contains(text, "hf_") {
+		redacted = huggingFaceRe.ReplaceAllString(redacted, Redacted)
+	}
+	if strings.Contains(text, "xai-") {
+		redacted = xaiRe.ReplaceAllString(redacted, Redacted)
+	}
+	if strings.Contains(text, "dckr_pat_") {
+		redacted = dockerPatRe.ReplaceAllString(redacted, Redacted)
+	}
+	if strings.Contains(text, "sbp_") {
+		redacted = supabaseRe.ReplaceAllString(redacted, Redacted)
+	}
+	if strings.Contains(text, "AGE-SECRET-KEY-") {
+		redacted = ageKeyRe.ReplaceAllString(redacted, Redacted)
+	}
+	if strings.Contains(text, "hv") {
+		redacted = vaultTokenRe.ReplaceAllString(redacted, Redacted)
+	}
+	if strings.Contains(text, "key-") {
+		redacted = mailgunRe.ReplaceAllString(redacted, Redacted)
+	}
 	// Bare high-entropy tokens, guarded by looksLikeHighEntropyToken.
 	if hasLongTokenRun(text) {
 		redacted = redactGenericTokens(redacted)
@@ -1271,7 +1546,18 @@ func RedactSecrets(text string) string {
 		strings.Contains(lower, "session") ||
 		strings.Contains(lower, "token") ||
 		strings.Contains(lower, "password") || strings.Contains(lower, "passwd") ||
+		strings.Contains(lower, "pass") || strings.Contains(lower, "pwd") ||
+		strings.Contains(lower, "sessid") ||
 		strings.Contains(lower, "secret") {
+		// YAML block-scalar / anchor / tag values (r244)
+		// before the array/assignment legs, so the anchor
+		// token and block body are judged whole.
+		if strings.ContainsAny(text, "|>") {
+			redacted, _ = redactYAMLBlockScalars(redacted)
+		}
+		if strings.ContainsAny(text, "&!") {
+			redacted, _ = redactYAMLAnchorValues(redacted)
+		}
 		// Credential XML elements (r235) before the assignment
 		// leg, so an attribute assignment inside the open tag
 		// is handled after the element text. Marker: a closing
@@ -1314,6 +1600,9 @@ func RedactSecrets(text string) string {
 			}
 			if strings.HasPrefix(sub[3], Redacted) {
 				return sub[1] + sub[2] + sub[3]
+			}
+			if isYAMLAnchorToken(sub[2], sub[3]) {
+				return m
 			}
 			// An already-redacted array value (singular key,
 			// r233): the array leg handled the elements, do
@@ -1517,6 +1806,18 @@ func ScanSecrets(text string) []Finding {
 		}
 	}
 
+	// YAML block-scalar / anchor / tag values (r244).
+	if _, values := redactYAMLBlockScalars(text); len(values) > 0 {
+		for _, v := range values {
+			add("generic", v)
+		}
+	}
+	if _, values := redactYAMLAnchorValues(text); len(values) > 0 {
+		for _, v := range values {
+			add("generic", v)
+		}
+	}
+
 	// Credential arrays (r232 flow, r233 YAML block): one
 	// generic finding per distinct element; elements already
 	// seen under a specific type (sk-... pool keys) dedup by
@@ -1562,6 +1863,9 @@ func ScanSecrets(text string) []Finding {
 			continue
 		}
 		value := m[3]
+		if isYAMLAnchorToken(m[2], value) {
+			continue
+		}
 		// Singular-key array chunk (r233): elements were
 		// reported by the array leg; the joined chunk is not
 		// a second secret.
