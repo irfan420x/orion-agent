@@ -683,6 +683,7 @@ func (t *browserTool) drivePage(ctx context.Context, proc *browserProcess, guard
 	var loadFail358b cdpLoadFail358b
 	var cdpLog360 cdpLog360
 	var interstitial359 cdpInterstitial359
+	var windowOpen364b cdpWindowOpen364b
 	var client *cdpClient
 	client = newCDPClient(ws, func(method string, params json.RawMessage, sessionID string) {
 		switch method {
@@ -737,6 +738,11 @@ func (t *browserTool) drivePage(ctx context.Context, proc *browserProcess, guard
 			interstitial359.shown(sessionID)
 		case "Page.interstitialHidden":
 			interstitial359.hidden(sessionID)
+		case "Page.windowOpen":
+			// r364b: main-session popup-attempt evidence,
+			// reported never followed; url/name never echoed
+			// (browser_windowopen364b.go).
+			windowOpen364b.record(sessionID, params)
 		case "Page.javascriptDialogOpening":
 			// r325: dismiss JS dialogs (never auto-accept) so
 			// they cannot block load/evaluate to timeout.
@@ -866,7 +872,7 @@ func (t *browserTool) drivePage(ctx context.Context, proc *browserProcess, guard
 		if ev := interstitial359.drain(); ev != "" {
 			interEv = "; " + ev
 		}
-		return nil, false, fmt.Errorf("CDP extraction evaluate: %w%s%s%s%s%s%s", err, crashEv, interEv, dialogs325.drain(), auth327b.drain(), guard.drainContinueFailed328b(), loadFail358b.drain()+cdpLog360.drain())
+		return nil, false, fmt.Errorf("CDP extraction evaluate: %w%s%s%s%s%s%s", err, crashEv, interEv, dialogs325.drain(), auth327b.drain(), guard.drainContinueFailed328b(), loadFail358b.drain()+cdpLog360.drain()+windowOpen364b.drain())
 	}
 	var page browserPage
 	if err := json.Unmarshal([]byte(evalValue), &page); err != nil {
@@ -883,7 +889,7 @@ func (t *browserTool) drivePage(ctx context.Context, proc *browserProcess, guard
 	if err := checkBrowserFinalURL346(ctx, guard, page.URL); err != nil {
 		return nil, false, err
 	}
-	page.Dialogs325 = dialogs325.drain() + guard.drainContinueFailed328b() + loadFail358b.drain() + cdpLog360.drain()
+	page.Dialogs325 = dialogs325.drain() + guard.drainContinueFailed328b() + loadFail358b.drain() + cdpLog360.drain() + windowOpen364b.drain()
 	page.Auth327b = auth327b.drain()
 	page.Interstitial359 = interstitial359.drain()
 	return &page, loadTimedOut, nil
