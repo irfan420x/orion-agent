@@ -48,6 +48,15 @@ type fakeCDP struct {
 	crashOnNavigate bool // r329b: send Inspector.targetCrashed instead of load
 	dlBrowserErr334 bool // r334: error reply to Browser.setDownloadBehavior
 	dlPageErr334    bool // r334: error reply to Page.setDownloadBehavior
+	// docStatuses (r300, restored r352b): Network.responseReceived
+	// Document events for the main frame ("F", the navigate reply
+	// frameId), emitted in order before load — a redirect chain
+	// is several entries. subDocStatus, when >0, is a Document
+	// response on a subframe; childDocStatus, when >0, is a
+	// Document response on a child session. Both must be ignored.
+	docStatuses    []int
+	subDocStatus   int
+	childDocStatus int
 }
 
 func newFakeCDP(t *testing.T) *fakeCDP {
@@ -150,6 +159,34 @@ func (f *fakeCDP) serveWS(w http.ResponseWriter, r *http.Request) {
 			}
 			reply(map[string]any{"frameId": "F", "loaderId": "L"})
 			go func() {
+				for _, st := range f.docStatuses {
+					sendJSON(map[string]any{
+						"method": "Network.responseReceived",
+						"params": map[string]any{
+							"frameId": "F", "type": "Document",
+							"response": map[string]any{"status": st, "url": "https://example.com/"},
+						},
+					})
+				}
+				if f.subDocStatus > 0 {
+					sendJSON(map[string]any{
+						"method": "Network.responseReceived",
+						"params": map[string]any{
+							"frameId": "SUB", "type": "Document",
+							"response": map[string]any{"status": f.subDocStatus, "url": "https://example.com/frame"},
+						},
+					})
+				}
+				if f.childDocStatus > 0 {
+					sendJSON(map[string]any{
+						"method":    "Network.responseReceived",
+						"sessionId": "CHILD1",
+						"params": map[string]any{
+							"frameId": "F", "type": "Document",
+							"response": map[string]any{"status": f.childDocStatus, "url": "https://example.com/popup"},
+						},
+					})
+				}
 				for i, u := range f.pauseURLs {
 					rid := fmt.Sprintf("req-%d", i)
 					sendJSON(map[string]any{

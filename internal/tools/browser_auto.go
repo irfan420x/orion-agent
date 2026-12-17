@@ -40,8 +40,8 @@ func (t *browserTool) executeAuto(ctx context.Context, a browserargs.Args) (Tool
 	if cerr := autoCtxDone(ctx, "before headless extract"); cerr != nil {
 		return ToolResult{}, cerr
 	}
-	headless, err := t.executeExtract(ctx, a)
-	if err == nil {
+	headless, headlessStatus, err := t.executeExtractStatus(ctx, a)
+	if err == nil && !headlessStatusFallsThrough300(headlessStatus) {
 		return ToolResult{Text: "Browser auto: headless extract worked.\n" + headless}, nil
 	}
 	if cerr := autoCtxDone(ctx, "during headless extract"); cerr != nil {
@@ -50,7 +50,15 @@ func (t *browserTool) executeAuto(ctx context.Context, a browserargs.Args) (Tool
 	if autoGuardRefusal(err) && !autoPrivateFallthrough(t, err) {
 		return ToolResult{}, autoDenied(err)
 	}
-	attempts = append(attempts, "headless extract: "+autoErrLine(err))
+	// r300/r352b: a headless 401/403/429/5xx is a bot-wall/
+	// auth/rate-limit/server error page, not the content —
+	// the ladder continues to the logged-in session / real
+	// window instead of stopping at "worked".
+	headlessReason := autoErrLine(err)
+	if err == nil {
+		headlessReason = fmt.Sprintf("HTTP %d error response (bot wall, auth, rate limit or server error page, not the requested content)", headlessStatus)
+	}
+	attempts = append(attempts, "headless extract: "+headlessReason)
 
 	sessionReason := "not enabled (browser.session.enabled is false)"
 	if t.deps.SessionEnabled {
@@ -63,10 +71,10 @@ func (t *browserTool) executeAuto(ctx context.Context, a browserargs.Args) (Tool
 				// without the BiDi port); the navigate leg
 				// already handed the URL to the launch chain.
 				// Say so — never "the Firefox session worked".
-				return ToolResult{Text: "Browser auto: headless extract failed (" + autoErrLine(err) +
+				return ToolResult{Text: "Browser auto: headless extract failed (" + headlessReason +
 					"); " + res.Text}, nil
 			}
-			return ToolResult{Text: "Browser auto: headless extract failed (" + autoErrLine(err) +
+			return ToolResult{Text: "Browser auto: headless extract failed (" + headlessReason +
 				"); the Firefox session worked.\n" + res.Text}, nil
 		}
 		if errors.Is(serr, errBrowserNavigateMayHaveLanded) {
@@ -94,7 +102,7 @@ func (t *browserTool) executeAuto(ctx context.Context, a browserargs.Args) (Tool
 	if lerr == nil {
 		return ToolResult{Text: fmt.Sprintf(
 			"Browser auto: headless extract failed (%s); the Firefox session was not usable (%s); handed the URL to the real-browser launch chain instead: %s. That result's verification and claim limit are binding — do not claim the URL/window/tab opened beyond them. Use screenshot or ground to see it; if Firefox BiDi is running, browser action=snapshot reads the tab.",
-			autoErrLine(err), sessionReason, msg)}, nil
+			headlessReason, sessionReason, msg)}, nil
 	}
 	attempts = append(attempts, "real browser window: "+autoErrLine(lerr))
 
