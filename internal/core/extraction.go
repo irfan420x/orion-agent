@@ -124,12 +124,51 @@ func (a *Agent) noteTurnCompleted(ctx context.Context, transcript []model.Messag
 
 	// The in-flight M-H7 cost note is not conversation: it must
 	// never reach the extractor (custom or default) to be
-	// summarised into session memory (fix round 1, F2).
-	snapshot := stripSoftBudgetNotices(transcript)
+	// summarised into session memory (fix round 1, F2). The same
+	// holds for every system-role message in the in-flight list
+	// (r251): the system prompt, the fact-recall and typed-memory
+	// sections and the subagent handoff digest are injections,
+	// not conversation — sending them wastes extractor input on
+	// every run and re-summarises already-saved memories back
+	// into session memory. Strip both BEFORE the last-N slice so
+	// the window refills with real conversation.
+	snapshot := stripSystemMessages(stripSoftBudgetNotices(transcript))
 	if len(snapshot) > maxExtractionTurns {
 		snapshot = snapshot[len(snapshot)-maxExtractionTurns:]
 	}
+	if !hasConversationContent(snapshot) {
+		// Nothing conversational to extract: do not pay for a
+		// summarisation call over injections/tool noise alone.
+		a.logf("session extraction skipped: no user/assistant content in snapshot")
+		return
+	}
 	a.maybeExtractSessionMemory(ctx, snapshot)
+}
+
+// stripSystemMessages returns a copy of msgs without system-role
+// messages. In the in-flight transcript every system-role message
+// is an injection (system prompt, recall/typed-memory sections,
+// handoff digest); stored conversation is user/assistant/tool.
+func stripSystemMessages(msgs []model.Message) []model.Message {
+	out := make([]model.Message, 0, len(msgs))
+	for _, m := range msgs {
+		if m.Role != "system" {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+// hasConversationContent reports whether msgs carry at least one
+// user or assistant message with non-empty content — the minimum
+// worth paying an extraction call for.
+func hasConversationContent(msgs []model.Message) bool {
+	for _, m := range msgs {
+		if (m.Role == "user" || m.Role == "assistant") && strings.TrimSpace(m.Content) != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // maybeExtractSessionMemory launches one background extraction
@@ -271,6 +310,9 @@ func extractionPrompt(turns []model.Message) string {
 	for _, m := range turns {
 		if isSoftBudgetNotice(m) {
 			continue // in-flight cost note, never summarised (F2)
+		}
+		if m.Role == "system" {
+			continue // injected section, not conversation (r251)
 		}
 		content := strings.TrimSpace(m.Content)
 		if r := []rune(content); len(r) > maxExtractionMessageRunes {
