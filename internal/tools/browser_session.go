@@ -1141,9 +1141,19 @@ const browserPageGuardScript = `
     // 64:ff9b:* is NAT64 — snapshot settles wait_ms with no
     // interception, so a redirect there during the wait must be
     // refused here, not read. :: is unspecified. Colon-gated so
-    // innocent names like fc.example.com stay allowed.
+    // innocent names like fc.example.com stay allowed. Parity
+    // with the Go guard, refused in BOTH modes (r340b): fec0/10
+    // site-local (fec-fef), 2002/16 6to4 and 2001::/32 Teredo
+    // (both embed IPv4; Teredo canonicalises to 2001::… or
+    // 2001:0:…, never bare 2001: — public 2001:4860:… stays
+    // allowed), 2001:db8/32 documentation, ff00/8 multicast.
     if (host.includes(":") && (host === "::" ||
         host.startsWith("::ffff:") || host.startsWith("64:ff9b:") ||
+        host.startsWith("fec") || host.startsWith("fed") ||
+        host.startsWith("fee") || host.startsWith("fef") ||
+        host.startsWith("2002:") || host.startsWith("2001::") ||
+        host.startsWith("2001:0:") || host.startsWith("2001:db8:") ||
+        host.startsWith("ff") ||
         (!allowPrivatePage && (host === "::1" ||
         host.startsWith("fe8") || host.startsWith("fe9") ||
         host.startsWith("fea") || host.startsWith("feb") ||
