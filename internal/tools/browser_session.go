@@ -626,6 +626,9 @@ type bidiConn struct {
 	// removal racing its fail verdict.
 	failedCtx  map[string]bool
 	dialogs319 []string // r319 dialog evidence lines, drained into the action result
+	// logEntries358 counts page-error evidence slots used
+	// (r358 budget: 2 error lines + 1 capped notice).
+	logEntries358 int
 }
 
 func (c *bidiConn) engine() string  { return "firefox" }
@@ -807,6 +810,15 @@ func (c *bidiConn) handleBiDiEvent(method string, params json.RawMessage) {
 		// mid-action must not be a silent generic failure
 		// (browser_ctxdestroyed357b.go).
 		c.recordDialog319(handleBiDiCtxDestroyed357b(params, c.contextID))
+		return
+	}
+	if method == bidiLogEntryEvent358 {
+		// r358: evidence only, never poison — a page JS error
+		// mid-action must not be silent (browser_logentry358.go).
+		// Non-error / other-tab entries record nothing.
+		if ev, ok := handleBiDiLogEntry358(params, c.contextID); ok {
+			c.recordLogEntry358(ev)
+		}
 		return
 	}
 	if method == bidiDownloadEvent347b {
@@ -992,12 +1004,36 @@ func connectBiDi(ctx, handlerCtx context.Context, port int, guard *browserGuard,
 			_, err := client.call(callCtx, method, params)
 			return err
 		})
+	// r358 page-error leg, best-effort like tab-destroyed:
+	// every session action subscribes log.entryAdded so a page
+	// JS error mid-action is evidence, not a silent blank page
+	// (browser_logentry358.go). Wire order: main subscribe,
+	// auth, file-picker, tab-destroyed, page-error, snapshot
+	// download, addIntercept.
+	subscribeBiDiLogEntry358(ctx, conn,
+		func(callCtx context.Context, method string, params map[string]any) error {
+			_, err := client.call(callCtx, method, params)
+			return err
+		})
 	if !intercept {
 		// r347b: snapshot download-evidence leg, best-effort
 		// (browser_snapdownload347b.go). Restored r352: the
 		// c3c044ca filedialog promotion replaced this leg
 		// instead of adding beside it.
 		subscribeSnapDownload347b(ctx, conn,
+			func(callCtx context.Context, method string, params map[string]any) error {
+				_, err := client.call(callCtx, method, params)
+				return err
+			})
+	} else {
+		// r353b: intercept-leg download-evidence, best-effort
+		// (browser_bidintercept353b.go), mutually exclusive with
+		// the snapshot leg above. Restored r358: a whole-file
+		// promotion dropped this wiring, leaving
+		// subscribeInterceptDownload353b with zero callers and
+		// TestBrowserBidIntercept353bNavigateSubscribes red on
+		// main 3c3b53df.
+		subscribeInterceptDownload353b(ctx, conn,
 			func(callCtx context.Context, method string, params map[string]any) error {
 				_, err := client.call(callCtx, method, params)
 				return err
