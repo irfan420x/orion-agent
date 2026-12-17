@@ -7,12 +7,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/irfan/orion/internal/accessmode"
@@ -481,7 +483,6 @@ type Config struct {
 	// resolution is trusted by declaration — Orion cannot pin
 	// what the proxy resolves.
 	TrustedProxies []string `json:"trusted_proxies"`
-
 
 	// ImageGeneration configures the image_generate tool (P2-8a).
 	// Nil (absent — the default) means the tool is OFF: it stays
@@ -2274,6 +2275,42 @@ func validateDataDirPath(dir string) error {
 	return nil
 }
 
+// maxConfigFileBytes caps config.json: even with many provider
+// entries a legitimate config is far below this (the mcp.json
+// precedent caps at 1MiB); anything larger is a mistake or an
+// attempt to exhaust memory at startup.
+const maxConfigFileBytes = 4 << 20
+
+// Bounded state-file read (statecap14 r262): plain os.ReadFile
+// blocked forever on a FIFO at the config path and loaded an
+// arbitrarily large file into memory at every start. O_NONBLOCK
+// open, regular file only, cap+1 read, refuse over-cap (never
+// truncate). Symlink-to-regular preserved (follow variant,
+// statecap3/6/7 policy; local helper until internal/statefile
+// promotes). Missing/corrupt semantics are the callers', unchanged.
+func readConfigFileBounded(path string) ([]byte, error) {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("config file %q is not a regular file; refusing to load", path)
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxConfigFileBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > maxConfigFileBytes {
+		return nil, fmt.Errorf("config file %q over %d byte cap; refusing to load", path, maxConfigFileBytes)
+	}
+	return data, nil
+}
+
 // LoadDataDir resolves only the data directory: the default
 // (~/.orion), overridden by the config file's data_dir field and
 // then ORION_DATA_DIR — the same precedence Load applies. It
@@ -2297,7 +2334,7 @@ func LoadDataDir(path string) (string, error) {
 			return "", err
 		}
 	}
-	data, err := os.ReadFile(path)
+	data, err := readConfigFileBounded(path)
 	switch {
 	case err == nil:
 		var only struct {
@@ -2346,7 +2383,7 @@ func Load(path string) (*Config, error) {
 			return nil, err
 		}
 	}
-	data, err := os.ReadFile(path)
+	data, err := readConfigFileBounded(path)
 	if err != nil {
 		if os.IsNotExist(err) {
 			cfg.snapshotFileSecrets()

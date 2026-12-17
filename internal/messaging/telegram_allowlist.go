@@ -85,6 +85,15 @@ func WithAllowAll(window time.Duration) GatewayOption {
 // opening a fresh window.
 const AllowAllStateFileName = "allow-all-until"
 
+// maxAllowAllStateBytes caps the gateway's allow-all deadline
+// read (statecap14 r262), matching the cmd/oriond restore twin:
+// the legitimate file is one RFC3339Nano line. The read reuses
+// the package bounded helper (statecap12): plain os.ReadFile
+// blocked forever on a FIFO at this path and loaded an
+// arbitrarily large file; over-cap/non-regular now maps onto
+// the existing unreadable leg below (fail closed).
+const maxAllowAllStateBytes = 4 << 10
+
 // WithAllowAllPersisted is WithAllowAll with the window deadline
 // persisted in the data dir (F-A17-4). The first start with the
 // opt-in opens a fresh window and writes its deadline to
@@ -126,7 +135,7 @@ func WithAllowAllPersisted(window time.Duration, dataDir string) GatewayOption {
 		path := filepath.Join(dataDir, AllowAllStateFileName)
 		g.allowAllStatePath = path
 		now := time.Now()
-		raw, err := os.ReadFile(path)
+		raw, err := readSessionsFileBounded(path, maxAllowAllStateBytes)
 		switch {
 		case err == nil:
 			deadline, perr := time.Parse(time.RFC3339Nano, strings.TrimSpace(string(raw)))

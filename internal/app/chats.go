@@ -2249,6 +2249,15 @@ func (a *App) chatProviderInfoFromLocked() (provider, modelName string) {
 // name inside a chat's state directory.
 const chatProviderOverrideFile = "provider.json"
 
+// maxChatProviderOverrideBytes caps the override read (statecap14
+// r262): the writer emits three small fields (<1KiB), so 64KiB is
+// generous. The read reuses the package bounded helper
+// (statecap11): plain os.ReadFile blocked forever on a FIFO at
+// this path and loaded an arbitrarily large file; over-cap/
+// non-regular maps onto the existing corrupt leg (error the
+// caller logs, chat follows the default).
+const maxChatProviderOverrideBytes = 64 << 10
+
 // chatProviderOverride is the on-disk shape of the override file.
 // v2 adds the optional model: a same-provider model switch
 // persists next to the provider. v1 files (provider only) still
@@ -2272,7 +2281,7 @@ type chatProviderOverride struct {
 // override file can never stop a chat from working (it just follows
 // the default until the operator re-switches).
 func readChatProviderOverride(dir string) (provider, modelName string, freePoolOff bool, err error) {
-	data, err := os.ReadFile(filepath.Join(dir, chatProviderOverrideFile))
+	data, err := readAppStateFileBounded(filepath.Join(dir, chatProviderOverrideFile), maxChatProviderOverrideBytes)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return "", "", false, nil

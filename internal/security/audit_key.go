@@ -30,8 +30,10 @@ import (
 	"bytes"
 	"crypto/rand"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"syscall"
 )
 
 // auditKeyFilename is the key file name inside the key directory.
@@ -39,6 +41,45 @@ const auditKeyFilename = "audit.key"
 
 // auditKeyLen is the HMAC-SHA256 key length in bytes (256-bit key).
 const auditKeyLen = 32
+
+// Bounded audit state reads (statecap15 r263): the key is
+// exactly auditKeyLen bytes and the head checkpoint JSON is
+// <200B, so 4KiB caps are generous. Plain os.ReadFile blocked
+// forever on a FIFO at either path (audit open/verify hung)
+// and loaded an arbitrarily large file before the length/
+// malformed checks ran. O_NONBLOCK open, regular file only,
+// cap+1 read, refuse over-cap (never truncate); over-cap/
+// non-regular maps onto each caller's existing read-error leg,
+// missing/corrupt semantics unchanged. Symlink-to-regular
+// preserved (follow variant; local helper until
+// internal/statefile promotes to main).
+const (
+	maxAuditKeyFileBytes = 4 << 10
+	maxAuditHeadBytes    = 4 << 10
+)
+
+func readAuditStateFileBounded(path string, capBytes int64) ([]byte, error) {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("audit state file %q is not a regular file; refusing to load", path)
+	}
+	data, err := io.ReadAll(io.LimitReader(f, capBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > capBytes {
+		return nil, fmt.Errorf("audit state file %q over the %d byte cap; refusing to load", path, capBytes)
+	}
+	return data, nil
+}
 
 // auditKeyDir returns the directory holding the HMAC key for a log
 // in dir: a sibling of the log directory, never the log directory
@@ -70,7 +111,7 @@ func auditKeyLegacyPath(dir string) string {
 // migrateAuditKey); the O_EXCL key-creation race is unchanged.
 func loadOrCreateAuditKey(dir string) ([]byte, error) {
 	path := auditKeyPath(dir)
-	data, err := os.ReadFile(path)
+	data, err := readAuditStateFileBounded(path, maxAuditKeyFileBytes)
 	if err == nil {
 		if len(data) != auditKeyLen {
 			return nil, fmt.Errorf("security: audit key %s has length %d, want %d", path, len(data), auditKeyLen)
@@ -84,11 +125,17 @@ func loadOrCreateAuditKey(dir string) ([]byte, error) {
 		// the same key, so the leftover is removed best-effort;
 		// different bytes mean someone planted a second key,
 		// and the open fails rather than guessing.
-		if legacy, lerr := os.ReadFile(auditKeyLegacyPath(dir)); lerr == nil {
+		legacy, lerr := readAuditStateFileBounded(auditKeyLegacyPath(dir), maxAuditKeyFileBytes)
+		if lerr == nil {
 			if !bytes.Equal(legacy, data) {
 				return nil, fmt.Errorf("security: audit keys exist at both %s and %s with different values; refusing to guess which is authoritative", path, auditKeyLegacyPath(dir))
 			}
 			_ = os.Remove(auditKeyLegacyPath(dir))
+		} else if !os.IsNotExist(lerr) {
+			// Fail closed (statecap15): a present-but-unreadable
+			// legacy key (FIFO/over-cap/permission) is tamper
+			// evidence, not something to silently ignore.
+			return nil, fmt.Errorf("security: read audit key %s: %w", auditKeyLegacyPath(dir), lerr)
 		}
 		return data, nil
 	}
@@ -98,7 +145,7 @@ func loadOrCreateAuditKey(dir string) ([]byte, error) {
 
 	// No key at the new location: migrate a legacy key if one
 	// exists, so an upgrade keeps verifying the same v2 chain.
-	if legacy, lerr := os.ReadFile(auditKeyLegacyPath(dir)); lerr == nil {
+	if legacy, lerr := readAuditStateFileBounded(auditKeyLegacyPath(dir), maxAuditKeyFileBytes); lerr == nil {
 		if len(legacy) != auditKeyLen {
 			return nil, fmt.Errorf("security: audit key %s has length %d, want %d", auditKeyLegacyPath(dir), len(legacy), auditKeyLen)
 		}
@@ -163,7 +210,7 @@ func migrateAuditKey(dir string, legacy []byte) error {
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		if os.IsExist(err) {
-			winner, rerr := os.ReadFile(path)
+			winner, rerr := readAuditStateFileBounded(path, maxAuditKeyFileBytes)
 			if rerr != nil {
 				return fmt.Errorf("security: read migrated audit key %s: %w", path, rerr)
 			}

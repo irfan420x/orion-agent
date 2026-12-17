@@ -55,20 +55,25 @@ type VerifyReport struct {
 // per-entry with a missing-key reason instead of the verifier
 // silently minting a fresh key that would orphan the chain.
 func loadAuditKeyReadOnly(dir string) ([]byte, error) {
-	data, err := os.ReadFile(auditKeyPath(dir))
+	data, err := readAuditStateFileBounded(auditKeyPath(dir), maxAuditKeyFileBytes)
 	if err == nil {
 		if len(data) != auditKeyLen {
 			return nil, fmt.Errorf("security: audit key %s has length %d, want %d", auditKeyPath(dir), len(data), auditKeyLen)
 		}
-		if legacy, lerr := os.ReadFile(auditKeyLegacyPath(dir)); lerr == nil && !bytes.Equal(legacy, data) {
+		legacy, lerr := readAuditStateFileBounded(auditKeyLegacyPath(dir), maxAuditKeyFileBytes)
+		if lerr == nil && !bytes.Equal(legacy, data) {
 			return nil, fmt.Errorf("security: audit keys exist at both %s and %s with different values; refusing to guess which is authoritative", auditKeyPath(dir), auditKeyLegacyPath(dir))
+		}
+		if lerr != nil && !os.IsNotExist(lerr) {
+			// Fail closed (statecap15), as in loadOrCreateAuditKey.
+			return nil, fmt.Errorf("security: read audit key %s: %w", auditKeyLegacyPath(dir), lerr)
 		}
 		return data, nil
 	}
 	if !os.IsNotExist(err) {
 		return nil, fmt.Errorf("security: read audit key %s: %w", auditKeyPath(dir), err)
 	}
-	legacy, lerr := os.ReadFile(auditKeyLegacyPath(dir))
+	legacy, lerr := readAuditStateFileBounded(auditKeyLegacyPath(dir), maxAuditKeyFileBytes)
 	if lerr == nil {
 		if len(legacy) != auditKeyLen {
 			return nil, fmt.Errorf("security: audit key %s has length %d, want %d", auditKeyLegacyPath(dir), len(legacy), auditKeyLen)

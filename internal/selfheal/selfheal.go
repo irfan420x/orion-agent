@@ -220,6 +220,15 @@ var proxyCaseVariants = map[string][]string{
 	"NO_PROXY": {"NO_PROXY", "no_proxy"}, "no_proxy": {"NO_PROXY", "no_proxy"},
 }
 
+// maxProxyEnvBytes caps proxy.env (statecap15 r263): only the
+// 8 allowlisted proxy keys are applied, so 64KiB is generous.
+// The read reuses the package bounded helper (statecap7):
+// plain os.ReadFile blocked forever on a FIFO at this path at
+// daemon boot and loaded an arbitrarily large file; over-cap/
+// non-regular maps onto the existing read-error leg, missing
+// stays a no-op.
+const maxProxyEnvBytes = 64 << 10
+
 // DiscoverProxyEnv fills missing proxy variables from a shell-style
 // env file (the watchdog-maintained ~/.orion/proxy.env, 0600) so a
 // daemon started without the wrapper — bare shell, fresh VM, rotated
@@ -232,7 +241,7 @@ var proxyCaseVariants = map[string][]string{
 // values are never returned or logged — the result is the list of
 // applied key NAMES. A missing file is a no-op, not an error.
 func DiscoverProxyEnv(path string, getenv func(string) string, setenv func(string, string)) ([]string, error) {
-	raw, err := os.ReadFile(path)
+	raw, err := readStateFileBounded(path, maxProxyEnvBytes)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}

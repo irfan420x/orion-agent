@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -100,12 +101,46 @@ func (s *Store) getLocked(id string) (Room, []Message, error) {
 	return r, msgs, nil
 }
 
+// maxRoomMetaBytes caps <id>.json metadata (statecap15 r263):
+// validate() bounds members (<=8) and personas (<=2000 runes),
+// but provider/model strings are uncapped there, so 1MiB is
+// generous while still bounded. Plain os.ReadFile blocked
+// forever on a FIFO at this path and loaded an arbitrarily
+// large file; over-cap/non-regular maps onto the existing
+// read-error leg (missing stays ErrNotFound). Symlink-to-
+// regular preserved (follow variant; local helper until
+// internal/statefile promotes to main).
+const maxRoomMetaBytes = 1 << 20
+
+func readRoomMetaBounded(path string) ([]byte, error) {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("room metadata %q is not a regular file; refusing to load", path)
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxRoomMetaBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > maxRoomMetaBytes {
+		return nil, fmt.Errorf("room metadata %q over the %d byte cap; refusing to load", path, maxRoomMetaBytes)
+	}
+	return data, nil
+}
+
 // readMeta loads and re-validates one room's metadata only.
 func (s *Store) readMeta(id string) (Room, error) {
 	if !nameRe.MatchString(id) {
 		return Room{}, fmt.Errorf("room: id %q must match %s", id, nameRe)
 	}
-	data, err := os.ReadFile(s.metaPath(id))
+	data, err := readRoomMetaBounded(s.metaPath(id))
 	if os.IsNotExist(err) {
 		return Room{}, fmt.Errorf("%w: %q", ErrNotFound, id)
 	}

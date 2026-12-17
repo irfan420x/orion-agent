@@ -138,10 +138,43 @@ func ValidateID(id string) bool {
 // directory, or the data dir for the CLI).
 func SessionsDir(root string) string { return filepath.Join(root, "sessions") }
 
+// maxCurrentPointerBytes caps current.json (statecap15 r263):
+// the writer emits one short session id (<64B), so 4KiB is
+// generous. Plain os.ReadFile blocked forever on a FIFO at this
+// path and loaded an arbitrarily large file; the bounded read
+// (O_NONBLOCK, regular file only, cap+1 refuse, never truncate)
+// maps over-cap/non-regular onto the existing read-error leg.
+// Symlink-to-regular preserved (follow variant; local helper
+// until internal/statefile promotes to main).
+const maxCurrentPointerBytes = 4 << 10
+
+func readCurrentPointerBounded(path string) ([]byte, error) {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("current pointer %q is not a regular file; refusing to load", path)
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxCurrentPointerBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > maxCurrentPointerBytes {
+		return nil, fmt.Errorf("current pointer %q over the %d byte cap; refusing to load", path, maxCurrentPointerBytes)
+	}
+	return data, nil
+}
+
 // ReadCurrent returns the live session id recorded in root's
 // sessions/current.json, or "" when none is recorded yet.
 func ReadCurrent(root string) (string, error) {
-	data, err := os.ReadFile(filepath.Join(SessionsDir(root), currentFileName))
+	data, err := readCurrentPointerBounded(filepath.Join(SessionsDir(root), currentFileName))
 	if err != nil {
 		if os.IsNotExist(err) {
 			return "", nil

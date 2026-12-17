@@ -418,7 +418,7 @@ func writeHead(path string, key []byte, seq int, hash string) error {
 // silently dropping the checkpoint would hide exactly the truncation
 // it exists to detect.
 func readHead(path string, key []byte) (head auditHead, ok bool, err error) {
-	data, err := os.ReadFile(path)
+	data, err := readAuditStateFileBounded(path, maxAuditHeadBytes)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return auditHead{}, false, nil
