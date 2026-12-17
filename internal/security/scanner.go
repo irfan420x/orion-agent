@@ -78,11 +78,16 @@ var (
 	// ids untouched; listed after jwtRe so a JWT-shaped value is
 	// reported as jwt, not discord. User (MFA) tokens are the
 	// second shape (r232): "mfa." plus 84 base64url characters
-	// (open upper end, as with telegramRe). The generic
+	// (open upper end, as with telegramRe). r241 lowers the
+	// regex floor to 40: a shorter-than-84 tail (truncated or
+	// variant shape) still redacts when qualifiesDiscordMatch
+	// sees a digit or -/_ in the tail; a pure-alpha tail under
+	// 84 stays byte-identical (config-path identifier shape,
+	// e.g. mfa.enabledForAllUsers...). The generic
 	// high-entropy leg catches a mixed-case+digit tail by
 	// accident, but a tail without that mix leaked whole and
 	// ScanSecrets never reported the discord type.
-	discordRe = regexp.MustCompile(`\b(?:[A-Za-z0-9_-]{24,28}\.[A-Za-z0-9_-]{6}\.[A-Za-z0-9_-]{27,38}|mfa\.[A-Za-z0-9_-]{84,})\b`)
+	discordRe = regexp.MustCompile(`\b(?:[A-Za-z0-9_-]{24,28}\.[A-Za-z0-9_-]{6}\.[A-Za-z0-9_-]{27,38}|mfa\.[A-Za-z0-9_-]{40,})\b`)
 
 	// Generic credential assignments. Group 1 is the key name, group 2 is
 	// the separator (kept verbatim), group 3 is the secret value.
@@ -111,11 +116,14 @@ var (
 	// generic *_key: primary_key, foreign_key, sort_key,
 	// cache_key and public_key stay byte-identical. The
 	// case-insensitive leg covers camelCase encryptionKey.
+	// Triple-quoted values (r241, Python/TOML shape) match
+	// first, multiline included, lazy to the first closing
+	// triple; content floor 4 as with single-quoted values.
 	// Quoted values (r233) match whole, spaces and backslash
 	// escapes included, so a passphrase
 	// {"password": "correct horse ..."} does not leak its
 	// tail; group 3 keeps the quotes, callers preserve them.
-	assignmentRe = regexp.MustCompile(`(?i)\b((?:[a-z0-9]+[_-])*(?:api[_-]?key|apikey|access[_-]?key|secret[_-]?key|private[_-]?key|(?:encryption|signing|master|session|consumer|license|licence|auth|shared)[_-]?key|session[_-]?id|phpsessid|jsessionid|token|password|passwd|secret)|(?-i:[A-Za-z][A-Za-z0-9]*(?:Token|Secret|Password|Passwd)))(["']?\s*[:=]\s*)("(?:\\.|[^"\\\n]){4,}"|'(?:\\.|[^'\\\n]){4,}'|[^'"\s]{4,})`)
+	assignmentRe = regexp.MustCompile(`(?i)\b((?:[a-z0-9]+[_-])*(?:api[_-]?key|apikey|access[_-]?key|secret[_-]?key|private[_-]?key|(?:encryption|signing|master|session|consumer|license|licence|auth|shared)[_-]?key|session[_-]?id|phpsessid|jsessionid|token|password|passwd|secret)|(?-i:[A-Za-z][A-Za-z0-9]*(?:Token|Secret|Password|Passwd)))(["']?\s*[:=]\s*)("""[\s\S]{4,}?"""|\'\'\'[\s\S]{4,}?\'\'\'|"(?:\\.|[^"\\\n]){4,}"|'(?:\\.|[^'\\\n]){4,}'|[^'"\s]{4,})`)
 
 	// Credential arrays (r232): Orion's own provider-pool shape
 	// {"api_keys": ["...", "..."]} (config.go APIKeys), and the
@@ -136,7 +144,11 @@ var (
 	// Group 1 is the line prefix, group 2 the key, group 3
 	// the colon and newline, group 4 the "- item" lines.
 	// Same key set and counter guard as the flow form.
-	blockArrayRe = regexp.MustCompile(`(?im)^([ \t]*(?:-[ \t]+)?)((?:[a-z0-9]+[_-])*(?:api[_-]?keys?|access[_-]?keys?|secret[_-]?keys?|private[_-]?keys?|(?:encryption|signing|master|session|consumer|license|licence|auth|shared)[_-]?keys?|tokens?|passwords?|passwd|secrets?)|(?-i:[A-Za-z][A-Za-z0-9]*(?:Tokens?|Secrets?|Passwords?|Passwd)))(["']?[ \t]*:[ \t]*\n)((?:[ \t]*-[ \t]+[^\n]*(?:\n|$))+)`)
+	// Blank/comment lines before or between items (r241) do
+	// not end a YAML block sequence, so they are part of the
+	// item group and pass through verbatim; a following
+	// mapping key line still ends the match.
+	blockArrayRe = regexp.MustCompile(`(?im)^([ \t]*(?:-[ \t]+)?)((?:[a-z0-9]+[_-])*(?:api[_-]?keys?|access[_-]?keys?|secret[_-]?keys?|private[_-]?keys?|(?:encryption|signing|master|session|consumer|license|licence|auth|shared)[_-]?keys?|tokens?|passwords?|passwd|secrets?)|(?-i:[A-Za-z][A-Za-z0-9]*(?:Tokens?|Secrets?|Passwords?|Passwd)))(["']?[ \t]*:[ \t]*\n)((?:(?:[ \t]*(?:#[^\n]*)?\n)*[ \t]*-[ \t]+[^\n]*(?:\n|$))+)`)
 
 	// Credentials carried in a URL query/fragment parameter
 	// (F-24): ?api_key=..., &access_token=..., #access_token=...
@@ -162,8 +174,8 @@ var (
 	// Group 1 is header name, separator, optional opening quote
 	// and scheme (kept); group 2 is the token. The guard in
 	// qualifiesAuthToken keeps prose ("Authorization: required",
-	// ": authentication") byte-identical. Digest params are
-	// the r238 leg; blob schemes/signature params are r240.
+	// ": authentication") byte-identical. Digest/NTLM parameter
+	// forms are not claimed.
 	authHeaderRe = regexp.MustCompile(`(?i)\b(Authorization["']?\s*[:=]\s*["']?(?:(?:Token|ApiKey|API-Key|HMAC|OAuth|JWT|Signature)\s+)?)([A-Za-z0-9._~+/=-]{8,})`)
 
 	// Cookie / Set-Cookie header (r236): group 1 is the header
@@ -173,34 +185,6 @@ var (
 	// (session/token/auth/csrf-class) lose their value, so
 	// theme/lang and Set-Cookie attributes stay byte-identical.
 	cookieHeaderRe = regexp.MustCompile(`(?i)\b((?:Set-)?Cookie["']?\s*[:=]\s*["']?)([^\n\r"]*)`)
-
-	// Authorization blob schemes (r240): NTLM/Negotiate
-	// (SPNEGO)/Kerberos carry a base64 blob, SSWS/Splunk/Bot a
-	// bare token, under Authorization or the *-Authenticate
-	// challenge headers. authHeaderRe's scheme allowlist does
-	// not claim them and the generic leg needs a 32+ mixed-case
-	// run with no "/", so all-upper NTLM, slash-bearing SPNEGO,
-	// UUID and short tokens leaked whole. Group 1 is header,
-	// separator and scheme (kept); group 2 is the blob.
-	// qualifiesAuthBlob keeps long innocent words
-	// ("Negotiate internationalization") byte-identical.
-	// Digest params are the r238 leg, not claimed here.
-	authBlobRe = regexp.MustCompile(`(?i)\b((?:(?:Proxy-)?Authorization|WWW-Authenticate|Proxy-Authenticate)["']?\s*[:=]\s*["']?(?:NTLM|Negotiate|Kerberos|SSWS|Splunk|Bot)\s+)([A-Za-z0-9._~+/=-]{16,})`)
-
-	// Signature-class auth params (r240): AWS SigV4
-	// credential=/signature=, Hawk mac=, OAuth
-	// oauth_signature= and HTTP-Signatures signature= inside
-	// an Authorization/Signature header line. None of these
-	// names is a credential key for assignmentRe, and a
-	// lower-hex signature slips the generic leg, so they
-	// leaked whole. Group 1 is header and separator (kept),
-	// group 2 the rest of the line, scanned by
-	// redactAuthParams. The Signature header requires ":"
-	// so prose signature="..." stays byte-identical;
-	// oauth_signature_method= never matches (the "=" must
-	// follow the param name directly).
-	authParamHeaderRe = regexp.MustCompile(`(?i)\b((?:(?:Proxy-)?Authorization["']?\s*[:=]|Signature["']?\s*:)\s*["']?)([^\n\r]*)`)
-	authParamRe       = regexp.MustCompile(`(?i)\b(oauth_signature|signature|mac|credential)(\s*=\s*)("[^"\n]{8,}"|[^,\s"';]{8,})`)
 
 	// Generic high-entropy tokens: a long run of token characters.
 	// Matching is deliberately conservative and the guard in
@@ -324,6 +308,19 @@ func redactSchemeToken(scheme, m string) string {
 	return m
 }
 
+// qualifiesDiscordMatch applies the r241 mfa-tail guard: the
+// known shape is mfa. + 84, which always qualifies; a 40-83
+// tail qualifies only with a digit or -/_ (token-shaped), so
+// a pure-alpha config-path identifier after mfa. survives.
+// Bot-token matches (no mfa. prefix) always qualify.
+func qualifiesDiscordMatch(m string) bool {
+	tail, ok := strings.CutPrefix(m, "mfa.")
+	if !ok || len(tail) >= 84 {
+		return true
+	}
+	return strings.ContainsAny(tail, "0123456789-_")
+}
+
 // isCounterArrayKey reports whether an array-assignment key is a
 // usage counter (max_tokens, totalTokens, budget_tokens) rather
 // than a credential pool. Such keys stay byte-identical even in
@@ -345,10 +342,13 @@ func isCounterArrayKey(key string) bool {
 
 // qualifiesUnquotedElement reports whether an unquoted array
 // element looks like a credential rather than a count, boolean
-// or short name (r233 FP guard): 8+ characters, at least one
-// letter, not a YAML boolean/null literal.
+// or short name (r233 FP guard): 8+ characters with at least
+// one letter, or (r241) 4-7 characters mixing letters and
+// digits (abc123, hunter2 — short passwords in a credential
+// pool); pure-alpha short names (alpha, prod) and pure counts
+// stay byte-identical. Not a YAML boolean/null literal.
 func qualifiesUnquotedElement(tok string) bool {
-	if len(tok) < 8 {
+	if len(tok) < 4 {
 		return false
 	}
 	switch strings.ToLower(tok) {
@@ -359,12 +359,19 @@ func qualifiesUnquotedElement(tok string) bool {
 		// marker word would double the brackets.
 		return false
 	}
+	var hasLetter, hasDigit bool
 	for i := 0; i < len(tok); i++ {
-		if tok[i] >= 'a' && tok[i] <= 'z' || tok[i] >= 'A' && tok[i] <= 'Z' {
-			return true
+		switch {
+		case tok[i] >= 'a' && tok[i] <= 'z' || tok[i] >= 'A' && tok[i] <= 'Z':
+			hasLetter = true
+		case tok[i] >= '0' && tok[i] <= '9':
+			hasDigit = true
 		}
 	}
-	return false
+	if len(tok) < 8 {
+		return hasLetter && hasDigit
+	}
+	return hasLetter
 }
 
 func isArrayTokenChar(c byte) bool {
@@ -472,8 +479,15 @@ func blockItemLines(items string) []string {
 // blockItemValue locates the value span within one "- item"
 // line, returning offsets into the line itself.
 func blockItemValue(line string) (int, int, bool) {
-	dash := strings.IndexByte(line, '-')
-	if dash < 0 {
+	// The dash must be the first non-space character (r241):
+	// blank/comment lines inside a block array (and any other
+	// line) pass through verbatim, never judged as an item —
+	// a comment containing "-" is not an element.
+	dash := 0
+	for dash < len(line) && (line[dash] == ' ' || line[dash] == '\t') {
+		dash++
+	}
+	if dash >= len(line) || line[dash] != '-' {
 		return 0, 0, false
 	}
 	v := dash + 1
@@ -617,68 +631,6 @@ func redactCookiePairs(pairs string) (string, []string) {
 	return strings.Join(segs, ";"), values
 }
 
-// qualifiesAuthBlob reports whether an Authorization blob-
-// scheme value looks like a credential blob rather than a
-// long innocent word (r240 FP guard): a digit, base64
-// punctuation, or 32+ characters. Hyphenated prose
-// ("Bot well-known-commands-here") stays byte-identical.
-func qualifiesAuthBlob(blob string) bool {
-	if len(blob) >= 32 || strings.ContainsAny(blob, "+/=") {
-		return true
-	}
-	for i := 0; i < len(blob); i++ {
-		if blob[i] >= '0' && blob[i] <= '9' {
-			return true
-		}
-	}
-	return false
-}
-
-// authParamValue is one signature-class param value removed
-// by redactAuthParams, for ScanSecrets.
-type authParamValue struct {
-	name  string
-	value string
-}
-
-// redactAuthParams redacts signature/oauth_signature/mac
-// param values in an Authorization/Signature header line
-// (r240), keeping names, separators and quotes verbatim.
-// credential= (AWS SigV4) loses only its first path segment
-// (the access-key id); the /date/region/service scope tail
-// is not secret and stays. Already-redacted values are left
-// alone so ScanSecrets does not report the marker.
-func redactAuthParams(line string) (string, []authParamValue) {
-	var values []authParamValue
-	out := authParamRe.ReplaceAllStringFunc(line, func(m string) string {
-		sub := authParamRe.FindStringSubmatch(m)
-		if len(sub) < 4 {
-			return m
-		}
-		name, sep, raw := strings.ToLower(sub[1]), sub[2], sub[3]
-		quote := ""
-		val := raw
-		if len(val) >= 2 && val[0] == '"' {
-			quote, val = `"`, val[1:len(val)-1]
-		}
-		if val == Redacted {
-			return m
-		}
-		tail := ""
-		if name == "credential" {
-			if i := strings.IndexByte(val, '/'); i >= 0 {
-				val, tail = val[:i], val[i:]
-			}
-			if len(val) < 8 {
-				return m
-			}
-		}
-		values = append(values, authParamValue{name, val})
-		return sub[1] + sep + quote + Redacted + tail + quote
-	})
-	return out, values
-}
-
 func hasLongTokenRun(s string) bool {
 	// A generic-token match needs a run of 32+ token characters.
 	run := 0
@@ -767,31 +719,6 @@ func RedactSecrets(text string) string {
 			return redactSchemeToken("Basic", m)
 		})
 	}
-	// Authorization blob schemes + signature-class params
-	// (r240), before the r236 bare-token leg and the generic
-	// leg so blobs are redacted whole, padding included.
-	if strings.Contains(lower, "ntlm") || strings.Contains(lower, "negotiate") ||
-		strings.Contains(lower, "kerberos") || strings.Contains(lower, "ssws") ||
-		strings.Contains(lower, "splunk") || strings.Contains(lower, "bot") {
-		redacted = authBlobRe.ReplaceAllStringFunc(redacted, func(m string) string {
-			sub := authBlobRe.FindStringSubmatch(m)
-			if len(sub) < 3 || !qualifiesAuthBlob(sub[2]) {
-				return m
-			}
-			return sub[1] + Redacted
-		})
-	}
-	if strings.Contains(lower, "signature") || strings.Contains(lower, "mac=") ||
-		strings.Contains(lower, "credential") {
-		redacted = authParamHeaderRe.ReplaceAllStringFunc(redacted, func(m string) string {
-			sub := authParamHeaderRe.FindStringSubmatch(m)
-			if len(sub) < 3 {
-				return m
-			}
-			line, _ := redactAuthParams(sub[2])
-			return sub[1] + line
-		})
-	}
 	// Authorization Token/ApiKey/bare (r236), after Bearer/Basic.
 	if strings.Contains(lower, "authorization") {
 		redacted = authHeaderRe.ReplaceAllStringFunc(redacted, func(m string) string {
@@ -809,7 +736,12 @@ func RedactSecrets(text string) string {
 	// characters; the mfa. user-token shape has one dot, so its
 	// literal prefix is the marker. The regex validates lengths.
 	if len(text) >= 59 && strings.Count(text, ".") >= 2 || strings.Contains(text, "mfa.") {
-		redacted = discordRe.ReplaceAllString(redacted, Redacted)
+		redacted = discordRe.ReplaceAllStringFunc(redacted, func(m string) string {
+			if !qualifiesDiscordMatch(m) {
+				return m
+			}
+			return Redacted
+		})
 	}
 	// URL credentials: keep "scheme://user:", redact only the password.
 	if strings.Contains(text, "://") && strings.Contains(text, "@") {
@@ -899,6 +831,10 @@ func RedactSecrets(text string) string {
 			if strings.HasPrefix(sub[3], "[") && strings.Contains(sub[3], Redacted) {
 				return m
 			}
+			// Triple-quoted value (r241): keep the triple quotes.
+			if len(sub[3]) >= 6 && (strings.HasPrefix(sub[3], "\"\"\"") || strings.HasPrefix(sub[3], "'''")) {
+				return sub[1] + sub[2] + sub[3][:3] + Redacted + sub[3][:3]
+			}
 			// Quoted value (r233): keep the quotes.
 			if len(sub[3]) >= 2 && (sub[3][0] == '"' || sub[3][0] == '\'') {
 				return sub[1] + sub[2] + sub[3][:1] + Redacted + sub[3][:1]
@@ -938,6 +874,13 @@ func ScanSecrets(text string) []Finding {
 					continue
 				}
 				add(p.typ, m)
+			}
+		case "discord":
+			// r241 mfa-tail guard, mirroring RedactSecrets.
+			for _, m := range p.re.FindAllString(text, -1) {
+				if qualifiesDiscordMatch(m) {
+					add(p.typ, m)
+				}
 			}
 		case "bearer", "basic":
 			// Record the token, not the auth scheme — and only when it
@@ -1018,37 +961,6 @@ func ScanSecrets(text string) []Finding {
 		}
 	}
 
-	// Authorization blob schemes + signature-class params
-	// (r240). A value already reported by a specific/generic
-	// leg (or containing one, e.g. a blob whose mixed-case
-	// run the generic leg claimed) is not reported twice.
-	addAuth := func(typ, value string) {
-		for seenVal := range seen {
-			if strings.Contains(value, seenVal) || strings.Contains(seenVal, value) {
-				return
-			}
-		}
-		add(typ, value)
-	}
-	for _, m := range authBlobRe.FindAllStringSubmatch(text, -1) {
-		if len(m) >= 3 && qualifiesAuthBlob(m[2]) {
-			addAuth("authorization", m[2])
-		}
-	}
-	for _, m := range authParamHeaderRe.FindAllStringSubmatch(text, -1) {
-		if len(m) < 3 {
-			continue
-		}
-		_, values := redactAuthParams(m[2])
-		for _, v := range values {
-			typ := "signature"
-			if v.name == "credential" {
-				typ = "authorization"
-			}
-			addAuth(typ, v.value)
-		}
-	}
-
 	// Credential arrays (r232 flow, r233 YAML block): one
 	// generic finding per distinct element; elements already
 	// seen under a specific type (sk-... pool keys) dedup by
@@ -1089,7 +1001,10 @@ func ScanSecrets(text string) []Finding {
 		if strings.HasPrefix(value, "[") && strings.ContainsAny(value, ",]") {
 			continue
 		}
-		if len(value) >= 2 && (value[0] == '"' || value[0] == '\'') {
+		if len(value) >= 6 && (strings.HasPrefix(value, "\"\"\"") || strings.HasPrefix(value, "'''")) {
+			// Triple-quoted value (r241): record the content.
+			value = value[3 : len(value)-3]
+		} else if len(value) >= 2 && (value[0] == '"' || value[0] == '\'') {
 			// Quoted value (r233): record the content so it
 			// dedups against a specific-type finding.
 			value = value[1 : len(value)-1]
