@@ -977,6 +977,10 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 	// Checkpoint notices fire once per 50%/75% tier.
 	simpleBrowserFlow := false
 	complexFlow := false
+	// r396 chain continuation: executed simple-browser batches
+	// and whether the one continuation step was already granted.
+	simpleBrowserSteps := 0
+	reserveContinuationUsed := false
 	checkpoint50Sent := false
 	checkpoint75Sent := false
 	// General budget-checkpoint tier already notified (r289,
@@ -1057,6 +1061,22 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 				finishTurn(cerr)
 				return "", cerr
 			case lastPromptTokens > 0 && saturatingAdd(used, saturatingAdd(lastPromptTokens, lastPromptTokens)) >= simpleBrowserBudgetTokens:
+				// r396 chain continuation: after exactly one
+				// simple step (e.g. navigate), stripping tools
+				// here kills a click/type task before it can
+				// execute and latch complex. Grant exactly one
+				// tools-available step when one more prompt
+				// itself fits the budget; spent once, then
+				// reserve-final governs as before.
+				if simpleBrowserSteps == 1 && !reserveContinuationUsed && saturatingAdd(used, lastPromptTokens) < simpleBrowserBudgetTokens {
+					reserveContinuationUsed = true
+					messages = append(messages, model.Message{
+						Role:    "user",
+						Content: simpleBrowserContinuationNotice(used, lastPromptTokens),
+					})
+					a.logf("step %d: simple browser budget reserve continuation: %d used + 2x~%d prompt >= %d after one simple step; granting one chain-continuation tool step", step+1, used, lastPromptTokens, simpleBrowserBudgetTokens)
+					break
+				}
 				forceFinalStep = true
 				messages = append(messages, model.Message{
 					Role:    "user",
@@ -1590,6 +1610,7 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 			simpleBrowserFlow = false
 		} else if batchSimple && !complexFlow {
 			simpleBrowserFlow = true
+			simpleBrowserSteps++
 		}
 		turnToolCalls += batchStats.calls
 		turnGateDeniedCalls += batchStats.gateDenied

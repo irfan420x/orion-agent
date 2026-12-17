@@ -23,6 +23,12 @@ package core
 //     25,000 forces a tool-free final NOW, reserving one prompt for
 //     the answer so the total stays under 25k whenever the prompt
 //     floor allows (8k floor: 2 tool steps + final = ~24k).
+//     r396 exception: after exactly ONE simple step, if one more
+//     prompt itself fits (used + lastPrompt < 25,000), exactly one
+//     chain-continuation step is granted instead — classification
+//     is retrospective, so a navigate-first click/type task would
+//     otherwise lose its tools before it can escalate to complex
+//     (Atlas 69856cd9). Spent once; overshoot bounded by one prompt.
 //   - Already at/over 25,000 pre-step: stop before any provider
 //     call with TurnCeilingError{25000} partial findings — zero
 //     further spend. Post-response backstop: pending simple-browser
@@ -140,6 +146,20 @@ func simpleBrowserCheckpointNotice(tier, used, lastPromptTokens int) string {
 func simpleBrowserFinalNotice(used, lastPromptTokens int) string {
 	return fmt.Sprintf("%s — not from the user] This simple browser task has used ~%d tokens and the next prompt alone is ~%d, so one more tool step would break its 25,000 token simple browser budget; no further tool calls are available this turn. "+
 		"Answer now from the browser evidence already gathered above; if something is still unknown, say so plainly instead of guessing.",
+		softBudgetNoticeMarker, used, lastPromptTokens)
+}
+
+// simpleBrowserContinuationNotice rides the one chain-continuation
+// step (r396): reserve-final would strip tools after a single
+// navigate, before a click/type step can execute and latch the
+// flow complex (Atlas 69856cd9: 8755 used, 2x8627 >= 25000,
+// type/click/title NOT done). Exactly one tools-available step
+// is granted when one more prompt itself fits the budget; the
+// model must chain the remaining act in ONE call or answer.
+func simpleBrowserContinuationNotice(used, lastPromptTokens int) string {
+	return fmt.Sprintf("%s — not from the user] This browser task has used ~%d of its 25,000 token simple browser budget and the next prompt alone is ~%d, so this is the last tool step inside the budget. "+
+		"If the task still needs typing or clicking, chain it all in ONE browser call now — action=navigate with selector+value+text, or the type/click itself — do not split it across steps and do not print a tool call as text. "+
+		"If the evidence in hand already answers the task, answer now instead.",
 		softBudgetNoticeMarker, used, lastPromptTokens)
 }
 
