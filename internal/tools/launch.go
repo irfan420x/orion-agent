@@ -1775,7 +1775,7 @@ func (t *launchTool) urlCandidates(ctx context.Context, raw string) []launchCand
 	for _, name := range []string{"google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "firefox", "brave-browser", "brave-browser-stable", "vivaldi", "vivaldi-stable", "microsoft-edge", "microsoft-edge-stable", "zen-browser", "zen", "thorium-browser", "thorium", "librewolf", "opera", "epiphany", "falkon", "qutebrowser", "waterfox", "floorp", "palemoon", "midori", "konqueror", "seamonkey"} {
 		if p, err := t.lookPath(name); err == nil {
 			exp := launchWrapperExpect(name)
-			out = append(out, t.maybeScope(launchCandidate{mode: "browser " + name, cmd: p, args: []string{raw}, expect: exp, bind: exp, hostBind: hostBind, requireHost: true}))
+			out = append(out, t.maybeScope(launchCandidate{mode: "browser " + name, cmd: p, args: launchBrowserCandidateArgs(name, raw), expect: exp, bind: exp, hostBind: hostBind, requireHost: true}))
 		}
 	}
 	return append(out, launchCandidate{mode: "shell nohup", script: launchShellScript("xdg-open", []string{raw}),

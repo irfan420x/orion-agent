@@ -39,7 +39,13 @@ import (
 // name, r254) with missing session vars recovered per probe.
 func desktopChildEnvWith(p launchSessionProbe) []string {
 	env, _ := fillSessionEnv(scrubEnvKeeping("DBUS_SESSION_BUS_ADDRESS"), p)
-	return env
+	// r315 P1-10: helper children get the same a11y
+	// normalization as launched apps (r307) — a daemon env
+	// carrying NO_AT_BRIDGE=1 / QT_ACCESSIBILITY=0 /
+	// GTK_A11Y=none must not blind the AT-SPI/KWin helpers
+	// Orion verifies with. Constants only, idempotent,
+	// scrub semantics unchanged.
+	return normalizeLaunchA11yEnv(env)
 }
 
 // desktopChildEnv is desktopChildEnvWith over the real

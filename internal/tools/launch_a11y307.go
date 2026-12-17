@@ -34,13 +34,14 @@ import "strings"
 // values are constants (go-security-audit: no injection surface
 // added; this only removes/overwrites three named entries).
 //
-// Not covered, named residuals: real Chromium via launch
-// candidates gets no --force-renderer-accessibility flag
-// (generic argv injection into delegate/xdg-open candidates is
-// unsafe; headless Chromium is CDP/DOM and needs no AT-SPI),
-// and the ground/screenshot helper-child env
-// (desktopChildEnvWith) is not normalized here — that file is
-// shared with pending union306b, union-not-whole-file applies.
+// Covered since r315 (browser_a11y315b.go): direct
+// Chromium-family launch candidates get
+// --force-renderer-accessibility, and desktopChildEnvWith
+// helper children are normalized here too. Named residuals:
+// delegate/xdg-open/.desktop-Exec candidates get no switch
+// (generic argv injection is unsafe; headless Chromium is
+// CDP/DOM and needs no AT-SPI), and screenshot/ground helper
+// sites still scrub-only until desktopenv300b promotes.
 func normalizeLaunchA11yEnv(env []string) []string {
 	out := make([]string, 0, len(env)+2)
 	for _, kv := range env {
