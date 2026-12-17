@@ -680,7 +680,8 @@ func (t *browserTool) drivePage(ctx context.Context, proc *browserProcess, guard
 	var auth327b cdpAuthRecorder327b
 	var crash329b cdpCrash329b
 	crash329b.init()
-	var interstitial359 cdpInterstitial359
+	var loadFail358b cdpLoadFail358b
+	var cdpLog360 cdpLog360
 	var client *cdpClient
 	client = newCDPClient(ws, func(method string, params json.RawMessage, sessionID string) {
 		switch method {
@@ -691,6 +692,16 @@ func (t *browserTool) drivePage(ctx context.Context, proc *browserProcess, guard
 			if sessionID == "" {
 				docStatus.record(params)
 			}
+		case "Network.loadingFailed":
+			// r358b: main-document network failure evidence
+			// (browser_loadfail358b.go); passive like the
+			// status leg, nothing blocked, no verdict owed.
+			loadFail358b.record(sessionID, params)
+		case "Log.entryAdded":
+			// r360: main-session page log error evidence
+			// (browser_cdplog360.go); passive like the
+			// status leg, nothing blocked, no verdict owed.
+			cdpLog360.record(sessionID, params)
 		case "Page.loadEventFired":
 			// r346b: main session only — a child popup/OOPIF
 			// load (Page enabled on children since r325) must
@@ -718,13 +729,6 @@ func (t *browserTool) drivePage(ctx context.Context, proc *browserProcess, guard
 			// r329b: main-renderer crash fails the load/settle
 			// wait fast with evidence (browser_crash329b.go).
 			crash329b.signal(sessionID, params)
-		case "Page.interstitialShown":
-			// r359: TLS/Safe-Browsing interstitial evidence,
-			// main session only, reported never bypassed
-			// (browser_interstitial359.go).
-			interstitial359.shown(sessionID)
-		case "Page.interstitialHidden":
-			interstitial359.hidden(sessionID)
 		case "Page.javascriptDialogOpening":
 			// r325: dismiss JS dialogs (never auto-accept) so
 			// they cannot block load/evaluate to timeout.
@@ -763,6 +767,11 @@ func (t *browserTool) drivePage(ctx context.Context, proc *browserProcess, guard
 	// status-unknown, never a failed extract; the Fetch
 	// guard below is the fail-closed leg, unaffected.
 	_, _ = client.call(ctx, "Network.enable", map[string]any{})
+	// r360: page-log observation (browser_cdplog360.go),
+	// passive like Network above: a refused Log.enable
+	// degrades to no page-log evidence, never a failed
+	// extract; the Fetch guard below is unaffected.
+	_, _ = client.call(ctx, "Log.enable", map[string]any{})
 	// Intercept every request stage so redirects and subresources
 	// pass the SSRF guard before the browser fetches them.
 	if _, err := client.call(ctx, "Fetch.enable", map[string]any{
@@ -845,11 +854,7 @@ func (t *browserTool) drivePage(ctx context.Context, proc *browserProcess, guard
 		if ev, ok := crash329b.evidence(); ok {
 			crashEv = "; " + ev
 		}
-		interEv := ""
-		if ev := interstitial359.drain(); ev != "" {
-			interEv = "; " + ev
-		}
-		return nil, false, fmt.Errorf("CDP extraction evaluate: %w%s%s%s%s%s", err, crashEv, interEv, dialogs325.drain(), auth327b.drain(), guard.drainContinueFailed328b())
+		return nil, false, fmt.Errorf("CDP extraction evaluate: %w%s%s%s%s%s", err, crashEv, dialogs325.drain(), auth327b.drain(), guard.drainContinueFailed328b(), loadFail358b.drain()+cdpLog360.drain())
 	}
 	var page browserPage
 	if err := json.Unmarshal([]byte(evalValue), &page); err != nil {
@@ -866,9 +871,8 @@ func (t *browserTool) drivePage(ctx context.Context, proc *browserProcess, guard
 	if err := checkBrowserFinalURL346(ctx, guard, page.URL); err != nil {
 		return nil, false, err
 	}
-	page.Dialogs325 = dialogs325.drain() + guard.drainContinueFailed328b()
+	page.Dialogs325 = dialogs325.drain() + guard.drainContinueFailed328b() + loadFail358b.drain() + cdpLog360.drain()
 	page.Auth327b = auth327b.drain()
-	page.Interstitial359 = interstitial359.drain()
 	return &page, loadTimedOut, nil
 }
 
@@ -977,9 +981,6 @@ type browserPage struct {
 	// Auth327b is r327b auth-challenge evidence recorded by
 	// drivePage, never decoded from the page.
 	Auth327b string `json:"-"`
-	// Interstitial359 is r359 interstitial evidence recorded
-	// by drivePage, never decoded from the page.
-	Interstitial359 string `json:"-"`
 }
 
 // shapeBrowserResult renders the extraction for the model: header
@@ -1010,9 +1011,6 @@ func shapeBrowserResult(page *browserPage, maxChars int, loadTimedOut bool) stri
 	}
 	if page.Auth327b != "" {
 		b.WriteString(strings.TrimSpace(page.Auth327b) + "\n")
-	}
-	if page.Interstitial359 != "" {
-		b.WriteString(strings.TrimSpace(page.Interstitial359) + "\n")
 	}
 	text := strings.TrimSpace(page.Text)
 	if text == "" {

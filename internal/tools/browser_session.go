@@ -626,6 +626,11 @@ type bidiConn struct {
 	// removal racing its fail verdict.
 	failedCtx  map[string]bool
 	dialogs319 []string // r319 dialog evidence lines, drained into the action result
+	// logEntries358 counts page-error evidence slots used
+	// (r358 budget: 2 error lines + 1 capped notice).
+	// Restored r360: dropped by the logentry358 promotion
+	// to main 1402d514 (Atlas build-broken3).
+	logEntries358 int
 }
 
 func (c *bidiConn) engine() string  { return "firefox" }
@@ -809,6 +814,16 @@ func (c *bidiConn) handleBiDiEvent(method string, params json.RawMessage) {
 		c.recordDialog319(handleBiDiCtxDestroyed357b(params, c.contextID))
 		return
 	}
+	if method == bidiLogEntryEvent358 {
+		// r358: evidence only, never poison — a page JS error
+		// mid-action must not be silent (browser_logentry358.go).
+		// Non-error / other-tab entries record nothing.
+		// Restored r360 (dropped in promotion, see field).
+		if ev, ok := handleBiDiLogEntry358(params, c.contextID); ok {
+			c.recordLogEntry358(ev)
+		}
+		return
+	}
 	if method == bidiDownloadEvent347b {
 		// r347b: snapshot-leg download evidence only (BiDi
 		// cannot cancel a download); drained beside dialog
@@ -988,6 +1003,18 @@ func connectBiDi(ctx, handlerCtx context.Context, port int, guard *browserGuard,
 	// subscribe, auth, file-picker, tab-destroyed, snapshot
 	// download, addIntercept.
 	subscribeBiDiCtxDestroyed357b(ctx, conn,
+		func(callCtx context.Context, method string, params map[string]any) error {
+			_, err := client.call(callCtx, method, params)
+			return err
+		})
+	// r358 page-error leg, best-effort like tab-destroyed:
+	// every session action subscribes log.entryAdded so a page
+	// JS error mid-action is evidence, not a silent blank page
+	// (browser_logentry358.go). Restored r360 (dropped in
+	// promotion). Wire order: main subscribe, auth,
+	// file-picker, tab-destroyed, page-error, download,
+	// addIntercept.
+	subscribeBiDiLogEntry358(ctx, conn,
 		func(callCtx context.Context, method string, params map[string]any) error {
 			_, err := client.call(callCtx, method, params)
 			return err
