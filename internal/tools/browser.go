@@ -811,15 +811,11 @@ func (t *browserTool) drivePage(ctx context.Context, proc *browserProcess, guard
 	if err := json.Unmarshal([]byte(evalValue), &page); err != nil {
 		return nil, false, fmt.Errorf("decode extracted page: %w", err)
 	}
-	// Final-URL sanity: interception should have kept the page on
-	// http/https/data, but never report content from a scheme the
-	// guard would have refused.
-	if u, err := url.Parse(page.URL); err == nil {
-		switch strings.ToLower(u.Scheme) {
-		case "http", "https", "data", "about":
-		default:
-			return nil, false, fmt.Errorf("page ended on disallowed scheme %q, refusing its content", u.Scheme)
-		}
+	// Final-URL sanity (r346, browser_finalurl346.go): fail
+	// closed on unparseable/private/credentialed final URLs,
+	// not scheme-only.
+	if err := checkBrowserFinalURL346(ctx, guard, page.URL); err != nil {
+		return nil, false, err
 	}
 	page.Dialogs325 = dialogs325.drain() + guard.drainContinueFailed328b()
 	page.Auth327b = auth327b.drain()
@@ -1352,24 +1348,14 @@ func handleAttachedTarget(handlerCtx context.Context, client *cdpClient, params 
 		}
 		return
 	}
-	// r325+r345: enable Page on child page/iframe targets before
-	// resume so a popup JS dialog fires
-	// Page.javascriptDialogOpening on its session and drivePage
-	// can dismiss it; workers have no Page domain. Refusal fails
-	// closed (poison + close, no resume) like the Fetch leg
-	// above — resuming unguarded hangs silently on a dialog
-	// (browser_childpage345.go).
-	if !enableChildPage345(ctx,
-		func(callCtx context.Context, sess, method string, prm map[string]any) error {
-			_, err := client.callWithSession(callCtx, sess, method, prm)
-			return err
-		},
-		func(callCtx context.Context, method string, prm map[string]any) error {
-			_, err := client.call(callCtx, method, prm)
-			return err
-		},
-		client.poison, p.SessionID, p.TargetInfo.TargetID, p.TargetInfo.Type) {
-		return
+	// r325: enable Page on child page/iframe targets before resume
+	// so a popup JS dialog fires Page.javascriptDialogOpening on
+	// its session and drivePage can dismiss it; workers have no
+	// Page domain. Best-effort: the Fetch guard above is the
+	// fail-closed leg, a refused Page.enable only loses dialog
+	// evidence/unblocking for that child.
+	if p.TargetInfo.Type == "page" || p.TargetInfo.Type == "iframe" {
+		_, _ = client.callWithSession(ctx, p.SessionID, "Page.enable", map[string]any{})
 	}
 	// r336b: resume refusal fails closed (poison + close child)
 	// like the Fetch.enable leg above — a discarded result left
