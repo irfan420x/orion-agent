@@ -69,10 +69,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -177,6 +179,37 @@ type Ledger struct {
 	updatePendingFn func(*ledgerEntry) error
 }
 
+const maxLedgerBytes = 8 << 20
+
+// Bounded state-file read (statecap12 r260): plain os.ReadFile
+// blocked forever on a FIFO at the mistake-ledger path and loaded an
+// arbitrarily large file into memory. O_NONBLOCK open, regular
+// file only, cap+1 read, refuse over-cap (never truncate).
+// Symlink-to-regular preserved (follow variant, statecap3/6/7
+// policy; local helper until internal/statefile promotes).
+func readLedgerFileBounded(path string, capBytes int64) ([]byte, error) {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("state file %q is not a regular file; refusing to load", path)
+	}
+	data, err := io.ReadAll(io.LimitReader(f, capBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > capBytes {
+		return nil, fmt.Errorf("state file %q over %d byte cap; refusing to load", path, capBytes)
+	}
+	return data, nil
+}
+
 // NewLedger opens (creating if needed) the mistake ledger in the
 // store's review directory. An absent file is an empty ledger; a
 // corrupt file is an error and is left untouched.
@@ -190,7 +223,7 @@ func NewLedger(store *Store) (*Ledger, error) {
 		now:     time.Now,
 		entries: map[string]*ledgerEntry{},
 	}
-	data, err := os.ReadFile(l.path)
+	data, err := readLedgerFileBounded(l.path, maxLedgerBytes)
 	if errors.Is(err, os.ErrNotExist) {
 		return l, nil
 	}

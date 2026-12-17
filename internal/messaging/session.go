@@ -44,10 +44,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"os"
 	"path/filepath"
 	"sync"
+	"syscall"
 
 	"github.com/irfan/orion/internal/filelock"
 )
@@ -166,6 +168,37 @@ func (s *SessionStore) load() error {
 	return nil
 }
 
+const maxSessionsBytes = 4 << 20
+
+// Bounded state-file read (statecap12 r260): plain os.ReadFile
+// blocked forever on a FIFO at the sessions path and loaded an
+// arbitrarily large file into memory. O_NONBLOCK open, regular
+// file only, cap+1 read, refuse over-cap (never truncate).
+// Symlink-to-regular preserved (follow variant, statecap3/6/7
+// policy; local helper until internal/statefile promotes).
+func readSessionsFileBounded(path string, capBytes int64) ([]byte, error) {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("state file %q is not a regular file; refusing to load", path)
+	}
+	data, err := io.ReadAll(io.LimitReader(f, capBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > capBytes {
+		return nil, fmt.Errorf("state file %q over %d byte cap; refusing to load", path, capBytes)
+	}
+	return data, nil
+}
+
 // readDiskSessions reads and parses the sessions file. A missing
 // or empty file (or an in-memory-only store) is an empty base. A
 // corrupt or unsupported-version file is an error — never
@@ -179,7 +212,7 @@ func (s *SessionStore) readDiskSessions() (map[int64]*Session, error) {
 	if s.path == "" {
 		return sessions, nil
 	}
-	data, err := os.ReadFile(s.path)
+	data, err := readSessionsFileBounded(s.path, maxSessionsBytes)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return sessions, nil

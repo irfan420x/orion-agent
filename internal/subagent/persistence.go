@@ -73,6 +73,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"os"
 	"path/filepath"
@@ -614,6 +615,37 @@ func (m *Manager) statePath() string {
 	return filepath.Join(m.storeDir, subagentStateFileName)
 }
 
+const maxSubagentStateBytes = 32 << 20
+
+// Bounded state-file read (statecap12 r260): plain os.ReadFile
+// blocked forever on a FIFO at the subagent-state path and loaded an
+// arbitrarily large file into memory. O_NONBLOCK open, regular
+// file only, cap+1 read, refuse over-cap (never truncate).
+// Symlink-to-regular preserved (follow variant, statecap3/6/7
+// policy; local helper until internal/statefile promotes).
+func readSubagentStateBounded(path string, capBytes int64) ([]byte, error) {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("state file %q is not a regular file; refusing to load", path)
+	}
+	data, err := io.ReadAll(io.LimitReader(f, capBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > capBytes {
+		return nil, fmt.Errorf("state file %q over %d byte cap; refusing to load", path, capBytes)
+	}
+	return data, nil
+}
+
 // loadPersistedState rebuilds finished tasks and the dead-letter
 // ledger from the state file, if any. Running/pending records
 // belong to another or a dead owner: view-only failed transform,
@@ -622,7 +654,7 @@ func (m *Manager) statePath() string {
 // refuses writes while corrupt (ops queue pending).
 func (m *Manager) loadPersistedState() {
 	path := m.statePath()
-	data, err := os.ReadFile(path)
+	data, err := readSubagentStateBounded(path, maxSubagentStateBytes)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return
@@ -1056,7 +1088,7 @@ func (m *Manager) drainDeadLetter() int {
 // readDiskState re-reads the state file under flock. Missing or
 // empty is an empty base; corrupt or version≠1 refuses.
 func readDiskState(path string) (persistedState, error) {
-	data, err := os.ReadFile(path)
+	data, err := readSubagentStateBounded(path, maxSubagentStateBytes)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return persistedState{Version: persistedStateVersion}, nil

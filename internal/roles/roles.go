@@ -13,11 +13,13 @@ package roles
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 )
 
 // Bounds (design + Atlas review conditions).
@@ -165,12 +167,43 @@ func LoadDir(dataDir string, allowedTools map[string]bool) (map[string]Role, err
 	return out, nil
 }
 
+const maxRoleFileBytes = 1 << 20
+
+// Bounded state-file read (statecap12 r260): plain os.ReadFile
+// blocked forever on a FIFO at the role path and loaded an
+// arbitrarily large file into memory. O_NONBLOCK open, regular
+// file only, cap+1 read, refuse over-cap (never truncate).
+// Symlink-to-regular preserved (follow variant, statecap3/6/7
+// policy; local helper until internal/statefile promotes).
+func readRoleFileBounded(path string, capBytes int64) ([]byte, error) {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("state file %q is not a regular file; refusing to load", path)
+	}
+	data, err := io.ReadAll(io.LimitReader(f, capBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > capBytes {
+		return nil, fmt.Errorf("state file %q over %d byte cap; refusing to load", path, capBytes)
+	}
+	return data, nil
+}
+
 // LoadFile parses and validates one role file. path may be relative to
 // nothing (the caller passes an absolute path); dataDir is the
 // canonical data directory (write scopes inside it are rejected —
 // condition 2: a role must never be able to edit itself or config).
 func LoadFile(path, dataDir string, allowedTools map[string]bool) (Role, error) {
-	raw, err := os.ReadFile(path)
+	raw, err := readRoleFileBounded(path, maxRoleFileBytes)
 	if err != nil {
 		return Role{}, fmt.Errorf("roles: read %s: %w", path, err)
 	}
