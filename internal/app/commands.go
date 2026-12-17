@@ -21,6 +21,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/irfan/orion/internal/budget"
@@ -1807,10 +1808,39 @@ func (a *App) ExportConversation(chatID int64, title string, totalTokens, turns 
 	for _, m := range msgs {
 		fmt.Fprintf(&b, "## %s\n\n%s\n\n", m.Role, m.Content)
 	}
-	if err := os.WriteFile(path, []byte(b.String()), 0o600); err != nil {
+	if err := writeExportFile(path, []byte(b.String())); err != nil {
 		return "", 0, fmt.Errorf("app: export: write %s: %w", path, err)
 	}
 	return path, len(msgs), nil
+}
+
+// writeExportFile writes data to path (0600), refusing a planted entry:
+// statecap27 — plain os.WriteFile follows a symlink (truncating
+// its target, creating a dangling link's target) and blocks
+// forever on a FIFO. O_NOFOLLOW refuses links at open,
+// O_NONBLOCK makes a FIFO open return so the regular-only
+// fstat refusal can fire; the plant is never unlinked. A
+// regular file is truncated and overwritten exactly as
+// os.WriteFile did.
+func writeExportFile(path string, data []byte) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0o600)
+	if err != nil {
+		return err
+	}
+	info, err := f.Stat()
+	if err != nil {
+		_ = f.Close()
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		_ = f.Close()
+		return fmt.Errorf("export file %q is not a regular file; refusing to write", path)
+	}
+	if _, err := f.Write(data); err != nil {
+		_ = f.Close()
+		return err
+	}
+	return f.Close()
 }
 
 // providerName returns the current provider name, or "unknown".

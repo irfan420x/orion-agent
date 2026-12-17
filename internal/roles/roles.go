@@ -122,7 +122,20 @@ func EnsurePresets(dataDir string) ([]string, error) {
 		if _, err := os.Stat(path); err == nil {
 			continue
 		}
-		if err := os.WriteFile(path, []byte(Presets[name]), 0o600); err != nil {
+		// statecap27: O_EXCL|O_NOFOLLOW|O_NONBLOCK — the Stat
+		// above reads a dangling symlink as missing and plain
+		// os.WriteFile would create the link target outside the
+		// roles dir (and block on a FIFO). Exclusive create is
+		// the documented never-overwrite semantics exactly; a
+		// plant is refused, never unlinked.
+		f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0o600)
+		if err == nil {
+			_, err = f.Write([]byte(Presets[name]))
+			if cerr := f.Close(); err == nil {
+				err = cerr
+			}
+		}
+		if err != nil {
 			return created, fmt.Errorf("roles: write preset %s: %w", name, err)
 		}
 		created = append(created, name)

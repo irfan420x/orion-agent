@@ -460,11 +460,40 @@ func Snapshot(dataDir, backupDir string) (string, error) {
 		_ = os.RemoveAll(dst)
 		return "", fmt.Errorf("backup: encode manifest: %w", err)
 	}
-	if err := os.WriteFile(filepath.Join(dst, manifestFileName), append(manData, '\n'), 0o600); err != nil {
+	if err := writeManifestFile(filepath.Join(dst, manifestFileName), append(manData, '\n')); err != nil {
 		_ = os.RemoveAll(dst)
 		return "", fmt.Errorf("backup: write manifest: %w", err)
 	}
 	return dst, nil
+}
+
+// writeManifestFile writes data to path (0600), refusing a planted entry:
+// statecap27 — plain os.WriteFile follows a symlink (truncating
+// its target, creating a dangling link's target) and blocks
+// forever on a FIFO. O_NOFOLLOW refuses links at open,
+// O_NONBLOCK makes a FIFO open return so the regular-only
+// fstat refusal can fire; the plant is never unlinked. A
+// regular file is truncated and overwritten exactly as
+// os.WriteFile did.
+func writeManifestFile(path string, data []byte) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0o600)
+	if err != nil {
+		return err
+	}
+	info, err := f.Stat()
+	if err != nil {
+		_ = f.Close()
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		_ = f.Close()
+		return fmt.Errorf("manifest file %q is not a regular file; refusing to write", path)
+	}
+	if _, err := f.Write(data); err != nil {
+		_ = f.Close()
+		return err
+	}
+	return f.Close()
 }
 
 // copyFileHashed copies src to dst (creating parent dirs,
