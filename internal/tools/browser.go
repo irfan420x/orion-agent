@@ -774,12 +774,17 @@ func (t *browserTool) drivePage(ctx context.Context, proc *browserProcess, guard
 
 	loadTimedOut := false
 	navCtx, cancel := context.WithTimeout(ctx, browserNavTimeout)
-	select {
-	case <-loadCh:
-	case ev := <-crash329b.ch:
+	// r348: client.done in both waits — browser/tab death fires
+	// no targetCrashed on the dead socket and must not burn the
+	// full nav timeout (browser_conndead348.go).
+	switch outcome, ev := waitBrowserLoad348(loadCh, crash329b.ch, client.done, navCtx.Done()); outcome {
+	case waitCrash348:
 		cancel()
 		return nil, false, fmt.Errorf("navigation to %s failed: %s; the page crashed the renderer — retrying the same URL will likely crash again%s%s%s", redactBrowserURL(rawURL), ev, dialogs325.drain(), auth327b.drain(), guard.drainContinueFailed328b())
-	case <-navCtx.Done():
+	case waitConnDead348:
+		cancel()
+		return nil, false, fmt.Errorf("navigation to %s failed: the DevTools connection was lost during load (browser or tab died); retrying may work%s%s%s", redactBrowserURL(rawURL), dialogs325.drain(), auth327b.drain(), guard.drainContinueFailed328b())
+	case waitTimeout348:
 		if ctx.Err() != nil {
 			cancel()
 			return nil, false, ctx.Err()
@@ -790,11 +795,12 @@ func (t *browserTool) drivePage(ctx context.Context, proc *browserProcess, guard
 	}
 	cancel()
 	if settle > 0 {
-		select {
-		case <-time.After(settle):
-		case ev := <-crash329b.ch:
+		switch outcome, ev := waitBrowserSettle348(settle, crash329b.ch, client.done, ctx.Done()); outcome {
+		case waitCrash348:
 			return nil, false, fmt.Errorf("navigation to %s failed: %s during settle; the page crashed the renderer — retrying the same URL will likely crash again%s%s%s", redactBrowserURL(rawURL), ev, dialogs325.drain(), auth327b.drain(), guard.drainContinueFailed328b())
-		case <-ctx.Done():
+		case waitConnDead348:
+			return nil, false, fmt.Errorf("navigation to %s failed: the DevTools connection was lost during settle (browser or tab died); retrying may work%s%s%s", redactBrowserURL(rawURL), dialogs325.drain(), auth327b.drain(), guard.drainContinueFailed328b())
+		case waitCtx348:
 			return nil, false, ctx.Err()
 		}
 	}
