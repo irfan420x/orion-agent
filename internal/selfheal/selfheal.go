@@ -437,11 +437,12 @@ func MarkHealthy(path string, now time.Time) error {
 	return nil
 }
 
-// MarkCleanRestart records that this exit is an operator
-// /restart, so the next boot's RecordStart resets the streak
-// instead of counting a deliberate restart as a crash. Only the
-// operator path marks this — stall restarts and boot-failure
-// re-execs must keep counting.
+// MarkCleanRestart records that this exit is deliberate — an
+// operator /restart or a clean SIGTERM/SIGINT shutdown (deploy
+// stop, r243) — so the next boot's RecordStart resets the
+// streak instead of counting it as a crash. Only deliberate
+// exits mark this — stall restarts and boot-failure re-execs
+// must keep counting.
 func MarkCleanRestart(path string, now time.Time) error {
 	st := loadCrashState(path)
 	st.CleanRestart = true

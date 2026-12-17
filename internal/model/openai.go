@@ -185,12 +185,18 @@ type openAIImageURL struct {
 const imagePlaceholder = "[ছবি]"
 
 type openAIChatRequest struct {
-	Model       string          `json:"model"`
-	Messages    []openAIMessage `json:"messages"`
-	Tools       []openAITool    `json:"tools,omitempty"`
-	Temperature *float64        `json:"temperature,omitempty"`
-	MaxTokens   *int            `json:"max_tokens,omitempty"`
-	Stream      bool            `json:"stream,omitempty"`
+	Model    string          `json:"model"`
+	Messages []openAIMessage `json:"messages"`
+	// Tools is a pointer so "absent" (nil, omitempty drops it)
+	// stays distinct from "explicitly empty" (pointer to an
+	// empty slice marshals as []): encoding/json omitempty
+	// drops a len-0 slice even when non-nil, so a plain slice
+	// cannot express the empty array the or-free aggregator
+	// requires on no-tool side calls (r243).
+	Tools       *[]openAITool `json:"tools,omitempty"`
+	Temperature *float64      `json:"temperature,omitempty"`
+	MaxTokens   *int          `json:"max_tokens,omitempty"`
+	Stream      bool          `json:"stream,omitempty"`
 	// StreamOptions is set on streaming requests only: with
 	// include_usage the provider sends one final SSE chunk
 	// carrying the real usage (including the cache split) instead
@@ -531,8 +537,20 @@ func (p *openAIProvider) buildRequest(req ChatRequest, stream bool) openAIChatRe
 	r := openAIChatRequest{
 		Model:    p.cfg.Model,
 		Messages: toOpenAIMessages(req.Messages),
-		Tools:    toOpenAITools(req.Tools),
 		Stream:   stream,
+	}
+	if tools := toOpenAITools(req.Tools); tools != nil {
+		r.Tools = &tools
+	} else if p.Name() == "or-free" {
+		// r243: no-tool side calls (auto-compaction summariser,
+		// other side tasks) omitted `tools` entirely and the
+		// or-free aggregator's cascade/upstream 400'd on the
+		// missing array, so compaction failed while history
+		// pressure sat at 93-100%. Send an explicit empty
+		// array for or-free only; every other provider keeps
+		// the field absent, byte-identical to before.
+		empty := []openAITool{}
+		r.Tools = &empty
 	}
 	// E: OpenRouter + Anthropic model — explicit cache_control
 	// on the stable system prefix (first message, when it is the

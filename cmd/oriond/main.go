@@ -1028,6 +1028,15 @@ func run(args []string) int {
 				fmt.Fprintf(os.Stderr, "oriond: telegram poll health: %s\n", gw.PollHealth())
 				return 1
 			}
+			// PollStream also returns nil when ctx is cancelled,
+			// and that can win this select over ctx.Done: a
+			// signal shutdown that lands here is still a clean
+			// stop and must mark clean restart (r243). A
+			// spontaneous clean poll exit (ctx live) does NOT
+			// mark — rapid restarts after it keep counting.
+			if ctx.Err() != nil {
+				markCleanShutdown(a.Config.DataDir)
+			}
 			return 0
 		case <-restartCh:
 			// M-G3 fix round 1 (P2-4): decide + preflight BEFORE any
@@ -1162,6 +1171,13 @@ func run(args []string) int {
 			if !a.Drain(drainTimeout) {
 				fmt.Fprintf(os.Stderr, "oriond: shutdown: some turns had not wound down after %s; exiting anyway (their replies are lost)\n", drainTimeout)
 			}
+			// r243: a clean signal shutdown (deploy/operator
+			// stop) is a deliberate exit — mark it so the next
+			// boot does not count toward the crash-loop streak.
+			// Marked after Drain so the marker means shutdown
+			// actually completed, not merely that a signal
+			// arrived.
+			markCleanShutdown(a.Config.DataDir)
 			fmt.Fprintln(os.Stderr, "oriond: shutdown complete")
 			return 0
 		}

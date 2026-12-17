@@ -291,6 +291,22 @@ func reexecSelf(lockFile *os.File) error {
 	return syscall.Exec(exe, os.Args, filtered)
 }
 
+// markCleanShutdown records a deliberate SIGTERM/SIGINT stop as
+// a clean restart (r243): deploy/operator stops must not build
+// a crash-loop streak. Before this, only operator /restart
+// marked CleanRestart, so deploy restarts every 4-5m — each
+// boot inside the 5m rapid-start window, none alive long
+// enough for MarkHealthy's 5m sustained polling — reached the
+// notify streak and warned the owner though nothing crashed.
+// Stall re-exec, boot-failure and panic paths never call this,
+// so real crash loops keep counting. Failure only warns: a
+// state-file error must not block shutdown.
+func markCleanShutdown(dataDir string) {
+	if err := selfheal.MarkCleanRestart(filepath.Join(dataDir, crashStateFileName), time.Now()); err != nil {
+		fmt.Fprintf(os.Stderr, "oriond: warning: mark clean shutdown: %v\n", err)
+	}
+}
+
 // startupSelfCheck runs the M-G3 startup checks after the instance
 // lock is held: supervisor detection, offset integrity, and the
 // crash-loop record (with backoff sleep). It returns the crash-loop
