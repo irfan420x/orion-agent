@@ -232,11 +232,13 @@ func (t *browserTool) executeSession(ctx context.Context, a browserargs.Args) (T
 	}
 
 	// Request interception guards the actions that can cause
-	// requests (navigate/click/type); snapshot/scroll are
-	// read-only and rely on the readable-page checks below.
+	// requests (navigate/click/type/scroll — r345b: scroll
+	// triggers lazy-load/scroll-handler requests, see
+	// browser_scrollintercept345b.go); snapshot is read-only
+	// and relies on the readable-page checks below.
 	// Dialog subscription is decoupled (r326b): every action
 	// subscribes userPromptOpened, intercept or not.
-	intercept := a.Action == "navigate" || a.Action == "click" || a.Action == "type"
+	intercept := browserInterceptAction345b(a.Action)
 	conn, fallback, err := t.connectSession(runCtx, a, bidiPort, intercept)
 	if err != nil {
 		return ToolResult{}, err
@@ -760,12 +762,6 @@ func (c *bidiConn) handleBiDiEvent(method string, params json.RawMessage) {
 		return
 	}
 	if method == bidiAuthEvent329 {
-		if !c.interceptLeg {
-			// r344b: read-only action — evidence only, never
-			// poison/cancel (browser_roauth344b.go).
-			c.recordDialog319(handleBiDiAuthReadOnly344b(params))
-			return
-		}
 		// r329: cancel HTTP auth challenges (never credentials)
 		// with evidence, mirroring CDP authcancel327b.
 		hctx := c.handlerCtx
@@ -927,16 +923,18 @@ func connectBiDi(ctx, handlerCtx context.Context, port int, guard *browserGuard,
 		}
 		return fail(fmt.Errorf("BiDi session.subscribe (dialog handling): %w", err))
 	}
-	// r329 auth leg, r344b decoupled like dialog326b: every
-	// session action best-effort subscribes network.authRequired
-	// (browser_roauth344b.go). Intercept wire order unchanged:
-	// main subscribe, auth subscribe, addIntercept below.
-	subscribeBiDiAuth344b(ctx, conn,
-		func(callCtx context.Context, method string, params map[string]any) error {
-			_, err := client.call(callCtx, method, params)
-			return err
-		})
 	if intercept {
+		// r329: auth leg, best-effort subscribe — a Firefox
+		// without network.authRequired must not regress the
+		// SSRF/dialog legs; failure is recorded evidence.
+		// Recorded in subscribedEvents BEFORE the call so
+		// teardown unsubscribes exactly what may exist.
+		conn.subscribedEvents = append(conn.subscribedEvents, bidiAuthEvent329)
+		if _, err := client.call(ctx, "session.subscribe", map[string]any{
+			"events": []string{bidiAuthEvent329},
+		}); err != nil {
+			conn.recordDialog319(" Auth: auth-challenge interception unavailable on this browser (subscribe failed); a login wall may block the page without further evidence.")
+		}
 		// Fail closed: without per-request interception a
 		// navigate/click could redirect/post to loopback/private
 		// targets with the operator's cookies. Scoped to this
@@ -1148,9 +1146,22 @@ const browserPageGuardScript = `
     // 64:ff9b:* is NAT64 — snapshot settles wait_ms with no
     // interception, so a redirect there during the wait must be
     // refused here, not read. :: is unspecified. Colon-gated so
-    // innocent names like fc.example.com stay allowed.
+    // innocent names like fc.example.com stay allowed. Parity
+    // with the Go guard, refused in BOTH modes (r340b): fec0/10
+    // site-local (fec-fef), 2002/16 6to4 and 2001::/32 Teredo
+    // (both embed IPv4; Teredo canonicalises to 2001::… or
+    // 2001:0:…, never bare 2001: — public 2001:4860:… stays
+    // allowed), 2001:db8/32 documentation, ff00/8 multicast.
+    // Restored r343: this leg was dropped by the 9921e49b
+    // whole-file promotion; full access flips only
+    // allowPrivatePage, never these prefixes.
     if (host.includes(":") && (host === "::" ||
         host.startsWith("::ffff:") || host.startsWith("64:ff9b:") ||
+        host.startsWith("fec") || host.startsWith("fed") ||
+        host.startsWith("fee") || host.startsWith("fef") ||
+        host.startsWith("2002:") || host.startsWith("2001::") ||
+        host.startsWith("2001:0:") || host.startsWith("2001:db8:") ||
+        host.startsWith("ff") ||
         (!allowPrivatePage && (host === "::1" ||
         host.startsWith("fe8") || host.startsWith("fe9") ||
         host.startsWith("fea") || host.startsWith("feb") ||

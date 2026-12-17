@@ -67,11 +67,14 @@ func TestBrowserSnapDialog326bScrollDismissesWithEvidence(t *testing.T) {
 	if !strings.Contains(res, "Dialog:") || !strings.Contains(res, "Scroll trap?") {
 		t.Fatalf("scroll result missing dialog evidence: %q", res)
 	}
-	if strings.Contains(f.joined(), "network.addIntercept") {
-		t.Errorf("scroll must not add network intercept: %q", f.joined())
+	// r345b: scroll is an intercept action now (lazy-load /
+	// scroll-handler requests); dialog evidence above must
+	// still drain. Snapshot above stays dialog-only.
+	if !strings.Contains(f.joined(), "network.addIntercept") {
+		t.Errorf("scroll must add network intercept (r345b): %q", f.joined())
 	}
-	if strings.Contains(f.allParams(), "network.beforeRequestSent") {
-		t.Errorf("scroll subscribe must be dialog-only: %q", f.allParams())
+	if !strings.Contains(f.allParams(), "network.beforeRequestSent") {
+		t.Errorf("scroll subscribe must include network event (r345b): %q", f.allParams())
 	}
 }
 
