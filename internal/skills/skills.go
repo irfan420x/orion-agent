@@ -43,6 +43,17 @@ import (
 // maxFileSize caps how much of any one skill file is read into memory.
 const maxFileSize = 1 << 20 // 1 MiB
 
+// Aggregate LoadDir caps (statecap36 r285): the per-file cap left
+// how many files / total bytes LoadDir parses and holds in the
+// registry unbounded. 14 builtins are seeded and user skills are
+// dozens, so both caps are generous. Over either cap the whole
+// directory is refused before anything registers — never a
+// silent partial load, which Reload would swap in live.
+const (
+	maxSkillFiles       = 1024
+	maxSkillsTotalBytes = 16 << 20 // 16 MiB
+)
+
 // Skill is a single parsed skill definition.
 type Skill struct {
 	// Name is the skill name: the first "# " heading, or the file name
@@ -310,6 +321,30 @@ func (r *Registry) LoadDir(dir string) (int, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return 0, fmt.Errorf("skills: cannot read directory %q: %w", dir, err)
+	}
+	// Aggregate pre-scan (statecap36 r285): refuse the whole
+	// directory over the count/total caps before registering
+	// anything, so Reload keeps the old registry. Sizes are
+	// best-effort; an unstatable entry fails in the loop below
+	// as before.
+	{
+		count := 0
+		var total int64
+		for _, entry := range entries {
+			if entry.IsDir() || !strings.EqualFold(filepath.Ext(entry.Name()), ".md") {
+				continue
+			}
+			count++
+			if info, ierr := entry.Info(); ierr == nil {
+				total += info.Size()
+			}
+		}
+		if count > maxSkillFiles {
+			return 0, fmt.Errorf("skills: %d skill files in %q exceeds %d file limit; refusing to load", count, dir, maxSkillFiles)
+		}
+		if total > maxSkillsTotalBytes {
+			return 0, fmt.Errorf("skills: skill files in %q total %d bytes, exceeds %d byte limit; refusing to load", dir, total, maxSkillsTotalBytes)
+		}
 	}
 
 	var errs []error

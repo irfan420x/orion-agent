@@ -343,6 +343,9 @@ func (s *TypedStore) scanExistingLocked() (*existingIndex, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := checkTypedAggregate(entries); err != nil {
+		return nil, err
+	}
 	idx := &existingIndex{
 		byHash:    map[string]bool{},
 		byFile:    map[string]string{},

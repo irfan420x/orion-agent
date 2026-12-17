@@ -269,6 +269,36 @@ const memoriesDirName = "memories"
 // most this many headers, newest first.
 const MaxMemoryFiles = 200
 
+// Aggregate typed-memory caps (statecap36 r285): the per-file cap
+// left List/Footprint/backfill-scan count and total bytes
+// unbounded. Headers keeps its own MaxMemoryFiles semantics.
+// Over either cap the aggregate readers refuse into their
+// existing error legs; nothing is truncated or repaired.
+const (
+	maxTypedMemoryFiles        = 4096
+	maxTypedMemoriesTotalBytes = 64 << 20 // 64 MiB
+)
+
+// checkTypedAggregate refuses an over-cap memories directory.
+// Entry sizes are best-effort: an entry that cannot be stat'ed
+// contributes 0 here and fails (or is counted malformed) in the
+// caller's existing per-file leg, exactly as before.
+func checkTypedAggregate(entries []os.DirEntry) error {
+	if len(entries) > maxTypedMemoryFiles {
+		return fmt.Errorf("memory: %d typed memory files exceeds %d file limit; refusing to load", len(entries), maxTypedMemoryFiles)
+	}
+	var total int64
+	for _, e := range entries {
+		if info, err := e.Info(); err == nil {
+			total += info.Size()
+			if total > maxTypedMemoriesTotalBytes {
+				return fmt.Errorf("memory: typed memories total exceeds %d byte limit; refusing to load", maxTypedMemoriesTotalBytes)
+			}
+		}
+	}
+	return nil
+}
+
 // MemoryHeader is the recall manifest entry for one typed memory:
 // everything needed to decide relevance without reading the body.
 type MemoryHeader struct {
@@ -455,6 +485,9 @@ func (s *TypedStore) List() ([]TypedMemory, error) {
 	defer s.mu.RUnlock()
 	entries, err := s.listEntriesLocked()
 	if err != nil {
+		return nil, err
+	}
+	if err := checkTypedAggregate(entries); err != nil {
 		return nil, err
 	}
 	out := make([]TypedMemory, 0, len(entries))

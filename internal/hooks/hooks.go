@@ -157,6 +157,12 @@ const maxHookFileBytes = 1024 * 1024 // 1 MiB
 // hook list is a denial-of-service on every tool call.
 const maxHooksPerEvent = 32
 
+// maxHookEntriesPerEvent caps how many directory entries one
+// event's load scan examines (statecap36 r285): loaded hooks
+// were capped, but the scan and its per-entry load errors were
+// not. Excess entries are skipped with one summary error.
+const maxHookEntriesPerEvent = 1024
+
 // maxHookOutputBytes caps hook stdout/stderr captured per invocation
 // (64 KiB / 16 KiB): a flooding hook must not be able to exhaust
 // memory through its output, and only the first bytes can carry a
@@ -240,6 +246,10 @@ func NewBus(dataDir string) *Bus {
 			names = append(names, e.Name())
 		}
 		sort.Strings(names)
+		if len(names) > maxHookEntriesPerEvent {
+			b.loadErrs = append(b.loadErrs, fmt.Errorf("hooks: %d %s hook entries exceeds scan limit %d; %d entries not scanned", len(names), ev, maxHookEntriesPerEvent, len(names)-maxHookEntriesPerEvent))
+			names = names[:maxHookEntriesPerEvent]
+		}
 		for _, name := range names {
 			if len(b.hooks[ev]) >= maxHooksPerEvent {
 				b.loadErrs = append(b.loadErrs, fmt.Errorf("hooks: too many %s hooks (max %d); skipping %q", ev, maxHooksPerEvent, name))

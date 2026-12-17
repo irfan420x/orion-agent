@@ -1723,6 +1723,9 @@ func (s *TypedStore) Footprint() (Footprint, error) {
 	if err != nil {
 		return Footprint{}, err
 	}
+	if err := checkTypedAggregate(entries); err != nil {
+		return Footprint{}, err
+	}
 	fp := Footprint{ByType: map[MemoryType]TypeFootprint{}}
 	for _, e := range entries {
 		data, err := readMemoryFileBounded(filepath.Join(s.memoriesDir, e.Name()), maxTypedMemoryBytes)
