@@ -770,9 +770,7 @@ func (t *browserTool) drivePage(ctx context.Context, proc *browserProcess, guard
 	}
 	_ = json.Unmarshal(navRaw, &nav)
 	if nav.ErrorText != "" {
-		// r342b: errorText is browser-supplied; shape it like
-		// every sibling browser string (browser_naverr342b.go).
-		return nil, false, fmt.Errorf("navigation to %s failed: %s", redactBrowserURL(rawURL), browserNavErrorText342b(nav.ErrorText))
+		return nil, false, fmt.Errorf("navigation to %s failed: %s", redactBrowserURL(rawURL), nav.ErrorText)
 	}
 
 	loadTimedOut := false
@@ -1421,22 +1419,9 @@ func cdpEvaluateIsolated(ctx context.Context, client *cdpClient, expr string) (s
 	if err != nil {
 		return "", err
 	}
-	var eval struct {
-		Result struct {
-			Type  string `json:"type"`
-			Value string `json:"value"`
-		} `json:"result"`
-		ExceptionDetails *struct {
-			Text string `json:"text"`
-		} `json:"exceptionDetails"`
-	}
-	if err := json.Unmarshal(raw, &eval); err != nil {
-		return "", fmt.Errorf("decode CDP evaluate reply: %w", err)
-	}
-	if eval.ExceptionDetails != nil {
-		return "", fmt.Errorf("page script exception: %s", sanitizeSessionField(eval.ExceptionDetails.Text, 300))
-	}
-	return eval.Result.Value, nil
+	// r342: non-string result fails closed naming the type
+	// instead of returning "" nil (browser_evaltype342.go).
+	return decodeCDPEvaluate342(raw)
 }
 
 // overflowVerdict turns an intercept event that arrived while

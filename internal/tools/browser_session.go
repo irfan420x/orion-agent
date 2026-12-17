@@ -1012,27 +1012,11 @@ func (c *bidiConn) evaluate(ctx context.Context, expr string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	var res struct {
-		Type   string `json:"type"`
-		Result struct {
-			Type  string `json:"type"`
-			Value string `json:"value"`
-		} `json:"result"`
-		ExceptionDetails *struct {
-			Text string `json:"text"`
-		} `json:"exceptionDetails"`
-	}
-	if err := json.Unmarshal(raw, &res); err != nil {
-		return "", fmt.Errorf("decode BiDi evaluate reply: %w", err)
-	}
-	if res.Type == "exception" || res.ExceptionDetails != nil {
-		text := "page script exception"
-		if res.ExceptionDetails != nil && res.ExceptionDetails.Text != "" {
-			text = sanitizeSessionField(res.ExceptionDetails.Text, 300)
-		}
-		return "", fmt.Errorf("%s", text)
-	}
-	return res.Result.Value, nil
+	// r342: non-string / non-success result fails closed
+	// naming the type instead of returning "" nil, which
+	// currentURL turned into a false tab-moved refusal
+	// (browser_evaltype342.go).
+	return decodeBiDiEvaluate342(raw)
 }
 
 // ---- snapshot shaping ------------------------------------------------
