@@ -20,6 +20,7 @@ import (
 	"os/exec"
 	"strings"
 	"syscall"
+	"time"
 )
 
 //go:embed atspi_settext308.py
@@ -59,25 +60,44 @@ func (t *inputTool) defaultRunAtspiSetText(ctx context.Context, req atspiSetText
 	cmd.Env = scrubEnvKeeping("DBUS_SESSION_BUS_ADDRESS")
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Stdin = bytes.NewReader(payload)
-	stdoutBuf := &bytes.Buffer{}
-	stderrBuf := &bytes.Buffer{}
-	cmd.Stdout = &cappedWriter{buf: stdoutBuf, limit: 16 * 1024}
-	cmd.Stderr = &cappedWriter{buf: stderrBuf, limit: 16 * 1024}
+	stdout := &cappedWriter{buf: &bytes.Buffer{}, limit: 16 * 1024}
+	stderr := &cappedWriter{buf: &bytes.Buffer{}, limit: 16 * 1024}
+	cmd.Stdout = stdout
+	cmd.Stderr = stderr
+	// r334: timeout-only kill orphaned grandchildren when the
+	// helper exited first (pipe-detached on a clean verified
+	// return, pipe-holding blocking Wait on pipe EOF until
+	// the grandchild exited or the full 10s timeout fired) —
+	// the last WaitDelay-less actuation helper, same class as
+	// ground r326 / launch scan r333. WaitDelay bounds the
+	// pipe wait at 2s after the helper exits; the group is
+	// killed unconditionally before every return below
+	// (ESRCH-safe; a one-shot set-text helper has no
+	// legitimate surviving descendant). Output is read via
+	// snapshot(): after WaitDelay expiry a copy goroutine may
+	// still write, so direct buffer reads would race.
+	cmd.WaitDelay = 2 * time.Second
 	if err := cmd.Start(); err != nil {
 		return atspiSetTextResult{}, fmt.Errorf("cannot start the AT-SPI set-text helper: %v", err)
+	}
+	killGroup := func() {
+		if cmd.Process != nil {
+			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		}
 	}
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
 	select {
 	case <-hctx.Done():
-		if cmd.Process != nil {
-			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-		}
+		killGroup()
 		<-done
+		killGroup()
 		return atspiSetTextResult{}, fmt.Errorf("AT-SPI set-text helper timed out after %v: the text may or may not have been set — verify on screen before retrying", groundHelperTimeout)
 	case err := <-done:
+		killGroup()
 		if err != nil {
-			reason := strings.TrimSpace(stderrBuf.String())
+			reason, _, _ := stderr.snapshot()
+			reason = strings.TrimSpace(reason)
 			if reason == "" {
 				reason = err.Error()
 			}
@@ -85,8 +105,9 @@ func (t *inputTool) defaultRunAtspiSetText(ctx context.Context, req atspiSetText
 			return atspiSetTextResult{}, fmt.Errorf("%s", reason)
 		}
 	}
+	out, _, _ := stdout.snapshot()
 	var res atspiSetTextResult
-	if err := json.Unmarshal(stdoutBuf.Bytes(), &res); err != nil {
+	if err := json.Unmarshal([]byte(out), &res); err != nil {
 		return atspiSetTextResult{}, fmt.Errorf("AT-SPI set-text helper output does not parse: %v", err)
 	}
 	return res, nil
