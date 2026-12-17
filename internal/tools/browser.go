@@ -1361,7 +1361,20 @@ func handleAttachedTarget(handlerCtx context.Context, client *cdpClient, params 
 	if p.TargetInfo.Type == "page" || p.TargetInfo.Type == "iframe" {
 		_, _ = client.callWithSession(ctx, p.SessionID, "Page.enable", map[string]any{})
 	}
-	_, _ = client.callWithSession(ctx, p.SessionID, "Runtime.runIfWaitingForDebugger", map[string]any{})
+	// r336b: resume refusal fails closed (poison + close child)
+	// like the Fetch.enable leg above — a discarded result left
+	// the paused child hanging the main page silently
+	// (browser_childresume336b.go).
+	resumeChildTarget336b(ctx,
+		func(callCtx context.Context, sess, method string, prm map[string]any) error {
+			_, err := client.callWithSession(callCtx, sess, method, prm)
+			return err
+		},
+		func(callCtx context.Context, method string, prm map[string]any) error {
+			_, err := client.call(callCtx, method, prm)
+			return err
+		},
+		client.poison, p.SessionID, p.TargetInfo.TargetID)
 }
 
 // cdpEvaluateIsolated runs a fixed script in an isolated world
