@@ -116,7 +116,7 @@ func (s *Store) Add(p Proposal) (stored Proposal, deduped bool, err error) {
 	// between different substances plausible at pipeline volume,
 	// and Add would silently overwrite the earlier proposal file.
 	p.ID = "rev-" + p.DedupHash[:24]
-	existing, err := s.listLocked()
+	existing, existingBytes, err := s.listLockedWithBytes()
 	if err != nil {
 		return Proposal{}, false, err
 	}
@@ -142,7 +142,19 @@ func (s *Store) Add(p Proposal) (stored Proposal, deduped bool, err error) {
 	p.AppliedTarget = ""
 	p.DecidedAt = time.Time{}
 	p.CreatedAt = s.now().UTC()
-	if err := s.writeLocked(p); err != nil {
+	// statecap35fix r294: the byte leg of the same rule —
+	// Add checked only count, so it could push the store
+	// over the byte total cap List then refused. Refuse
+	// when the existing total plus the exact bytes about
+	// to be written would exceed it; nothing is written.
+	data, err := marshalProposal(p)
+	if err != nil {
+		return Proposal{}, false, err
+	}
+	if existingBytes+int64(len(data)) > maxProposalsTotalBytes {
+		return Proposal{}, false, fmt.Errorf("review: proposals at %d bytes, adding %d would exceed the %d byte total cap; refusing to add", existingBytes, len(data), maxProposalsTotalBytes)
+	}
+	if err := s.writeDataLocked(p.ID, data); err != nil {
 		return Proposal{}, false, err
 	}
 	return p, false, nil
@@ -266,9 +278,17 @@ const (
 )
 
 func (s *Store) listLocked() ([]Proposal, error) {
+	out, _, err := s.listLockedWithBytes()
+	return out, err
+}
+
+// listLockedWithBytes is listLocked plus the aggregate byte
+// total it enforced, so Add can refuse a write that would
+// push the store over the byte cap (statecap35fix r294).
+func (s *Store) listLockedWithBytes() ([]Proposal, int64, error) {
 	entries, err := os.ReadDir(s.proposalsDir)
 	if err != nil {
-		return nil, fmt.Errorf("review: read proposals dir: %w", err)
+		return nil, 0, fmt.Errorf("review: read proposals dir: %w", err)
 	}
 	var out []Proposal
 	var totalBytes int64
@@ -281,19 +301,19 @@ func (s *Store) listLocked() ([]Proposal, error) {
 			continue
 		}
 		if len(out) >= maxProposals {
-			return nil, fmt.Errorf("review: more than %d proposals, over the cap; refusing to load", maxProposals)
+			return nil, 0, fmt.Errorf("review: more than %d proposals, over the cap; refusing to load", maxProposals)
 		}
 		data, err := readReviewFileBounded(filepath.Join(s.proposalsDir, entry.Name()), maxProposalBytes)
 		if err != nil {
-			return nil, fmt.Errorf("review: read proposal %q: %w", entry.Name(), err)
+			return nil, 0, fmt.Errorf("review: read proposal %q: %w", entry.Name(), err)
 		}
 		totalBytes += int64(len(data))
 		if totalBytes > maxProposalsTotalBytes {
-			return nil, fmt.Errorf("review: proposals over the %d byte total cap; refusing to load", maxProposalsTotalBytes)
+			return nil, 0, fmt.Errorf("review: proposals over the %d byte total cap; refusing to load", maxProposalsTotalBytes)
 		}
 		var p Proposal
 		if err := json.Unmarshal(data, &p); err != nil {
-			return nil, fmt.Errorf("review: proposal %q is corrupt: %w", entry.Name(), err)
+			return nil, 0, fmt.Errorf("review: proposal %q is corrupt: %w", entry.Name(), err)
 		}
 		out = append(out, p)
 	}
@@ -303,16 +323,29 @@ func (s *Store) listLocked() ([]Proposal, error) {
 		}
 		return out[i].ID < out[j].ID
 	})
-	return out, nil
+	return out, totalBytes, nil
+}
+
+// marshalProposal is the exact on-disk encoding writeLocked
+// writes, shared so Add can size-check before writing.
+func marshalProposal(p Proposal) ([]byte, error) {
+	data, err := json.MarshalIndent(p, "", "  ")
+	if err != nil {
+		return nil, fmt.Errorf("review: marshal proposal: %w", err)
+	}
+	return append(data, '\n'), nil
 }
 
 func (s *Store) writeLocked(p Proposal) error {
-	data, err := json.MarshalIndent(p, "", "  ")
+	data, err := marshalProposal(p)
 	if err != nil {
-		return fmt.Errorf("review: marshal proposal: %w", err)
+		return err
 	}
-	data = append(data, '\n')
-	final := filepath.Join(s.proposalsDir, p.ID+".json")
+	return s.writeDataLocked(p.ID, data)
+}
+
+func (s *Store) writeDataLocked(id string, data []byte) error {
+	final := filepath.Join(s.proposalsDir, id+".json")
 	tmp, err := os.CreateTemp(s.proposalsDir, ".tmp-*.json")
 	if err != nil {
 		return fmt.Errorf("review: create temp proposal: %w", err)

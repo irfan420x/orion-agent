@@ -121,6 +121,16 @@ const maxJournalFileBytes = 64 << 20
 const (
 	maxJournalLoadFiles = 8192
 	maxJournalLoadBytes = 64 << 20
+	// maxJournalScanBytes bounds total load() scan work
+	// (statecap35fix r294): loaded + skipped file sizes.
+	// 2x the load cap keeps innocent dirs (total <= load
+	// cap) loading exactly as before while stopping a
+	// planted run of just-over-remaining files from being
+	// read/skipped without bound. Trade-off named: past
+	// the scan budget, older small files that would have
+	// fit the remainder are not reached — the journal is
+	// advisory fail-open, bounded startup work wins.
+	maxJournalScanBytes = 2 * maxJournalLoadBytes
 )
 
 // readJournalFile reads one journal file capped, refusing a
@@ -205,16 +215,45 @@ func (j *ToolJournal) load() error {
 	// keep the records a re-delivery can still replay.
 	sort.Slice(candidates, func(i, k int) bool { return candidates[i].id > candidates[k].id })
 	loadedFiles := 0
-	var loadedBytes int64
+	examined := 0
+	var loadedBytes, scannedBytes int64
 	for _, c := range candidates {
-		if loadedFiles >= maxJournalLoadFiles || loadedBytes >= maxJournalLoadBytes {
+		if loadedFiles >= maxJournalLoadFiles || loadedBytes >= maxJournalLoadBytes ||
+			examined >= maxJournalLoadFiles || scannedBytes > maxJournalScanBytes {
 			break
 		}
+		examined++
 		id := c.id
-		data, err := readJournalFile(filepath.Join(j.dir, c.name))
-		if err != nil {
+		path := filepath.Join(j.dir, c.name)
+		// statecap35fix r294: size pre-check before reading.
+		// A file that cannot fit the remaining load budget
+		// (or exceeds the per-file cap) is skipped WITHOUT
+		// being read whole, and its size counts toward the
+		// scan budget (counted size capped at the per-file
+		// cap, so one huge sparse plant cannot alone exhaust
+		// it). Lstat + regular-only matches readJournalFile's
+		// NOFOLLOW refusal: symlink/FIFO plants are skipped
+		// unopened. Examined candidates count toward the
+		// file cap, bounding stat work too.
+		info, err := os.Lstat(path)
+		if err != nil || !info.Mode().IsRegular() {
 			continue
 		}
+		counted := info.Size()
+		if counted > maxJournalFileBytes {
+			counted = maxJournalFileBytes
+		}
+		if info.Size() > maxJournalFileBytes ||
+			(loadedFiles > 0 && loadedBytes+info.Size() > maxJournalLoadBytes) {
+			scannedBytes += counted
+			continue
+		}
+		data, err := readJournalFile(path)
+		if err != nil {
+			scannedBytes += counted
+			continue
+		}
+		scannedBytes += int64(len(data))
 		if loadedBytes+int64(len(data)) > maxJournalLoadBytes && loadedFiles > 0 {
 			continue
 		}

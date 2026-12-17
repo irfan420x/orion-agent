@@ -181,15 +181,26 @@ func LoadDir(dataDir string, allowedTools map[string]bool) (map[string]Role, err
 		if files > maxRoleFiles {
 			return nil, fmt.Errorf("roles: more than %d role files in %s, over the cap; refusing to load", maxRoleFiles, dir)
 		}
-		if info, ierr := e.Info(); ierr == nil {
-			totalBytes += info.Size()
-			if totalBytes > maxRolesTotalBytes {
-				return nil, fmt.Errorf("roles: role files in %s over the %d byte total cap; refusing to load", dir, maxRolesTotalBytes)
-			}
+		path := filepath.Join(dir, e.Name())
+		// statecap35fix r294: e.Info() is lstat — a symlink
+		// counted its link-text size while LoadFile follows
+		// symlink-to-regular and reads up to 1MiB, bypassing
+		// the byte cap. Pre-check with os.Stat (follows the
+		// link) so an over-cap file is refused before it is
+		// parsed, then count the bytes actually read, which
+		// also closes a stat/read growth race. A Stat error
+		// falls through to LoadFile's own loud error.
+		if info, ierr := os.Stat(path); ierr == nil && info.Mode().IsRegular() &&
+			totalBytes+info.Size() > maxRolesTotalBytes {
+			return nil, fmt.Errorf("roles: role files in %s over the %d byte total cap; refusing to load", dir, maxRolesTotalBytes)
 		}
-		r, err := LoadFile(filepath.Join(dir, e.Name()), dataDir, allowedTools)
+		r, readBytes, err := loadFileCounted(path, dataDir, allowedTools)
 		if err != nil {
 			return nil, err
+		}
+		totalBytes += readBytes
+		if totalBytes > maxRolesTotalBytes {
+			return nil, fmt.Errorf("roles: role files in %s over the %d byte total cap; refusing to load", dir, maxRolesTotalBytes)
 		}
 		out[r.Name] = r
 	}
@@ -238,13 +249,21 @@ func readRoleFileBounded(path string, capBytes int64) ([]byte, error) {
 // canonical data directory (write scopes inside it are rejected —
 // condition 2: a role must never be able to edit itself or config).
 func LoadFile(path, dataDir string, allowedTools map[string]bool) (Role, error) {
+	r, _, err := loadFileCounted(path, dataDir, allowedTools)
+	return r, err
+}
+
+// loadFileCounted is LoadFile plus the byte count actually
+// read, so LoadDir's aggregate cap counts symlink targets,
+// not link text (statecap35fix r294).
+func loadFileCounted(path, dataDir string, allowedTools map[string]bool) (Role, int64, error) {
 	raw, err := readRoleFileBounded(path, maxRoleFileBytes)
 	if err != nil {
-		return Role{}, fmt.Errorf("roles: read %s: %w", path, err)
+		return Role{}, 0, fmt.Errorf("roles: read %s: %w", path, err)
 	}
 	fm, body, err := splitFrontMatter(string(raw))
 	if err != nil {
-		return Role{}, fmt.Errorf("roles: %s: %w", path, err)
+		return Role{}, 0, fmt.Errorf("roles: %s: %w", path, err)
 	}
 	r := Role{
 		Name:         strings.TrimSuffix(filepath.Base(path), ".md"),
@@ -256,12 +275,12 @@ func LoadFile(path, dataDir string, allowedTools map[string]bool) (Role, error) 
 		r.Name = v
 	}
 	if err := validateName(r.Name, filepath.Base(path)); err != nil {
-		return Role{}, fmt.Errorf("roles: %s: %w", path, err)
+		return Role{}, 0, fmt.Errorf("roles: %s: %w", path, err)
 	}
 	// tools
 	for _, t := range splitList(fm["tools"]) {
 		if !allowedTools[t] {
-			return Role{}, fmt.Errorf("roles: %s: tool %q is not a child-eligible tool (role %q)", path, t, r.Name)
+			return Role{}, 0, fmt.Errorf("roles: %s: tool %q is not a child-eligible tool (role %q)", path, t, r.Name)
 		}
 		r.Tools = append(r.Tools, t)
 	}
@@ -269,15 +288,15 @@ func LoadFile(path, dataDir string, allowedTools map[string]bool) (Role, error) 
 	if v := strings.TrimSpace(fm["write_scopes"]); v != "" {
 		scopes, err := CanonicalScopes(splitList(v), "")
 		if err != nil {
-			return Role{}, fmt.Errorf("roles: %s: write_scopes: %w", path, err)
+			return Role{}, 0, fmt.Errorf("roles: %s: write_scopes: %w", path, err)
 		}
 		canonData, _ := Canonical(dataDir, "")
 		for _, sc := range scopes {
 			if sc == string(filepath.Separator) {
-				return Role{}, fmt.Errorf("roles: %s: write scope %q is the filesystem root: refused", path, sc)
+				return Role{}, 0, fmt.Errorf("roles: %s: write scope %q is the filesystem root: refused", path, sc)
 			}
 			if canonData != "" && scopesOverlapDataDir(sc, canonData) {
-				return Role{}, fmt.Errorf("roles: %s: write scope %q overlaps the data dir %q (a role must never be able to edit its own role or config): refused", path, sc, canonData)
+				return Role{}, 0, fmt.Errorf("roles: %s: write scope %q overlaps the data dir %q (a role must never be able to edit its own role or config): refused", path, sc, canonData)
 			}
 		}
 		r.WriteScopes = scopes
@@ -286,10 +305,10 @@ func LoadFile(path, dataDir string, allowedTools map[string]bool) (Role, error) 
 	if v := strings.TrimSpace(fm["budget_tokens"]); v != "" {
 		n, err := strconv.Atoi(v)
 		if err != nil {
-			return Role{}, fmt.Errorf("roles: %s: budget_tokens %q is not an integer", path, v)
+			return Role{}, 0, fmt.Errorf("roles: %s: budget_tokens %q is not an integer", path, v)
 		}
 		if err := ValidateBudget(n); err != nil {
-			return Role{}, fmt.Errorf("roles: %s: %w", path, err)
+			return Role{}, 0, fmt.Errorf("roles: %s: %w", path, err)
 		}
 		r.BudgetTokens = n
 	}
@@ -297,15 +316,15 @@ func LoadFile(path, dataDir string, allowedTools map[string]bool) (Role, error) 
 	if v := strings.TrimSpace(fm["max_steps"]); v != "" {
 		n, err := strconv.Atoi(v)
 		if err != nil {
-			return Role{}, fmt.Errorf("roles: %s: max_steps %q is not an integer", path, v)
+			return Role{}, 0, fmt.Errorf("roles: %s: max_steps %q is not an integer", path, v)
 		}
 		if n < 1 || n > MaxStepsCap {
-			return Role{}, fmt.Errorf("roles: %s: max_steps %d out of range 1..%d", path, n, MaxStepsCap)
+			return Role{}, 0, fmt.Errorf("roles: %s: max_steps %d out of range 1..%d", path, n, MaxStepsCap)
 		}
 		r.MaxSteps = n
 	}
 	r.Model = strings.TrimSpace(fm["model"])
-	return r, nil
+	return r, int64(len(raw)), nil
 }
 
 // ValidateBudget checks a per-child budget value.
