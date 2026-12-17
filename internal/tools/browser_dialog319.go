@@ -1,0 +1,102 @@
+package tools
+
+// r319: JS dialog handling for the Firefox BiDi session.
+//
+// Before: connectBiDi subscribed only network.beforeRequestSent and
+// handleBiDiEvent ignored every other method, so an alert/confirm/
+// prompt/beforeunload raised during navigate/click/type blocked
+// page JS, hung the in-flight evaluate to the 30s session timeout,
+// and produced a generic timeout/unknown verdict with no evidence a
+// dialog caused it (inviting blind retries).
+//
+// Now: browsingContext.userPromptOpened is subscribed alongside the
+// network event on intercept actions; the prompt is DISMISSED
+// (accept=false: confirm=No, prompt=cancel, beforeunload=stay,
+// alert=dismissed) — never auto-accepted, so a page-chosen
+// destructive confirm is never approved by policy — and sanitized
+// evidence (type + capped message; defaultValue never recorded)
+// is appended to the action result. Dismiss failure is recorded,
+// not hidden. Residuals: snapshot/scroll do not subscribe (no
+// intercept leg); a dialog already open before connect fires no
+// event; live Firefox proof is UNVERIFIED.
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"time"
+)
+
+// browserInterceptEvents319 is the single subscribe/unsubscribe
+// list for intercept actions, so teardown can never drift from
+// setup.
+var browserInterceptEvents319 = []string{
+	"network.beforeRequestSent",
+	"browsingContext.userPromptOpened",
+}
+
+type userPromptCall319 func(ctx context.Context, method string, params map[string]any) error
+
+// handleUserPrompt319 dismisses one userPromptOpened event and
+// returns its evidence line. Malformed params still dismiss the
+// session's own context (a dialog we cannot parse still blocks
+// the page); the evidence then says type unknown.
+func handleUserPrompt319(ctx context.Context, ownContext string, params json.RawMessage, call userPromptCall319) string {
+	var p struct {
+		Context string `json:"context"`
+		Type    string `json:"type"`
+		Message string `json:"message"`
+		// defaultValue deliberately not decoded: never echoed.
+	}
+	_ = json.Unmarshal(params, &p)
+	target := p.Context
+	if target == "" {
+		target = ownContext
+	}
+	kind := sanitizeSessionField(p.Type, 32)
+	if kind == "" {
+		kind = "unknown"
+	}
+	msg := sanitizeSessionField(p.Message, 200)
+	callCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	err := call(callCtx, "browsingContext.handleUserPrompt", map[string]any{
+		"context": target, "accept": false,
+	})
+	if err != nil {
+		return fmt.Sprintf(" Dialog: %s %q dismiss failed (%s); the dialog may still block the page — snapshot again or dismiss it in the browser window.",
+			kind, msg, sanitizeSessionField(err.Error(), 200))
+	}
+	return fmt.Sprintf(" Dialog: %s %q dismissed (never auto-accepted).", kind, msg)
+}
+
+func (c *bidiConn) recordDialog319(evidence string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	// Cap retained lines: a dialog-spamming page must not grow
+	// the result unboundedly; overflow is counted, not silent.
+	if len(c.dialogs319) >= 5 {
+		c.dialogs319[4] = " Dialog: further dialogs dismissed (evidence capped)."
+		return
+	}
+	c.dialogs319 = append(c.dialogs319, evidence)
+}
+
+// browserDialogEvidence319 drains recorded dialog evidence from a
+// session conn (empty for conns without dialog support).
+func browserDialogEvidence319(conn browserSessionConn) string {
+	d, ok := conn.(interface{ drainDialogs319() string })
+	if !ok {
+		return ""
+	}
+	return d.drainDialogs319()
+}
+
+func (c *bidiConn) drainDialogs319() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	out := strings.Join(c.dialogs319, "")
+	c.dialogs319 = nil
+	return out
+}

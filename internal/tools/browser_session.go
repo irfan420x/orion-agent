@@ -340,8 +340,8 @@ func (t *browserTool) executeSession(ctx context.Context, a browserargs.Args) (T
 		if err != nil {
 			return ToolResult{}, err
 		}
-		return ToolResult{Text: fmt.Sprintf("Browser session (%s): navigated to %s\n%s",
-			conn.engine(), stripURLSecrets(rawURL), snap)}, nil
+		return ToolResult{Text: fmt.Sprintf("Browser session (%s): navigated to %s%s\n%s",
+			conn.engine(), stripURLSecrets(rawURL), browserDialogEvidence319(conn), snap)}, nil
 	case "snapshot":
 		if err := settle(); err != nil {
 			return ToolResult{}, t.sessionError("execution", "%v", err)
@@ -382,7 +382,7 @@ func (t *browserTool) executeSession(ctx context.Context, a browserargs.Args) (T
 		}
 		return ToolResult{Text: fmt.Sprintf("Browser session (%s): clicked <%s> %s (%s)%s.%s%s Snapshot again to see the result.",
 			conn.engine(), sanitizeSessionField(res.Tag, 32), label, selector, trustedNote312,
-			browserClickChecked309(res.Checked), landed)}, nil
+			browserClickChecked309(res.Checked), landed+browserDialogEvidence319(conn))}, nil
 	case "type":
 		raw, err := conn.evaluate(runCtx, browserTypeScriptBound297(t.deps.AccessMode, a.Selector, a.Value, a.ExpectOrigin, boundIdentity297))
 		if err != nil {
@@ -417,7 +417,7 @@ func (t *browserTool) executeSession(ctx context.Context, a browserargs.Args) (T
 		return ToolResult{Text: fmt.Sprintf("Browser session (%s): typed into <%s> %s.%s%s Snapshot again to see the result; click to submit.",
 			conn.engine(), sanitizeSessionField(res.Tag, 32),
 			sanitizeSessionField(res.Selector, 512),
-			browserTypeVerdict309(res.Verified, res.Held, res.Expected), landed)}, nil
+			browserTypeVerdict309(res.Verified, res.Held, res.Expected), landed+browserDialogEvidence319(conn))}, nil
 	case "scroll":
 		raw, err := conn.evaluate(runCtx, browserScrollScriptForMode(t.deps.AccessMode, a.Selector, a.Direction, a.ExpectOrigin))
 		if err != nil {
@@ -602,7 +602,8 @@ type bidiConn struct {
 	// page that attempted a private request during the action
 	// must not have an in-flight blocked one released by
 	// removal racing its fail verdict.
-	failedCtx map[string]bool
+	failedCtx  map[string]bool
+	dialogs319 []string // r319 dialog evidence lines, drained into the action result
 }
 
 func (c *bidiConn) engine() string  { return "firefox" }
@@ -654,7 +655,7 @@ func (c *bidiConn) close() {
 			}
 			if c.subscribed {
 				_, _ = c.client.call(ctx, "session.unsubscribe", map[string]any{
-					"events": []string{"network.beforeRequestSent"},
+					"events": browserInterceptEvents319,
 				})
 			}
 			cancel()
@@ -718,6 +719,21 @@ func (c *bidiConn) neutralise(extra map[string]bool) {
 // continue public requests, fail non-public ones inside the
 // browser (redirects/form posts/subresources included).
 func (c *bidiConn) handleBiDiEvent(method string, params json.RawMessage) {
+	if method == "browsingContext.userPromptOpened" {
+		// r319: dismiss JS dialogs (never auto-accept) so they
+		// cannot hang evaluate to timeout without evidence.
+		hctx := c.handlerCtx
+		if hctx == nil {
+			hctx = context.Background()
+		}
+		c.recordDialog319(handleUserPrompt319(
+			context.WithoutCancel(hctx), c.contextID, params,
+			func(ctx context.Context, m string, prm map[string]any) error {
+				_, err := c.client.call(ctx, m, prm)
+				return err
+			}))
+		return
+	}
 	if method != "network.beforeRequestSent" || c.guard == nil {
 		return
 	}
@@ -839,7 +855,7 @@ func connectBiDi(ctx, handlerCtx context.Context, port int, guard *browserGuard,
 		// escape). Other tabs' requests are verdicted for the
 		// action's duration only.
 		if _, err := client.call(ctx, "session.subscribe", map[string]any{
-			"events": []string{"network.beforeRequestSent"},
+			"events": browserInterceptEvents319,
 		}); err != nil {
 			return fail(fmt.Errorf("BiDi session.subscribe (SSRF interception): %w", err))
 		}
