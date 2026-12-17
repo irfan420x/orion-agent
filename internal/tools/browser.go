@@ -489,7 +489,7 @@ func launchBrowser(ctx context.Context, binary, profileDir string, noSandbox boo
 		}
 		if time.Now().After(deadline) || ctx.Err() != nil {
 			proc.close()
-			tail := strings.TrimSpace(stderr.String())
+			tail := browserLaunchStderr354(stderr.String()) // r354: shaped, never raw (restored r356)
 			if tail != "" {
 				return nil, fmt.Errorf("browser %q did not open its DevTools port within %s: %s", binary, browserLaunchTimeout, tail)
 			}
@@ -500,7 +500,7 @@ func launchBrowser(ctx context.Context, binary, profileDir string, noSandbox boo
 			// Leader exited before the port opened; kill any
 			// group stragglers and report the real cause now.
 			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-			tail := strings.TrimSpace(stderr.String())
+			tail := browserLaunchStderr354(stderr.String()) // r354: shaped, never raw (restored r356)
 			if tail != "" {
 				return nil, fmt.Errorf("browser %q exited before opening its DevTools port (%v): %s", binary, werr, tail)
 			}
