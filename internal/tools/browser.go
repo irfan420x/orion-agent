@@ -445,11 +445,19 @@ func launchBrowser(ctx context.Context, binary, profileDir string, noSandbox boo
 	if err := cmd.Start(); err != nil {
 		return nil, fmt.Errorf("launch browser %q: %w", binary, err)
 	}
+	// r322: one shared Wait from Start. The port poll below
+	// selects on it so a Chromium that exits instantly (missing
+	// libs, sandbox/profile failure) fails fast with its exit
+	// error + stderr tail instead of burning the full
+	// browserLaunchTimeout poll; reapBrowser consumes the same
+	// channel, so Wait still runs exactly once.
+	waitDone := make(chan error, 1)
+	go func() { waitDone <- cmd.Wait() }()
 	proc := &browserProcess{stderrTail: stderr.String}
 	var once sync.Once
 	proc.close = func() error {
 		var err error
-		once.Do(func() { err = reapBrowser(cmd) })
+		once.Do(func() { err = reapBrowser(cmd, waitDone) })
 		return err
 	}
 
@@ -479,7 +487,18 @@ func launchBrowser(ctx context.Context, binary, profileDir string, noSandbox boo
 			}
 			return nil, fmt.Errorf("browser %q did not open its DevTools port within %s", binary, browserLaunchTimeout)
 		}
-		time.Sleep(50 * time.Millisecond)
+		select {
+		case werr := <-waitDone:
+			// Leader exited before the port opened; kill any
+			// group stragglers and report the real cause now.
+			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+			tail := strings.TrimSpace(stderr.String())
+			if tail != "" {
+				return nil, fmt.Errorf("browser %q exited before opening its DevTools port (%v): %s", binary, werr, tail)
+			}
+			return nil, fmt.Errorf("browser %q exited before opening its DevTools port (%v)", binary, werr)
+		case <-time.After(50 * time.Millisecond):
+		}
 	}
 }
 
@@ -487,14 +506,12 @@ func launchBrowser(ctx context.Context, binary, profileDir string, noSandbox boo
 // waits for the leader: SIGTERM, short grace, SIGKILL. Chromium
 // spawns renderer/zygote children; killing only the leader would
 // orphan them.
-func reapBrowser(cmd *exec.Cmd) error {
+func reapBrowser(cmd *exec.Cmd, done chan error) error {
 	if cmd.Process == nil {
 		return nil
 	}
 	pid := cmd.Process.Pid
 	_ = syscall.Kill(-pid, syscall.SIGTERM)
-	done := make(chan error, 1)
-	go func() { done <- cmd.Wait() }()
 	select {
 	case err := <-done:
 		// Group may still hold stragglers after the leader exits.
