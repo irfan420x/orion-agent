@@ -105,9 +105,14 @@ func (s *Store) lock() (func(), error) {
 		return nil, fmt.Errorf("inbox: create %s: %w", s.dir, err)
 	}
 	path := filepath.Join(s.dir, "inbox.lock")
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	// statecap22 r271: O_NOFOLLOW + regular-only (see filelock).
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {
 		return nil, fmt.Errorf("inbox: open lock %s: %w", path, err)
+	}
+	if info, serr := f.Stat(); serr != nil || !info.Mode().IsRegular() {
+		_ = f.Close()
+		return nil, fmt.Errorf("inbox: lock %s is not a regular file; refusing", path)
 	}
 	deadline := time.Now().Add(lockTimeout)
 	for {

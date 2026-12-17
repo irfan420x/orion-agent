@@ -1232,9 +1232,15 @@ func acquireInstanceLock(dataDir string) (*os.File, error) {
 		return nil, errors.New("oriond: cannot take the instance lock: data dir is empty")
 	}
 	path := filepath.Join(dataDir, "oriond.lock")
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	// statecap22 r271: O_NOFOLLOW + regular-only (see filelock).
+	// A plant is refused here, never as errAlreadyRunning.
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {
 		return nil, fmt.Errorf("oriond: open instance lock %q: %w", path, err)
+	}
+	if info, serr := f.Stat(); serr != nil || !info.Mode().IsRegular() {
+		_ = f.Close()
+		return nil, fmt.Errorf("oriond: instance lock %q is not a regular file; refusing", path)
 	}
 	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		_ = f.Close()

@@ -701,9 +701,14 @@ func latestTime(a, b time.Time) time.Time {
 // audit-log pattern. The lock file is never removed; flock is
 // released automatically if a process dies.
 func acquireStatsLock(lockPath string) (func(), error) {
-	f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o600)
+	// statecap22 r271: O_NOFOLLOW + regular-only (see filelock).
+	f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {
 		return nil, fmt.Errorf("skills: open stats lock %s: %w", lockPath, err)
+	}
+	if info, serr := f.Stat(); serr != nil || !info.Mode().IsRegular() {
+		_ = f.Close()
+		return nil, fmt.Errorf("skills: stats lock %s is not a regular file; refusing", lockPath)
 	}
 	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
 		_ = f.Close()

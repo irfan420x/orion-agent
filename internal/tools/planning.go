@@ -481,9 +481,14 @@ func (s *PlanningStore) lockState(ctx context.Context, dir, file string) (func()
 		return nil, err
 	}
 	lockPath := filepath.Join(dir, file+".lock")
-	f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o600)
+	// statecap22 r271: O_NOFOLLOW + regular-only (see filelock).
+	f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {
 		return nil, fmt.Errorf("open planning lock %q: %w", lockPath, err)
+	}
+	if info, serr := f.Stat(); serr != nil || !info.Mode().IsRegular() {
+		_ = f.Close()
+		return nil, fmt.Errorf("planning lock %q is not a regular file; refusing", lockPath)
 	}
 	deadline := time.Now().Add(10 * time.Second)
 	for {

@@ -127,10 +127,20 @@ func AcquireTimeout(ctx context.Context, dataFile string, timeout time.Duration)
 		held.Unlock()
 	}
 
-	f, err := os.OpenFile(abs, os.O_CREATE|os.O_RDWR, 0o600)
+	// statecap22 r271: O_NOFOLLOW + regular-only — a symlinked
+	// .lock flocked the target inode (false contention / split
+	// lock identity), a FIFO/device plant made exclusion depend
+	// on a replaceable non-regular inode. Refuse into the
+	// existing open-error leg; never unlink/repair the plant.
+	f, err := os.OpenFile(abs, os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {
 		unclaim()
 		return nil, fmt.Errorf("filelock: open lock file %q: %w", abs, err)
+	}
+	if info, serr := f.Stat(); serr != nil || !info.Mode().IsRegular() {
+		_ = f.Close()
+		unclaim()
+		return nil, fmt.Errorf("filelock: lock file %q is not a regular file; refusing", abs)
 	}
 	deadline := time.Now().Add(timeout)
 	for {
