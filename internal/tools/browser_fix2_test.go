@@ -205,14 +205,15 @@ func TestBrowserSnapshotSecretRedactionWholeClass(t *testing.T) {
 }
 
 // P1 passwordGuard: no fixed ancestor depth a login widget can
-// nest past; credential presence is decided document-wide,
+// nest past inside the target form; credential presence is
+// decided for the target field/form (r384, Atlas fail2),
 // bounded and fail-closed.
 func TestBrowserPasswordGuardNoDepthBypass(t *testing.T) {
 	click := browserClickScript("#x", "", "https://example.com")
 	if strings.Contains(click, "depth < 6") {
 		t.Error("passwordGuard still stops at ancestor depth 6")
 	}
-	for _, want := range []string{"deepHasPassword(document", "credential"} {
+	for _, want := range []string{"deepHasPassword(form", "credential"} {
 		if !strings.Contains(click, want) {
 			t.Errorf("click script missing %q", want)
 		}

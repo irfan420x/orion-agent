@@ -144,7 +144,7 @@ func TestBrowserCorpusAttackScriptGuards(t *testing.T) {
 		{"escape ping", click, "ping"},
 		{"escape image-map area", click, "area[href]"},
 		{"escape label forwarding", click, "labeledControl"},
-		{"secret password document-wide", click, "deepHasPassword(document"},
+		{"secret password target-form (r384)", click, "deepHasPassword(form"},
 		{"secret otp autocomplete", click, "one-time-code"},
 		{"secret payment autocomplete", click, "cc-number"},
 		{"secret cross-origin iframe ambiguity", click, "budget.overflow = true"},

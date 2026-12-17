@@ -35,15 +35,17 @@ package tools
 //     returns detectable field values, cookies or web storage
 //     (editable values are read in-page only to redact them out of
 //     returned text/labels/selectors); URL query strings are
-//     stripped from everything returned; click on any page
-//     containing a password/OTP/payment field the guard can see
-//     (open shadow, same-origin iframe, hyphenated
-//     custom-element suspect) is
-//     refused — closed shadow on a non-custom host is the named
-//     residual below, not provable absence;
+//     stripped from everything returned; click/type on a
+//     credential target, or in a form containing a
+//     password/OTP/payment field the guard can see (open shadow,
+//     same-origin iframe, hyphenated custom-element suspect
+//     inside that form), is refused (r384 target-form scope;
+//     unrelated page widgets do not refuse) — closed shadow on a
+//     non-custom host is the named residual below, not provable
+//     absence;
 //   - type fills one editable element by snapshot selector,
 //     origin-bound like click, under the same credential guard
-//     (target and whole page): password/OTP/payment entry stays
+//     (target field/form): password/OTP/payment entry stays
 //     the operator's; it never submits (no Enter — click is the
 //     separately approved submit path) and the result never
 //     echoes the typed value. Scroll is origin-bound page or
@@ -1395,6 +1397,7 @@ const browserSnapshotScript = `(() => {` + browserPageGuardScript + browserColle
   let overflow = collected.overflow;
   const withheld = collected.withheld;
   const redact = s => overflow ? withheld : collected.redact(s);
+  const redactTitle384 = collected.redactTitle384;
   const candidates = [];
   const walker = document.createTreeWalker(document.documentElement, NodeFilter.SHOW_ELEMENT);
   let visited = 0, node;
@@ -1511,7 +1514,7 @@ const browserSnapshotScript = `(() => {` + browserPageGuardScript + browserColle
     });
   }
   return JSON.stringify({
-    title: redact(String(document.title || "")).slice(0, 500),
+    title: redactTitle384(String(document.title || "")).slice(0, 500),
     url: String(location.href).slice(0, 4096),
     text: text.slice(0, 100000),
     elements: elements
@@ -1566,18 +1569,23 @@ const browserFindScript = browserPageGuardScript + `
     if (hits.length > 1) return {error: hits.length + " visible elements match text " + JSON.stringify(text) + "; use a selector from snapshot"};
     return {el: hits[0]};
   };
+  /*credscan384-start*/
   const credentialAutocomplete = el => {
     const tokens = String(el.getAttribute && el.getAttribute("autocomplete") || "").toLowerCase().split(/\s+/);
     return tokens.some(tok => ["current-password", "new-password", "one-time-code",
       "cc-number", "cc-csc", "cc-exp", "cc-exp-month", "cc-exp-year"].includes(tok));
   };
-  // Credential presence is decided document-wide (open shadow
-  // roots and same-origin iframes included), bounded by a
-  // shared visited budget: any ancestor-depth limit is a nesting
-  // bypass (a login widget wrapped in 7 divs), and the common
-  // ancestor of a login widget and an unrelated target is
-  // indistinguishable from a wrapper div. If the budget is
-  // exceeded the scan cannot prove absence: fail closed.
+  // r384: credential presence is decided for the TARGET field
+  // and its form only, not the whole page (Atlas fail2: a huge
+  // DDG page refused type into a plain search box because the
+  // document-wide scan overflowed). Within the target form the
+  // scan stays deep (open shadow roots and same-origin iframes
+  // included) and bounded by a shared visited budget: any
+  // ancestor-depth limit inside the form is a nesting bypass (a
+  // login widget wrapped in 7 divs). If the budget is exceeded
+  // inside the form the scan cannot prove absence: fail closed
+  // for the target. Unrelated widgets elsewhere on the page no
+  // longer refuse a plain search box or its submit button.
   const deepHasPassword = (root, budget, depth) => {
     if (!root) return false;
     if (depth > 8) { budget.overflow = true; return false; }
@@ -1606,17 +1614,53 @@ const browserFindScript = browserPageGuardScript + `
     }
     return false;
   };
+  // Target credential hint (r384): name/id/aria-label/
+  // placeholder/autocomplete plus associated label text marking
+  // the target itself as a credential field even when its type
+  // is plain text (e.g. name=user_password, label "Password").
+  const credentialHint384 = el => {
+    const parts = ["name", "id", "aria-label", "placeholder", "autocomplete"]
+      .map(n => String(el.getAttribute && el.getAttribute(n) || ""));
+    if (el.id) {
+      try {
+        const l = document.querySelector("label[for=" + esc(el.id) + "]");
+        if (l) parts.push(l.innerText || l.textContent || "");
+      } catch (e) {}
+    }
+    const wrap = el.closest && el.closest("label");
+    if (wrap) parts.push(wrap.innerText || wrap.textContent || "");
+    const hint = parts.join(" ").toLowerCase();
+    return /password|passwd|passcode|passphrase|one-time|onetime|cc-|credit|cvv|cvc|secret|auth-code|verification-code/.test(hint) ||
+      /(^|[^a-z])(otp|pwd|pin|token|card)([^a-z]|$)/.test(hint);
+  };
   const passwordGuard = el => {
     const type = (el.getAttribute && el.getAttribute("type") || "").toLowerCase();
-    if (type === "password" || type === "file" || credentialAutocomplete(el))
+    if (type === "password" || type === "file" || credentialAutocomplete(el) ||
+        credentialHint384(el))
       return "refusing to interact with a credential/file field (password/OTP/payment/file picker)";
+    const form = el.form || (el.closest && el.closest("form"));
+    if (!form) return "";
+    // Controls associated via form= live outside the form
+    // subtree; form.elements covers them.
+    const els = form.elements;
+    if (els) {
+      if (els.length > 5000)
+        return "refusing to act: target form too large to prove it contains no credential field";
+      for (let i = 0; i < els.length; i++) {
+        const c = els[i];
+        const ct = String(c.getAttribute && c.getAttribute("type") || "").toLowerCase();
+        if (ct === "password" || credentialAutocomplete(c))
+          return "refusing to act in a form containing a password/OTP/payment field (credential entry and submit are the operator's, not the agent's)";
+      }
+    }
     const budget = {visited: 0, overflow: false};
-    if (deepHasPassword(document, budget, 0))
-      return "refusing to act on a page containing a password/OTP/payment field (credential entry and submit are the operator's, not the agent's); navigate to a page without one";
+    if (deepHasPassword(form, budget, 0))
+      return "refusing to act in a form containing a password/OTP/payment field (credential entry and submit are the operator's, not the agent's)";
     if (budget.overflow)
-      return "refusing to act: page too large to prove it contains no credential field";
+      return "refusing to act: target form too large to prove it contains no credential field";
     return "";
   };
+  /*credscan384-end*/
   // Label activation forwarding: clicking a <label> activates
   // its labeled control, which may live in a form/target the
   // label itself does not — checks must cover the control too.
@@ -1767,8 +1811,8 @@ func browserClickScriptBound297Mode312(mode accessmode.Mode, selector, text, exp
 
 // browserTypeScript fills one editable element by selector.
 // Same guard stack as click: origin first, find, passwordGuard
-// (target credential/file/autocomplete + whole-page credential
-// presence), re-validate after scrollIntoView in the same JS
+// (target credential/file/autocomplete/hint + target-form
+// credential presence, r384), re-validate after scrollIntoView in the same JS
 // turn as the fill. Value is set through the native prototype
 // setter so framework value-trackers see the change, then
 // input+change fire. No Enter, no submit, no form.requestSubmit:

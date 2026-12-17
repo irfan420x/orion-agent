@@ -231,7 +231,7 @@ func TestAccessMode213FactoryPlumbing(t *testing.T) {
 
 func TestAccessMode213PasswordClickRefusalKeptInFull(t *testing.T) {
 	// The click script's credential guard is mode-independent: the
-	// script the session evaluates must still refuse password pages.
+	// script the session evaluates must still refuse credential targets/forms (r384).
 	if !strings.Contains(browserSnapshotScriptForMode(accessmode.Full), "const allowPrivatePage = true;") {
 		t.Error("full snapshot script must allow private pages")
 	}
@@ -242,7 +242,7 @@ func TestAccessMode213PasswordClickRefusalKeptInFull(t *testing.T) {
 	if !strings.Contains(script, "const allowPrivatePage = true;") {
 		t.Error("full click script must allow private pages")
 	}
-	if !strings.Contains(script, "refusing to act on a page containing a password/OTP/payment field") {
+	if !strings.Contains(script, "refusing to act in a form containing a password/OTP/payment field") {
 		t.Error("click script lost the password-field refusal")
 	}
 }

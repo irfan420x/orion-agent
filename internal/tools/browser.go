@@ -250,7 +250,7 @@ func (t *browserTool) Name() string { return "browser" }
 func (t *browserTool) RiskClass() permissions.Class { return permissions.ClassDestructive }
 
 func (t *browserTool) Description() string {
-	return "Browser control, DOM-first. Default (no action, or action=\"extract\"): open a public page in a one-shot headless Chromium and return title, visible text and links — no login state. Existing-session actions (navigate, snapshot, click, type, scroll) drive the operator's Firefox — WebDriver BiDi loopback 9222, first tab only — and need browser.session.enabled in config; in full access, if Firefox is not running Orion auto-launches it with --remote-debugging-port 9222 on the same profile and retries once (default access never launches; Firefox already running without the port cannot be driven — navigate then falls back to opening the URL in a real browser window); snapshot returns the page Origin line plus visible text and interactive elements with CSS selectors; click/type/scroll REQUIRE expect_origin copied exactly from that Origin line — the approval card names that site (and for type the exact value) and the tool refuses if the tab has moved to another origin; type fills one editable element by selector and never submits (click submits); scroll moves one viewport up/down or one element into view, then snapshot to read (detectable field values, cookies and storage are never returned; clicking/typing on a page with a detectable password/OTP/payment field is refused; navigate/click/type requests are intercepted and loopback/private targets failed in-browser in default access (full access may open the owner's own router/localhost pages); every session action prompts for approval — an always-allow rule never covers it). ONE-CALL ACT (prefer this): navigate with selector+value+text chains navigate→type→click→snapshot in a SINGLE call, origin bound from the url — e.g. search: action=navigate url=https://duckduckgo.com/ selector=input[name=q] value=<query> text=Search returns the results page title/text/elements; navigate+selector+value types only, navigate+text or navigate+selector clicks only. Use separate snapshot then click/type with expect_origin only when selectors are unknown or the page is already open. Approval-gated. Session navigate is public https only in default access; in full access http/https to the owner's own private/loopback pages is allowed."
+	return "Browser control, DOM-first. Default (no action, or action=\"extract\"): open a public page in a one-shot headless Chromium and return title, visible text and links — no login state. Existing-session actions (navigate, snapshot, click, type, scroll) drive the operator's Firefox — WebDriver BiDi loopback 9222, first tab only — and need browser.session.enabled in config; in full access, if Firefox is not running Orion auto-launches it with --remote-debugging-port 9222 on the same profile and retries once (default access never launches; Firefox already running without the port cannot be driven — navigate then falls back to opening the URL in a real browser window); snapshot returns the page Origin line plus visible text and interactive elements with CSS selectors; click/type/scroll REQUIRE expect_origin copied exactly from that Origin line — the approval card names that site (and for type the exact value) and the tool refuses if the tab has moved to another origin; type fills one editable element by selector and never submits (click submits); scroll moves one viewport up/down or one element into view, then snapshot to read (detectable field values, cookies and storage are never returned; clicking/typing on a credential field or in a form containing a detectable password/OTP/payment field is refused; navigate/click/type requests are intercepted and loopback/private targets failed in-browser in default access (full access may open the owner's own router/localhost pages); every session action prompts for approval — an always-allow rule never covers it). ONE-CALL ACT (prefer this): navigate with selector+value+text chains navigate→type→click→snapshot in a SINGLE call, origin bound from the url — e.g. search: action=navigate url=https://duckduckgo.com/ selector=input[name=q] value=<query> text=Search returns the results page title/text/elements; navigate+selector+value types only, navigate+text or navigate+selector clicks only. Use separate snapshot then click/type with expect_origin only when selectors are unknown or the page is already open. Approval-gated. Session navigate is public https only in default access; in full access http/https to the owner's own private/loopback pages is allowed."
 }
 
 func (t *browserTool) Definition() model.ToolDefinition {
@@ -1058,12 +1058,21 @@ const browserCollectSecretsScript = `
       for (const v of secrets) out = out.split(v).join("[field value redacted]");
       return out;
     };
-    return {overflow, redact, withheld};
+    // r384: the page title is never withheld for editable-field
+    // count (Atlas fail2) — it is not field content. Known
+    // collected secrets are still redacted out of it; page
+    // text/elements keep the fail-closed withheld path above.
+    const redactTitle384 = s => {
+      let out = String(s || "");
+      for (const v of secrets) out = out.split(v).join("[field value redacted]");
+      return out;
+    };
+    return {overflow, redact, redactTitle384, withheld};
   };
 `
 
 const browserExtractScript = `(() => {` + browserCollectSecretsScript + `
-  const {overflow, redact, withheld} = collectSecrets();
+  const {overflow, redact, redactTitle384, withheld} = collectSecrets();
   const text = overflow ? withheld
     : redact((document.body && (document.body.innerText || document.body.textContent)) || "");
   const links = [];
@@ -1076,7 +1085,7 @@ const browserExtractScript = `(() => {` + browserCollectSecretsScript + `
         href: overflow ? "" : redact(String(node.href)).slice(0, 2048)});
   }
   return JSON.stringify({
-    title: redact(String(document.title || "")).slice(0, 500),
+    title: redactTitle384(String(document.title || "")).slice(0, 500),
     url: String(location.href).slice(0, 4096),
     text: text.slice(0, 100000),
     links: links
