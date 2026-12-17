@@ -407,6 +407,17 @@ func (t *launchTool) scanWmctrlTitles() ([]string, bool) {
 // outside the session still reaches the session bus), stdout
 // is capped, and the process group is killed on timeout.
 // Any failure is "unavailable", never an empty desktop.
+//
+// r333: timeout-only kill orphaned grandchildren when the
+// helper exited first (pipe-detached on a clean scan,
+// pipe-holding blocking Wait until the full timeout) — the
+// residual named r332B, same class as ground r326. WaitDelay
+// bounds the pipe wait at 2s after the helper exits; the
+// group is killed unconditionally before every return below
+// (ESRCH-safe; a one-shot enumeration helper has no
+// legitimate surviving descendant). Stdout is read via
+// snapshot(): after WaitDelay expiry a copy goroutine may
+// still write, so direct buffer reads would race.
 func (t *launchTool) scanAtspiWindows() ([]atspiWindow, bool) {
 	py, err := t.lookPath("python3")
 	if err != nil {
@@ -426,27 +437,37 @@ func (t *launchTool) scanAtspiWindows() ([]atspiWindow, bool) {
 	stderr := &cappedWriter{buf: &bytes.Buffer{}, limit: 4 * 1024}
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
+	cmd.WaitDelay = 2 * time.Second
 	if err := cmd.Start(); err != nil {
 		return nil, false
+	}
+	killGroup := func() {
+		if cmd.Process != nil {
+			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		}
 	}
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
 	select {
 	case <-ctx.Done():
-		if cmd.Process != nil {
-			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-		}
+		killGroup()
 		<-done
+		killGroup()
 		return nil, false
 	case err := <-done:
-		if err != nil || stdout.exceeded {
+		killGroup()
+		if err != nil {
 			return nil, false
 		}
+	}
+	output, exceeded, _ := stdout.snapshot()
+	if exceeded {
+		return nil, false
 	}
 	var out struct {
 		Windows []atspiWindow `json:"windows"`
 	}
-	if err := json.Unmarshal(stdoutBuf.Bytes(), &out); err != nil || out.Windows == nil {
+	if err := json.Unmarshal([]byte(output), &out); err != nil || out.Windows == nil {
 		return nil, false
 	}
 	if len(out.Windows) > launchAtspiMaxWindows {
