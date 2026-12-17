@@ -46,6 +46,8 @@ type fakeCDP struct {
 	neverLoad       bool
 	contErr328      bool // r328b: error reply to Fetch.continueRequest
 	crashOnNavigate bool // r329b: send Inspector.targetCrashed instead of load
+	dlBrowserErr334 bool // r334: error reply to Browser.setDownloadBehavior
+	dlPageErr334    bool // r334: error reply to Page.setDownloadBehavior
 }
 
 func newFakeCDP(t *testing.T) *fakeCDP {
@@ -204,6 +206,13 @@ func (f *fakeCDP) serveWS(w http.ResponseWriter, r *http.Request) {
 			f.mu.Unlock()
 			reply(map[string]any{})
 			f.verdictCh <- verdict
+		case "Browser.setDownloadBehavior", "Page.setDownloadBehavior":
+			if (msg.Method == "Browser.setDownloadBehavior" && f.dlBrowserErr334) ||
+				(msg.Method == "Page.setDownloadBehavior" && f.dlPageErr334) {
+				sendJSON(map[string]any{"id": msg.ID, "error": map[string]any{"code": -32601, "message": "'" + msg.Method + "' wasn't found"}})
+				continue
+			}
+			reply(map[string]any{})
 		default:
 			reply(map[string]any{})
 		}

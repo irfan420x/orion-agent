@@ -749,7 +749,16 @@ func (t *browserTool) drivePage(ctx context.Context, proc *browserProcess, guard
 		return nil, false, fmt.Errorf("CDP Target.setAutoAttach (SSRF interception): %w", err)
 	}
 	// Downloads are never wanted from an extraction tool.
-	_, _ = client.call(ctx, "Browser.setDownloadBehavior", map[string]any{"behavior": "deny"})
+	// r334: fail closed like every sibling enable — the result
+	// was discarded, so a page-session refusal of the
+	// browser-scoped method silently allowed downloads
+	// (browser_download334.go).
+	if err := denyCDPDownloads334(ctx, func(callCtx context.Context, method string, params map[string]any) error {
+		_, err := client.call(callCtx, method, params)
+		return err
+	}); err != nil {
+		return nil, false, err
+	}
 
 	navRaw, err := client.call(ctx, "Page.navigate", map[string]any{"url": rawURL})
 	if err != nil {
