@@ -193,6 +193,29 @@ const (
 // GST_PLUGIN_PATH_EXTRA and ENV stay byte-identical; GOROOT,
 // RUSTFLAGS, CC/CXX and SHELL remain owner/Atlas decisions.
 //
+// The r245 residuals are the r236 note's named next census plus
+// direct twins: GRADLE_OPTS/SBT_OPTS/ANT_OPTS/JAVA_OPTS/
+// LEIN_JVM_OPTS/GROOVY_OPTS re-add -javaagent like MAVEN_OPTS and
+// GRADLE_USER_HOME carries init.d scripts, WGETRC/CURL_HOME/
+// GNUPGHOME/KRB5_*/LDAPCONF/LDAPRC/AWS_CONFIG_FILE (credential_
+// process)/ANSIBLE_CONFIG/TF_CLI_CONFIG_FILE substitute config that
+// itself names programs or credential files (NETRC/KRB5CCNAME/
+// KRB5_KTNAME are the credential files, AWS_CA_BUNDLE the TLS
+// trust), DOCKER_HOST/DOCKER_CONTEXT/DOCKER_CERT_PATH/COMPOSE_FILE/
+// BUILDKIT_HOST redirect the daemon a child talks to, CDPATH
+// hijacks cd, INPUTRC/HISTFILE/EMACSLOADPATH/GVIMINIT/MYVIMRC/
+// VIMRUNTIME are shell/editor startup or history paths, the
+// FCEDIT/SVN_EDITOR/HGEDITOR/CVSEDITOR/SYSTEMD_EDITOR/SUDO_EDITOR/
+// HGMERGE/SVN_MERGE/KUBECTL_EXTERNAL_DIFF/SYSTEMD_PAGER names are
+// programs other tools launch, and RSYNC_CONNECT_PROG/RSYNC_RSH/
+// PERL5SHELL are transport/shell programs, DBUS_SESSION_BUS_ADDRESS
+// hijacks the session bus, TAR_OPTIONS is command execution
+// (--checkpoint-action) and AWKLIBPATH loads gawk extensions.
+// SHELLOPTS/BASHOPTS stay: probe-verified bash ignores inherited
+// values (readonly, recomputed). DOCKER_TLS_VERIFY stays: presence
+// enables verification. Exact names only: GRADLE_OPTS_EXTRA,
+// MY_DOCKER_HOST, HISTFILE_EXTRA, TAR_OPTIONS_EXTRA and ENV stay.
+//
 // Two AUTH-named variables get a conscious decision, not the
 // substring rule's accident. XAUTHORITY is preserved: it is a
 // path to the X cookie file, not a credential, and a GUI child
@@ -226,8 +249,9 @@ const (
 // (r229/r230), and the full documented ld.so/dyld residual census
 // plus GCONV_PATH/NODE_PATH (r231), the libc/interpreter/
 // build-tool/runtime-hook residuals (r233), the GIT_* family
-// (r234) and the non-GIT twins/plugin/config/build bypass
-// residuals (r236). Exact names only — near-names such as
+// (r234), the non-GIT twins/plugin/config/build bypass
+// residuals (r236) and the JVM-opts/config/daemon/startup/
+// transport residuals (r245). Exact names only — near-names such as
 // LD_AUDIT_FILE or MY_RUBYOPT are ordinary variables.
 var scrubExactEnvNames = map[string]bool{
 	"SSH_AUTH_SOCK":  true,
@@ -450,6 +474,61 @@ var scrubExactEnvNames = map[string]bool{
 	"RUSTC_WORKSPACE_WRAPPER":             true,
 	"CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER": true,
 	"MAVEN_OPTS":                          true,
+	// r245 JVM/build opts (MAVEN_OPTS twins).
+	"GRADLE_OPTS":      true,
+	"SBT_OPTS":         true,
+	"ANT_OPTS":         true,
+	"JAVA_OPTS":        true,
+	"LEIN_JVM_OPTS":    true,
+	"GROOVY_OPTS":      true,
+	"GRADLE_USER_HOME": true,
+	// r245 config/credential substitution.
+	"WGETRC":             true,
+	"CURL_HOME":          true,
+	"NETRC":              true,
+	"GNUPGHOME":          true,
+	"KRB5_CONFIG":        true,
+	"KRB5CCNAME":         true,
+	"KRB5_KTNAME":        true,
+	"LDAPCONF":           true,
+	"LDAPRC":             true,
+	"AWS_CONFIG_FILE":    true,
+	"AWS_CA_BUNDLE":      true,
+	"ANSIBLE_CONFIG":     true,
+	"TF_CLI_CONFIG_FILE": true,
+	// r245 daemon redirect (DOCKER_TLS_VERIFY stays: strengthening).
+	"DOCKER_HOST":      true,
+	"DOCKER_CONTEXT":   true,
+	"DOCKER_CERT_PATH": true,
+	"COMPOSE_FILE":     true,
+	"BUILDKIT_HOST":    true,
+	// r245 shell/editor startup (SHELLOPTS/BASHOPTS stay: bash
+	// ignores inherited values, probe-verified).
+	"CDPATH":        true,
+	"INPUTRC":       true,
+	"HISTFILE":      true,
+	"EMACSLOADPATH": true,
+	"GVIMINIT":      true,
+	"MYVIMRC":       true,
+	"VIMRUNTIME":    true,
+	// r245 editor/merge/pager programs.
+	"FCEDIT":                true,
+	"SVN_EDITOR":            true,
+	"HGEDITOR":              true,
+	"CVSEDITOR":             true,
+	"SYSTEMD_EDITOR":        true,
+	"SUDO_EDITOR":           true,
+	"HGMERGE":               true,
+	"SVN_MERGE":             true,
+	"KUBECTL_EXTERNAL_DIFF": true,
+	"SYSTEMD_PAGER":         true,
+	// r245 transport/session/archive.
+	"RSYNC_CONNECT_PROG":       true,
+	"RSYNC_RSH":                true,
+	"DBUS_SESSION_BUS_ADDRESS": true,
+	"PERL5SHELL":               true,
+	"TAR_OPTIONS":              true,
+	"AWKLIBPATH":               true,
 }
 
 // scrubEnvNamePrefix reports whether an upper-cased name belongs
