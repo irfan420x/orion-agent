@@ -680,6 +680,7 @@ func (t *browserTool) drivePage(ctx context.Context, proc *browserProcess, guard
 	var auth327b cdpAuthRecorder327b
 	var crash329b cdpCrash329b
 	crash329b.init()
+	var loadFail358b cdpLoadFail358b
 	var client *cdpClient
 	client = newCDPClient(ws, func(method string, params json.RawMessage, sessionID string) {
 		switch method {
@@ -690,6 +691,11 @@ func (t *browserTool) drivePage(ctx context.Context, proc *browserProcess, guard
 			if sessionID == "" {
 				docStatus.record(params)
 			}
+		case "Network.loadingFailed":
+			// r358b: main-document network failure evidence
+			// (browser_loadfail358b.go); passive like the
+			// status leg, nothing blocked, no verdict owed.
+			loadFail358b.record(sessionID, params)
 		case "Page.loadEventFired":
 			// r346b: main session only — a child popup/OOPIF
 			// load (Page enabled on children since r325) must
@@ -837,7 +843,7 @@ func (t *browserTool) drivePage(ctx context.Context, proc *browserProcess, guard
 		if ev, ok := crash329b.evidence(); ok {
 			crashEv = "; " + ev
 		}
-		return nil, false, fmt.Errorf("CDP extraction evaluate: %w%s%s%s%s", err, crashEv, dialogs325.drain(), auth327b.drain(), guard.drainContinueFailed328b())
+		return nil, false, fmt.Errorf("CDP extraction evaluate: %w%s%s%s%s%s", err, crashEv, dialogs325.drain(), auth327b.drain(), guard.drainContinueFailed328b(), loadFail358b.drain())
 	}
 	var page browserPage
 	if err := json.Unmarshal([]byte(evalValue), &page); err != nil {
@@ -854,7 +860,7 @@ func (t *browserTool) drivePage(ctx context.Context, proc *browserProcess, guard
 	if err := checkBrowserFinalURL346(ctx, guard, page.URL); err != nil {
 		return nil, false, err
 	}
-	page.Dialogs325 = dialogs325.drain() + guard.drainContinueFailed328b()
+	page.Dialogs325 = dialogs325.drain() + guard.drainContinueFailed328b() + loadFail358b.drain()
 	page.Auth327b = auth327b.drain()
 	return &page, loadTimedOut, nil
 }
