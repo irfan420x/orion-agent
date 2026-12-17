@@ -459,11 +459,31 @@ func readLine(r *bufio.Reader) (line []byte, overlong bool, done bool, err error
 	}
 }
 
+// openTranscriptRead re-opens a transcript for reading with the
+// identity Open() established (statecap25 r274): O_NONBLOCK so a
+// FIFO plant/swap errors instead of blocking the read forever,
+// O_NOFOLLOW + regular-only so a symlink swap cannot redirect
+// reads outside the sessions dir while appends go to the held fd.
+func openTranscriptRead(path string) (*os.File, error) {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return nil, err
+	}
+	if info, serr := f.Stat(); serr != nil || !info.Mode().IsRegular() {
+		_ = f.Close()
+		if serr != nil {
+			return nil, serr
+		}
+		return nil, fmt.Errorf("transcript %q is not a regular file; refusing to load", path)
+	}
+	return f, nil
+}
+
 // scanLocked recounts the file: highest seq, record count, corrupt
 // lines. Callers must hold t.mu.
 func (t *Transcript) scanLocked() error {
 	t.seq, t.count, t.corrupt = 0, 0, 0
-	f, err := os.Open(t.path)
+	f, err := openTranscriptRead(t.path)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil
@@ -513,7 +533,7 @@ func (t *Transcript) rescanLocked() {
 // lines are skipped and counted; only a read error fails the call.
 // Callers must hold t.mu.
 func (t *Transcript) recordsLocked() ([]Record, int, error) {
-	f, err := os.Open(t.path)
+	f, err := openTranscriptRead(t.path)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil, 0, nil
@@ -853,7 +873,7 @@ func statTranscript(path, id string) (Info, error) {
 		return info, err
 	}
 	info.Bytes = st.Size()
-	f, err := os.Open(path)
+	f, err := openTranscriptRead(path)
 	if err != nil {
 		return info, err
 	}

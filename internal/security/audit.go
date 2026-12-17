@@ -294,17 +294,29 @@ func NewAuditLog(path string) (*AuditLog, error) {
 	// O_NONBLOCK: a FIFO planted at the log path must error
 	// (ENXIO, no reader) instead of hanging startup on the
 	// write-only open (statecap20 r268); regular files unaffected.
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|syscall.O_NONBLOCK, 0o600)
+	// statecap25 r274: O_NOFOLLOW + regular-only, matching Append
+	// and the locks — a symlink plant was followed here, then the
+	// path chmod below and recoverTornTail's truncate damaged the
+	// target before verify could refuse. Mode is enforced via the
+	// fd, never the path (swap-proof): a pre-existing
+	// world-readable log is still tightened on open.
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {
 		return nil, fmt.Errorf("security: create audit log %s: %w", path, err)
 	}
+	if info, serr := f.Stat(); serr != nil || !info.Mode().IsRegular() {
+		_ = f.Close()
+		if serr != nil {
+			return nil, fmt.Errorf("security: create audit log %s: %w", path, serr)
+		}
+		return nil, fmt.Errorf("security: create audit log %s: not a regular file; refusing", path)
+	}
+	if err := f.Chmod(0o600); err != nil {
+		_ = f.Close()
+		return nil, fmt.Errorf("security: chmod audit log %s: %w", path, err)
+	}
 	if err := f.Close(); err != nil {
 		return nil, fmt.Errorf("security: close audit log %s: %w", path, err)
-	}
-	// Enforce the file mode on open, not only when created: a
-	// pre-existing world-readable log is tightened.
-	if err := os.Chmod(path, 0o600); err != nil {
-		return nil, fmt.Errorf("security: chmod audit log %s: %w", path, err)
 	}
 	al := &AuditLog{path: path, headPath: path + ".head", lockPath: path + ".lock", key: key}
 	// Exclusive flock for the recover + verify + head-advance: a
@@ -361,7 +373,21 @@ func recoverTornTail(path string) error {
 		// Complete entry, only the newline was lost.
 		return nil
 	}
-	if err := os.Truncate(path, int64(idx+1)); err != nil {
+	// Truncate via an O_NOFOLLOW fd (statecap25 r274): os.Truncate
+	// follows a symlink swapped in after the bounded read and
+	// would cut the target file instead of the log.
+	f, err := os.OpenFile(path, os.O_WRONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return fmt.Errorf("security: truncate torn audit log tail %s: %w", path, err)
+	}
+	defer f.Close()
+	if info, serr := f.Stat(); serr != nil || !info.Mode().IsRegular() {
+		if serr != nil {
+			return fmt.Errorf("security: truncate torn audit log tail %s: %w", path, serr)
+		}
+		return fmt.Errorf("security: truncate torn audit log tail %s: not a regular file; refusing", path)
+	}
+	if err := f.Truncate(int64(idx + 1)); err != nil {
 		return fmt.Errorf("security: truncate torn audit log tail %s: %w", path, err)
 	}
 	return nil

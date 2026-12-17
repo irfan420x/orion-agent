@@ -311,7 +311,21 @@ func (s *Store) writeTranscript(id string, msgs []Message) error {
 }
 
 func (s *Store) readTranscript(id string) ([]Message, error) {
-	f, err := os.Open(s.logPath(id))
+	// statecap25 r274: O_NONBLOCK + regular-only — plain os.Open
+	// blocked forever on a writer-less FIFO at <id>.jsonl, before
+	// the scanner line cap could run. Symlink-to-regular preserved
+	// (metadata follow-variant precedent); refusal takes the
+	// existing read-error leg, missing stays the tamper error.
+	f, err := os.OpenFile(s.logPath(id), os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err == nil {
+		if info, serr := f.Stat(); serr != nil || !info.Mode().IsRegular() {
+			_ = f.Close()
+			if serr != nil {
+				return nil, fmt.Errorf("room: read %s transcript: %w", id, serr)
+			}
+			return nil, fmt.Errorf("room: read %s transcript: not a regular file; refusing to load", id)
+		}
+	}
 	if os.IsNotExist(err) {
 		// Create writes transcript before metadata, so meta
 		// without transcript means deletion/tamper — an error,
