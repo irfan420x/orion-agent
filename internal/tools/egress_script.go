@@ -26,6 +26,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"github.com/irfan/orion/internal/accessmode"
 	"github.com/irfan/orion/internal/launchargs"
@@ -231,7 +232,10 @@ func (r scriptResolver) bindFile(label, hostPath, kind string, unscanned bool) (
 	if err != nil {
 		return permissions.BoundScript{}, refusal("identity-unresolved", "script identity unresolvable: %s file cannot be resolved; cannot approve blind", label)
 	}
-	f, err := os.Open(canon)
+	// statecap30 r279: canon is EvalSymlinks-resolved, so
+	// NOFOLLOW+NONBLOCK — a swap-to-FIFO after resolution
+	// blocked plain os.Open before the regular check below.
+	f, err := os.OpenFile(canon, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return permissions.BoundScript{}, refusal("identity-unresolved", "script identity unresolvable: %s file cannot be read; cannot approve blind", label)
 	}
@@ -244,8 +248,16 @@ func (r scriptResolver) bindFile(label, hostPath, kind string, unscanned bool) (
 	var scanBuf []byte
 	buf := make([]byte, 64*1024)
 	var size int64
-	for {
-		n, rerr := f.Read(buf)
+	// statecap30 r279: hash at most fstat size+1 — a file
+	// growing mid-hash (or swapped content) is identity
+	// change, refused below, not an unbounded read.
+	limit := info.Size() + 1
+	for size < limit {
+		want := buf
+		if rem := limit - size; rem < int64(len(want)) {
+			want = want[:rem]
+		}
+		n, rerr := f.Read(want)
 		if n > 0 {
 			size += int64(n)
 			h.Write(buf[:n])
@@ -263,6 +275,9 @@ func (r scriptResolver) bindFile(label, hostPath, kind string, unscanned bool) (
 		if rerr != nil {
 			return permissions.BoundScript{}, refusal("identity-unresolved", "script identity unresolvable: %s file cannot be read; cannot approve blind", label)
 		}
+	}
+	if size > info.Size() {
+		return permissions.BoundScript{}, refusal("identity-unresolved", "script identity unresolvable: %s file changed while hashing; cannot approve blind", label)
 	}
 	entry := permissions.BoundScript{
 		Label: label,

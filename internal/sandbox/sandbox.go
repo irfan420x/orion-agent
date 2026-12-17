@@ -425,6 +425,49 @@ var etcAllowlist = []string{
 	"passwd", "group", "hosts", "resolv.conf", "nsswitch.conf",
 }
 
+// maxEtcCopyBytes caps one copied /etc file (statecap30 r279);
+// allowlisted files are small host config, passwd included.
+const maxEtcCopyBytes = 4 << 20
+
+// copyEtcFile copies src to dst once (statecap30 r279): src is
+// read O_NONBLOCK regular-only under a byte cap (FIFO/device
+// refused, symlink-to-regular preserved — /etc/resolv.conf is
+// commonly a symlink), dst is O_CREATE|O_EXCL|O_NOFOLLOW so a
+// symlink planted after the caller's Lstat is never followed;
+// an existing dst is the already-copied leg and returns nil.
+func copyEtcFile(dst, src string) error {
+	in, err := os.OpenFile(src, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	if info, err := in.Stat(); err != nil {
+		return err
+	} else if !info.Mode().IsRegular() {
+		return fmt.Errorf("%s is not a regular file; refusing to copy", src)
+	}
+	data, err := io.ReadAll(io.LimitReader(in, maxEtcCopyBytes+1))
+	if err != nil {
+		return err
+	}
+	if len(data) > maxEtcCopyBytes {
+		return fmt.Errorf("%s is over %d bytes; refusing to copy", src, maxEtcCopyBytes)
+	}
+	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0o644)
+	if errors.Is(err, os.ErrExist) {
+		return nil // planted/copied in between: never follow
+	}
+	if err != nil {
+		return err
+	}
+	if _, err := out.Write(data); err != nil {
+		_ = out.Close()
+		_ = os.Remove(dst)
+		return err
+	}
+	return out.Close()
+}
+
 // devAllowlist is the set of device nodes bind-mounted individually
 // into the sandbox's /dev. /dev itself is never bind-mounted: it is
 // a tmpfs with submounts (pts, shm) that refuse the same way.
@@ -994,11 +1037,10 @@ func (c Config) prepareWithOrdering(cmd *exec.Cmd, command string, ord sandboxOr
 		if _, err := os.Lstat(dst); err == nil {
 			continue
 		}
-		data, err := os.ReadFile(filepath.Join("/etc", name))
-		if err != nil {
-			continue // file absent on this host; not fatal
-		}
-		if err := os.WriteFile(dst, data, 0o644); err != nil {
+		if err := copyEtcFile(dst, filepath.Join("/etc", name)); err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				continue // file absent on this host; not fatal
+			}
 			return fmt.Errorf("sandbox: copy /etc/%s: %w", name, err)
 		}
 	}

@@ -24,6 +24,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/irfan/orion/internal/app"
@@ -287,11 +288,19 @@ func improveEvidence(dataDir string, list []skills.Skill, target string) string 
 
 // readBoundedFile reads at most limit bytes, erroring past it.
 func readBoundedFile(path string, limit int64) ([]byte, error) {
-	f, err := os.Open(path)
+	// statecap30 r279: O_NONBLOCK + fd regular-only — plain
+	// os.Open blocked forever on a FIFO plant before the byte
+	// cap applied. Symlink-to-regular (operator-named) preserved.
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
+	if info, err := f.Stat(); err != nil {
+		return nil, err
+	} else if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s is not a regular file; refusing to read", path)
+	}
 	data, err := io.ReadAll(io.LimitReader(f, limit+1))
 	if err != nil {
 		return nil, err

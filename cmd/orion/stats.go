@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"github.com/irfan/orion/internal/config"
 	"github.com/irfan/orion/internal/coststats"
@@ -110,7 +111,21 @@ func loadTurnRecords(cmd string, args []string, dataDir string, allowJSON bool) 
 			return nil, nil, false, fmt.Errorf("stats %s: unknown argument %q (try: orion stats --help)", cmd, args[i])
 		}
 	}
-	f, err := os.Open(logPath)
+	// statecap30 r279: O_NONBLOCK + fd regular-only — a FIFO
+	// plant at oriond.log/--log blocked plain os.Open forever
+	// (ParseLog line cap never reached). Refusal rides the
+	// existing explicit-error / journal-fallback legs.
+	f, err := os.OpenFile(logPath, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err == nil {
+		if info, serr := f.Stat(); serr != nil || !info.Mode().IsRegular() {
+			_ = f.Close()
+			if serr != nil {
+				err = serr
+			} else {
+				err = fmt.Errorf("%s is not a regular file; refusing to read", logPath)
+			}
+		}
+	}
 	switch {
 	case err == nil:
 		var skipped int

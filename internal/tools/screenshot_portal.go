@@ -46,6 +46,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -180,18 +181,25 @@ func (t *screenshotTool) copyPortalCapture(uri, rawPath string) error {
 	if err != nil {
 		return err
 	}
-	info, err := os.Stat(src)
-	if err != nil {
-		return fmt.Errorf("portal Screenshot file unreadable: %w", err)
-	}
-	if info.Size() > screenshotMaxRawBytes {
-		return fmt.Errorf("%w: portal capture is %d bytes (cap %d bytes)", errScreenshotRawTooLarge, info.Size(), screenshotMaxRawBytes)
-	}
-	in, err := os.Open(src)
+	// statecap30 r279: O_NONBLOCK + fd regular/size check —
+	// Stat-then-plain-Open re-resolved the name and blocked
+	// forever on a FIFO swap; size now describes the held fd.
+	// Symlink-to-regular (portal-named) preserved.
+	in, err := os.OpenFile(src, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return fmt.Errorf("portal Screenshot file unreadable: %w", err)
 	}
 	defer in.Close()
+	info, err := in.Stat()
+	if err != nil {
+		return fmt.Errorf("portal Screenshot file unreadable: %w", err)
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("portal Screenshot file is not a regular file; refusing to copy")
+	}
+	if info.Size() > screenshotMaxRawBytes {
+		return fmt.Errorf("%w: portal capture is %d bytes (cap %d bytes)", errScreenshotRawTooLarge, info.Size(), screenshotMaxRawBytes)
+	}
 	out, err := os.OpenFile(rawPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
 		return fmt.Errorf("cannot write portal capture: %w", err)

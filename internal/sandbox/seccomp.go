@@ -441,25 +441,42 @@ func probeSeccompLauncherOnce(launcher string) error {
 	return nil
 }
 
+// maxSeccompLauncherBytes caps the staged launcher copy
+// (statecap30 r279); the real helper is a small static binary.
+const maxSeccompLauncherBytes = 64 << 20
+
 // installSeccompLauncher copies the launcher binary into the chroot
 // root as /orion-seccomp, so the wrapper can exec it after chroot.
 // The copy is atomic (temp file + rename) so concurrent Prepares
 // sharing one root cannot interleave, and a stale copy from an older
 // launcher build is replaced on every Prepare.
 func installSeccompLauncher(launcher, newRoot string) error {
-	src, err := os.Open(launcher)
+	// statecap30 r279: O_NONBLOCK + fd regular-only + copy
+	// cap — plain os.Open blocked on a FIFO launcher and
+	// unbounded io.Copy let a device fill the chroot disk.
+	src, err := os.OpenFile(launcher, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return fmt.Errorf("open launcher %q: %w", launcher, err)
 	}
 	defer src.Close()
+	if info, err := src.Stat(); err != nil {
+		return fmt.Errorf("stat launcher %q: %w", launcher, err)
+	} else if !info.Mode().IsRegular() {
+		return fmt.Errorf("launcher %q is not a regular file; refusing to stage", launcher)
+	} else if info.Size() > maxSeccompLauncherBytes {
+		return fmt.Errorf("launcher %q is %d bytes (cap %d); refusing to stage", launcher, info.Size(), maxSeccompLauncherBytes)
+	}
 	tmp, err := os.CreateTemp(newRoot, ".orion-seccomp-*")
 	if err != nil {
 		return fmt.Errorf("stage launcher: %w", err)
 	}
 	tmpName := tmp.Name()
 	defer os.Remove(tmpName) // no-op after a successful rename
-	if _, err := io.Copy(tmp, src); err != nil {
+	if n, err := io.Copy(tmp, io.LimitReader(src, maxSeccompLauncherBytes+1)); err != nil || n > maxSeccompLauncherBytes {
 		tmp.Close()
+		if err == nil {
+			err = fmt.Errorf("launcher over %d bytes", maxSeccompLauncherBytes)
+		}
 		return fmt.Errorf("stage launcher: %w", err)
 	}
 	if err := tmp.Chmod(0o755); err != nil {
