@@ -352,23 +352,12 @@ func (t *browserTool) executeSession(ctx context.Context, a browserargs.Args) (T
 		}
 		return ToolResult{Text: fmt.Sprintf("Browser session (%s) snapshot:\n%s", conn.engine(), snap)}, nil
 	case "click":
-		raw, err := conn.evaluate(runCtx, browserClickScriptBound297(t.deps.AccessMode, a.Selector, a.Text, a.ExpectOrigin, boundIdentity297))
+		// r312: trusted BiDi pointer press when the conn supports
+		// it (probe-then-act, browser_trusted312.go); legacy DOM
+		// click otherwise / pre-dispatch fallback only.
+		res, trusted312, err := t.browserClick312(runCtx, conn, a, boundIdentity297)
 		if err != nil {
-			return ToolResult{}, t.sessionError("execution", "click via %s: %v", conn.engine(), err)
-		}
-		var res struct {
-			OK       bool   `json:"ok"`
-			Error    string `json:"error"`
-			Tag      string `json:"tag"`
-			Text     string `json:"text"`
-			Selector string `json:"selector"`
-			Checked  *bool  `json:"checked"`
-		}
-		if err := json.Unmarshal([]byte(raw), &res); err != nil {
-			return ToolResult{}, t.sessionError("execution", "click: undecodable page reply")
-		}
-		if !res.OK {
-			return ToolResult{}, t.sessionError("denied", "click refused: %s", sanitizeSessionField(res.Error, 300))
+			return ToolResult{}, err
 		}
 		if err := settle(); err != nil {
 			return ToolResult{}, t.sessionError("execution", "%v", err)
@@ -387,8 +376,12 @@ func (t *browserTool) executeSession(ctx context.Context, a browserargs.Args) (T
 		if label == "" {
 			label = selector
 		}
-		return ToolResult{Text: fmt.Sprintf("Browser session (%s): clicked <%s> %s (%s).%s%s Snapshot again to see the result.",
-			conn.engine(), sanitizeSessionField(res.Tag, 32), label, selector,
+		trustedNote312 := ""
+		if trusted312 {
+			trustedNote312 = " via trusted input"
+		}
+		return ToolResult{Text: fmt.Sprintf("Browser session (%s): clicked <%s> %s (%s)%s.%s%s Snapshot again to see the result.",
+			conn.engine(), sanitizeSessionField(res.Tag, 32), label, selector, trustedNote312,
 			browserClickChecked309(res.Checked), landed)}, nil
 	case "type":
 		raw, err := conn.evaluate(runCtx, browserTypeScriptBound297(t.deps.AccessMode, a.Selector, a.Value, a.ExpectOrigin, boundIdentity297))
@@ -1317,6 +1310,14 @@ func browserClickScriptForMode(mode accessmode.Mode, selector, text, expectOrigi
 // snapshot-identity leg: identity nil keeps the script
 // byte-identical to the unbound form.
 func browserClickScriptBound297(mode accessmode.Mode, selector, text, expectOrigin string, identity *browserElementIdentity297) string {
+	return browserClickScriptBound297Mode312(mode, selector, text, expectOrigin, identity, false)
+}
+
+// browserClickScriptBound297Mode312 adds the r312 probe mode:
+// probe=true replaces only the final DOM click with a coords
+// return (trusted input, browser_trusted312.go); every guard
+// before it is identical. probe=false is byte-identical legacy.
+func browserClickScriptBound297Mode312(mode accessmode.Mode, selector, text, expectOrigin string, identity *browserElementIdentity297, probe312 bool) string {
 	find := browserFindScript
 	if mode.Full() {
 		find = strings.Replace(find,
@@ -1419,10 +1420,7 @@ func browserClickScriptBound297(mode accessmode.Mode, selector, text, expectOrig
   if (err) return JSON.stringify({ok: false, error: err});
   err = gate306(found.el);
   if (err) return JSON.stringify({ok: false, error: err});
-  found.el.click();
-  // r309: post-click toggle state read back in the same turn
-  // (a reverting handler must not read as a landed toggle).
-  return JSON.stringify(Object.assign(describe(found.el), checked309(found.el)));
+` + browserClickAct312(probe312) + `
 })()`
 }
 
