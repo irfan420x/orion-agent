@@ -202,6 +202,9 @@ func observationLoopStubResult(toolName string) string {
 // ("already failed N times") is wrong for the observation loop, whose
 // captures succeeded — they just stopped being evidence.
 func trippedGuardReason(e *FailLoopError) string {
+	if e != nil && e.DesktopFailFast {
+		return "the desktop fail-fast guard (launch and browser both failed this turn; observation retries refused)"
+	}
 	if e != nil && e.ObservationLoop {
 		return fmt.Sprintf("the observation-loop guard (%d consecutive screenshot/ground captures returned unchanged evidence with no intervening action)", e.Attempts)
 	}

@@ -332,6 +332,32 @@ func (a *Agent) executeToolWave(ctx context.Context, step int, wave []model.Tool
 			}
 			continue
 		}
+		// Desktop fail-fast guard (round 305): launch and browser
+		// both failed this turn — screenshot/ground retries cannot
+		// open the page and only burn steps. Refused here, before
+		// the gate and execution; first refusal is a steering stub
+		// with both reasons verbatim (deduped bookkeeping), a
+		// further observation request trips and ends the turn.
+		if stub, loopErr := state.checkDesktopFailFast(tc.Name); loopErr != nil {
+			a.logf("step %d: desktop fail-fast guard stopped the turn: tool %q requested again after launch+browser both failed", step, tools.BoundEchoedName(foldedName))
+			prepared[i] = &preparedToolCall{
+				tc: tc, eventName: tc.Name,
+				result:      tools.TextOnly(fmt.Sprintf("Error: tool %q was not executed: the turn was stopped by the desktop fail-fast guard (launch and browser both failed this turn). Whether the page opened is unknown; report the failure to the owner with the exact reasons already above.", tools.BoundEchoedName(foldedName))),
+				failed:      true,
+				done:        true,
+				loopRefused: true,
+			}
+			continue
+		} else if stub {
+			a.logf("step %d: desktop fail-fast guard refused observation tool %q after launch+browser both failed", step, tools.BoundEchoedName(foldedName))
+			prepared[i] = &preparedToolCall{
+				tc: tc, eventName: tc.Name,
+				result:  tools.TextOnly(state.desktopFailFastStubResult(tc.Name)),
+				done:    true,
+				deduped: true,
+			}
+			continue
+		}
 		// Observation-loop guard (round 290): repeated screenshot/
 		// ground captures with unchanged evidence and no intervening
 		// action are refused here, before the gate (no repeat

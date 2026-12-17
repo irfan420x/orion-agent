@@ -410,6 +410,15 @@ func (a *Agent) executePreparedToolCall(ctx context.Context, p *preparedToolCall
 		// error — outcome honesty must not depend on the
 		// payload text.
 		toolFailed = res.Failed
+		if res.Failed {
+			// Round 305: an in-band failure logged nothing, so
+			// errors.log had no entry and the reason was lost
+			// (live: screenshot x2 fail, no screenshot line).
+			// Log the bounded verbatim reason like a typed
+			// error; the "failed" word routes it through the
+			// errlog tee into errors.log.
+			a.logf("tool %q failed (in-band): %s", tc.Name, inBandFailureReason(result))
+		}
 		if res.Usage != nil {
 			// Tool-incurred spend (aux vision): count it in the
 			// turn budget via side-channel usage.

@@ -110,6 +110,9 @@ type toolTurnState struct {
 	// obs is the round-290 screenshot/ground no-progress loop state
 	// (browserloop290.go).
 	obs obsLoopState
+	// ff is the round-305 launch+browser fail-fast state
+	// (browserfailfast305.go).
+	ff desktopFailFastState
 }
 
 // FailLoopError stops a turn whose model kept retrying an
@@ -134,9 +137,18 @@ type FailLoopError struct {
 	// steering stub and then requested again. Attempts is how many
 	// consecutive observation successes preceded the stop.
 	ObservationLoop bool
+	// DesktopFailFast marks the round-305 stop: launch and browser
+	// both failed this turn, observation was refused with a
+	// steering stub, and screenshot/ground was requested again.
+	// LastError carries both failure reasons.
+	DesktopFailFast bool
 }
 
 func (e *FailLoopError) Error() string {
+	if e.DesktopFailFast {
+		return fmt.Sprintf("core: stopped by desktop fail-fast: launch and browser both failed this turn and observation was requested again after a no-retry warning (last tool %q); whether the page opened is unknown; failure reasons: %s — report the failure to the owner or change the approach",
+			e.Tool, e.LastError)
+	}
 	if e.ObservationLoop {
 		return fmt.Sprintf("core: stopped an observation loop: %d consecutive screenshot/ground captures returned unchanged evidence with no intervening action and observation was requested again after a no-progress warning (last tool %q) — act on the evidence already gathered, change the approach, or ask the owner how to proceed",
 			e.Attempts, e.Tool)
@@ -516,6 +528,9 @@ func (s *toolTurnState) identicalAllowance(toolName, arguments string) int {
 // answer from what it has, and a batch of sibling fetches over
 // budget is one decision, not an error loop.
 func (s *toolTurnState) recordOutcome(toolName, arguments string, countAsFailure, countSameError bool, resultText string) {
+	// Round 305: fold launch/browser legs into the fail-fast guard
+	// on every outcome (failure arms a leg, success clears it).
+	s.recordDesktopOutcome(toolName, countAsFailure, resultText)
 	key := failKey(toolName, arguments)
 	if countAsFailure {
 		s.failures[key]++
