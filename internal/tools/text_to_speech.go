@@ -413,6 +413,13 @@ func (t *textToSpeechTool) synthesize(ctx context.Context, text, voice, outDir s
 	// otherwise outlive the kill of the direct child and hold
 	// the stderr pipe open, leaving cmd.Run blocked until the
 	// grandchild exits. WaitDelay bounds the wait regardless.
+	// Cancel only fires while the direct child is still
+	// running, so a synthesizer that forks a grandchild and
+	// exits first orphaned it — stderr-holding after
+	// WaitDelay, stderr-detached on a clean return (r330b,
+	// snaporphan r327 residual). The contract is a finished
+	// WAV on exit; no descendant may legitimately survive,
+	// so the group is killed unconditionally after Run.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error {
 		if cmd.Process == nil {
@@ -421,7 +428,14 @@ func (t *textToSpeechTool) synthesize(ctx context.Context, text, voice, outDir s
 		return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 	}
 	cmd.WaitDelay = 2 * time.Second
-	if err := cmd.Run(); err != nil {
+	runErr := cmd.Run()
+	// r330b: kill the group unconditionally (ESRCH-safe no-op
+	// when empty). Error semantics unchanged: ErrWaitDelay is
+	// still returned for a pipe-holding grandchild, as r327 kept.
+	if cmd.Process != nil {
+		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+	}
+	if err := runErr; err != nil {
 		if runCtx.Err() == context.DeadlineExceeded && ctx.Err() == nil {
 			return "", 0, 0, fmt.Errorf("speech synthesizer %q timed out after %s; nothing saved", argv[0], timeout)
 		}
