@@ -687,6 +687,7 @@ func (t *browserTool) drivePage(ctx context.Context, proc *browserProcess, guard
 	var frameNav368 cdpFrameNav368
 	var withinDoc370 cdpWithinDoc370
 	var wsHandshakeResp375 cdpWSHandshakeResp375
+	var frameAttach372 cdpFrameAttach372
 	var client *cdpClient
 	client = newCDPClient(ws, func(method string, params json.RawMessage, sessionID string) {
 		switch method {
@@ -764,6 +765,15 @@ func (t *browserTool) drivePage(ctx context.Context, proc *browserProcess, guard
 			// fallback shape if sync wiring is dropped
 			// (browser_withindoc370.go).
 			withinDoc370.record(sessionID, params)
+		case "Page.frameAttached":
+			// r372, restored r374, restored again r376
+			// (dropped by the ae03fb81 wshandshakeresp
+			// stale-base whole-file promotion):
+			// embedded-frame attach evidence, counted
+			// inline via onEventSync below; this async
+			// case is the fallback shape if sync wiring
+			// is dropped (browser_frameattach372.go).
+			frameAttach372.record(sessionID, params)
 		case "Network.webSocketHandshakeResponseReceived":
 			// r375: main-session refused WebSocket upgrade
 			// evidence (browser_wshandshakeresp375.go);
@@ -797,6 +807,10 @@ func (t *browserTool) drivePage(ctx context.Context, proc *browserProcess, guard
 	// r371: framenavigated368's frameNavigated case composed
 	// here too (restored after the r369 whole-file drop),
 	// never whole-file.
+	// r376: frameattach372's frameAttached case restored
+	// here too (dropped again by ae03fb81 wshandshakeresp
+	// stale-base promotion); scoped pin guards all six legs
+	// plus the wsHandshakeResp375 async leg.
 	// r373: withindoc370's navigatedWithinDocument case
 	// restored here too (dropped by b6a783b9 framenavwire
 	// stale-base promotion); r370 scoped union pin guards
@@ -826,6 +840,13 @@ func (t *browserTool) drivePage(ctx context.Context, proc *browserProcess, guard
 			// never decoded, frameId attribution
 			// internal only.
 			withinDoc370.record(sessionID, params)
+			return true
+		case "Page.frameAttached":
+			// r372/r374/r376: cheap count inline (wire
+			// order, never overflow-dropped); frameId
+			// never decoded, parentFrameId presence
+			// only, never echoed.
+			frameAttach372.record(sessionID, params)
 			return true
 		}
 		return false
@@ -953,7 +974,7 @@ func (t *browserTool) drivePage(ctx context.Context, proc *browserProcess, guard
 		if ev := interstitial359.drain(); ev != "" {
 			interEv = "; " + ev
 		}
-		return nil, false, fmt.Errorf("CDP extraction evaluate: %w%s%s%s%s%s%s", err, crashEv, interEv, dialogs325.drain(), auth327b.drain(), guard.drainContinueFailed328b(), loadFail358b.drain()+cdpLog360.drain()+windowOpen364b.drain()+frameNav368.drain()+withinDoc370.drain()+wsHandshakeResp375.drain())
+		return nil, false, fmt.Errorf("CDP extraction evaluate: %w%s%s%s%s%s%s", err, crashEv, interEv, dialogs325.drain(), auth327b.drain(), guard.drainContinueFailed328b(), loadFail358b.drain()+cdpLog360.drain()+windowOpen364b.drain()+frameNav368.drain()+withinDoc370.drain()+wsHandshakeResp375.drain()+frameAttach372.drain())
 	}
 	var page browserPage
 	if err := json.Unmarshal([]byte(evalValue), &page); err != nil {
@@ -970,7 +991,7 @@ func (t *browserTool) drivePage(ctx context.Context, proc *browserProcess, guard
 	if err := checkBrowserFinalURL346(ctx, guard, page.URL); err != nil {
 		return nil, false, err
 	}
-	page.Dialogs325 = dialogs325.drain() + guard.drainContinueFailed328b() + loadFail358b.drain() + cdpLog360.drain() + windowOpen364b.drain() + frameNav368.drain() + withinDoc370.drain() + wsHandshakeResp375.drain()
+	page.Dialogs325 = dialogs325.drain() + guard.drainContinueFailed328b() + loadFail358b.drain() + cdpLog360.drain() + windowOpen364b.drain() + frameNav368.drain() + withinDoc370.drain() + wsHandshakeResp375.drain() + frameAttach372.drain()
 	page.Auth327b = auth327b.drain()
 	page.Interstitial359 = interstitial359.drain()
 	return &page, loadTimedOut, nil

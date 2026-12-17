@@ -91,4 +91,20 @@ func TestBrowserFrameAttach372WiringPinned(t *testing.T) {
 	if !strings.Contains(s, "var frameAttach372 cdpFrameAttach372") {
 		t.Fatal("browser.go missing frameAttach372 var")
 	}
+	// r376: ae03fb81 dropped this leg while adding
+	// wsHandshakeResp375; guard that leg too so the next
+	// stale-base promotion cannot drop either side of the
+	// union silently.
+	if n := strings.Count(s, `case "Network.webSocketHandshakeResponseReceived":`); n != 1 {
+		t.Fatalf("browser.go has %d webSocketHandshakeResponseReceived cases, want 1", n)
+	}
+	if n := strings.Count(s, "wsHandshakeResp375.record(sessionID, params)"); n != 1 {
+		t.Fatalf("browser.go has %d wsHandshakeResp375.record calls, want 1", n)
+	}
+	if n := strings.Count(s, "wsHandshakeResp375.drain()"); n != 2 {
+		t.Fatalf("browser.go has %d wsHandshakeResp375.drain() calls, want 2 (success + evaluate-error)", n)
+	}
+	if !strings.Contains(s, "var wsHandshakeResp375 cdpWSHandshakeResp375") {
+		t.Fatal("browser.go missing wsHandshakeResp375 var")
+	}
 }
