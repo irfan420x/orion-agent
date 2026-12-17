@@ -1087,6 +1087,15 @@ func (t *webFetchTool) Execute(ctx context.Context, args json.RawMessage) (strin
 	if truncated {
 		body = body[:maxBytes]
 	}
+	// Declared utf-16 text decodes before binary detection
+	// (r323b): it contains NULs, which the binary fallback would
+	// reject although the server declared text. Only a declared
+	// charset or UTF-16 BOM takes this path; everything else
+	// still faces magic/NUL detection on the raw bytes.
+	utf16Decoded := false
+	if decoded, ok := decodeUTF16Fetch(body, resp.Header.Get("Content-Type")); ok {
+		body, utf16Decoded = decoded, true
+	}
 	// Binary bodies are an error, never raw bytes as text (F-A22-22):
 	// magic bytes name the kind, and the error names what to do
 	// instead — Orion has no tool that reads PDF/images/archives,
@@ -1106,6 +1115,12 @@ func (t *webFetchTool) Execute(ctx context.Context, args json.RawMessage) (strin
 	// model sees clean text / a compact JSON summary, capped at
 	// roughly maxBytes/4 chars, instead of up to maxBytes of raw
 	// markup or API metadata.
+	// Transcode the declared charset to UTF-8 (r323b):
+	// windows-1252/iso-8859-1 and meta-sniffed pages otherwise
+	// reach extraction as invalid UTF-8/mojibake.
+	if !utf16Decoded {
+		body = decodeFetchCharset(body, resp.Header.Get("Content-Type"))
+	}
 	full := extractFetchText(body, resp.Header.Get("Content-Type"))
 	// A non-empty body that extracts to nothing is reported with
 	// the marker, never as a bare "" (F-A22-1): the fetch worked,
