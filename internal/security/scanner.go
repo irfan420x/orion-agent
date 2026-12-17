@@ -195,32 +195,32 @@ var (
 	// Credential arrays (r232): Orion's own provider-pool shape
 	// {"api_keys": ["...", "..."]} (config.go APIKeys), and the
 	// same shape under singular/plural/camel credential keys.
-	// Group 1 is the key, group 2 the separator including "[",
-	// group 3 the array body; each quoted element of 4+
-	// characters is redacted, structure kept. Brackets are
-	// required, so scalar counts (api_keys=2, tokens: 12345)
-	// never match; counter keys (max_tokens/totalTokens) are
-	// skipped by isCounterArrayKey even in array form.
-	// Unquoted YAML-flow elements (r233, whole-element r239)
-	// are redacted by arrayElementSpans under a length/letter
-	// guard. The body may contain already-redacted elements
-	// ("[REDACTED]") and nested "[...]" elements (r243, bounded
-	// depth — RE2 has no recursion) so a partially redacted or
-	// nested array does not truncate at the first inner "]"
-	// and leak later elements.
-	arrayAssignmentRe = regexp.MustCompile(`(?i)\b((?:[a-z0-9]+[_-])*(?:api[_-]?keys?|access[_-]?keys?|secret[_-]?keys?|private[_-]?keys?|(?:encryption|signing|master|session|consumer|license|licence|auth|shared)[_-]?keys?|tokens?|passwords?|passwd|secrets?)|(?-i:[A-Za-z][A-Za-z0-9]*(?:Tokens?|Secrets?|Passwords?|Passwd)))((?:["']?\s*:\s*(?:(?:&[A-Za-z0-9_-]+|!!?[A-Za-z][A-Za-z0-9]*)[ \t]+)?\[|["']?\s*=\s*\[))((?:\[(?:[^\[\]]|\[(?:[^\[\]]|\[[^\[\]]*\])*\])*\]|[^\]])*)\]`)
+	// arrayHeaderRe group 1 is the key, group 2 the separator
+	// including "["; the body is found by findFlowArrays, a
+	// quote/triple/bracket-aware matching-bracket scan (r246:
+	// the old bounded-depth body regex was quote-blind, so a
+	// quoted element containing "]" truncated the whole array
+	// and nesting past its depth cap leaked later elements).
+	// Brackets are required, so scalar counts (api_keys=2,
+	// tokens: 12345) never match; counter keys
+	// (max_tokens/totalTokens) are skipped by isCounterArrayKey
+	// even in array form. Elements are judged by
+	// arrayElementSpans under the length/letter guards.
+	arrayHeaderRe = regexp.MustCompile(`(?i)\b((?:[a-z0-9]+[_-])*(?:api[_-]?keys?|access[_-]?keys?|secret[_-]?keys?|private[_-]?keys?|(?:encryption|signing|master|session|consumer|license|licence|auth|shared)[_-]?keys?|tokens?|passwords?|passwd|secrets?)|(?-i:[A-Za-z][A-Za-z0-9]*(?:Tokens?|Secrets?|Passwords?|Passwd)))((?:["']?\s*:\s*(?:(?:&[A-Za-z0-9_-]+|!!?[A-Za-z][A-Za-z0-9]*)[ \t]+)?\[|["']?\s*=\s*\[))`)
 
 	// Credential arrays in YAML block form (r233):
 	//   api_keys:
 	//     - opaque...
-	// Group 1 is the line prefix, group 2 the key, group 3
-	// the colon and newline, group 4 the "- item" lines.
-	// Same key set and counter guard as the flow form.
-	// Blank/comment lines before or between items (r241) do
-	// not end a YAML block sequence, so they are part of the
-	// item group and pass through verbatim; a following
-	// mapping key line still ends the match.
-	blockArrayRe = regexp.MustCompile(`(?im)^([ \t]*(?:-[ \t]+)?)((?:[a-z0-9]+[_-])*(?:api[_-]?keys?|access[_-]?keys?|secret[_-]?keys?|private[_-]?keys?|(?:encryption|signing|master|session|consumer|license|licence|auth|shared)[_-]?keys?|tokens?|passwords?|passwd|secrets?)|(?-i:[A-Za-z][A-Za-z0-9]*(?:Tokens?|Secrets?|Passwords?|Passwd)))(["']?[ \t]*:[ \t]*(?:(?:&[A-Za-z0-9_-]+|!!?[A-Za-z][A-Za-z0-9]*)[ \t]*)?\n)((?:(?:[ \t]*(?:#[^\n]*)?\n)*[ \t]*-[ \t]+[^\n]*(?:\n|$))+)`)
+	// blockHeaderRe matches one header line (group 1 prefix,
+	// group 2 key); the item block is collected by
+	// processCredentialBlockArrays (r246: mapping continuation
+	// lines, block-scalar and multiline triple-quoted items
+	// included, where the old dash-lines-only regex leaked
+	// non-credential mapping values whole). Same key set and
+	// counter guard as the flow form. Blank/comment lines
+	// before or between items (r241) do not end a YAML block
+	// sequence; a dedented sibling key line still ends it.
+	blockHeaderRe = regexp.MustCompile(`(?i)^([ \t]*(?:-[ \t]+)?)((?:[a-z0-9]+[_-])*(?:api[_-]?keys?|access[_-]?keys?|secret[_-]?keys?|private[_-]?keys?|(?:encryption|signing|master|session|consumer|license|licence|auth|shared)[_-]?keys?|tokens?|passwords?|passwd|secrets?)|(?-i:[A-Za-z][A-Za-z0-9]*(?:Tokens?|Secrets?|Passwords?|Passwd)))["']?[ \t]*:[ \t]*(?:(?:&[A-Za-z0-9_-]+|!!?[A-Za-z][A-Za-z0-9]*)[ \t]*)?(?:#[^\n]*)?$`)
 
 	// YAML block-scalar and anchor/tag credential values
 	// (r244): "password: |\n  <v>", "api_key: >-\n  <v>",
@@ -744,10 +744,12 @@ func bracketWrapped(elem string) bool {
 		}
 		switch c {
 		case '"', '\'':
-			quote = c
-			if i+3 <= len(elem) && elem[i:i+3] == strings.Repeat(string(c), 3) {
-				triple = true
-				i += 2
+			if quoteOpens(elem, i) {
+				quote = c
+				if i+3 <= len(elem) && elem[i:i+3] == strings.Repeat(string(c), 3) {
+					triple = true
+					i += 2
+				}
 			}
 		case '[':
 			depth++
@@ -761,6 +763,445 @@ func bracketWrapped(elem string) bool {
 	return depth == 0
 }
 
+// isMetadataKey reports whether a mapping key inside a
+// credential array carries metadata rather than the secret
+// itself (r246): {name: production, scope: readonly,
+// value: <secret>} keeps name/scope and redacts value.
+// Normalised (lowercase alphanumerics) exact match only, so
+// value/data/key/auth and unknown keys are still judged.
+func isMetadataKey(key string) bool {
+	var norm strings.Builder
+	for _, r := range strings.ToLower(key) {
+		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' {
+			norm.WriteRune(r)
+		}
+	}
+	switch norm.String() {
+	case "name", "id", "type", "kind", "scope", "provider",
+		"model", "enabled", "disabled", "created", "createdat",
+		"updated", "updatedat", "expires", "expiresat", "expiry",
+		"version", "format", "algorithm", "alg", "region", "env",
+		"environment", "label", "description", "owner", "user",
+		"username", "account", "project", "role", "status", "url",
+		"endpoint", "host", "path", "method", "priority", "weight",
+		"limit", "count", "total":
+		return true
+	}
+	return false
+}
+
+// isCredentialKeyName reports whether a mapping key is itself
+// credential-named (r246), so its value gets the assignment
+// floor (4+) instead of the unquoted-element guard:
+// {token: alpha} redacts like token: alpha does, while
+// {value: alpha} stays under the element guard.
+func isCredentialKeyName(key string) bool {
+	var norm strings.Builder
+	for _, r := range strings.ToLower(key) {
+		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' {
+			norm.WriteRune(r)
+		}
+	}
+	n := norm.String()
+	for _, suffix := range []string{
+		"apikey", "apikeys", "accesskey", "secretkey", "privatekey",
+		"encryptionkey", "signingkey", "masterkey", "sessionkey",
+		"consumerkey", "licensekey", "licencekey", "authkey",
+		"sharedkey", "sessionid", "phpsessid", "jsessionid",
+		"token", "tokens", "secret", "secrets", "password",
+		"passwords", "passwd", "pass", "pwd",
+	} {
+		if strings.HasSuffix(n, suffix) {
+			return true
+		}
+	}
+	return false
+}
+
+// quoteOpens reports whether a quote at s[i] opens a quoted
+// string rather than sitting inside an unquoted word (r246):
+// an apostrophe in "don't12345" must not swallow the closing
+// bracket of the surrounding array. A quote after whitespace
+// or a structural opener/separator opens; one glued to a
+// word character does not.
+func quoteOpens(s string, i int) bool {
+	if i == 0 {
+		return true
+	}
+	switch s[i-1] {
+	case ' ', '\t', '\r', '\n', '[', '{', ',', ':', '=', '(':
+		return true
+	}
+	return false
+}
+
+// topLevelSegments splits s on top-level commas (quote/triple
+// and brace/bracket-depth aware), returning raw segment bounds.
+func topLevelSegments(s string) [][2]int {
+	var segs [][2]int
+	segStart := 0
+	depth := 0
+	var quote byte
+	triple := false
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if quote != 0 {
+			if triple {
+				if i+3 <= len(s) && s[i:i+3] == strings.Repeat(string(quote), 3) {
+					quote, triple = 0, false
+					i += 2
+				}
+			} else if c == '\\' {
+				i++
+			} else if c == quote || c == '\n' {
+				quote = 0
+			}
+			continue
+		}
+		switch c {
+		case '"', '\'':
+			if quoteOpens(s, i) {
+				quote = c
+				if i+3 <= len(s) && s[i:i+3] == strings.Repeat(string(c), 3) {
+					triple = true
+					i += 2
+				}
+			}
+		case '{', '[':
+			depth++
+		case '}', ']':
+			if depth > 0 {
+				depth--
+			}
+		case ',':
+			if depth == 0 {
+				segs = append(segs, [2]int{segStart, i})
+				segStart = i + 1
+			}
+		}
+	}
+	segs = append(segs, [2]int{segStart, len(s)})
+	return segs
+}
+
+// wrappedBy reports whether elem is one balanced open...close
+// element, quote/triple aware so a closer inside quotes does
+// not end it (r246, mapping analogue of bracketWrapped).
+func wrappedBy(elem string, open, close byte) bool {
+	if len(elem) < 2 || elem[0] != open || elem[len(elem)-1] != close {
+		return false
+	}
+	depth := 0
+	var quote byte
+	triple := false
+	for i := 0; i < len(elem); i++ {
+		c := elem[i]
+		if quote != 0 {
+			if triple {
+				if i+3 <= len(elem) && elem[i:i+3] == strings.Repeat(string(quote), 3) {
+					quote, triple = 0, false
+					i += 2
+				}
+			} else if c == '\\' {
+				i++
+			} else if c == quote || c == '\n' {
+				quote = 0
+			}
+			continue
+		}
+		switch c {
+		case '"', '\'':
+			if quoteOpens(elem, i) {
+				quote = c
+				if i+3 <= len(elem) && elem[i:i+3] == strings.Repeat(string(c), 3) {
+					triple = true
+					i += 2
+				}
+			}
+		case open:
+			depth++
+		case close:
+			depth--
+			if depth == 0 && i != len(elem)-1 {
+				return false
+			}
+		}
+	}
+	return depth == 0
+}
+
+// parseMappingEntry parses "key: value" (and, when allowEq,
+// "key=value" / JSON-style "key":value) at the start of s,
+// returning the unquoted key and the offset of the value.
+// A colon only separates when followed by space, end of
+// string, or (flow form) a quote/bracket, so a plain scalar
+// like "https://host" is not a mapping entry.
+func parseMappingEntry(s string, allowEq bool) (string, int, bool) {
+	i := 0
+	for i < len(s) && (s[i] == ' ' || s[i] == '\t') {
+		i++
+	}
+	if i >= len(s) {
+		return "", 0, false
+	}
+	var key string
+	if s[i] == '"' || s[i] == '\'' {
+		start, end, next, ok := quotedSpan(s, i)
+		if !ok {
+			return "", 0, false
+		}
+		key = s[start:end]
+		i = next
+		for i < len(s) && (s[i] == ' ' || s[i] == '\t') {
+			i++
+		}
+		if i >= len(s) || (s[i] != ':' && !(allowEq && s[i] == '=')) {
+			return "", 0, false
+		}
+		i++
+	} else {
+		sep := -1
+		for j := i; j < len(s); j++ {
+			c := s[j]
+			if c == ':' {
+				if j+1 >= len(s) || s[j+1] == ' ' || s[j+1] == '\t' ||
+					allowEq && (s[j+1] == '"' || s[j+1] == '\'' || s[j+1] == '[' || s[j+1] == '{') {
+					sep = j
+				}
+				break
+			}
+			if allowEq && c == '=' {
+				sep = j
+				break
+			}
+			if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' ||
+				c >= '0' && c <= '9' || c == '_' || c == '-' ||
+				c == '.' || c == ' ') {
+				return "", 0, false
+			}
+		}
+		if sep < 0 {
+			return "", 0, false
+		}
+		key = strings.TrimSpace(s[i:sep])
+		if key == "" {
+			return "", 0, false
+		}
+		i = sep + 1
+	}
+	for i < len(s) && (s[i] == ' ' || s[i] == '\t') {
+		i++
+	}
+	return key, i, true
+}
+
+// mappingValueSpans returns the secret spans of one mapping
+// value (r246), relative to v (already left-trimmed):
+// quoted/triple content, nested array/mapping elements
+// recursively, or an unquoted scalar under the element guard
+// (assignment floor for credential-named keys). A trailing
+// YAML comment is kept verbatim.
+func mappingValueSpans(v string, credKey bool) [][2]int {
+	if v == "" {
+		return nil
+	}
+	// Anchor/tag value ("&a <v>"): judge the value, keep anchor.
+	if strings.HasPrefix(v, "&") || strings.HasPrefix(v, "!") {
+		if i := strings.IndexAny(v, " \t"); i >= 0 {
+			off := i + 1
+			for off < len(v) && (v[off] == ' ' || v[off] == '\t') {
+				off++
+			}
+			var spans [][2]int
+			for _, sp := range mappingValueSpans(v[off:], credKey) {
+				spans = append(spans, [2]int{off + sp[0], off + sp[1]})
+			}
+			return spans
+		}
+	}
+	core := v[:elementValueEnd(v)]
+	if strings.HasPrefix(core, `"""`) || strings.HasPrefix(core, "'''") {
+		start, end, next, ok := tripleSpan(core, 0)
+		if ok && strings.TrimSpace(core[next:]) == "" {
+			if end-start >= 4 && !strings.EqualFold(strings.Trim(core[start:end], "[]"), "redacted") {
+				return [][2]int{{start, end}}
+			}
+			return nil
+		}
+	} else if core[0] == '"' || core[0] == '\'' {
+		start, end, next, ok := quotedSpan(core, 0)
+		if ok && strings.TrimSpace(core[next:]) == "" {
+			if end-start >= 4 && !strings.EqualFold(strings.Trim(core[start:end], "[]"), "redacted") {
+				return [][2]int{{start, end}}
+			}
+			return nil
+		}
+	} else if bracketWrapped(core) {
+		var spans [][2]int
+		for _, sp := range arrayElementSpans(core[1 : len(core)-1]) {
+			spans = append(spans, [2]int{1 + sp[0], 1 + sp[1]})
+		}
+		return spans
+	} else if wrappedBy(core, '{', '}') {
+		if spans, ok := mappingElementSpans(core); ok {
+			return spans
+		}
+		return nil
+	}
+	end := len(core)
+	for end > 0 && strings.IndexByte(",}]", core[end-1]) >= 0 {
+		end--
+	}
+	if end < 4 || strings.EqualFold(strings.Trim(core[:end], "[]"), "redacted") {
+		return nil
+	}
+	if credKey || qualifiesUnquotedElement(core[:end]) {
+		return [][2]int{{0, end}}
+	}
+	return nil
+}
+
+// mappingElementSpans returns the secret spans of a flow
+// mapping element "{name: primary, value: <secret>}" (r246):
+// metadata values and keys survive, every other value is
+// judged by mappingValueSpans. ok=false when elem is not one
+// balanced mapping, so callers keep their fallback.
+func mappingElementSpans(elem string) ([][2]int, bool) {
+	core := elem[:elementValueEnd(elem)]
+	if !wrappedBy(core, '{', '}') {
+		return nil, false
+	}
+	inner := core[1 : len(core)-1]
+	var spans [][2]int
+	for _, seg := range topLevelSegments(inner) {
+		s, e := seg[0], seg[1]
+		for s < e && (inner[s] == ' ' || inner[s] == '\t' || inner[s] == '\n' || inner[s] == '\r') {
+			s++
+		}
+		for e > s && (inner[e-1] == ' ' || inner[e-1] == '\t' || inner[e-1] == '\n' || inner[e-1] == '\r') {
+			e--
+		}
+		if s >= e {
+			continue
+		}
+		text := inner[s:e]
+		key, valStart, ok := parseMappingEntry(text, true)
+		if !ok {
+			// Set-like element: judge the whole segment.
+			for _, sp := range mappingValueSpans(text, false) {
+				spans = append(spans, [2]int{1 + s + sp[0], 1 + s + sp[1]})
+			}
+			continue
+		}
+		if isMetadataKey(key) {
+			continue
+		}
+		for _, sp := range mappingValueSpans(text[valStart:], isCredentialKeyName(key)) {
+			spans = append(spans, [2]int{1 + s + valStart + sp[0], 1 + s + valStart + sp[1]})
+		}
+	}
+	return spans, true
+}
+
+// flowArrayMatch is one credential flow array found by
+// findFlowArrays: key, whole span, and body span.
+type flowArrayMatch struct {
+	key                string
+	start, end         int
+	bodyStart, bodyEnd int
+}
+
+// findFlowArrays locates credential flow arrays by header
+// regex plus a quote/triple/bracket-aware matching-bracket
+// scan (r246), so quoted "]" and arbitrary nesting depth
+// cannot truncate the body. An unclosed array is not a
+// match (the assignment leg still sees its first chunk, as
+// before). Matches never overlap: an outer array consumes
+// any credential header inside its body.
+func findFlowArrays(text string) []flowArrayMatch {
+	var matches []flowArrayMatch
+	lastEnd := 0
+	for _, loc := range arrayHeaderRe.FindAllStringSubmatchIndex(text, -1) {
+		if len(loc) < 4 || loc[0] < lastEnd {
+			continue
+		}
+		bodyStart := loc[1]
+		depth := 1
+		var quote byte
+		triple := false
+		bodyEnd := -1
+		for i := bodyStart; i < len(text); i++ {
+			c := text[i]
+			if quote != 0 {
+				if triple {
+					if i+3 <= len(text) && text[i:i+3] == strings.Repeat(string(quote), 3) {
+						quote, triple = 0, false
+						i += 2
+					}
+				} else if c == '\\' {
+					i++
+				} else if c == quote || c == '\n' {
+					quote = 0
+				}
+				continue
+			}
+			switch c {
+			case '"', '\'':
+				if quoteOpens(text, i) {
+					quote = c
+					if i+3 <= len(text) && text[i:i+3] == strings.Repeat(string(c), 3) {
+						triple = true
+						i += 2
+					}
+				}
+			case '[':
+				depth++
+			case ']':
+				depth--
+				if depth == 0 {
+					bodyEnd = i
+				}
+			}
+			if bodyEnd >= 0 {
+				break
+			}
+		}
+		if bodyEnd < 0 {
+			continue
+		}
+		matches = append(matches, flowArrayMatch{
+			key: text[loc[2]:loc[3]], start: loc[0], end: bodyEnd + 1,
+			bodyStart: bodyStart, bodyEnd: bodyEnd,
+		})
+		lastEnd = bodyEnd + 1
+	}
+	return matches
+}
+
+// redactFlowArrays redacts each element of every credential
+// flow array in text, keeping structure verbatim. Counter
+// keys are consumed but left byte-identical.
+func redactFlowArrays(text string) string {
+	matches := findFlowArrays(text)
+	if len(matches) == 0 {
+		return text
+	}
+	var b strings.Builder
+	b.Grow(len(text))
+	last := 0
+	for _, m := range matches {
+		b.WriteString(text[last:m.bodyStart])
+		if isCounterArrayKey(m.key) {
+			b.WriteString(text[m.bodyStart:m.bodyEnd])
+		} else {
+			b.WriteString(redactArrayBody(text[m.bodyStart:m.bodyEnd]))
+		}
+		last = m.bodyEnd
+	}
+	b.WriteString(text[last:])
+	return b.String()
+}
+
 // arrayElementSpans returns the value spans of elements in an
 // array body (r239): the body is split on top-level commas
 // (quote/escape and brace/bracket-depth aware) and each whole
@@ -772,8 +1213,7 @@ func bracketWrapped(elem string) bool {
 // values to the assignment leg.
 func arrayElementSpans(body string) [][2]int {
 	var spans [][2]int
-	segStart := 0
-	flush := func(segEnd int) {
+	flush := func(segStart, segEnd int) {
 		s, e := segStart, segEnd
 		for s < e && (body[s] == ' ' || body[s] == '\t' || body[s] == '\n' || body[s] == '\r') {
 			s++
@@ -805,6 +1245,12 @@ func arrayElementSpans(body string) [][2]int {
 				spans = append(spans, [2]int{s, e})
 			}
 		case strings.Contains(elem, "{"):
+			if mspans, ok := mappingElementSpans(elem); ok {
+				for _, sp := range mspans {
+					spans = append(spans, [2]int{s + sp[0], s + sp[1]})
+				}
+				return
+			}
 			for i := 0; i < len(elem); {
 				if elem[i] == '"' || elem[i] == '\'' {
 					start, end, next, ok := quotedSpan(elem, i)
@@ -866,45 +1312,9 @@ func arrayElementSpans(body string) [][2]int {
 			}
 		}
 	}
-	depth := 0
-	var quote byte
-	triple := false
-	for i := 0; i < len(body); i++ {
-		c := body[i]
-		if quote != 0 {
-			if triple {
-				if i+3 <= len(body) && body[i:i+3] == strings.Repeat(string(quote), 3) {
-					quote, triple = 0, false
-					i += 2
-				}
-			} else if c == '\\' {
-				i++
-			} else if c == quote || c == '\n' {
-				quote = 0
-			}
-			continue
-		}
-		switch c {
-		case '"', '\'':
-			quote = c
-			if i+3 <= len(body) && body[i:i+3] == strings.Repeat(string(c), 3) {
-				triple = true
-				i += 2
-			}
-		case '{', '[':
-			depth++
-		case '}', ']':
-			if depth > 0 {
-				depth--
-			}
-		case ',':
-			if depth == 0 {
-				flush(i)
-				segStart = i + 1
-			}
-		}
+	for _, seg := range topLevelSegments(body) {
+		flush(seg[0], seg[1])
 	}
-	flush(len(body))
 	slices.SortFunc(spans, func(a, b [2]int) int { return a[0] - b[0] })
 	return spans
 }
@@ -980,46 +1390,447 @@ func blockItemLines(items string) []string {
 	return lines
 }
 
-// blockItemValue locates the value span within one "- item"
-// line, returning offsets into the line itself.
-func blockItemValue(line string) (int, int, bool) {
-	// The dash must be the first non-space character (r241):
-	// blank/comment lines inside a block array (and any other
-	// line) pass through verbatim, never judged as an item —
-	// a comment containing "-" is not an element.
-	dash := 0
-	for dash < len(line) && (line[dash] == ' ' || line[dash] == '\t') {
-		dash++
-	}
-	if dash >= len(line) || line[dash] != '-' {
-		return 0, 0, false
-	}
-	v := dash + 1
-	for v < len(line) && (line[v] == ' ' || line[v] == '\t') {
-		v++
-	}
-	start, end, ok := blockItemSpan(strings.TrimRight(line[v:], " \t\r\n"))
-	if !ok {
-		return 0, 0, false
-	}
-	return v + start, v + end, true
+// blockLineInfo is one physical line with its offset and
+// YAML shape (indent, dash item) for the block-array scanner.
+type blockLineInfo struct {
+	start        int
+	raw          string
+	text         string
+	indent       int
+	trimmed      string
+	dash         bool
+	dashValueCol int
 }
 
-// redactBlockItems redacts each qualifying item value in YAML
-// block-array item text, keeping dashes and structure verbatim.
-func redactBlockItems(items string) string {
-	var b strings.Builder
-	b.Grow(len(items))
-	for _, line := range blockItemLines(items) {
-		if start, end, ok := blockItemValue(line); ok {
-			b.WriteString(line[:start])
-			b.WriteString(Redacted)
-			b.WriteString(line[end:])
+func blockLinesOf(text string) []blockLineInfo {
+	rawLines := blockItemLines(text)
+	lines := make([]blockLineInfo, 0, len(rawLines))
+	start := 0
+	for _, raw := range rawLines {
+		lineText := strings.TrimRight(raw, "\r\n")
+		trimmed := strings.TrimLeft(lineText, " \t")
+		ln := blockLineInfo{
+			start: start, raw: raw, text: lineText,
+			indent: len(lineText) - len(trimmed), trimmed: trimmed,
+		}
+		if trimmed == "-" || strings.HasPrefix(trimmed, "- ") || strings.HasPrefix(trimmed, "-\t") {
+			ln.dash = true
+			col := ln.indent + 1
+			for col < len(lineText) && (lineText[col] == ' ' || lineText[col] == '\t') {
+				col++
+			}
+			ln.dashValueCol = col
+		}
+		lines = append(lines, ln)
+		start += len(raw)
+	}
+	return lines
+}
+
+// unclosedTriple returns the quote byte of a triple-quoted
+// string opened but not closed in s, or 0.
+func unclosedTriple(s string) byte {
+	for len(s) > 0 {
+		di := strings.Index(s, `"""`)
+		si := strings.Index(s, "'''")
+		idx := -1
+		switch {
+		case di >= 0 && (si < 0 || di < si):
+			idx = di
+		case si >= 0:
+			idx = si
+		default:
+			return 0
+		}
+		q := s[idx : idx+3]
+		rest := s[idx+3:]
+		j := strings.Index(rest, q)
+		if j < 0 {
+			return s[idx]
+		}
+		s = rest[j+3:]
+	}
+	return 0
+}
+
+// lineOpensTriple reports the quote byte when a block line's
+// value (dash element or mapping value) opens an unclosed
+// triple-quoted string (r246). A triple quote buried in a
+// plain scalar does not consume following lines.
+func lineOpensTriple(ln blockLineInfo) byte {
+	entry := ln.trimmed
+	if ln.dash {
+		entry = strings.TrimRight(ln.text[ln.dashValueCol:], " \t\r")
+	}
+	if _, valStart, ok := parseMappingEntry(entry, false); ok {
+		entry = entry[valStart:]
+	}
+	if strings.HasPrefix(entry, `"""`) || strings.HasPrefix(entry, "'''") {
+		return unclosedTriple(entry)
+	}
+	return 0
+}
+
+// isBlockScalarIndicator reports whether v is a YAML block
+// scalar header value ("|", ">-", "&a |+", "!!str >" ...),
+// optionally with a trailing comment.
+func isBlockScalarIndicator(v string) bool {
+	v = strings.TrimSpace(v)
+	if i := strings.Index(v, " #"); i >= 0 {
+		v = strings.TrimSpace(v[:i])
+	}
+	if strings.HasPrefix(v, "&") || strings.HasPrefix(v, "!") {
+		if i := strings.IndexAny(v, " \t"); i >= 0 {
+			v = strings.TrimSpace(v[i+1:])
 		} else {
-			b.WriteString(line)
+			return false
 		}
 	}
-	return b.String()
+	if len(v) == 0 || (v[0] != '|' && v[0] != '>') {
+		return false
+	}
+	rest := v[1:]
+	if len(rest) > 0 && (rest[0] == '+' || rest[0] == '-') {
+		rest = rest[1:]
+	}
+	if len(rest) > 0 && rest[0] >= '0' && rest[0] <= '9' {
+		rest = rest[1:]
+	}
+	if len(rest) > 0 && (rest[0] == '+' || rest[0] == '-') {
+		rest = rest[1:]
+	}
+	return rest == ""
+}
+
+// redactScalarBodyLines spans each non-blank body line core
+// of a YAML block scalar (r246 element/entry form, mirroring
+// redactYAMLBlockScalars): one joined value for ScanSecrets,
+// indent and blank lines kept, already-redacted cores left
+// alone so re-redaction is idempotent and finding-free.
+func redactScalarBodyLines(lines []blockLineInfo, idxs []int, keyIndent int, spans *[][2]int, values *[]string) {
+	var cores []string
+	var body []int
+	for _, lj := range idxs {
+		ln := lines[lj]
+		if ln.trimmed == "" || ln.indent <= keyIndent {
+			continue
+		}
+		core := strings.TrimSpace(ln.text)
+		if core != Redacted {
+			cores = append(cores, core)
+			body = append(body, lj)
+		}
+	}
+	if len(cores) == 0 || len(strings.Join(cores, "\n")) < 4 {
+		return
+	}
+	*values = append(*values, strings.Join(cores, "\n"))
+	for _, lj := range body {
+		ln := lines[lj]
+		end := ln.indent + len(strings.TrimRight(ln.trimmed, " \t\r"))
+		*spans = append(*spans, [2]int{ln.start + ln.indent, ln.start + end})
+	}
+}
+
+// processBlockItem judges one YAML block-array item (dash
+// line plus its collected continuation lines) under a
+// credential array (r246): plain/quoted/flow elements as
+// before, mapping entries with non-metadata values, nested
+// mapping/dash structure, block-scalar and multiline
+// triple-quoted values. Spans are global offsets into text.
+func processBlockItem(text string, lines []blockLineInfo, item []int, tripleContent map[int]bool, spans *[][2]int, values *[]string) {
+	dashLine := lines[item[0]]
+	valueCol := dashLine.dashValueCol
+	value := strings.TrimRight(dashLine.text[valueCol:], " \t\r")
+	rest := item[1:]
+	itemEnd := lines[item[len(item)-1]].start + len(lines[item[len(item)-1]].raw)
+
+	addSpans := func(base int, sps [][2]int) {
+		for _, sp := range sps {
+			*spans = append(*spans, [2]int{base + sp[0], base + sp[1]})
+			*values = append(*values, text[base+sp[0]:base+sp[1]])
+		}
+	}
+	// Block-scalar element: "- |\n    <v>".
+	if isBlockScalarIndicator(value) {
+		redactScalarBodyLines(lines, rest, dashLine.indent, spans, values)
+		return
+	}
+	// Triple-quoted element, possibly multiline: content
+	// span across lines, triple quotes kept, sibling items
+	// are separate items and still judged.
+	if strings.HasPrefix(value, `"""`) || strings.HasPrefix(value, "'''") {
+		base := dashLine.start + valueCol
+		itemText := text[base:itemEnd]
+		start, end, _, ok := tripleSpan(itemText, 0)
+		if !ok {
+			start, end = 3, len(strings.TrimRight(itemText, " \t\r\n"))
+		}
+		if end-start >= 4 && !strings.EqualFold(strings.Trim(itemText[start:end], "[]"), "redacted") {
+			*spans = append(*spans, [2]int{base + start, base + end})
+			*values = append(*values, itemText[start:end])
+		}
+		return
+	}
+
+	type parent struct {
+		indent int
+		meta   bool
+	}
+	var parents []parent
+	consumed := make(map[int]bool)
+	scalarActive := false
+	scalarMeta := false
+	scalarKeyIndent := 0
+	var scalarBody []int
+	flushScalar := func() {
+		if scalarActive && !scalarMeta {
+			redactScalarBodyLines(lines, scalarBody, scalarKeyIndent, spans, values)
+		}
+		scalarActive = false
+		scalarBody = nil
+	}
+
+	for pos, lj := range item {
+		ln := lines[lj]
+		if consumed[lj] || tripleContent[lj] {
+			continue
+		}
+		if pos > 0 && (ln.trimmed == "" || strings.HasPrefix(ln.trimmed, "#")) && !scalarActive {
+			continue
+		}
+		if scalarActive {
+			if ln.trimmed == "" || ln.indent > scalarKeyIndent {
+				scalarBody = append(scalarBody, lj)
+				continue
+			}
+			flushScalar()
+		}
+		var col, entryIndent int
+		var entryText string
+		if pos == 0 {
+			col, entryIndent, entryText = valueCol, valueCol, value
+		} else if ln.dash {
+			col = ln.dashValueCol
+			entryIndent = col
+			entryText = strings.TrimRight(ln.text[col:], " \t\r")
+		} else {
+			col, entryIndent = ln.indent, ln.indent
+			entryText = strings.TrimRight(ln.trimmed, " \t\r")
+		}
+		for len(parents) > 0 && parents[len(parents)-1].indent >= entryIndent {
+			parents = parents[:len(parents)-1]
+		}
+		ancestorMeta := false
+		for _, par := range parents {
+			if par.meta {
+				ancestorMeta = true
+			}
+		}
+		if entryText == "" {
+			continue
+		}
+		// Nested dash block-scalar / triple element.
+		if pos > 0 && ln.dash && isBlockScalarIndicator(entryText) {
+			scalarActive, scalarMeta, scalarKeyIndent = true, ancestorMeta, ln.indent
+			continue
+		}
+		if pos > 0 && ln.dash && (strings.HasPrefix(entryText, `"""`) || strings.HasPrefix(entryText, "'''")) {
+			base := ln.start + col
+			itemText := text[base:itemEnd]
+			start, end, next, ok := tripleSpan(itemText, 0)
+			if !ok {
+				start, end, next = 3, len(strings.TrimRight(itemText, " \t\r\n")), len(itemText)
+			}
+			if !ancestorMeta && end-start >= 4 &&
+				!strings.EqualFold(strings.Trim(itemText[start:end], "[]"), "redacted") {
+				*spans = append(*spans, [2]int{base + start, base + end})
+				*values = append(*values, itemText[start:end])
+			}
+			for _, other := range item[pos+1:] {
+				if lines[other].start < base+next {
+					consumed[other] = true
+				}
+			}
+			continue
+		}
+		key, valStart, isEntry := parseMappingEntry(entryText, false)
+		if !isEntry {
+			if ancestorMeta {
+				continue
+			}
+			// Anchor/tag element: "- &a <v>" keeps the anchor.
+			off := 0
+			plain := entryText
+			if strings.HasPrefix(plain, "&") || strings.HasPrefix(plain, "!") {
+				if i := strings.IndexAny(plain, " \t"); i >= 0 {
+					off = i + 1
+					for off < len(plain) && (plain[off] == ' ' || plain[off] == '\t') {
+						off++
+					}
+					plain = plain[off:]
+				}
+			}
+			if wrappedBy(plain[:elementValueEnd(plain)], '{', '}') {
+				if mspans, ok := mappingElementSpans(plain); ok {
+					addSpans(ln.start+col+off, mspans)
+					continue
+				}
+			}
+			if pos == 0 || ln.dash {
+				if start, end, ok := blockItemSpan(plain); ok {
+					addSpans(ln.start+col+off, [][2]int{{start, end}})
+				}
+			} else {
+				addSpans(ln.start+col+off, mappingValueSpans(plain, false))
+			}
+			continue
+		}
+		meta := isMetadataKey(key) || ancestorMeta
+		v := entryText[valStart:]
+		if v == "" || strings.HasPrefix(v, "#") {
+			parents = append(parents, parent{entryIndent, meta})
+			continue
+		}
+		if isBlockScalarIndicator(v) {
+			scalarActive, scalarMeta, scalarKeyIndent = true, meta, entryIndent
+			continue
+		}
+		if strings.HasPrefix(v, `"""`) || strings.HasPrefix(v, "'''") {
+			base := ln.start + col + valStart
+			itemText := text[base:itemEnd]
+			start, end, next, ok := tripleSpan(itemText, 0)
+			if !ok {
+				start, end, next = 3, len(strings.TrimRight(itemText, " \t\r\n")), len(itemText)
+			}
+			if !meta && end-start >= 4 &&
+				!strings.EqualFold(strings.Trim(itemText[start:end], "[]"), "redacted") {
+				*spans = append(*spans, [2]int{base + start, base + end})
+				*values = append(*values, itemText[start:end])
+			}
+			for _, other := range item[pos+1:] {
+				if lines[other].start < base+next {
+					consumed[other] = true
+				}
+			}
+			continue
+		}
+		if meta {
+			continue
+		}
+		// Anchor/tag value: "value: &a <v>" keeps the anchor.
+		if strings.HasPrefix(v, "&") || strings.HasPrefix(v, "!") {
+			if i := strings.IndexAny(v, " \t"); i >= 0 {
+				off := i + 1
+				for off < len(v) && (v[off] == ' ' || v[off] == '\t') {
+					off++
+				}
+				if isBlockScalarIndicator(v[off:]) {
+					scalarActive, scalarMeta, scalarKeyIndent = true, meta, entryIndent
+					continue
+				}
+				valStart += off
+				v = v[off:]
+			}
+		}
+		addSpans(ln.start+col+valStart, mappingValueSpans(v, isCredentialKeyName(key)))
+	}
+	flushScalar()
+}
+
+// processCredentialBlockArrays redacts YAML block-array items
+// under credential keys (r233 form, r246 scanner): item
+// blocks include mapping continuation, nested, block-scalar
+// and multiline triple lines; a dedented sibling key ends
+// the block and survives. Returns rewritten text and the
+// values removed (for ScanSecrets). Counter keys are left
+// byte-identical.
+func processCredentialBlockArrays(text string) (string, []string) {
+	lines := blockLinesOf(text)
+	var spans [][2]int
+	var values []string
+	for i := 0; i < len(lines); {
+		ln := lines[i]
+		if !strings.Contains(ln.text, ":") {
+			i++
+			continue
+		}
+		m := blockHeaderRe.FindStringSubmatch(ln.text)
+		if m == nil || isCounterArrayKey(m[2]) {
+			i++
+			continue
+		}
+		firstDash := -1
+		var collected []int
+		tripleContent := make(map[int]bool)
+		var inTriple byte
+		j := i + 1
+		for j < len(lines) {
+			cur := lines[j]
+			if inTriple != 0 {
+				collected = append(collected, j)
+				tripleContent[j] = true
+				if strings.Contains(cur.text, strings.Repeat(string(inTriple), 3)) {
+					inTriple = 0
+				}
+				j++
+				continue
+			}
+			if cur.trimmed == "" || strings.HasPrefix(cur.trimmed, "#") {
+				collected = append(collected, j)
+				j++
+				continue
+			}
+			if firstDash < 0 {
+				if !cur.dash {
+					break
+				}
+				firstDash = cur.indent
+			} else if !(cur.dash && cur.indent == firstDash) && cur.indent <= firstDash {
+				break
+			}
+			collected = append(collected, j)
+			if q := lineOpensTriple(cur); q != 0 {
+				inTriple = q
+			}
+			j++
+		}
+		if firstDash < 0 {
+			i++
+			continue
+		}
+		var itemStarts []int
+		for idx, lj := range collected {
+			if lines[lj].dash && lines[lj].indent == firstDash && !tripleContent[lj] {
+				itemStarts = append(itemStarts, idx)
+			}
+		}
+		for k, idx := range itemStarts {
+			endIdx := len(collected)
+			if k+1 < len(itemStarts) {
+				endIdx = itemStarts[k+1]
+			}
+			processBlockItem(text, lines, collected[idx:endIdx], tripleContent, &spans, &values)
+		}
+		i = collected[len(collected)-1] + 1
+	}
+	if len(spans) == 0 {
+		return text, nil
+	}
+	slices.SortFunc(spans, func(a, b [2]int) int { return a[0] - b[0] })
+	var b strings.Builder
+	b.Grow(len(text))
+	last := 0
+	for _, sp := range spans {
+		if sp[0] < last {
+			continue
+		}
+		b.WriteString(text[last:sp[0]])
+		b.WriteString(Redacted)
+		last = sp[1]
+	}
+	b.WriteString(text[last:])
+	return b.String(), values
 }
 
 // redactArrayBody redacts each element in an array body,
@@ -1579,20 +2390,8 @@ func RedactSecrets(text string) string {
 		// Credential arrays first (r232 flow, r233 YAML block):
 		// redact each element, keep the structure. Counter
 		// keys skipped.
-		redacted = arrayAssignmentRe.ReplaceAllStringFunc(redacted, func(m string) string {
-			sub := arrayAssignmentRe.FindStringSubmatch(m)
-			if len(sub) < 4 || isCounterArrayKey(sub[1]) {
-				return m
-			}
-			return sub[1] + sub[2] + redactArrayBody(sub[3]) + "]"
-		})
-		redacted = blockArrayRe.ReplaceAllStringFunc(redacted, func(m string) string {
-			sub := blockArrayRe.FindStringSubmatch(m)
-			if len(sub) < 5 || isCounterArrayKey(sub[2]) {
-				return m
-			}
-			return sub[1] + sub[2] + sub[3] + redactBlockItems(sub[4])
-		})
+		redacted = redactFlowArrays(redacted)
+		redacted, _ = processCredentialBlockArrays(redacted)
 		redacted = assignmentRe.ReplaceAllStringFunc(redacted, func(m string) string {
 			sub := assignmentRe.FindStringSubmatch(m)
 			if len(sub) < 4 {
@@ -1822,22 +2621,18 @@ func ScanSecrets(text string) []Finding {
 	// generic finding per distinct element; elements already
 	// seen under a specific type (sk-... pool keys) dedup by
 	// value. Counter keys skipped, matching RedactSecrets.
-	for _, m := range arrayAssignmentRe.FindAllStringSubmatch(text, -1) {
-		if len(m) < 4 || isCounterArrayKey(m[1]) {
+	for _, m := range findFlowArrays(text) {
+		if isCounterArrayKey(m.key) {
 			continue
 		}
-		for _, sp := range arrayElementSpans(m[3]) {
-			add("generic", m[3][sp[0]:sp[1]])
+		body := text[m.bodyStart:m.bodyEnd]
+		for _, sp := range arrayElementSpans(body) {
+			add("generic", body[sp[0]:sp[1]])
 		}
 	}
-	for _, m := range blockArrayRe.FindAllStringSubmatch(text, -1) {
-		if len(m) < 5 || isCounterArrayKey(m[2]) {
-			continue
-		}
-		for _, line := range blockItemLines(m[4]) {
-			if start, end, ok := blockItemValue(line); ok {
-				add("generic", line[start:end])
-			}
+	if _, values := processCredentialBlockArrays(text); len(values) > 0 {
+		for _, v := range values {
+			add("generic", v)
 		}
 	}
 
