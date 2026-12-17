@@ -76,6 +76,31 @@ const manifestVersion = 1
 // manifestFileName is the manifest's file name inside a snapshot.
 const manifestFileName = "manifest.json"
 
+// safeFileMode caps a file mode to what a snapshot may carry or a
+// restore may apply (P1-5 partial, r230): the manifest is
+// plaintext and unsigned, so its Mode field is crafter-controlled
+// input — uncapped, mode 0777 restored config.json group/other
+// writable. Perm() strips setuid/setgid/sticky; clearing 0o022
+// additionally removes group/other write, which is never
+// legitimate in the private 0o700 data dir. Owner bits and
+// group/other read+execute survive, so normal 0600/0644/0755
+// files round-trip unchanged, executable bit included.
+func safeFileMode(mode fs.FileMode) fs.FileMode {
+	return mode.Perm() &^ 0o022
+}
+
+// absurdManifestMode reports whether a manifest Mode could never
+// come from Snapshot (which only emits regular files): nothing
+// left after capping (zero perm, or group/other-write bits only),
+// or any bit outside Perm|ModeSetuid|ModeSetgid|ModeSticky (type
+// bits, arbitrary high bits). Setuid/setgid/sticky themselves are
+// capped by safeFileMode, not refused — an old snapshot of a
+// setuid source file still restores, minus the dangerous bits.
+func absurdManifestMode(mode fs.FileMode) bool {
+	return safeFileMode(mode) == 0 ||
+		mode&^(fs.ModePerm|fs.ModeSetuid|fs.ModeSetgid|fs.ModeSticky) != 0
+}
+
 // pendingCardsFileName + pendingCardsKeyFileName are the
 // daemon-gate pending-approval cards and their HMAC key
 // (internal/permissions pending_cards.go; keyPath = cards path
@@ -366,7 +391,9 @@ func Snapshot(dataDir, backupDir string) (string, error) {
 			Path:   filepath.ToSlash(rel),
 			Size:   fi.Size(),
 			SHA256: sum,
-			Mode:   fi.Mode(),
+			// Record the capped mode: the manifest states what a
+			// restore will actually apply (see safeFileMode).
+			Mode: safeFileMode(fi.Mode()),
 		})
 		return nil
 	})
@@ -387,9 +414,9 @@ func Snapshot(dataDir, backupDir string) (string, error) {
 }
 
 // copyFileHashed copies src to dst (creating parent dirs,
-// preserving the mode) and returns the SHA-256 of the bytes
-// copied. dst is written via a temp file + rename so a failed
-// copy never leaves a partial file behind.
+// preserving the mode capped by safeFileMode) and returns the
+// SHA-256 of the bytes copied. dst is written via a temp file +
+// rename so a failed copy never leaves a partial file behind.
 func copyFileHashed(src, dst string, mode fs.FileMode) (string, error) {
 	in, err := os.Open(src)
 	if err != nil {
@@ -405,7 +432,7 @@ func copyFileHashed(src, dst string, mode fs.FileMode) (string, error) {
 	}
 	tmpName := tmp.Name()
 	defer os.Remove(tmpName)
-	if err := tmp.Chmod(mode.Perm()); err != nil {
+	if err := tmp.Chmod(safeFileMode(mode)); err != nil {
 		tmp.Close()
 		return "", fmt.Errorf("backup: chmod temp file: %w", err)
 	}
@@ -588,6 +615,13 @@ func Restore(snapshotPath, dataDir string) error {
 		}
 		if skip(f.Path) {
 			continue
+		}
+		// Fail closed on absurd manifest modes before anything
+		// is written (P1-5 partial, r230): see absurdManifestMode.
+		// Skipped entries are exempt, like hash verification — an
+		// old manifest's lock entry must not block the restore.
+		if absurdManifestMode(f.Mode) {
+			return fmt.Errorf("backup: manifest in %q has absurd mode %v for %q; restore refused", snapAbs, f.Mode, f.Path)
 		}
 		p := filepath.Join(snapAbs, filepath.FromSlash(f.Path))
 		sum, err := hashFile(p)
