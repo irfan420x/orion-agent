@@ -53,3 +53,36 @@ func readRegularFileBounded(path string, cap int64) ([]byte, error) {
 	}
 	return data, nil
 }
+
+// chmodRegularNoFollow chmods a regular file via a NOFOLLOW
+// non-blocking fd (statecap28 r277); a symlink/FIFO plant is
+// refused, never followed.
+func chmodRegularNoFollow(path string, perm os.FileMode) error {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	if info, err := f.Stat(); err != nil {
+		return err
+	} else if !info.Mode().IsRegular() {
+		return fmt.Errorf("tools: %q is not a regular file; refusing to chmod", path)
+	}
+	return f.Chmod(perm)
+}
+
+// chmodPlainDirNoFollow chmods a plain directory via a
+// NOFOLLOW non-blocking fd (statecap28 r277).
+func chmodPlainDirNoFollow(dir string, perm os.FileMode) error {
+	d, err := os.OpenFile(dir, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+	if info, err := d.Stat(); err != nil {
+		return err
+	} else if !info.IsDir() {
+		return fmt.Errorf("tools: %q is not a directory; refusing to chmod", dir)
+	}
+	return d.Chmod(perm)
+}

@@ -269,7 +269,12 @@ func NewAuditLog(path string) (*AuditLog, error) {
 		return nil, fmt.Errorf("security: create audit log dir %s: %w", dir, err)
 	}
 	// Enforce the directory mode on open, not only when created.
-	if err := os.Chmod(dir, 0o700); err != nil {
+	// statecap28 r277: fd-bound (NONBLOCK+IsDir, statecap26
+	// dir-sync shape) — path Chmod re-resolves the name, so a
+	// swap between MkdirAll and Chmod chmodded a planted
+	// symlink's target. Symlink-to-dir still followed (dir is
+	// the data dir; symlinked data dirs are by design).
+	if err := chmodDirBound(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("security: chmod audit log dir %s: %w", dir, err)
 	}
 	// Whether a key already existed decides the head requirement
@@ -425,6 +430,22 @@ func headHMAC(key []byte, seq int, hash string) string {
 // the same directory, fsync, chmod 0600, rename over the old head,
 // fsync the directory. A crash mid-update leaves either the old or
 // the new head, never a half-written one.
+// chmodDirBound chmods a directory via a non-blocking fd
+// (statecap28 r277), refusing non-directories.
+func chmodDirBound(dir string, perm os.FileMode) error {
+	d, err := os.OpenFile(dir, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+	if info, err := d.Stat(); err != nil {
+		return err
+	} else if !info.IsDir() {
+		return fmt.Errorf("security: %q is not a directory; refusing to chmod", dir)
+	}
+	return d.Chmod(perm)
+}
+
 func writeHead(path string, key []byte, seq int, hash string) error {
 	head := auditHead{Version: auditVersionHMAC, Seq: seq, Hash: hash, HMAC: headHMAC(key, seq, hash)}
 	data, err := json.Marshal(head)
@@ -449,11 +470,15 @@ func writeHead(path string, key []byte, seq int, hash string) error {
 		_ = tmp.Close()
 		return fmt.Errorf("security: fsync temp audit head %s: %w", tmpName, err)
 	}
+	// statecap28 r277: chmod via the held fd, never the path —
+	// a symlink swapped onto tmpName after Close redirected
+	// the path chmod onto its target.
+	if err := tmp.Chmod(0o600); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("security: chmod temp audit head %s: %w", tmpName, err)
+	}
 	if err := tmp.Close(); err != nil {
 		return fmt.Errorf("security: close temp audit head %s: %w", tmpName, err)
-	}
-	if err := os.Chmod(tmpName, 0o600); err != nil {
-		return fmt.Errorf("security: chmod temp audit head %s: %w", tmpName, err)
 	}
 	if err := os.Rename(tmpName, path); err != nil {
 		return fmt.Errorf("security: rename audit head %s: %w", path, err)

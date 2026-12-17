@@ -44,6 +44,7 @@ import (
 	"slices"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"time"
 	"unicode/utf8"
 
@@ -294,7 +295,10 @@ func (s *toolTurnState) persist(toolName, text string) (string, error) {
 		return "", fmt.Errorf("tool-result store %q is not a plain directory; refusing to write through it", s.storeDir)
 	}
 	if info.Mode().Perm() != 0o700 {
-		if err := os.Chmod(s.storeDir, 0o700); err != nil {
+		// statecap28 r277: fd-bound NOFOLLOW chmod — the Lstat
+		// above does not bind the path Chmod, so a symlink
+		// swapped in after it redirected the mode change.
+		if err := chmodPlainDirNoFollow(s.storeDir, 0o700); err != nil {
 			return "", err
 		}
 	}
@@ -590,4 +594,21 @@ func boundFailText(s string) string {
 		cut--
 	}
 	return s[:cut] + "…"
+}
+
+// chmodPlainDirNoFollow chmods a plain directory via a
+// NOFOLLOW non-blocking fd (statecap28 r277); a symlink/FIFO
+// plant is refused, never followed.
+func chmodPlainDirNoFollow(dir string, perm os.FileMode) error {
+	d, err := os.OpenFile(dir, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+	if info, err := d.Stat(); err != nil {
+		return err
+	} else if !info.IsDir() {
+		return fmt.Errorf("%q is not a directory; refusing to chmod", dir)
+	}
+	return d.Chmod(perm)
 }

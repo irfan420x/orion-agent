@@ -384,7 +384,9 @@ func makeBrowserProfileDir() (string, func(), error) {
 	if err != nil {
 		return "", nil, fmt.Errorf("browser profile dir: %w", err)
 	}
-	if err := os.Chmod(dir, 0o700); err != nil {
+	// statecap28 r277: fd-bound NOFOLLOW chmod — path Chmod
+	// followed a symlink swapped onto the fresh profile dir.
+	if err := chmodPlainDirNoFollow(dir, 0o700); err != nil {
 		os.RemoveAll(dir)
 		return "", nil, fmt.Errorf("browser profile dir: %w", err)
 	}

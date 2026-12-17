@@ -338,13 +338,50 @@ func (l *Log) rotateLocked() {
 			_ = os.Rename(base+"."+strconv.Itoa(i), base+"."+strconv.Itoa(i+1))
 		}
 		if err := os.Rename(base, base+".1"); err != nil {
-			_ = os.Truncate(base, 0)
+			// statecap28 r277: path Truncate/Chmod follow a
+			// symlink swapped onto the log path, truncating/
+			// chmodding the target. Bind both to a NOFOLLOW
+			// regular-only fd; refusal keeps the best-effort leg.
+			_ = truncateRegularNoFollow(base)
 		} else {
-			_ = os.Chmod(base+".1", 0o600)
+			_ = chmodRegularNoFollow(base+".1", 0o600)
 		}
 	}
 	l.size = 0
 	_ = l.openLocked() // failure: emit retries; bounded either way
+}
+
+// chmodRegularNoFollow chmods a regular file via a NOFOLLOW
+// non-blocking fd (statecap28 r277); a symlink/FIFO plant is
+// refused, never followed.
+func chmodRegularNoFollow(path string, perm os.FileMode) error {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	if fi, err := f.Stat(); err != nil {
+		return err
+	} else if !fi.Mode().IsRegular() {
+		return &os.PathError{Op: "chmod", Path: path, Err: syscall.EINVAL}
+	}
+	return f.Chmod(perm)
+}
+
+// truncateRegularNoFollow truncates a regular file to zero via
+// a NOFOLLOW non-blocking fd (statecap28 r277).
+func truncateRegularNoFollow(path string) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	if fi, err := f.Stat(); err != nil {
+		return err
+	} else if !fi.Mode().IsRegular() {
+		return &os.PathError{Op: "truncate", Path: path, Err: syscall.EINVAL}
+	}
+	return f.Truncate(0)
 }
 
 // Filter selects entries in ReadTail; empty fields match everything.

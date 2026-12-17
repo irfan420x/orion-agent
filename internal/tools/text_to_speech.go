@@ -468,7 +468,9 @@ func (t *textToSpeechTool) synthesize(ctx context.Context, text, voice, outDir s
 	// Best-effort: a normalisation failure must not lose the
 	// synthesis, so errors leave the original WAV in place.
 	_ = normalizeWAVLoudness(tmpPath)
-	if err := os.Chmod(tmpPath, 0o600); err != nil {
+	// statecap28 r277: NOFOLLOW regular-only fd chmod — path
+	// Chmod followed a symlink swapped onto the synth output.
+	if err := chmodRegularNoFollow(tmpPath, 0o600); err != nil {
 		return "", 0, 0, fmt.Errorf("save speech audio: %w", err)
 	}
 	if err := os.Rename(tmpPath, finalPath); err != nil {

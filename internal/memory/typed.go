@@ -42,6 +42,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 	"unicode"
 )
@@ -330,8 +331,10 @@ func NewTypedStore(dataDir string, opts ...TypedStoreOption) (*TypedStore, error
 	}
 	if created {
 		// MkdirAll applies the mode subject to umask, so enforce
-		// 0700 exactly.
-		if err := os.Chmod(memoriesDir, 0o700); err != nil {
+		// 0700 exactly. statecap28 r277: fd-bound NOFOLLOW chmod
+		// — path Chmod followed a symlink swapped in after
+		// MkdirAll onto its target.
+		if err := chmodPlainDirNoFollow(memoriesDir, 0o700); err != nil {
 			return nil, fmt.Errorf("memory: chmod memories dir %q: %w", memoriesDir, err)
 		}
 	}
@@ -765,4 +768,21 @@ func unquote(v string) string {
 		return v[1 : len(v)-1]
 	}
 	return v
+}
+
+// chmodPlainDirNoFollow chmods a plain directory via a
+// NOFOLLOW non-blocking fd (statecap28 r277); a symlink/FIFO
+// plant is refused, never followed.
+func chmodPlainDirNoFollow(dir string, perm os.FileMode) error {
+	d, err := os.OpenFile(dir, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+	if info, err := d.Stat(); err != nil {
+		return err
+	} else if !info.IsDir() {
+		return fmt.Errorf("%q is not a directory; refusing to chmod", dir)
+	}
+	return d.Chmod(perm)
 }

@@ -2215,11 +2215,15 @@ func installEmbeddedHelper(homeDir func() (string, error), file, source string) 
 		tmp.Close()
 		return "", fmt.Errorf("cannot write the helper %s: %v", file, err)
 	}
+	// statecap28 r277: chmod via the held fd, never the path —
+	// a symlink swapped onto tmpName after Close redirected
+	// the path chmod onto its target.
+	if err := tmp.Chmod(0600); err != nil {
+		tmp.Close()
+		return "", fmt.Errorf("cannot chmod the helper %s: %v", file, err)
+	}
 	if err := tmp.Close(); err != nil {
 		return "", fmt.Errorf("cannot write the helper %s: %v", file, err)
-	}
-	if err := os.Chmod(tmpName, 0600); err != nil {
-		return "", fmt.Errorf("cannot chmod the helper %s: %v", file, err)
 	}
 	if err := os.Rename(tmpName, path); err != nil {
 		return "", fmt.Errorf("cannot install the helper %s: %v", file, err)
