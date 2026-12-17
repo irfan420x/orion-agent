@@ -53,6 +53,12 @@ func browserSubscribeEvents326b(intercept bool) []string {
 // is the verdict. Every other method delegates to
 // overflowVerdict (network/Fetch legs unchanged).
 func (c *bidiConn) overflowVerdict326b(method string, params json.RawMessage) (string, any, bool) {
+	if method == bidiAuthEvent329 && !c.interceptLeg {
+		// r344b: read-only leg blocked nothing — no verdict is
+		// owed and a fire-and-forget cancel could steal another
+		// client's challenge (browser_roauth344b.go).
+		return "", nil, false
+	}
 	if method != "browsingContext.userPromptOpened" {
 		return overflowVerdict(method, params)
 	}
