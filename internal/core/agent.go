@@ -976,6 +976,10 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 	complexFlow := false
 	checkpoint50Sent := false
 	checkpoint75Sent := false
+	// General budget-checkpoint tier already notified (r289,
+	// unioned r317): 0, 50 or 75 of the EFFECTIVE ceiling; each
+	// tier rides exactly one step (stepbudget289.go).
+	budgetCheckpointTierSent := 0
 
 	for step := 0; step < a.maxSteps(); step++ {
 		lastStep = step + 1
@@ -1101,6 +1105,33 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 						Content: ceilingGraceNotice(used, base, ceiling),
 					})
 					a.logf("step %d: interactive-flow grace: %d used past base ceiling %d, extended once to %d", step+1, used, base, ceiling)
+				}
+			}
+		}
+		// Budget-aware planning checkpoint (r289, unioned r317):
+		// at 50%/75% of the EFFECTIVE ceiling
+		// (effectiveTurnCeiling(flowActive) — Vega b4fb0e47:
+		// never the base ceiling, or a browser-flow turn is
+		// steered at 25%/37.5% of the enforced grace ceiling),
+		// one notice with the real accounting rides a step whose
+		// tools are still available, so the model can batch,
+		// pick cheaper evidence, or report a blocker (e.g. a
+		// login wall) before the projection strips its tools.
+		// Never on the forced-final step — that notice already
+		// speaks — inert when the ceiling is disabled or usage
+		// is unreported, and suppressed while the r314
+		// simple-browser 25k budget binds (its own 50%/75%
+		// steering already speaks; no double steering).
+		if step > 0 && !forceFinalStep && !(simpleBrowserFlow && a.simpleBrowserBudgetActive()) {
+			if ceiling := a.effectiveTurnCeiling(flowActive); ceiling > 0 {
+				used := a.ceilingUsedSoFar(usage)
+				if tier := budgetCheckpointTier(used, ceiling); tier > budgetCheckpointTierSent {
+					budgetCheckpointTierSent = tier
+					messages = append(messages, model.Message{
+						Role:    "user",
+						Content: budgetCheckpointNotice(used, ceiling, lastPromptTokens),
+					})
+					a.logf("step %d: budget checkpoint %d%%: %d used of %d ceiling, last prompt ~%d; planning notice injected", step+1, tier, used, ceiling, lastPromptTokens)
 				}
 			}
 		}
@@ -1278,6 +1309,32 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 		}
 		if lastPromptTokens < 0 {
 			lastPromptTokens = 0
+		}
+		// Per-step token accounting (r289, unioned r317): one
+		// journal line per provider step — this step's reported
+		// usage beside the cumulative turn total (main + side +
+		// subagent, the ceiling's own total) and the EFFECTIVE
+		// ceiling (Vega b4fb0e47). Flow state mirrors
+		// checkTurnCeiling's pendingFlow: a pending interactive
+		// call already logs the grace ceiling it will be
+		// enforced under, never the base.
+		{
+			logFlow := flowActive
+			for _, tc := range resp.Message.ToolCalls {
+				if interactiveFlowTool(tc.Name) {
+					logFlow = true
+					break
+				}
+			}
+			cumulative := a.ceilingUsedSoFar(usage)
+			ceiling := a.effectiveTurnCeiling(logFlow)
+			pct := 0
+			if ceiling > 0 && cumulative > 0 {
+				pct = cumulative * 100 / ceiling
+			}
+			a.logf("step %d: usage prompt=%d completion=%d total=%d cumulative=%d ceiling=%d pct=%d",
+				step+1, resp.Usage.PromptTokens, resp.Usage.CompletionTokens, resp.Usage.TotalTokens,
+				cumulative, ceiling, pct)
 		}
 		if provider != nil {
 			name := strings.ToLower(strings.TrimSpace(provider.Name()))
