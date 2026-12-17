@@ -660,27 +660,26 @@ func (c *bidiConn) close() {
 			}
 		}
 		if (intercepted || c.subscribed) && quiesced {
-			events := c.subscribedEvents
-			if len(events) == 0 {
-				events = browserInterceptEvents319
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			if c.interceptID != "" {
+				_, _ = c.client.call(ctx, "network.removeIntercept", map[string]any{"intercept": c.interceptID})
 			}
-			// r337b: removal verdict is no longer discarded and
-			// unsubscribe no longer shares removal's budget
-			// (browser_removeintercept337b.go). A failed removal
-			// leaves the intercept installed, so it feeds the
-			// fail-closed neutralise leg below instead of
-			// disconnecting silently over a leaked intercept.
-			removed := teardownIntercept337b(
-				func(callCtx context.Context, method string, params map[string]any) error {
-					_, err := c.client.call(callCtx, method, params)
-					return err
-				}, c.interceptID, c.subscribed, events)
+			if c.subscribed {
+				events := c.subscribedEvents
+				if len(events) == 0 {
+					events = browserInterceptEvents319
+				}
+				_, _ = c.client.call(ctx, "session.unsubscribe", map[string]any{
+					"events": events,
+				})
+			}
+			cancel()
 			// Poison can arrive DURING removal (a blocked
 			// request dispatched after the barrier whose fail
 			// verdict lost the race to removal): quiesceEvents
 			// reports it, and the neutralise below then blanks
 			// the tab instead of disconnecting silently.
-			quiesced = removed && c.client.quiesceEvents(2*time.Second)
+			quiesced = c.client.quiesceEvents(2 * time.Second)
 		}
 		if intercepted && !quiesced {
 			// Fail-closed neutralisation: verdicts unproven
@@ -701,9 +700,14 @@ func (c *bidiConn) close() {
 		// was already there (session.new refused, reused via
 		// getTree) is never ended — not ours.
 		if c.ownSession {
-			endCtx, endCancel := context.WithTimeout(context.Background(), 2*time.Second)
-			_, _ = c.client.call(endCtx, "session.end", map[string]any{})
-			endCancel()
+			// r338b: verdict + one bounded retry — a discarded
+			// refusal silently breaks the next call with
+			// "Maximum number of active sessions"
+			// (browser_sessionend338b.go).
+			endBiDiSession338b(2*time.Second, func(ctx context.Context, method string, params map[string]any) error {
+				_, err := c.client.call(ctx, method, params)
+				return err
+			})
 		}
 		c.client.close()
 	})
@@ -713,22 +717,24 @@ func (c *bidiConn) close() {
 // extra to about:blank, aborting blocked/in-flight requests.
 // The browser/tab stay open; page state is the sacrifice.
 func (c *bidiConn) neutralise(extra map[string]bool) {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
 	targets := map[string]bool{c.contextID: true}
 	c.mu.Lock()
 	for id := range extra {
 		targets[id] = true
 	}
 	c.mu.Unlock()
+	ids := make([]string, 0, len(targets))
 	for id := range targets {
-		if id == "" {
-			continue
-		}
-		_, _ = c.client.call(ctx, "browsingContext.navigate", map[string]any{
+		ids = append(ids, id)
+	}
+	// r336: parallel, per-target 2s bound — a wedged hostile
+	// context must not starve blanking of the others.
+	neutraliseTargets336(ids, 2*time.Second, func(ctx context.Context, id string) error {
+		_, err := c.client.call(ctx, "browsingContext.navigate", map[string]any{
 			"context": id, "url": "about:blank", "wait": "interactive",
 		})
-	}
+		return err
+	})
 }
 
 // handleBiDiEvent answers one network.beforeRequestSent event:
