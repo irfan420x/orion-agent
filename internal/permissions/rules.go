@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log"
 	"os"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/irfan/orion/internal/filelock"
@@ -151,22 +153,59 @@ func (s *RuleStore) load() error {
 	return nil
 }
 
+// maxRulesBytes caps the rules-file read (r238): a planted huge
+// file must not load whole into memory at startup or on every
+// reload-under-flock — the bound neighbouring state files already
+// have (planning 32 MiB, telegram offset 256 KiB, pending-cards
+// 4 MiB). 4 MiB is orders above any legitimate rule set (one
+// short entry per chat/tool).
+const maxRulesBytes = 4 << 20
+
 // readDiskRules reads and parses the rules file. A missing or
 // empty file (or an in-memory-only store) is an empty base. A
 // corrupt or unsupported-version file is an error — never
 // silently discarded or overwritten (contract §2.2, at open and
-// at reload-under-flock alike).
+// at reload-under-flock alike). A symlinked/non-regular or
+// over-cap file is the same error (r238): plain os.ReadFile
+// followed a planted link (allow rules from an attacker-chosen
+// target; rules carry no MAC), blocked on a FIFO/device — at
+// reload time wedging every mutation behind mu+flock — and
+// loaded a planted huge file whole. Refusal grants nothing and
+// the save side stays refused, so the planted file is untouched;
+// the write side already replaced a symlink via rename, so no
+// legitimate symlink setup is broken by refusing the read.
 func (s *RuleStore) readDiskRules() (map[ruleKey]Action, error) {
 	rules := map[ruleKey]Action{}
 	if s.path == "" {
 		return rules, nil
 	}
-	data, err := os.ReadFile(s.path)
+	info, err := os.Lstat(s.path)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return rules, nil
 		}
 		return nil, fmt.Errorf("permissions: read rules %q: %w", s.path, err)
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("permissions: rules %q is not a regular file (symlink or special file refused)", s.path)
+	}
+	if info.Size() > maxRulesBytes {
+		return nil, fmt.Errorf("permissions: rules %q is %d bytes, over the %d-byte cap (refused)", s.path, info.Size(), maxRulesBytes)
+	}
+	f, err := os.OpenFile(s.path, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return rules, nil
+		}
+		return nil, fmt.Errorf("permissions: read rules %q: %w", s.path, err)
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxRulesBytes+1))
+	_ = f.Close()
+	if err != nil {
+		return nil, fmt.Errorf("permissions: read rules %q: %w", s.path, err)
+	}
+	if len(data) > maxRulesBytes {
+		return nil, fmt.Errorf("permissions: rules %q grew over the %d-byte cap while reading (refused)", s.path, maxRulesBytes)
 	}
 	if len(strings.TrimSpace(string(data))) == 0 {
 		return rules, nil
