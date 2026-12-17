@@ -111,11 +111,14 @@ var (
 	// generic *_key: primary_key, foreign_key, sort_key,
 	// cache_key and public_key stay byte-identical. The
 	// case-insensitive leg covers camelCase encryptionKey.
+	// Bare pass/pwd final components (r239): db_pass, mysql_pass,
+	// pwd= leaked whole; final-component guard keeps compass,
+	// bypass, pass_rate innocent, value floor keeps "pass: 42".
 	// Quoted values (r233) match whole, spaces and backslash
 	// escapes included, so a passphrase
 	// {"password": "correct horse ..."} does not leak its
 	// tail; group 3 keeps the quotes, callers preserve them.
-	assignmentRe = regexp.MustCompile(`(?i)\b((?:[a-z0-9]+[_-])*(?:api[_-]?key|apikey|access[_-]?key|secret[_-]?key|private[_-]?key|(?:encryption|signing|master|session|consumer|license|licence|auth|shared)[_-]?key|session[_-]?id|phpsessid|jsessionid|token|password|passwd|secret)|(?-i:[A-Za-z][A-Za-z0-9]*(?:Token|Secret|Password|Passwd)))(["']?\s*[:=]\s*)("(?:\\.|[^"\\\n]){4,}"|'(?:\\.|[^'\\\n]){4,}'|[^'"\s]{4,})`)
+	assignmentRe = regexp.MustCompile(`(?i)\b((?:[a-z0-9]+[_-])*(?:api[_-]?key|apikey|access[_-]?key|secret[_-]?key|private[_-]?key|(?:encryption|signing|master|session|consumer|license|licence|auth|shared)[_-]?key|session[_-]?id|phpsessid|jsessionid|token|password|passwd|pass|pwd|secret)|(?-i:[A-Za-z][A-Za-z0-9]*(?:Token|Secret|Password|Passwd)))(["']?\s*[:=]\s*)("(?:\\.|[^"\\\n]){4,}"|'(?:\\.|[^'\\\n]){4,}'|[^'"\s]{4,})`)
 
 	// Credential arrays (r232): Orion's own provider-pool shape
 	// {"api_keys": ["...", "..."]} (config.go APIKeys), and the
