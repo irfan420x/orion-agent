@@ -69,7 +69,7 @@ func loadSweptSubagents(dir string) (map[string]bool, []string, error) {
 		return out, order, nil
 	}
 	path := filepath.Join(dir, subagentSweptFile)
-	data, err := os.ReadFile(path)
+	data, err := readAppStateFileBounded(path, maxSweptBytes)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return out, order, nil

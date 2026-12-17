@@ -15,12 +15,14 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -41,8 +43,39 @@ func turnJobPath(dataDir string, chatID int64) string {
 	return filepath.Join(dataDir, "chats", strconv.FormatInt(chatID, 10), "turnjobs.json")
 }
 
+const maxTurnJobsBytes = 8 << 20
+
+// Bounded state-file read (statecap11 r259): plain os.ReadFile
+// blocked forever on a FIFO at the state path and loaded an
+// arbitrarily large file into memory. O_NONBLOCK open, regular
+// file only, cap+1 read, refuse over-cap (never truncate).
+// Symlink-to-regular preserved (follow variant, statecap3/6/7
+// policy; local helper until internal/statefile promotes).
+func readTurnJobsFileBounded(path string, capBytes int64) ([]byte, error) {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("state file %q is not a regular file; refusing to load", path)
+	}
+	data, err := io.ReadAll(io.LimitReader(f, capBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > capBytes {
+		return nil, fmt.Errorf("state file %q over %d byte cap; refusing to load", path, capBytes)
+	}
+	return data, nil
+}
+
 func loadTurnJobs(path string) []turnJob {
-	data, err := os.ReadFile(path)
+	data, err := readTurnJobsFileBounded(path, maxTurnJobsBytes)
 	if err != nil {
 		return nil
 	}
