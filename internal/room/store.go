@@ -248,9 +248,15 @@ func (s *Store) Lock(id string) (func(), error) {
 	if err != nil {
 		return nil, err
 	}
-	f, err := os.OpenFile(s.lockPath(id), os.O_CREATE|os.O_RDWR, 0o600)
+	// statecap23 r272: O_NOFOLLOW + regular-only (see review).
+	// A plant is refused here, never reported as busy.
+	f, err := os.OpenFile(s.lockPath(id), os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {
 		return nil, fmt.Errorf("room: open lock for %q: %w", id, err)
+	}
+	if info, serr := f.Stat(); serr != nil || !info.Mode().IsRegular() {
+		_ = f.Close()
+		return nil, fmt.Errorf("room: lock for %q is not a regular file; refusing", id)
 	}
 	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		f.Close()

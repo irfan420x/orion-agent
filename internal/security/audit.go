@@ -207,9 +207,16 @@ type AuditLog struct {
 // The lock file itself is never removed: its contents are irrelevant,
 // only the flock on it matters.
 func acquireAuditLock(lockPath string) (func(), error) {
-	f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o600)
+	// statecap23 r272: O_NOFOLLOW + regular-only — a symlinked
+	// lock flocked the target inode, a FIFO plant split audit
+	// exclusion identity. Refuse into the open-error leg.
+	f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {
 		return nil, fmt.Errorf("security: open audit lock %s: %w", lockPath, err)
+	}
+	if info, serr := f.Stat(); serr != nil || !info.Mode().IsRegular() {
+		_ = f.Close()
+		return nil, fmt.Errorf("security: audit lock %s is not a regular file; refusing", lockPath)
 	}
 	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
 		_ = f.Close()
@@ -219,9 +226,14 @@ func acquireAuditLock(lockPath string) (func(), error) {
 }
 
 func acquireAuditLockShared(lockPath string) (func(), error) {
-	f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o600)
+	// statecap23 r272: O_NOFOLLOW + regular-only (see above).
+	f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {
 		return nil, fmt.Errorf("security: open audit lock %s: %w", lockPath, err)
+	}
+	if info, serr := f.Stat(); serr != nil || !info.Mode().IsRegular() {
+		_ = f.Close()
+		return nil, fmt.Errorf("security: audit lock %s is not a regular file; refusing", lockPath)
 	}
 	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_SH); err != nil {
 		_ = f.Close()

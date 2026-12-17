@@ -381,9 +381,16 @@ func (s *Store) flock(name string, blocking bool) (func(), error) {
 		return nil, errors.New("review: store not open")
 	}
 	path := filepath.Join(s.dir, name)
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	// statecap23 r272: O_NOFOLLOW + regular-only — a symlinked
+	// lock flocked the target inode, a FIFO plant split lock
+	// identity. Refuse into the open-error leg (never busy).
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {
 		return nil, fmt.Errorf("review: open lock %s: %w", path, err)
+	}
+	if info, serr := f.Stat(); serr != nil || !info.Mode().IsRegular() {
+		_ = f.Close()
+		return nil, fmt.Errorf("review: lock %s is not a regular file; refusing", path)
 	}
 	how := syscall.LOCK_EX
 	if !blocking {

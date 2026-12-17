@@ -315,9 +315,16 @@ func Open(root, id string) (*Transcript, error) {
 		tr.mu.Unlock()
 		return tr, nil
 	}
-	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_APPEND, 0o600)
+	// statecap23 r272: O_NOFOLLOW + regular-only — a symlinked
+	// transcript redirected flock and appends outside the
+	// sessions dir; a FIFO hung scanLocked's os.Open forever.
+	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_APPEND|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {
 		return nil, fmt.Errorf("session: open transcript %q: %w", path, err)
+	}
+	if info, serr := f.Stat(); serr != nil || !info.Mode().IsRegular() {
+		_ = f.Close()
+		return nil, fmt.Errorf("session: transcript %q is not a regular file; refusing", path)
 	}
 	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		f.Close()
