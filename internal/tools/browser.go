@@ -207,6 +207,11 @@ type browserTool struct {
 	leaseHeld  bool
 	leaseOwner int64
 	leaseLast  time.Time // last admitted owner session action
+	// Snapshot-bound element identity (r297, browser_stale297.go):
+	// latest snapshot per chat on this shared tool instance.
+	snap297Mu     sync.Mutex
+	snap297ByChat map[int64]*browserSnapshotBinding297
+	snap297Order  []int64
 	// now is the lease clock. A field so tests inject time and
 	// never sleep; production is time.Now.
 	now func() time.Time

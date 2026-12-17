@@ -291,6 +291,25 @@ func (t *browserTool) executeSession(ctx context.Context, a browserargs.Args) (T
 				"%s refused: the page on the approved origin %s is not a readable public page; snapshot again after navigating to a public page", a.Action, a.ExpectOrigin)
 		}
 	}
+	// r297 snapshot-bound identity (browser_stale297.go),
+	// resolved AFTER the origin/readable checks above so a
+	// moved-to page still gets only the generic origin refusal
+	// (leak ordering unchanged). Selector absent from the
+	// latest snapshot of the approved origin refuses stale
+	// before any page script runs; selector present binds the
+	// action script to the snapshotted identity. No snapshot
+	// for this chat/origin, and click-by-text, stay legacy.
+	var boundIdentity297 *browserElementIdentity297
+	if (a.Action == "click" || a.Action == "type") && a.Selector != "" {
+		if identity, bound, stale := t.lookupBrowserSnapshot297(
+			chatIDFromContext(ctx), a.ExpectOrigin, a.Selector); stale {
+			return ToolResult{}, t.sessionError("denied",
+				"%s refused: stale element — selector %s was not in the latest snapshot of %s (superseded or unseen); snapshot again",
+				a.Action, sanitizeSessionField(a.Selector, 512), a.ExpectOrigin)
+		} else if bound {
+			boundIdentity297 = &identity
+		}
+	}
 	settle := func() error {
 		if waitMs == 0 {
 			return nil
@@ -328,7 +347,7 @@ func (t *browserTool) executeSession(ctx context.Context, a browserargs.Args) (T
 		}
 		return ToolResult{Text: fmt.Sprintf("Browser session (%s) snapshot:\n%s", conn.engine(), snap)}, nil
 	case "click":
-		raw, err := conn.evaluate(runCtx, browserClickScriptForMode(t.deps.AccessMode, a.Selector, a.Text, a.ExpectOrigin))
+		raw, err := conn.evaluate(runCtx, browserClickScriptBound297(t.deps.AccessMode, a.Selector, a.Text, a.ExpectOrigin, boundIdentity297))
 		if err != nil {
 			return ToolResult{}, t.sessionError("execution", "click via %s: %v", conn.engine(), err)
 		}
@@ -372,7 +391,7 @@ func (t *browserTool) executeSession(ctx context.Context, a browserargs.Args) (T
 		return ToolResult{Text: fmt.Sprintf("Browser session (%s): clicked <%s> %s (%s).%s Snapshot again to see the result.",
 			conn.engine(), sanitizeSessionField(res.Tag, 32), label, selector, landed)}, nil
 	case "type":
-		raw, err := conn.evaluate(runCtx, browserTypeScriptForMode(t.deps.AccessMode, a.Selector, a.Value, a.ExpectOrigin))
+		raw, err := conn.evaluate(runCtx, browserTypeScriptBound297(t.deps.AccessMode, a.Selector, a.Value, a.ExpectOrigin, boundIdentity297))
 		if err != nil {
 			return ToolResult{}, t.sessionError("execution", "type via %s: %v", conn.engine(), err)
 		}
@@ -926,6 +945,11 @@ func (t *browserTool) sessionSnapshot(ctx context.Context, conn browserSessionCo
 	// it so web_fetch cannot silently re-fetch it in place of
 	// reading the tab (fetchguard287.go).
 	recordActiveTab287(snap.URL, "snapshot")
+	// r297: bind the shown elements' identity to this chat so
+	// a later click/type by selector refuses stale instead of
+	// landing on a same-origin retargeted control
+	// (browser_stale297.go). Supersedes any previous snapshot.
+	t.registerBrowserSnapshot297(chatIDFromContext(ctx), origin, snap)
 	var b strings.Builder
 	fmt.Fprintf(&b, "Page: %s\n", stripURLSecrets(snap.URL))
 	fmt.Fprintf(&b, "Origin: %s (pass exactly this as expect_origin when clicking/typing/scrolling below)\n", origin)
@@ -1269,12 +1293,19 @@ func browserClickScript(selector, text, expectOrigin string) string {
 }
 
 func browserClickScriptForMode(mode accessmode.Mode, selector, text, expectOrigin string) string {
+	return browserClickScriptBound297(mode, selector, text, expectOrigin, nil)
+}
+
+// browserClickScriptBound297 is the click script with the r297
+// snapshot-identity leg: identity nil keeps the script
+// byte-identical to the unbound form.
+func browserClickScriptBound297(mode accessmode.Mode, selector, text, expectOrigin string, identity *browserElementIdentity297) string {
 	find := browserFindScript
 	if mode.Full() {
 		find = strings.Replace(find,
 			"const allowPrivatePage = false;", "const allowPrivatePage = true;", 1)
 	}
-	return `(() => {` + find + `
+	return `(() => {` + find + stale297GuardDef(identity) + `
   // Origin first, before the element search reads anything on
   // a page the operator did not approve; validate() re-checks
   // it after scrolling, immediately before the click.
@@ -1333,7 +1364,7 @@ func browserClickScriptForMode(mode accessmode.Mode, selector, text, expectOrigi
     if (originErr) return originErr;
     const guard = passwordGuard(found.el);
     if (guard) return guard;
-    if (!found.el.isConnected || !vis(found.el)) return "element is no longer visible";
+` + stale297Check(identity) + `    if (!found.el.isConnected || !vis(found.el)) return "element is no longer visible";
     if (found.el.disabled || found.el.getAttribute("aria-disabled") === "true")
       return "element is disabled";
     const escErr = checkEscape(found.el);
@@ -1378,12 +1409,19 @@ func browserTypeScript(selector, value, expectOrigin string) string {
 }
 
 func browserTypeScriptForMode(mode accessmode.Mode, selector, value, expectOrigin string) string {
+	return browserTypeScriptBound297(mode, selector, value, expectOrigin, nil)
+}
+
+// browserTypeScriptBound297 is the type script with the r297
+// snapshot-identity leg: identity nil keeps the script
+// byte-identical to the unbound form.
+func browserTypeScriptBound297(mode accessmode.Mode, selector, value, expectOrigin string, identity *browserElementIdentity297) string {
 	find := browserFindScript
 	if mode.Full() {
 		find = strings.Replace(find,
 			"const allowPrivatePage = false;", "const allowPrivatePage = true;", 1)
 	}
-	return `(() => {` + find + `
+	return `(() => {` + find + stale297GuardDef(identity) + `
   const originErr = originGuard(` + jsLiteral(expectOrigin) + `);
   if (originErr) return JSON.stringify({ok: false, error: originErr});
   const found = find(` + jsLiteral(selector) + `, "");
@@ -1393,7 +1431,7 @@ func browserTypeScriptForMode(mode accessmode.Mode, selector, value, expectOrigi
     if (oErr) return oErr;
     const guard = passwordGuard(found.el);
     if (guard) return guard;
-    if (!found.el.isConnected || !vis(found.el)) return "element is no longer visible";
+` + stale297Check(identity) + `    if (!found.el.isConnected || !vis(found.el)) return "element is no longer visible";
     if (!editableOf(found.el)) return "element is not an editable field (input/textarea/select/contenteditable); snapshot first";
     if (found.el.disabled || found.el.getAttribute("aria-disabled") === "true")
       return "element is disabled";
