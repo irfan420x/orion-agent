@@ -712,22 +712,24 @@ func (c *bidiConn) close() {
 // extra to about:blank, aborting blocked/in-flight requests.
 // The browser/tab stay open; page state is the sacrifice.
 func (c *bidiConn) neutralise(extra map[string]bool) {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
 	targets := map[string]bool{c.contextID: true}
 	c.mu.Lock()
 	for id := range extra {
 		targets[id] = true
 	}
 	c.mu.Unlock()
+	ids := make([]string, 0, len(targets))
 	for id := range targets {
-		if id == "" {
-			continue
-		}
-		_, _ = c.client.call(ctx, "browsingContext.navigate", map[string]any{
+		ids = append(ids, id)
+	}
+	// r336: parallel, per-target 2s bound — a wedged hostile
+	// context must not starve blanking of the others.
+	neutraliseTargets336(ids, 2*time.Second, func(ctx context.Context, id string) error {
+		_, err := c.client.call(ctx, "browsingContext.navigate", map[string]any{
 			"context": id, "url": "about:blank", "wait": "interactive",
 		})
-	}
+		return err
+	})
 }
 
 // handleBiDiEvent answers one network.beforeRequestSent event:
