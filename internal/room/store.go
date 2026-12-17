@@ -288,6 +288,15 @@ func (s *Store) writeMeta(r Room) error {
 	return writeAtomic(s.metaPath(r.ID), append(data, '\n'))
 }
 
+// maxRoomTranscriptBytes caps the whole <id>.jsonl transcript
+// (statecap34 r283): the per-line caps alone left total size
+// and message count unbounded, so a planted/hand-grown
+// transcript loaded unbounded into memory on every Get.
+// 64 MiB aligns the audit/tooljournal/review-transcript caps
+// and is generous vs the budget-bounded writer (1024 replies
+// at MaxReplyBytes); over-cap is refused, never truncated.
+const maxRoomTranscriptBytes = 64 << 20
+
 func (s *Store) writeTranscript(id string, msgs []Message) error {
 	var buf bytes.Buffer
 	for _, m := range msgs {
@@ -303,6 +312,12 @@ func (s *Store) writeTranscript(id string, msgs []Message) error {
 		// reject before writing anything, prior transcript intact.
 		if len(line)+1 > MaxTranscriptLineBytes {
 			return fmt.Errorf("room: transcript seq %d line is %d bytes, max %d", m.Seq, len(line)+1, MaxTranscriptLineBytes)
+		}
+		// Same total cap the reader enforces (statecap34):
+		// Save must never create a transcript Get refuses.
+		// Reject before writing anything, prior intact.
+		if buf.Len()+len(line)+1 > maxRoomTranscriptBytes {
+			return fmt.Errorf("room: transcript over the %d byte cap; refusing to save", maxRoomTranscriptBytes)
 		}
 		buf.Write(line)
 		buf.WriteByte('\n')
@@ -336,8 +351,18 @@ func (s *Store) readTranscript(id string) ([]Message, error) {
 		return nil, fmt.Errorf("room: read %s transcript: %w", id, err)
 	}
 	defer f.Close()
+	// statecap34 r283: bound the TOTAL transcript, not only
+	// each line — cap+1 read, over-cap refused into the
+	// existing read-error leg, never truncated or repaired.
+	data, err := io.ReadAll(io.LimitReader(f, maxRoomTranscriptBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("room: read %s transcript: %w", id, err)
+	}
+	if int64(len(data)) > maxRoomTranscriptBytes {
+		return nil, fmt.Errorf("room: read %s transcript: over the %d byte cap; refusing to load", id, maxRoomTranscriptBytes)
+	}
 	var msgs []Message
-	sc := bufio.NewScanner(f)
+	sc := bufio.NewScanner(bytes.NewReader(data))
 	sc.Buffer(make([]byte, 0, 64*1024), 4<<20)
 	line := 0
 	for sc.Scan() {
