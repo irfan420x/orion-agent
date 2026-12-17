@@ -117,4 +117,28 @@ func TestBrowserWithinDoc370WiringPinned(t *testing.T) {
 	if n := strings.Count(s, "withinDoc370.drain()"); n != 2 {
 		t.Fatalf("browser.go has %d withinDoc370.drain() calls, want 2 (success + evaluate-error)", n)
 	}
+	// r373 scoped union pin: all four sync legs must live
+	// INSIDE the one onEventSync closure — stale-base
+	// whole-file promotions keep dropping one leg at a time
+	// (r366 Network, r367 interstitial, r369 frameNav,
+	// b6a783b9 withinDoc); file-wide string counts cannot
+	// tell a sync leg from its async fallback.
+	i := strings.Index(s, "client.onEventSync =")
+	j := strings.Index(s[i:], "client.onOverflow")
+	if i < 0 || j < 0 {
+		t.Fatal("browser.go onEventSync closure not found")
+	}
+	closure := s[i : i+j]
+	for _, leg := range []string{
+		`method == "Network.responseReceived"`,
+		`case "Page.interstitialShown":`,
+		`case "Page.interstitialHidden":`,
+		`case "Page.frameNavigated":`,
+		`case "Page.navigatedWithinDocument":`,
+		"withinDoc370.record(sessionID, params)",
+	} {
+		if !strings.Contains(closure, leg) {
+			t.Fatalf("onEventSync closure missing sync leg %q (dropped-wiring restore must union, never whole-file)", leg)
+		}
+	}
 }
