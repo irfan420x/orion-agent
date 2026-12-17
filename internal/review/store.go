@@ -128,6 +128,12 @@ func (s *Store) Add(p Proposal) (stored Proposal, deduped bool, err error) {
 			return Proposal{}, false, fmt.Errorf("review: proposal id %s already exists with different substance; refusing to overwrite it", p.ID)
 		}
 	}
+	// statecap35 r284: never create a store listLocked would
+	// refuse — a new proposal at the count cap is refused
+	// (a dedup hit above still returns the existing one).
+	if len(existing) >= maxProposals {
+		return Proposal{}, false, fmt.Errorf("review: proposal cap of %d reached; refusing to add", maxProposals)
+	}
 	// Bookkeeping is ours, never the proposer's: a model-set
 	// applied_target/decided_at/created_at must not survive into
 	// the stored record (a backdated created_at would also skew
@@ -247,12 +253,25 @@ func (s *Store) AppendLog(e LogEntry) error {
 // store paths, so 1 MiB per file is generous while still bounded.
 const maxProposalBytes = 1 << 20
 
+// Aggregate proposals caps (statecap35 r284): the per-file cap
+// alone left the directory total unbounded — listLocked read
+// and unmarshalled every proposal into one slice on every
+// List/Get/Add, and proposals are never pruned. 4096 proposals
+// at the <=8000-rune body bound is ~32MiB of legit bodies;
+// 64MiB aggregate aligns the audit/journal caps. Over either
+// cap is refused, never truncated or skipped.
+const (
+	maxProposals           = 4096
+	maxProposalsTotalBytes = 64 << 20
+)
+
 func (s *Store) listLocked() ([]Proposal, error) {
 	entries, err := os.ReadDir(s.proposalsDir)
 	if err != nil {
 		return nil, fmt.Errorf("review: read proposals dir: %w", err)
 	}
 	var out []Proposal
+	var totalBytes int64
 	for _, entry := range entries {
 		// Skip writeLocked's temp files: a reader racing a writer
 		// must not try to parse (or fail on the rename of) a
@@ -261,9 +280,16 @@ func (s *Store) listLocked() ([]Proposal, error) {
 			strings.HasPrefix(entry.Name(), ".tmp-") {
 			continue
 		}
+		if len(out) >= maxProposals {
+			return nil, fmt.Errorf("review: more than %d proposals, over the cap; refusing to load", maxProposals)
+		}
 		data, err := readReviewFileBounded(filepath.Join(s.proposalsDir, entry.Name()), maxProposalBytes)
 		if err != nil {
 			return nil, fmt.Errorf("review: read proposal %q: %w", entry.Name(), err)
+		}
+		totalBytes += int64(len(data))
+		if totalBytes > maxProposalsTotalBytes {
+			return nil, fmt.Errorf("review: proposals over the %d byte total cap; refusing to load", maxProposalsTotalBytes)
 		}
 		var p Proposal
 		if err := json.Unmarshal(data, &p); err != nil {

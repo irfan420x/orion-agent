@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -110,6 +111,18 @@ const journalPruneInterval = time.Hour
 // fail-open (worst case a re-delivered turn re-runs its tools).
 const maxJournalFileBytes = 64 << 20
 
+// Aggregate journal load caps (statecap35 r284): the per-file
+// cap alone left the directory total unbounded — load read and
+// indexed every per-update file at startup, before prune, so
+// 24h retention bounded age but not count or total bytes.
+// Excess files are skipped newest-first (the advisory
+// fail-open a bad file already gets); one legit max-size file
+// still loads whole.
+const (
+	maxJournalLoadFiles = 8192
+	maxJournalLoadBytes = 64 << 20
+)
+
 // readJournalFile reads one journal file capped, refusing a
 // symlinked or non-regular file: plain os.ReadFile blocked
 // forever on a FIFO at <updateID>.jsonl, bricking daemon startup
@@ -173,6 +186,11 @@ func (j *ToolJournal) load() error {
 	if err != nil {
 		return fmt.Errorf("core: tool journal: read %s: %w", j.dir, err)
 	}
+	type candidate struct {
+		id   int64
+		name string
+	}
+	var candidates []candidate
 	for _, e := range entries {
 		if e.IsDir() || !strings.HasSuffix(e.Name(), ".jsonl") {
 			continue
@@ -181,10 +199,27 @@ func (j *ToolJournal) load() error {
 		if err != nil {
 			continue
 		}
-		data, err := readJournalFile(filepath.Join(j.dir, e.Name()))
+		candidates = append(candidates, candidate{id, e.Name()})
+	}
+	// Newest update ids first, so the aggregate caps below
+	// keep the records a re-delivery can still replay.
+	sort.Slice(candidates, func(i, k int) bool { return candidates[i].id > candidates[k].id })
+	loadedFiles := 0
+	var loadedBytes int64
+	for _, c := range candidates {
+		if loadedFiles >= maxJournalLoadFiles || loadedBytes >= maxJournalLoadBytes {
+			break
+		}
+		id := c.id
+		data, err := readJournalFile(filepath.Join(j.dir, c.name))
 		if err != nil {
 			continue
 		}
+		if loadedBytes+int64(len(data)) > maxJournalLoadBytes && loadedFiles > 0 {
+			continue
+		}
+		loadedFiles++
+		loadedBytes += int64(len(data))
 		for _, line := range strings.Split(string(data), "\n") {
 			line = strings.TrimSpace(line)
 			if line == "" {

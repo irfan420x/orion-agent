@@ -167,9 +167,25 @@ func LoadDir(dataDir string, allowedTools map[string]bool) (map[string]Role, err
 		return nil, fmt.Errorf("roles: read %s: %w", dir, err)
 	}
 	out := map[string]Role{}
+	var totalBytes int64
+	files := 0
 	for _, e := range entries {
 		if e.IsDir() || !strings.HasSuffix(e.Name(), ".md") {
 			continue
+		}
+		// Aggregate caps (statecap35 r284): the per-file cap
+		// alone left the roles directory total unbounded.
+		// Presets plus hand-written roles are orders below
+		// both caps; over either is refused, never truncated.
+		files++
+		if files > maxRoleFiles {
+			return nil, fmt.Errorf("roles: more than %d role files in %s, over the cap; refusing to load", maxRoleFiles, dir)
+		}
+		if info, ierr := e.Info(); ierr == nil {
+			totalBytes += info.Size()
+			if totalBytes > maxRolesTotalBytes {
+				return nil, fmt.Errorf("roles: role files in %s over the %d byte total cap; refusing to load", dir, maxRolesTotalBytes)
+			}
 		}
 		r, err := LoadFile(filepath.Join(dir, e.Name()), dataDir, allowedTools)
 		if err != nil {
@@ -181,6 +197,12 @@ func LoadDir(dataDir string, allowedTools map[string]bool) (map[string]Role, err
 }
 
 const maxRoleFileBytes = 1 << 20
+
+// Aggregate roles caps (statecap35 r284), see LoadDir.
+const (
+	maxRoleFiles       = 1024
+	maxRolesTotalBytes = 16 << 20
+)
 
 // Bounded state-file read (statecap12 r260): plain os.ReadFile
 // blocked forever on a FIFO at the role path and loaded an
@@ -383,6 +405,11 @@ func availableNames(dataDir string) []string {
 	for _, e := range entries {
 		if e.IsDir() || !strings.HasSuffix(e.Name(), ".md") {
 			continue
+		}
+		// statecap35 r284: bound the error-message list at
+		// the same count cap LoadDir enforces.
+		if len(out) >= maxRoleFiles {
+			break
 		}
 		out = append(out, strings.TrimSuffix(e.Name(), ".md"))
 	}
