@@ -73,15 +73,22 @@
 //     known non-Plasma Wayland desktop reports sensitive_check
 //     "partial" honestly; malformed KWin output is an
 //     enumeration failure, never an empty window list.
-//     Standalone captures re-run the same union after capture
-//     (sensitive-capture slice 3): a hit, a lost source, a
+//     Standalone captures run the AT-SPI content walk in the
+//     same union, before and after capture (sensitive-capture
+//     slices 3+5): an innocent-titled sign-in/OTP form refuses
+//     or discards exactly as in ground; a hit, a lost source, a
 //     tuple downgrade or a mid-capture lock discards the
 //     capture before encode/write/stage/aux, and the raw
-//     full-screen file is deleted explicitly after any crop;
+//     full-screen file is deleted explicitly after any crop.
+//     Tree unavailable (no AT-SPI backend) caps the label at
+//     "partial", never "ok": "ok" is the D4 tuple —
+//     (every-window, complete-reconciled, known-unlocked) —
+//     and anything weaker is honestly "partial";
 //   - screenshots stay local: finished files are 0600 in the
 //     0700 ~/.orion/screenshots/ dir (the backend-created raw
 //     file is umask inside that dir, removed after the call),
-//     auto-deleted after 24h, and never
+//     swept after 24h on the next capture (sweep-on-next-
+//     capture retention, not a hard deletion deadline), and never
 //     sent anywhere except inside the provider request that asked
 //     for them;
 //   - cron/unattended turns refuse outright (plan §11.3).
@@ -128,6 +135,16 @@ func init() {
 		t := newScreenshotToolWithBudgetMode(deps.CaptureBudget, deps.CaptureBudgetOwner, deps.AccessMode)
 		t.media = deps.Media
 		t.aux = deps.AuxVision
+		// Standalone AT-SPI walk (sensitive-capture slice 5,
+		// contract D11): only this factory wires it, from a
+		// dedicated ground tool with a private budget that is
+		// never charged (the input tool's precedent) — one
+		// capture, one charge; the walk itself is free. Its
+		// homeDir/lookPath/exec defaults are the real ones, and
+		// the embedded AT-SPI helper is installed by the walk
+		// itself. Embedded instances (ground/input) stay nil.
+		g := newGroundTool()
+		t.atspiTree = g.atspiTree
 		return t, nil
 	})
 }
@@ -223,7 +240,12 @@ type screenshotSummary struct {
 	FocusedWindow        string     `json:"focused_window,omitempty"`
 	Cursor               *cursorPos `json:"cursor,omitempty"`
 	CursorVisibleInImage bool       `json:"cursor_visible_in_image"`
-	SensitiveCheck       string     `json:"sensitive_check"` // ok | unavailable | partial
+	// SensitiveCheck is the honest D4 tuple label: "ok" only
+	// for (every-window, complete-reconciled, known-unlocked);
+	// "partial" for anything weaker that still proceeded.
+	// Required-source failure refuses, so no summary carries
+	// "unavailable" — the refusal is the label.
+	SensitiveCheck string `json:"sensitive_check"` // ok | partial
 	// MediaFile/MediaTag are set only with send_to_user:true
 	// (F-A24-4): the staged MEDIA-sendable copy and the exact
 	// MEDIA:<path> line to relay to the user.
@@ -304,6 +326,13 @@ type screenshotTool struct {
 	// crop (sensitive-capture slice 3); a seam so tests can
 	// inject a cleanup failure.
 	removeFile func(path string) error
+	// atspiTree is the standalone AT-SPI walk (sensitive-capture
+	// slice 5, contract D11): same signature as
+	// groundTool.atspiTree. Only the standalone registry factory
+	// wires it; constructors leave it nil, so ground-embedded and
+	// input-embedded instances can never claim content
+	// verification (tuple content=absent) even unmarked.
+	atspiTree func(ctx context.Context) (*atspiOutput, time.Duration, error)
 }
 
 func newScreenshotTool() *screenshotTool {
@@ -418,7 +447,7 @@ func truncateForError(s string) string {
 func (t *screenshotTool) Name() string { return "screenshot" }
 
 func (t *screenshotTool) Description() string {
-	return "Take a screenshot of the desktop and return it as an image the model can see (on a text-only main model the capture is instead described by the configured aux vision model and returned as text), with a JSON summary (focused window, numeric cursor position, file). Read-only on the desktop: it takes no input and changes nothing on screen. DISCLOSURE: the captured image is sent to the model provider (data leaves this machine) — this call is gated and needs approval. The pointer is NOT visible in the screenshot image on this machine — use the numeric cursor position in the JSON, never look for the pointer in the picture. Refuses when a password manager, bank/payment app or one-time-code dialog is focused or visible (native Wayland windows included via KWin on Plasma and on unclassifiable Wayland desktops, which fail closed if KWin cannot verify), and never runs in unattended (cron) turns. With send_to_user:true the capture is also staged to ~/Pictures/orion-screenshots and the summary carries media_tag — put that MEDIA: line in your reply to send the screenshot to the user; if staging or MEDIA sendability fails the summary carries media_error instead and no tag is promised. Backends: the desktop's own capture route, detected per call — spectacle (KDE), grim (wlroots Wayland), the xdg-desktop-portal Screenshot interface (preferred on GNOME, where the desktop may show its own consent dialog), gnome-screenshot (GNOME fall-through), scrot (X11) — with fall-through when one cannot capture on this compositor; portal ScreenCast/PipeWire streaming is not supported yet (it needs a portal dialog click per session)."
+	return "Take a screenshot of the desktop and return it as an image the model can see (on a text-only main model the capture is instead described by the configured aux vision model and returned as text), with a JSON summary (focused window, numeric cursor position, file). Read-only on the desktop: it takes no input and changes nothing on screen. DISCLOSURE: the captured image is sent to the model provider (data leaves this machine) — this call is gated and needs approval. The pointer is NOT visible in the screenshot image on this machine — use the numeric cursor position in the JSON, never look for the pointer in the picture. Refuses when a password manager, bank/payment app, one-time-code dialog or sign-in form (password/one-time-code element, whatever the window title) is focused or visible and not proven excluded — proven minimized, or proven outside a requested region (native Wayland windows included via KWin on Plasma and on unclassifiable Wayland desktops, which fail closed if KWin cannot verify); the same check re-runs as a post-capture re-check and a hit or verification downgrade discards and deletes the capture. The summary's sensitive_check is \"ok\" only when every window was checked completely and reconciled with the screen known unlocked, else \"partial\". Never runs in unattended (cron) turns. With send_to_user:true the capture is also staged to ~/Pictures/orion-screenshots and the summary carries media_tag — put that MEDIA: line in your reply to send the screenshot to the user; if staging or MEDIA sendability fails the summary carries media_error instead and no tag is promised. Backends: the desktop's own capture route, detected per call — spectacle (KDE), grim (wlroots Wayland), the xdg-desktop-portal Screenshot interface (preferred on GNOME, where the desktop may show its own consent dialog), gnome-screenshot (GNOME fall-through), scrot (X11) — with fall-through when one cannot capture on this compositor; portal ScreenCast/PipeWire streaming is not supported yet (it needs a portal dialog click per session)."
 }
 
 func (t *screenshotTool) Definition() model.ToolDefinition {
@@ -589,7 +618,33 @@ func (t *screenshotTool) executeResult(ctx context.Context, args json.RawMessage
 // else (unattended refusal, sensitive check, backend probe,
 // min-interval) still runs: the embedded call is a real capture,
 // just already paid for.
-func (t *screenshotTool) executeCapture(ctx context.Context, args json.RawMessage, charge bool) (captureOutcome, error) {
+//
+// Budget refund (contract D15, mirroring input): a charged call
+// refused (denied) BEFORE capture was attempted — sensitive/
+// unavailable union denial, the D11 no-vision pre-check —
+// performed no capture, so its slot is refunded exactly once on
+// the way out. Post-capture discard (pixels existed, incl. the
+// send_to_user staging-failure no-vision leg), locked (failed
+// kind), timeout/cancel and backend failure keep the slot:
+// refunding those would invite probe loops. charge=false never
+// refunds — ground's own defer is the single refund for a
+// grounding. The min-interval lastCall stamp is never rewound.
+func (t *screenshotTool) executeCapture(ctx context.Context, args json.RawMessage, charge bool) (out captureOutcome, err error) {
+	charged := false
+	captureAttempted := false
+	defer func() {
+		if !charged || captureAttempted {
+			return
+		}
+		var te *ToolError
+		if errors.As(err, &te) && te.Kind == "denied" {
+			t.budget.Refund()
+		}
+	}()
+	return t.executeCaptureInner(ctx, args, charge, &charged, &captureAttempted)
+}
+
+func (t *screenshotTool) executeCaptureInner(ctx context.Context, args json.RawMessage, charge bool, charged, captureAttempted *bool) (captureOutcome, error) {
 	invalid := func(format string, v ...any) (captureOutcome, error) {
 		return captureOutcome{}, &ToolError{Tool: t.Name(), Kind: "invalid_args", Err: fmt.Errorf(format, v...)}
 	}
@@ -606,11 +661,10 @@ func (t *screenshotTool) executeCapture(ctx context.Context, args json.RawMessag
 		return denied("computer-use is off in unattended (cron) turns: screenshot refused")
 	}
 
-	// No vision gate before capture: a text-only main model
-	// (or-free) routes the capture to the aux vision model for a
-	// text description after capture; denial only when no vision
-	// route exists (and no send_to_user purpose). Sensitive and
-	// unattended refusals above/below still precede any capture.
+	// No-vision pre-check placement is below, after the budget
+	// charge (contract D11 order): a text-only main model routes
+	// to the aux vision model after capture; denial only when no
+	// vision route exists and no send_to_user purpose.
 
 	var a screenshotArgs
 	if len(args) > 0 {
@@ -681,6 +735,9 @@ func (t *screenshotTool) executeCapture(ctx context.Context, args json.RawMessag
 	if err := t.checkRateLimit(charge); err != nil {
 		return denied("%v", err)
 	}
+	// D15: only a charge this call actually paid can refund;
+	// the rate-limit denial above returns before this is set.
+	*charged = charge
 
 	// Sensitive-window union BEFORE capturing anything (plan
 	// §5.3; sensitive-capture slice 3, contract D6-D8): a
@@ -696,11 +753,11 @@ func (t *screenshotTool) executeCapture(ctx context.Context, args json.RawMessag
 	// verification, so BOTH union legs — lock included — are
 	// skipped here (D6); verifying twice would refuse a
 	// verified capture on a pure-Wayland session where xdotool
-	// sees nothing. Standalone, the union re-runs after capture
-	// (below) and any hit or tuple downgrade discards.
-	// Standalone has no AT-SPI walk until slice 5, so its
-	// content component is absent and the honest label is
-	// "partial", never "ok" (D8 matrix).
+	// sees nothing. Standalone, the union (title sources +
+	// AT-SPI content walk + lock, slice 5) re-runs after
+	// capture (below) and any hit or tuple downgrade discards;
+	// a tree-less standalone capture is honestly "partial",
+	// never "ok" (D8 matrix).
 	var sensitiveCheck string
 	var preUnion *sensitiveUnionResult
 	if label, verified := SensitiveVerifiedFromContext(ctx); verified {
@@ -708,6 +765,26 @@ func (t *screenshotTool) executeCapture(ctx context.Context, args json.RawMessag
 		// hardcoded "ok" (M-J1 fix round 2, P2-3).
 		sensitiveCheck = label
 	} else {
+		// No-vision pre-check (D11, standalone only): blind main
+		// model + no aux route + not send_to_user means nobody
+		// can receive the capture, so deny before lock/walk/
+		// capture instead of taking and deleting it. Precedence
+		// over the lock check is intentional — it reveals only
+		// model/aux config, not lock state. send_to_user
+		// proceeds (a staged copy is deliverable; its staging-
+		// failure leg is the D9 post-write deletion defence).
+		// The embedded raw-capture path never takes this check.
+		// This pre-capture denial refunds its slot (D15).
+		if !rawCaptureFromContext(ctx) && mainModelBlind(ctx) &&
+			!t.aux.available() && !a.SendToUser {
+			return denied("%v", noVisionRouteError(ctx, "screenshot"))
+		}
+		// Lock check before the union (D11, matching ground): a
+		// locked screen pays no AT-SPI walk. The union's own lock
+		// leg still ranks the tuple pre and post.
+		if locked, _ := t.screenLocked(ctx); locked {
+			return failed("the screen is locked (or the display is off): unlock it and ask again — I will not retry on my own")
+		}
 		pre := runSensitiveUnion(ctx, t.unionSources(session, a.Region))
 		preUnion = &pre
 		if pre.cancelled {
@@ -748,6 +825,8 @@ func (t *screenshotTool) executeCapture(ctx context.Context, args json.RawMessag
 	stamp := t.now().UTC().Format("20060102-150405")
 	rawPath := filepath.Join(dir, fmt.Sprintf("capture-%s-%d.png", stamp, rand.Intn(100000)))
 	defer os.Remove(rawPath)
+	// D15: from here pixels may exist — no denial refunds.
+	*captureAttempted = true
 	backend, img, captureErr := t.captureWithChain(ctx, candidates, tried, rawPath)
 	if captureErr != nil {
 		// Every installed backend failed its probe: that is the
@@ -1419,11 +1498,11 @@ func desktopKind(desktop string) string {
 // compositor sees native Wayland too, captions matched inside
 // KWin so only the pattern leaves, F-M2R-15). Screenshot keeps
 // the refusal-only xdotool hit check alongside a clean KWin
-// list. No tree source yet: the standalone AT-SPI walk is
-// slice 5, so standalone content ranks absent and the label
-// caps at "partial".
+// list. The tree source (slice 5) is wired only on the
+// standalone factory instance; embedded instances rank content
+// absent and cap at "partial".
 func (t *screenshotTool) unionSources(session string, reg *region) sensitiveUnionSources {
-	return sensitiveUnionSources{
+	src := sensitiveUnionSources{
 		class:           screenshotSessionClass(session, t.getenv),
 		kwinWindows:     t.kwinWindows,
 		windowTitles:    t.windowTitles,
@@ -1432,6 +1511,23 @@ func (t *screenshotTool) unionSources(session string, reg *region) sensitiveUnio
 		region:          reg,
 		xdotoolWhenKWin: true,
 	}
+	// Standalone content leg (slice 5, D11): only when the
+	// factory wired the walk. A walk error or missing backend
+	// is tree-absent (D8 matrix: partial, never ok); a parent
+	// cancel is caught by the union's ctx check as timeout.
+	// The tree is KWin-offset-corrected before the title/
+	// content legs, mirroring ground, so Plasma region and
+	// minimized exclusion proofs read screen-true boxes.
+	if t.atspiTree != nil {
+		src.tree = func(ctx context.Context) *atspiOutput {
+			tree, _, _ := t.atspiTree(ctx)
+			return tree
+		}
+		src.correctTree = func(tree *atspiOutput, kwin []kwinWindow) {
+			applyWindowOffsets(tree, matchKWinWindows(tree, kwin))
+		}
+	}
+	return src
 }
 
 // defaultKWinWindows runs ground's embedded KWin helper once
