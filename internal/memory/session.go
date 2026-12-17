@@ -147,7 +147,7 @@ func (l *SessionLog) Append(entry string) error {
 	defer release()
 
 	var existing string
-	data, err := os.ReadFile(l.path)
+	data, err := readMemoryFileBounded(l.path, maxSessionMemoryReadBytes)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("memory: read session-memory %q: %w", l.path, err)
 	}
@@ -170,7 +170,7 @@ func (l *SessionLog) Append(entry string) error {
 func (l *SessionLog) Read() (string, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	data, err := os.ReadFile(l.path)
+	data, err := readMemoryFileBounded(l.path, maxSessionMemoryReadBytes)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return "", nil

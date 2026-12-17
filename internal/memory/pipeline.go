@@ -26,7 +26,6 @@ package memory
 
 import (
 	"fmt"
-	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -1726,7 +1725,7 @@ func (s *TypedStore) Footprint() (Footprint, error) {
 	}
 	fp := Footprint{ByType: map[MemoryType]TypeFootprint{}}
 	for _, e := range entries {
-		data, err := os.ReadFile(filepath.Join(s.memoriesDir, e.Name()))
+		data, err := readMemoryFileBounded(filepath.Join(s.memoriesDir, e.Name()), maxTypedMemoryBytes)
 		if err != nil {
 			return Footprint{}, fmt.Errorf("memory: read typed memory %q: %w", e.Name(), err)
 		}

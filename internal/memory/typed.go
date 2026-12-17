@@ -398,7 +398,7 @@ func (s *TypedStore) Save(m TypedMemory) error {
 func (s *TypedStore) Load(name string) (TypedMemory, bool, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	data, err := os.ReadFile(filepath.Join(s.memoriesDir, Slugify(name)+".md"))
+	data, err := readMemoryFileBounded(filepath.Join(s.memoriesDir, Slugify(name)+".md"), maxTypedMemoryBytes)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return TypedMemory{}, false, nil
@@ -456,7 +456,7 @@ func (s *TypedStore) List() ([]TypedMemory, error) {
 	}
 	out := make([]TypedMemory, 0, len(entries))
 	for _, e := range entries {
-		data, err := os.ReadFile(filepath.Join(s.memoriesDir, e.Name()))
+		data, err := readMemoryFileBounded(filepath.Join(s.memoriesDir, e.Name()), maxTypedMemoryBytes)
 		if err != nil {
 			return nil, fmt.Errorf("memory: read typed memory %q: %w", e.Name(), err)
 		}
@@ -506,7 +506,7 @@ func (s *TypedStore) Headers() ([]MemoryHeader, error) {
 	out := make([]MemoryHeader, 0, len(pairs))
 	for _, p := range pairs {
 		e := p.entry
-		data, err := os.ReadFile(filepath.Join(s.memoriesDir, e.Name()))
+		data, err := readMemoryFileBounded(filepath.Join(s.memoriesDir, e.Name()), maxTypedMemoryBytes)
 		if err != nil {
 			return nil, fmt.Errorf("memory: read typed memory %q: %w", e.Name(), err)
 		}

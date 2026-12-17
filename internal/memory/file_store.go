@@ -218,7 +218,7 @@ func NewFileStore(dataDir string) (*FileStore, error) {
 func (s *FileStore) readDiskState() (map[string]Fact, []model.Message, error) {
 	facts := make(map[string]Fact)
 	messages := []model.Message{}
-	data, err := os.ReadFile(s.filePath)
+	data, err := readMemoryFileBounded(s.filePath, maxMemoryFileBytes)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return facts, messages, nil

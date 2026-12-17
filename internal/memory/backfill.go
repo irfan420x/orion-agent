@@ -147,7 +147,7 @@ func collectCandidates(opts BackfillOptions) ([]backfillCandidate, int, error) {
 		}
 	}
 	for _, path := range opts.SessionPaths {
-		data, err := os.ReadFile(path)
+		data, err := readMemoryFileBounded(path, maxSessionMemoryReadBytes)
 		if errors.Is(err, os.ErrNotExist) {
 			continue // extraction never ran; nothing to promote
 		}
@@ -349,7 +349,7 @@ func (s *TypedStore) scanExistingLocked() (*existingIndex, error) {
 		malformed: map[string]bool{},
 	}
 	for _, e := range entries {
-		data, err := os.ReadFile(filepath.Join(s.memoriesDir, e.Name()))
+		data, err := readMemoryFileBounded(filepath.Join(s.memoriesDir, e.Name()), maxTypedMemoryBytes)
 		if err != nil {
 			idx.malformed[e.Name()] = true
 			idx.malformedCount++
