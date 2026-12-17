@@ -50,6 +50,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/irfan/orion/internal/config"
@@ -2331,8 +2332,13 @@ func writeChatProviderOverride(dir, name, modelName string, freePoolOff bool) er
 	if err := os.Rename(tmpName, filepath.Join(dir, chatProviderOverrideFile)); err != nil {
 		return fmt.Errorf("app: rename temp provider file: %w", err)
 	}
-	if d, err := os.Open(dir); err == nil {
-		_ = d.Sync()
+	// statecap26: O_NONBLOCK+IsDir — plain os.Open blocks forever
+	// on a FIFO at the dir path (planted or swap-raced); best-effort
+	// leg unchanged (skip sync, as on open error).
+	if d, err := os.OpenFile(dir, os.O_RDONLY|syscall.O_NONBLOCK, 0); err == nil {
+		if info, serr := d.Stat(); serr == nil && info.IsDir() {
+			_ = d.Sync()
+		}
 		_ = d.Close()
 	}
 	return nil

@@ -315,11 +315,18 @@ func (s *Store) writeLocked(p Proposal) error {
 }
 
 func syncDir(dir string) error {
-	d, err := os.Open(dir)
+	// statecap26: O_NONBLOCK+IsDir — plain os.Open blocks forever
+	// on a FIFO at the dir path (planted or swap-raced).
+	d, err := os.OpenFile(dir, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return fmt.Errorf("review: open dir for sync: %w", err)
 	}
 	defer d.Close()
+	if info, err := d.Stat(); err != nil {
+		return fmt.Errorf("review: stat dir for sync: %w", err)
+	} else if !info.IsDir() {
+		return fmt.Errorf("review: %q is not a directory; refusing to sync", dir)
+	}
 	if err := d.Sync(); err != nil {
 		return fmt.Errorf("review: sync dir: %w", err)
 	}

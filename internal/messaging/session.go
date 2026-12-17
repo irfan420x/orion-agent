@@ -466,11 +466,18 @@ func (s *SessionStore) writeStateLocked(sessions map[int64]*Session) (bool, erro
 
 // syncSessionDir fsyncs a directory so renames into it survive a crash.
 func syncSessionDir(dir string) error {
-	d, err := os.Open(dir)
+	// statecap26: O_NONBLOCK+IsDir — plain os.Open blocks forever
+	// on a FIFO at the dir path (planted or swap-raced).
+	d, err := os.OpenFile(dir, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return err
 	}
 	defer d.Close()
+	if info, err := d.Stat(); err != nil {
+		return err
+	} else if !info.IsDir() {
+		return fmt.Errorf("dir-sync: %q is not a directory; refusing to sync", dir)
+	}
 	return d.Sync()
 }
 
