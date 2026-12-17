@@ -966,6 +966,16 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 	// crossing notice to one copy.
 	flowActive := false
 	graceNoticeSent := false
+	// Simple-browser budget state (r314 P0-5, browserbudget314.go):
+	// simpleBrowserFlow means executed steps so far are read-only
+	// browser evidence only (no click/type/ground/screenshot/input),
+	// so the enforced 25,000 budget binds instead of the grace
+	// ceiling. complexFlow latches once a complex step executes.
+	// Checkpoint notices fire once per 50%/75% tier.
+	simpleBrowserFlow := false
+	complexFlow := false
+	checkpoint50Sent := false
+	checkpoint75Sent := false
 
 	for step := 0; step < a.maxSteps(); step++ {
 		lastStep = step + 1
@@ -1020,7 +1030,56 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 		// post-response checkTurnCeiling remains the backstop
 		// if the model returns tool calls anyway.
 		forceFinalStep := false
-		if step > 0 {
+		withholdExpensive := false
+		// Simple-browser budget enforcement (r314 P0-5): before the
+		// general ceiling projection, because 25,000 binds first.
+		// Already over budget: stop with partial findings, zero
+		// further spend. Reserve-final projection (used + 2*prompt
+		// >= 25,000): tool-free final now, so the answer prompt
+		// still fits under budget. Otherwise 50%/75% checkpoint
+		// steering once per tier, and at >=75% screenshot/ground
+		// definitions are withheld (cheapest evidence only).
+		if step > 0 && simpleBrowserFlow && a.simpleBrowserBudgetActive() {
+			used := a.ceilingUsedSoFar(usage)
+			switch {
+			case used >= simpleBrowserBudgetTokens:
+				cerr := &TurnCeilingError{
+					Ceiling:  simpleBrowserBudgetTokens,
+					Used:     used,
+					Messages: append([]model.Message(nil), messages...),
+				}
+				a.logf("step %d: simple browser budget: %d used >= %d; stopping before further spend", step+1, used, simpleBrowserBudgetTokens)
+				finishTurn(cerr)
+				return "", cerr
+			case lastPromptTokens > 0 && saturatingAdd(used, saturatingAdd(lastPromptTokens, lastPromptTokens)) >= simpleBrowserBudgetTokens:
+				forceFinalStep = true
+				ceilingNoticeSent = true // one wrap-up notice only
+				messages = append(messages, model.Message{
+					Role:    "user",
+					Content: simpleBrowserFinalNotice(used, lastPromptTokens),
+				})
+				a.logf("step %d: simple browser budget reserve-final: %d used + 2x~%d prompt >= %d; forcing tool-free final answer", step+1, used, lastPromptTokens, simpleBrowserBudgetTokens)
+			default:
+				if tier := simpleBrowserCheckpointTier(used); tier == 75 && !checkpoint75Sent {
+					checkpoint75Sent = true
+					checkpoint50Sent = true
+					messages = append(messages, model.Message{
+						Role:    "user",
+						Content: simpleBrowserCheckpointNotice(tier, used, lastPromptTokens),
+					})
+					a.logf("step %d: simple browser budget 75%% checkpoint: %d used of %d", step+1, used, simpleBrowserBudgetTokens)
+				} else if tier >= 50 && !checkpoint50Sent {
+					checkpoint50Sent = true
+					messages = append(messages, model.Message{
+						Role:    "user",
+						Content: simpleBrowserCheckpointNotice(tier, used, lastPromptTokens),
+					})
+					a.logf("step %d: simple browser budget 50%% checkpoint: %d used of %d", step+1, used, simpleBrowserBudgetTokens)
+				}
+				withholdExpensive = used >= simpleBrowserCheckpoint75
+			}
+		}
+		if step > 0 && !forceFinalStep {
 			if force, used, ceiling := a.ceilingProjectionForcesFinal(usage, lastPromptTokens, flowActive); force {
 				forceFinalStep = true
 				if !ceilingNoticeSent {
@@ -1079,6 +1138,14 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 			// on calls the ceiling would discard, and the prompt
 			// also sheds the catalogue cost.
 			toolDefs, stableTools = nil, 0
+		}
+		if withholdExpensive && !forceFinalStep {
+			// r314 P0-5 cheapest-evidence enforcement at the 75%
+			// tier: screenshot/ground cannot be chosen this step.
+			// The stable prefix no longer matches, so stableTools
+			// resets (one-step cache tradeoff, named).
+			toolDefs = withoutExpensiveObservationTools(toolDefs)
+			stableTools = 0
 		}
 		req := model.ChatRequest{
 			Messages:    append([]model.Message(nil), reqMessages...),
@@ -1271,6 +1338,32 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 					break
 				}
 			}
+			// Simple-browser budget backstop (r314 P0-5): pending
+			// simple-browser calls are not executed once the turn
+			// is at/over 25,000. A pending click/type/observation
+			// call is complex escalation — the grace ceiling
+			// governs it (login escape preserved).
+			if simpleBrowserFlow && a.simpleBrowserBudgetActive() {
+				pendingComplex := false
+				for _, tc := range resp.Message.ToolCalls {
+					if complexInteractiveCall(tc.Name, tc.Arguments) {
+						pendingComplex = true
+						break
+					}
+				}
+				if !pendingComplex {
+					if used := a.ceilingUsedSoFar(usage); used >= simpleBrowserBudgetTokens {
+						cerr := &TurnCeilingError{
+							Ceiling:  simpleBrowserBudgetTokens,
+							Used:     used,
+							Messages: append([]model.Message(nil), messages...),
+						}
+						a.logf("step %d: simple browser budget backstop: %v", step+1, cerr)
+						finishTurn(cerr)
+						return "", cerr
+					}
+				}
+			}
 			if cerr := a.checkTurnCeiling(usage, messages, pendingFlow); cerr != nil {
 				a.logf("step %d: %v", step+1, cerr)
 				finishTurn(cerr)
@@ -1416,6 +1509,26 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 				flowActive = true
 				break
 			}
+		}
+		// r314 P0-5 flow classification over the whole batch: any
+		// complex interactive step latches the flow complex (grace
+		// ceiling); read-only browser steps make it simple until
+		// then. Complex wins inside a mixed batch.
+		batchComplex := false
+		batchSimple := false
+		for _, tc := range toolCalls {
+			if complexInteractiveCall(tc.Name, tc.Arguments) {
+				batchComplex = true
+			}
+			if simpleBrowserCall(tc.Name, tc.Arguments) {
+				batchSimple = true
+			}
+		}
+		if batchComplex {
+			complexFlow = true
+			simpleBrowserFlow = false
+		} else if batchSimple && !complexFlow {
+			simpleBrowserFlow = true
 		}
 		turnToolCalls += batchStats.calls
 		turnGateDeniedCalls += batchStats.gateDenied
