@@ -75,6 +75,18 @@ const (
 	auditVersionHMAC   = 2
 )
 
+// maxAuditAppendLineBytes caps one encoded audit-log JSON line on
+// the write side (statecap13 r261, Vega statecap4 verdict
+// residual). It must stay equal to the reader-side per-line cap
+// (statecap4 maxAuditLineBytes, 1 MiB): Append must never write a
+// line its own readers refuse, or one oversized caller bricks the
+// log until manual surgery. Legit entries are ~<1 KiB (every
+// current caller truncates/sanitises), so the cap refuses only
+// entries that could never be read back. Distinct name so the
+// statecap4 reader cap and this writer cap can land in either
+// promotion order without colliding.
+const maxAuditAppendLineBytes = 1 << 20
+
 // Entry is one audit-log record. Hash chains this entry to the previous
 // one via PrevHash; the first (genesis) entry has an empty PrevHash.
 // Version selects the hash scheme: 0 (absent) is the legacy unkeyed
@@ -633,6 +645,14 @@ func (a *AuditLog) verifyEntry(e Entry) error {
 // until then the checkpoint is stale and truncation of the new
 // entry would not be detected, so the failure must not be silent.
 func (a *AuditLog) Append(actor, action, detail string) (Entry, error) {
+	// Writer-side line cap (statecap13): refuse-not-repair, before
+	// touching the lock or the file. JSON encoding never shrinks a
+	// field (escapes only expand it), so a raw field sum over the
+	// cap can never encode under it; the exact encoded-length
+	// check after Marshal below catches escape expansion.
+	if len(actor)+len(action)+len(detail) > maxAuditAppendLineBytes {
+		return Entry{}, fmt.Errorf("security: audit entry fields total %d bytes, over the %d byte line cap; refusing to append", len(actor)+len(action)+len(detail), maxAuditAppendLineBytes)
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	unlock, err := acquireAuditLock(a.lockPath)
@@ -729,6 +749,13 @@ func (a *AuditLog) Append(actor, action, detail string) (Entry, error) {
 	line, err := json.Marshal(e)
 	if err != nil {
 		return Entry{}, fmt.Errorf("security: marshal audit entry: %w", err)
+	}
+	// Exact encoded-line cap (statecap13): escape expansion can
+	// push a raw-under-cap entry over the reader cap. Refuse
+	// before opening the log for append — log and head stay
+	// byte-identical and the sequence number is not consumed.
+	if len(line) > maxAuditAppendLineBytes {
+		return Entry{}, fmt.Errorf("security: audit entry encodes to %d bytes, over the %d byte line cap; refusing to append", len(line), maxAuditAppendLineBytes)
 	}
 	f, err := os.OpenFile(a.path, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600)
 	if err != nil {
