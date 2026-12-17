@@ -130,6 +130,23 @@ const (
 // MY_LD_AUDIT and DYLD_FRAMEWORK_PATH_EXTRA stay byte-identical.
 // The exact-name leg is one auditable set (scrubExactEnvNames).
 //
+// The remaining residuals (r233, restored r235 after the gitenv
+// promotion replaced this block instead of unioning with it) are
+// the same class one family over: non-LD_/DYLD_ libc knobs
+// (GLIBC_TUNABLES weakening, LOCPATH/NLSPATH catalog load,
+// HOSTALIASES/RESOLV_HOST_CONF resolver override, MALLOC_TRACE
+// file write, MALLOC_CHECK_), ZDOTDIR (zsh startup dir, BASH_ENV's
+// twin), interpreter startup/load-path names (PYTHONHOME/
+// PYTHONUSERBASE/PYTHONBREAKPOINT, GEM_HOME/GEM_PATH,
+// PERLLIB/PERL5DB, PHPRC/PHP_INI_SCAN_DIR, LUA_INIT/LUA_PATH/
+// LUA_CPATH, TCLLIBPATH, the R_PROFILE/R_ENVIRON/R_LIBS family,
+// CLASSPATH), build-tool code-exec vars (GOFLAGS -toolexec,
+// RUSTC_WRAPPER), and runtime hook/config code-load names
+// (DOTNET_STARTUP_HOOKS, CORECLR_PROFILER family,
+// OPENSSL_CONF/ENGINES/MODULES). Exact names only: MY_GOFLAGS,
+// GOFLAGS_EXTRA and ENV stay. GOROOT, RUSTFLAGS and CC/CXX are
+// deliberately left — owner/Atlas decision, build-breakage risk.
+//
 // The GIT_* family (r234) is the same class for any child that
 // runs git: GIT_SSH/GIT_SSH_COMMAND/GIT_ASKPASS/GIT_PROXY_COMMAND/
 // GIT_EDITOR/GIT_SEQUENCE_EDITOR/GIT_PAGER/GIT_EXTERNAL_DIFF are
@@ -181,8 +198,10 @@ const (
 // scrubExactEnvNames is the exact-name drop leg: agent signing
 // oracles, loader/startup code-injection and hijack names
 // (r229/r230), and the full documented ld.so/dyld residual census
-// plus GCONV_PATH/NODE_PATH (r231). Exact names only — near-names
-// such as LD_AUDIT_FILE or MY_RUBYOPT are ordinary variables.
+// plus GCONV_PATH/NODE_PATH (r231), the libc/interpreter/
+// build-tool/runtime-hook residuals (r233) and the GIT_* family
+// (r234). Exact names only — near-names such as LD_AUDIT_FILE or
+// MY_RUBYOPT are ordinary variables.
 var scrubExactEnvNames = map[string]bool{
 	"SSH_AUTH_SOCK":  true,
 	"GPG_AGENT_INFO": true,
@@ -249,6 +268,47 @@ var scrubExactEnvNames = map[string]bool{
 	// r231 flagged companions.
 	"GCONV_PATH": true,
 	"NODE_PATH":  true,
+	// r233 libc/glibc knobs (restored r235).
+	"GLIBC_TUNABLES":   true,
+	"LOCPATH":          true,
+	"NLSPATH":          true,
+	"HOSTALIASES":      true,
+	"RESOLV_HOST_CONF": true,
+	"MALLOC_TRACE":     true,
+	"MALLOC_CHECK_":    true,
+	// r233 shell startup.
+	"ZDOTDIR": true,
+	// r233 interpreter startup/load-path.
+	"PYTHONHOME":       true,
+	"PYTHONUSERBASE":   true,
+	"PYTHONBREAKPOINT": true,
+	"GEM_HOME":         true,
+	"GEM_PATH":         true,
+	"PERLLIB":          true,
+	"PERL5DB":          true,
+	"PHPRC":            true,
+	"PHP_INI_SCAN_DIR": true,
+	"LUA_INIT":         true,
+	"LUA_PATH":         true,
+	"LUA_CPATH":        true,
+	"TCLLIBPATH":       true,
+	"R_PROFILE":        true,
+	"R_PROFILE_USER":   true,
+	"R_ENVIRON":        true,
+	"R_ENVIRON_USER":   true,
+	"R_LIBS":           true,
+	"R_LIBS_USER":      true,
+	"CLASSPATH":        true,
+	// r233 build-tool code exec.
+	"GOFLAGS":       true,
+	"RUSTC_WRAPPER": true,
+	// r233 runtime hooks/config code load.
+	"DOTNET_STARTUP_HOOKS":     true,
+	"CORECLR_PROFILER":         true,
+	"CORECLR_ENABLE_PROFILING": true,
+	"OPENSSL_CONF":             true,
+	"OPENSSL_ENGINES":          true,
+	"OPENSSL_MODULES":          true,
 	// r234 GIT_* command exec.
 	"GIT_SSH":             true,
 	"GIT_SSH_COMMAND":     true,
