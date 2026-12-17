@@ -675,10 +675,11 @@ func (t *browserTool) drivePage(ctx context.Context, proc *browserProcess, guard
 	client = newCDPClient(ws, func(method string, params json.RawMessage, sessionID string) {
 		switch method {
 		case "Page.loadEventFired":
-			select {
-			case loadCh <- struct{}{}:
-			default:
-			}
+			// r346b: main session only — a child popup/OOPIF
+			// load (Page enabled on children since r325) must
+			// not signal the main load early
+			// (browser_loadsession346b.go).
+			signalMainLoad346b(loadCh, sessionID)
 		case "Fetch.requestPaused":
 			guard.handlePaused(ctx, client, params, sessionID)
 		case "Fetch.authRequired":
