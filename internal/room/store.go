@@ -274,7 +274,7 @@ func (s *Store) ensureDir() error {
 	}
 	// MkdirAll does not tighten an existing directory; the store
 	// holds transcripts, so enforce 0700 like the memory store.
-	if err := os.Chmod(s.dir, 0o700); err != nil {
+	if err := chmodDirNoFollow(s.dir, 0o700); err != nil {
 		return fmt.Errorf("room: chmod store dir: %w", err)
 	}
 	return nil
@@ -396,4 +396,22 @@ func writeAtomic(path string, data []byte) error {
 		_ = d.Close()
 	}
 	return nil
+}
+
+// chmodDirNoFollow chmods a plain directory via a NOFOLLOW
+// non-blocking fd (statecap29 r278): a symlinked/non-dir plant at
+// the final component is refused, never followed, and the inode
+// checked is the inode chmodded. Symlinked ancestors still work.
+func chmodDirNoFollow(dir string, perm os.FileMode) error {
+	d, err := os.OpenFile(dir, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+	if info, err := d.Stat(); err != nil {
+		return err
+	} else if !info.IsDir() {
+		return fmt.Errorf("%q is not a directory; refusing to chmod", dir)
+	}
+	return d.Chmod(perm)
 }

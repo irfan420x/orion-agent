@@ -2226,14 +2226,22 @@ func (c *Config) Validate() error {
 // mode grants anything to group or others. Best effort: every error
 // is swallowed so a read-only or oddly-owned file never breaks Load.
 func tightenConfigPerms(path string) {
-	fi, err := os.Stat(path)
+	// statecap29 r278: fd-bound regular-only chmod — Stat+path
+	// Chmod chmodded a FIFO plant and raced a name swap.
+	// Symlink-to-regular (dotfiles config) still tightened.
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
+		return
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil || !fi.Mode().IsRegular() {
 		return
 	}
 	if fi.Mode().Perm()&0o077 == 0 {
 		return
 	}
-	_ = os.Chmod(path, 0o600)
+	_ = f.Chmod(0o600)
 }
 
 // validateBaseURL checks a provider base URL is an http(s) URL with a host.

@@ -69,7 +69,7 @@ func NewStore(dataDir string) (*Store, error) {
 			return nil, fmt.Errorf("review: create %q: %w", d, err)
 		}
 		if created {
-			if err := os.Chmod(d, 0o700); err != nil {
+			if err := chmodDirNoFollow(d, 0o700); err != nil {
 				return nil, fmt.Errorf("review: chmod %q: %w", d, err)
 			}
 		}
@@ -414,4 +414,22 @@ func (s *Store) flock(name string, blocking bool) (func(), error) {
 		_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
 		_ = f.Close()
 	}, nil
+}
+
+// chmodDirNoFollow chmods a plain directory via a NOFOLLOW
+// non-blocking fd (statecap29 r278): a symlinked/non-dir plant at
+// the final component is refused, never followed, and the inode
+// checked is the inode chmodded. Symlinked ancestors still work.
+func chmodDirNoFollow(dir string, perm os.FileMode) error {
+	d, err := os.OpenFile(dir, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+	if info, err := d.Stat(); err != nil {
+		return err
+	} else if !info.IsDir() {
+		return fmt.Errorf("%q is not a directory; refusing to chmod", dir)
+	}
+	return d.Chmod(perm)
 }

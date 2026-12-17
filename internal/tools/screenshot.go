@@ -1705,7 +1705,7 @@ func (t *screenshotTool) stageForUser(encoded []byte, ext, stamp string) (string
 	}
 	// MkdirAll does not chmod a pre-existing dir: tighten a
 	// 0755 staging dir to 0700 before a screen copy lands.
-	if err := os.Chmod(dir, 0700); err != nil {
+	if err := chmodStagingDirNoFollow(dir, 0700); err != nil {
 		return "", fmt.Errorf("cannot tighten the staging directory to 0700: %v", err)
 	}
 	// TTL prune: staged screen copies never outlive the 24 h
@@ -1898,4 +1898,22 @@ func encodeJPEG(img image.Image, quality int) ([]byte, error) {
 		return nil, err
 	}
 	return buf.Bytes(), nil
+}
+
+// chmodStagingDirNoFollow chmods the screenshot staging dir via
+// a NOFOLLOW non-blocking fd (statecap29 r278): the Lstat symlink
+// refusal above is re-checked on the held fd, so a swap between
+// Lstat/MkdirAll and chmod cannot tighten a victim dir.
+func chmodStagingDirNoFollow(dir string, perm os.FileMode) error {
+	d, err := os.OpenFile(dir, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+	if info, err := d.Stat(); err != nil {
+		return err
+	} else if !info.IsDir() {
+		return fmt.Errorf("tools: %q is not a directory; refusing to chmod", dir)
+	}
+	return d.Chmod(perm)
 }

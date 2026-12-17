@@ -120,7 +120,7 @@ func loadOrCreateAuditKey(dir string) ([]byte, error) {
 			return nil, fmt.Errorf("security: audit key %s has length %d, want %d", path, len(data), auditKeyLen)
 		}
 		// Enforce the mode on every load, not only on creation.
-		if err := os.Chmod(path, 0o600); err != nil {
+		if err := chmodRegularBound(path, 0o600); err != nil {
 			return nil, fmt.Errorf("security: chmod audit key %s: %w", path, err)
 		}
 		// A legacy key left behind by a crashed migration: the
@@ -167,7 +167,7 @@ func loadOrCreateAuditKey(dir string) ([]byte, error) {
 	if err := os.MkdirAll(auditKeyDir(dir), 0o700); err != nil {
 		return nil, fmt.Errorf("security: create audit key dir %s: %w", auditKeyDir(dir), err)
 	}
-	if err := os.Chmod(auditKeyDir(dir), 0o700); err != nil {
+	if err := chmodDirNoFollow(auditKeyDir(dir), 0o700); err != nil {
 		return nil, fmt.Errorf("security: chmod audit key dir %s: %w", auditKeyDir(dir), err)
 	}
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
@@ -206,7 +206,7 @@ func migrateAuditKey(dir string, legacy []byte) error {
 	if err := os.MkdirAll(keyDir, 0o700); err != nil {
 		return fmt.Errorf("security: create audit key dir %s: %w", keyDir, err)
 	}
-	if err := os.Chmod(keyDir, 0o700); err != nil {
+	if err := chmodDirNoFollow(keyDir, 0o700); err != nil {
 		return fmt.Errorf("security: chmod audit key dir %s: %w", keyDir, err)
 	}
 	path := auditKeyPath(dir)
@@ -269,4 +269,40 @@ func fsyncDir(dir string) error {
 		return fmt.Errorf("dir-sync: %q is not a directory; refusing to sync", dir)
 	}
 	return d.Sync()
+}
+
+// chmodDirNoFollow chmods a plain directory via a NOFOLLOW
+// non-blocking fd (statecap29 r278): a symlinked/non-dir plant at
+// the final component is refused, never followed, and the inode
+// checked is the inode chmodded. Symlinked ancestors still work.
+func chmodDirNoFollow(dir string, perm os.FileMode) error {
+	d, err := os.OpenFile(dir, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+	if info, err := d.Stat(); err != nil {
+		return err
+	} else if !info.IsDir() {
+		return fmt.Errorf("%q is not a directory; refusing to chmod", dir)
+	}
+	return d.Chmod(perm)
+}
+
+// chmodRegularBound chmods a regular file via a non-blocking fd
+// (statecap29 r278), refusing non-regular plants. Symlink-to-
+// regular follow preserved (statecap15 audit-key pin); the inode
+// checked is the inode chmodded, closing the read->chmod swap.
+func chmodRegularBound(path string, perm os.FileMode) error {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	if info, err := f.Stat(); err != nil {
+		return err
+	} else if !info.Mode().IsRegular() {
+		return fmt.Errorf("security: %q is not a regular file; refusing to chmod", path)
+	}
+	return f.Chmod(perm)
 }
