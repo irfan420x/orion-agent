@@ -137,7 +137,7 @@ func ollamaToolArguments(raw json.RawMessage) string {
 }
 
 func (p *ollamaProvider) buildRequest(req ChatRequest, stream bool) (ollamaChatRequest, error) {
-	messages, err := toOllamaMessages(req.Messages)
+	messages, err := toOllamaMessages(toolFreeMessages(req))
 	if err != nil {
 		return ollamaChatRequest{}, err
 	}

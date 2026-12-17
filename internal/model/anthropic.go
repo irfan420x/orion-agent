@@ -581,7 +581,7 @@ func (p *anthropicProvider) buildRequest(req ChatRequest, stream bool) (anthropi
 	if maxTokens <= 0 {
 		maxTokens = 1024
 	}
-	system, messages, err := toAnthropicMessages(req.Messages)
+	system, messages, err := toAnthropicMessages(toolFreeMessages(req))
 	if err != nil {
 		return anthropicRequest{}, err
 	}

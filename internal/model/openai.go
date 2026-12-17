@@ -536,7 +536,7 @@ func toOpenAITools(tools []ToolDefinition) []openAITool {
 func (p *openAIProvider) buildRequest(req ChatRequest, stream bool) openAIChatRequest {
 	r := openAIChatRequest{
 		Model:    p.cfg.Model,
-		Messages: toOpenAIMessages(req.Messages),
+		Messages: toOpenAIMessages(toolFreeMessages(req)),
 		Stream:   stream,
 	}
 	if tools := toOpenAITools(req.Tools); tools != nil {
