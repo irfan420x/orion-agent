@@ -51,6 +51,33 @@ const actionGate306Def = `
         if (m && ++count > 1)
           return {error: count + "+ elements match selector " + selector + "; refusing to act on the first match — use a more specific selector from snapshot"};
       }
+      if (count === 0) {
+        // r381 tag fallback: a simple tag[attr] guess with the
+        // right attribute but wrong tag (input[name=q] vs the
+        // textarea[name=q] search box, Atlas c62b498d live DDG
+        // fail) retries the attribute part alone, exactly-one
+        // any-tag match only. The fallback element returns via
+        // find() and flows through every downstream leg
+        // unchanged (origin, visibility, passwordGuard,
+        // editable/type denylist, escape checks, gate306) —
+        // password fields stay refused there. Zero fallback
+        // matches keep the original error; ambiguity refuses.
+        const fb = /^[a-zA-Z][a-zA-Z0-9-]*(\[[^\]]+\])$/.exec(selector);
+        if (fb) {
+          let fcount = 0, fvisited = 0;
+          const fwalker = document.createTreeWalker(document.documentElement, NodeFilter.SHOW_ELEMENT);
+          let fnode;
+          while ((fnode = fwalker.nextNode())) {
+            if (++fvisited > 20000)
+              return {error: "page too large to prove selector " + fb[1] + " matches exactly one element; snapshot first"};
+            let fm = false;
+            try { fm = fnode.matches(fb[1]); } catch (e) { return find(selector, text); }
+            if (fm && ++fcount > 1)
+              return {error: fcount + "+ elements match selector " + fb[1] + "; refusing to act on the first match — use a more specific selector from snapshot"};
+          }
+          if (fcount === 1) return find(fb[1], text);
+        }
+      }
       return find(selector, text);
     };
     const gate306 = el => {

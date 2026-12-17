@@ -1438,6 +1438,58 @@ const browserSnapshotScript = `(() => {` + browserPageGuardScript + browserColle
       if (l) return redact((l.innerText || "").trim()).slice(0, 120); }
     return redact(String(el.getAttribute && (el.getAttribute("placeholder") || el.getAttribute("name") || ""))).slice(0, 120);
   };
+  /*snapredact381-start*/
+  // Overflow withholds page text fail-closed, but must not hide
+  // a provably non-sensitive search/text field: without a
+  // selector the model cannot type into the search box at all
+  // (Atlas c62b498d). Whitelist only — textarea, or input type
+  // ""/text/search, with no sensitive hint in its identifying
+  // attributes. The reveal is structural only: derived role,
+  // whitelisted type, value-free selector. Label/text stay
+  // withheld and the field value is never read here.
+  const safeSearch381 = el => {
+    const type = String(el.getAttribute && el.getAttribute("type") || "").toLowerCase();
+    if (el.tagName === "INPUT") {
+      if (type !== "" && type !== "text" && type !== "search") return null;
+    } else if (el.tagName !== "TEXTAREA") return null;
+    const hint = ["name", "id", "aria-label", "placeholder", "autocomplete"]
+      .map(n => String(el.getAttribute && el.getAttribute(n) || "")).join(" ").toLowerCase();
+    if (/password|passwd|passcode|passphrase|one-time|onetime|email|e-mail|card|cc-|credit|cvv|cvc|secret|token|login|username|user-name|ssn|social-security|auth-code|verification/.test(hint) ||
+        /(^|[^a-z])(otp|pwd|pin)([^a-z]|$)/.test(hint)) return null;
+    const own = String(el.getAttribute && el.getAttribute("role") || "").toLowerCase();
+    const name = String(el.getAttribute && el.getAttribute("name") || "").toLowerCase();
+    const role = (own === "searchbox" || own === "textbox") ? own
+      : (type === "search" || name === "q" || name === "query" || name === "search" ||
+         hint.includes("search")) ? "searchbox" : "textbox";
+    return {role, type: el.tagName === "TEXTAREA" ? "" : type};
+  };
+  const safeSel381 = el => {
+    const tag = el.tagName.toLowerCase();
+    const name = String(el.getAttribute && el.getAttribute("name") || "");
+    if (/^[A-Za-z_][A-Za-z0-9_-]{0,63}$/.test(name)) {
+      const byName = tag + "[name=" + name + "]";
+      try { if (document.querySelectorAll(byName).length === 1) return byName; } catch (e) {}
+    }
+    // Structural path only: tag/nth-of-type, never id segments
+    // (attribute values cannot be proven secret-free here).
+    const parts = []; let n = el;
+    while (n && n.nodeType === 1 && parts.length < 6) {
+      let part = n.tagName.toLowerCase();
+      const parent = n.parentElement;
+      if (parent) {
+        let nth = 0, same = 0, scanned = 0;
+        for (let i = 0; i < parent.children.length; i++) {
+          if (++scanned > 5000) return "";
+          const c = parent.children[i];
+          if (c.tagName === n.tagName) { same++; if (c === n) nth = same; }
+        }
+        if (same > 1) part += ":nth-of-type(" + nth + ")";
+      }
+      parts.unshift(part); n = parent;
+    }
+    return parts.join(" > ");
+  };
+  /*snapredact381-end*/
   const text = overflow ? withheld
     : redact((document.body && (document.body.innerText || document.body.textContent)) || "");
   const elements = [];
@@ -1447,13 +1499,14 @@ const browserSnapshotScript = `(() => {` + browserPageGuardScript + browserColle
     const type = (el.getAttribute && el.getAttribute("type") || "").toLowerCase();
     if (type === "hidden") continue;
     const editable = el.isContentEditable || el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT";
+    const safe = overflow ? safeSearch381(el) : null;
     elements.push({
       tag: el.tagName.toLowerCase(),
-      role: redact((el.getAttribute && el.getAttribute("role")) || "").slice(0, 64),
-      type: redact(type).slice(0, 64),
+      role: safe ? safe.role : redact((el.getAttribute && el.getAttribute("role")) || "").slice(0, 64),
+      type: safe ? safe.type : redact(type).slice(0, 64),
       text: editable ? "" : redact((el.innerText || el.textContent || "").trim().replace(/\s+/g, " ")).slice(0, 120),
       label: label(el),
-      selector: overflow ? "" : redact(sel(el)).slice(0, 512),
+      selector: safe ? safeSel381(el).slice(0, 512) : (overflow ? "" : redact(sel(el)).slice(0, 512)),
       href: (!overflow && el.href && /^https?:/i.test(el.href)) ? redact(String(el.href)).slice(0, 2048) : ""
     });
   }
