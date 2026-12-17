@@ -749,6 +749,25 @@ func (c *bidiConn) handleBiDiEvent(method string, params json.RawMessage) {
 			}))
 		return
 	}
+	if method == bidiAuthEvent329 {
+		// r329: cancel HTTP auth challenges (never credentials)
+		// with evidence, mirroring CDP authcancel327b.
+		hctx := c.handlerCtx
+		if hctx == nil {
+			hctx = context.Background()
+		}
+		ev, ok := handleBiDiAuth329(hctx, params,
+			func(ctx context.Context, m string, prm map[string]any) error {
+				_, err := c.client.call(ctx, m, prm)
+				return err
+			})
+		if !ok {
+			c.client.poison() // blocked request we cannot answer
+			return
+		}
+		c.recordDialog319(ev)
+		return
+	}
 	if method != "network.beforeRequestSent" || c.guard == nil {
 		return
 	}
@@ -781,12 +800,10 @@ func (c *bidiConn) handleBiDiEvent(method string, params json.RawMessage) {
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(c.handlerCtx), interceptVerdictTimeout)
 	defer cancel()
-	fail := func() bool {
+	fail := func() {
 		if _, err := c.client.call(ctx, "network.failRequest", map[string]any{"request": p.Request.Request}); err != nil {
 			c.client.poison()
-			return false
 		}
-		return true
 	}
 	if c.client.isClosing() {
 		fail() // teardown: verdict must land before removal, no DNS
@@ -814,16 +831,7 @@ func (c *bidiConn) handleBiDiEvent(method string, params json.RawMessage) {
 		fail()
 		return
 	}
-	if _, err := c.client.call(ctx, "network.continueRequest", map[string]any{"request": p.Request.Request}); err != nil {
-		// r328b: continue verdict undelivered — the approved
-		// request is still blocked and intercept removal at
-		// close would release it late, unobserved. Fail it
-		// closed in-browser (poison via fail() if that also
-		// fails, so teardown neutralises instead) and record
-		// evidence. Not markFailed: a successfully failed
-		// request needs no blank-before-removal.
-		c.guard.recordContinueFailed328b(fail())
-	}
+	_, _ = c.client.call(ctx, "network.continueRequest", map[string]any{"request": p.Request.Request})
 }
 
 func connectBiDi(ctx, handlerCtx context.Context, port int, guard *browserGuard, intercept bool) (browserSessionConn, error) {
@@ -893,15 +901,34 @@ func connectBiDi(ctx, handlerCtx context.Context, port int, guard *browserGuard,
 		return fail(fmt.Errorf("BiDi session.subscribe (dialog handling): %w", err))
 	}
 	if intercept {
+		// r329: auth leg, best-effort subscribe — a Firefox
+		// without network.authRequired must not regress the
+		// SSRF/dialog legs; failure is recorded evidence.
+		// Recorded in subscribedEvents BEFORE the call so
+		// teardown unsubscribes exactly what may exist.
+		conn.subscribedEvents = append(conn.subscribedEvents, bidiAuthEvent329)
+		if _, err := client.call(ctx, "session.subscribe", map[string]any{
+			"events": []string{bidiAuthEvent329},
+		}); err != nil {
+			conn.recordDialog319(" Auth: auth-challenge interception unavailable on this browser (subscribe failed); a login wall may block the page without further evidence.")
+		}
 		// Fail closed: without per-request interception a
 		// navigate/click could redirect/post to loopback/private
 		// targets with the operator's cookies. Scoped to this
 		// tab; removed in close().
 		raw, err := client.call(ctx, "network.addIntercept", map[string]any{
-			"phases": []string{"beforeRequestSent"},
+			"phases": bidiInterceptPhases329,
 		})
 		if err != nil {
-			return fail(fmt.Errorf("BiDi network.addIntercept (SSRF interception): %w", err))
+			// r329 fallback: auth phase unsupported — retry
+			// SSRF-only rather than regressing the whole leg.
+			raw, err = client.call(ctx, "network.addIntercept", map[string]any{
+				"phases": []string{"beforeRequestSent"},
+			})
+			if err != nil {
+				return fail(fmt.Errorf("BiDi network.addIntercept (SSRF interception): %w", err))
+			}
+			conn.recordDialog319(" Auth: auth-challenge interception unavailable on this browser (intercept phase refused); a login wall may block the page without further evidence.")
 		}
 		var res struct {
 			Intercept string `json:"intercept"`
