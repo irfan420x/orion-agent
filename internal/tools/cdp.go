@@ -320,8 +320,14 @@ type cdpClient struct {
 	// A sync.WaitGroup could not express this: Add racing Wait
 	// at counter zero is undefined, and a bounded Wait that
 	// expired proceeded to removal anyway.
-	closing   bool
-	poisoned  bool
+	closing  bool
+	poisoned bool
+	// deadErr is the terminal reader error, set under mu before
+	// pending is drained (r321): a call registering after the
+	// reader died sees it and fails fast instead of hanging to
+	// the caller timeout; registering before the drain gets the
+	// error through its reply channel. Same mutex = no window.
+	deadErr   error
 	inflight  int
 	cond      *sync.Cond
 	closeOnce sync.Once
@@ -363,8 +369,9 @@ func (c *cdpClient) readLoop() {
 		raw, err := c.ws.readMessage()
 		if err != nil {
 			c.mu.Lock()
+			c.deadErr = fmt.Errorf("DevTools connection lost: %w", err)
 			for id, ch := range c.pending {
-				ch <- cdpReply{err: fmt.Errorf("DevTools connection lost: %w", err)}
+				ch <- cdpReply{err: c.deadErr}
 				delete(c.pending, id)
 			}
 			c.mu.Unlock()
@@ -427,8 +434,28 @@ func (c *cdpClient) call(ctx context.Context, method string, params any) (json.R
 	return c.callWithSession(ctx, "", method, params)
 }
 
+// deadError321 reports the terminal reader error if the
+// connection is already dead (r321), nil while alive. Caller
+// must hold mu. done is checked too: it closes as readLoop
+// returns, covering any path that ends the reader.
+func (c *cdpClient) deadError321() error {
+	if c.deadErr != nil {
+		return c.deadErr
+	}
+	select {
+	case <-c.done:
+		return fmt.Errorf("DevTools connection lost: reader exited")
+	default:
+		return nil
+	}
+}
+
 func (c *cdpClient) callWithSession(ctx context.Context, sessionID, method string, params any) (json.RawMessage, error) {
 	c.mu.Lock()
+	if err := c.deadError321(); err != nil {
+		c.mu.Unlock()
+		return nil, err
+	}
 	c.nextID++
 	id := c.nextID
 	ch := make(chan cdpReply, 1)
@@ -458,6 +485,23 @@ func (c *cdpClient) callWithSession(ctx context.Context, sessionID, method strin
 	select {
 	case reply := <-ch:
 		return reply.result, reply.err
+	case <-c.done:
+		// Reader died while waiting (r321): prefer a reply
+		// that already landed, else fail connection-lost now
+		// instead of burning the caller timeout.
+		select {
+		case reply := <-ch:
+			return reply.result, reply.err
+		default:
+		}
+		c.mu.Lock()
+		delete(c.pending, id)
+		err := c.deadError321()
+		c.mu.Unlock()
+		if err == nil {
+			err = fmt.Errorf("DevTools connection lost: reader exited")
+		}
+		return nil, err
 	case <-ctx.Done():
 		c.mu.Lock()
 		delete(c.pending, id)
@@ -480,6 +524,13 @@ func (c *cdpClient) sendOnlySession(sessionID, method string, params any) bool {
 		return false
 	}
 	c.mu.Lock()
+	if c.deadError321() != nil {
+		// Dead conn (r321): a verdict written into it was never
+		// delivered — report false so overflow poisons teardown
+		// instead of claiming the request was failed.
+		c.mu.Unlock()
+		return false
+	}
 	c.nextID++
 	id := c.nextID
 	c.mu.Unlock()
