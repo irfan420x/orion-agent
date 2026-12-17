@@ -951,6 +951,13 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 	plan = estimateTurnPlan(planMessages, a.toolDefinitions(), a.cfg.SoftStepBudget, a.maxSteps())
 	softBase := plan.SoftStepBudget
 	softNoticeSent := false
+	// Ceiling projection state (r222 design, wiring restored
+	// r249 after a promotion dropped this leg): lastPromptTokens
+	// is the last step's reported prompt size (0 = unreported,
+	// projection inert); ceilingNoticeSent keeps the forced-final
+	// notice to one copy however many steps the projection spans.
+	lastPromptTokens := 0
+	ceilingNoticeSent := false
 
 	for step := 0; step < a.maxSteps(); step++ {
 		lastStep = step + 1
@@ -993,6 +1000,31 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 			})
 			a.logf("step %d: past soft step budget %d (pre-turn est. ~%d prompt tokens); wrap-up notice injected", step+1, plan.SoftStepBudget, plan.EstPromptTokens)
 		}
+		// Pre-step ceiling projection (r222, wiring restored
+		// r249): when cumulative usage (main + side-channel +
+		// subagent) plus the last prompt size reaches the
+		// per-turn ceiling, this step is tool-free and carries
+		// one wrap-up notice, so the model answers from evidence
+		// in hand instead of the ceiling discarding its pending
+		// calls after the same prompt is paid again. Step 0 is
+		// excluded — no reported prompt exists yet and
+		// search-first must get its first call. The
+		// post-response checkTurnCeiling remains the backstop
+		// if the model returns tool calls anyway.
+		forceFinalStep := false
+		if step > 0 {
+			if force, used, ceiling := a.ceilingProjectionForcesFinal(usage, lastPromptTokens); force {
+				forceFinalStep = true
+				if !ceilingNoticeSent {
+					ceilingNoticeSent = true
+					messages = append(messages, model.Message{
+						Role:    "user",
+						Content: ceilingFinalNotice(used, ceiling, lastPromptTokens),
+					})
+				}
+				a.logf("step %d: ceiling projection %d used + ~%d prompt >= ceiling %d; forcing tool-free final answer", step+1, used, lastPromptTokens, ceiling)
+			}
+		}
 		// The request window is trimmed to the history budget
 		// first (see trimHistoryToBudget): the in-flight messages
 		// grow with every tool result, and an unbounded request
@@ -1022,6 +1054,12 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 			}
 		}
 		toolDefs, stableTools := a.toolDefinitionsWithStable()
+		if forceFinalStep {
+			// No definitions: the model cannot spend this step
+			// on calls the ceiling would discard, and the prompt
+			// also sheds the catalogue cost.
+			toolDefs, stableTools = nil, 0
+		}
 		req := model.ChatRequest{
 			Messages:    append([]model.Message(nil), reqMessages...),
 			Tools:       toolDefs,
@@ -1141,6 +1179,19 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 			}
 		}
 		usage.Add(resp.Usage)
+		// Remember this step's prompt size for the next step's
+		// ceiling projection. A provider reporting only a total
+		// contributes that total (slight overestimate,
+		// conservative); reporting neither (or a negative)
+		// leaves the projection inert rather than inventing a
+		// size.
+		lastPromptTokens = resp.Usage.PromptTokens
+		if lastPromptTokens <= 0 {
+			lastPromptTokens = resp.Usage.TotalTokens
+		}
+		if lastPromptTokens < 0 {
+			lastPromptTokens = 0
+		}
 		if provider != nil {
 			name := strings.ToLower(strings.TrimSpace(provider.Name()))
 			u := usageByProvider[name]
@@ -1211,7 +1262,10 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 			// only — the dropped arguments may be stale (they were
 			// planned before the results existed), so the model
 			// must re-derive them from the results so far.
-			if len(deferred) > 0 {
+			// On a ceiling-forced final step the reminder is
+			// suppressed: re-planning deferred calls would pay
+			// another full prompt past the ceiling (r249 guard).
+			if len(deferred) > 0 && !forceFinalStep {
 				names := make([]string, 0, len(deferred))
 				for _, tc := range deferred {
 					names = append(names, tc.Name)
