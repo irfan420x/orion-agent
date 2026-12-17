@@ -100,8 +100,17 @@ var (
 	// credential marker, so mytoken stays innocent and
 	// maxTokens/totalTokens (plural), tokenBudget and
 	// secretQuestion (credential non-final) never match.
-	// apiKey/secretKey already match the first leg.
-	assignmentRe = regexp.MustCompile(`(?i)\b((?:[a-z0-9]+[_-])*(?:api[_-]?key|apikey|access[_-]?key|secret[_-]?key|private[_-]?key|token|password|passwd|secret)|(?-i:[A-Za-z][A-Za-z0-9]*(?:Token|Secret|Password|Passwd)))(["']?\s*[:=]\s*['"]?)([^'"\s]{4,})`)
+	// apiKey/secretKey already match the first leg. The *_key
+	// allowlist (r233: encryption/signing/master/session/
+	// consumer/license/auth/shared + key) is deliberately not
+	// generic *_key: primary_key, foreign_key, sort_key,
+	// cache_key and public_key stay byte-identical. The
+	// case-insensitive leg covers camelCase encryptionKey.
+	// Quoted values (r233) match whole, spaces and backslash
+	// escapes included, so a passphrase
+	// {"password": "correct horse ..."} does not leak its
+	// tail; group 3 keeps the quotes, callers preserve them.
+	assignmentRe = regexp.MustCompile(`(?i)\b((?:[a-z0-9]+[_-])*(?:api[_-]?key|apikey|access[_-]?key|secret[_-]?key|private[_-]?key|(?:encryption|signing|master|session|consumer|license|licence|auth|shared)[_-]?key|token|password|passwd|secret)|(?-i:[A-Za-z][A-Za-z0-9]*(?:Token|Secret|Password|Passwd)))(["']?\s*[:=]\s*)("(?:\\.|[^"\\\n]){4,}"|'(?:\\.|[^'\\\n]){4,}'|[^'"\s]{4,})`)
 
 	// Credential arrays (r232): Orion's own provider-pool shape
 	// {"api_keys": ["...", "..."]} (config.go APIKeys), and the
@@ -110,10 +119,19 @@ var (
 	// group 3 the array body; each quoted element of 4+
 	// characters is redacted, structure kept. Brackets are
 	// required, so scalar counts (api_keys=2, tokens: 12345)
-	// never match; unquoted elements are never touched, and
-	// counter keys (max_tokens/totalTokens) are skipped by
-	// isCounterArrayKey even in array form.
-	arrayAssignmentRe = regexp.MustCompile(`(?i)\b((?:[a-z0-9]+[_-])*(?:api[_-]?keys?|access[_-]?keys?|secret[_-]?keys?|private[_-]?keys?|tokens?|passwords?|passwd|secrets?)|(?-i:[A-Za-z][A-Za-z0-9]*(?:Tokens?|Secrets?|Passwords?|Passwd)))(["']?\s*[:=]\s*\[)([^\]]*)\]`)
+	// never match; counter keys (max_tokens/totalTokens) are
+	// skipped by isCounterArrayKey even in array form.
+	// Unquoted YAML-flow elements (r233) are redacted by
+	// arrayElementSpans under a length/letter guard.
+	arrayAssignmentRe = regexp.MustCompile(`(?i)\b((?:[a-z0-9]+[_-])*(?:api[_-]?keys?|access[_-]?keys?|secret[_-]?keys?|private[_-]?keys?|(?:encryption|signing|master|session|consumer|license|licence|auth|shared)[_-]?keys?|tokens?|passwords?|passwd|secrets?)|(?-i:[A-Za-z][A-Za-z0-9]*(?:Tokens?|Secrets?|Passwords?|Passwd)))(["']?\s*[:=]\s*\[)([^\]]*)\]`)
+
+	// Credential arrays in YAML block form (r233):
+	//   api_keys:
+	//     - opaque...
+	// Group 1 is the line prefix, group 2 the key, group 3
+	// the colon and newline, group 4 the "- item" lines.
+	// Same key set and counter guard as the flow form.
+	blockArrayRe = regexp.MustCompile(`(?im)^([ \t]*(?:-[ \t]+)?)((?:[a-z0-9]+[_-])*(?:api[_-]?keys?|access[_-]?keys?|secret[_-]?keys?|private[_-]?keys?|(?:encryption|signing|master|session|consumer|license|licence|auth|shared)[_-]?keys?|tokens?|passwords?|passwd|secrets?)|(?-i:[A-Za-z][A-Za-z0-9]*(?:Tokens?|Secrets?|Passwords?|Passwd)))(["']?[ \t]*:[ \t]*\n)((?:[ \t]*-[ \t]+[^\n]*(?:\n|$))+)`)
 
 	// Credentials carried in a URL query/fragment parameter
 	// (F-24): ?api_key=..., &access_token=..., #access_token=...
@@ -273,34 +291,171 @@ func isCounterArrayKey(key string) bool {
 		strings.HasPrefix(n, "budget")
 }
 
-// quotedArrayElements returns the content spans of quoted
-// elements of 4+ characters in an array body. RE2 has no
-// backreferences, so quote pairing is a manual scan; an element
-// containing an escaped quote ends early, which credential
-// values do not contain in practice.
-func quotedArrayElements(body string) [][2]int {
-	var spans [][2]int
-	for i := 0; i < len(body); i++ {
-		q := body[i]
-		if q != '"' && q != '\'' {
+// qualifiesUnquotedElement reports whether an unquoted array
+// element looks like a credential rather than a count, boolean
+// or short name (r233 FP guard): 8+ characters, at least one
+// letter, not a YAML boolean/null literal.
+func qualifiesUnquotedElement(tok string) bool {
+	if len(tok) < 8 {
+		return false
+	}
+	switch strings.ToLower(tok) {
+	case "true", "false", "null", "none", "yes", "no", "on", "off", "redacted":
+		// "redacted": the [REDACTED] marker itself, e.g. a
+		// query credential the F-24 leg already replaced
+		// (?api_key=[REDACTED]&page=2) — re-redacting the
+		// marker word would double the brackets.
+		return false
+	}
+	for i := 0; i < len(tok); i++ {
+		if tok[i] >= 'a' && tok[i] <= 'z' || tok[i] >= 'A' && tok[i] <= 'Z' {
+			return true
+		}
+	}
+	return false
+}
+
+func isArrayTokenChar(c byte) bool {
+	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' ||
+		c >= '0' && c <= '9' ||
+		strings.IndexByte("._~+/=:-", c) >= 0
+}
+
+// quotedSpan scans a quoted string starting at s[i] (a quote),
+// honouring backslash escapes (r233: an escaped quote inside
+// an element no longer ends it early). It returns the content
+// span and the index just past the closing quote.
+func quotedSpan(s string, i int) (start, end, next int, ok bool) {
+	q := s[i]
+	for j := i + 1; j < len(s); j++ {
+		if s[j] == '\\' {
+			j++
 			continue
 		}
-		j := strings.IndexByte(body[i+1:], q)
-		if j < 0 {
+		if s[j] == q {
+			return i + 1, j, j + 1, true
+		}
+		if s[j] == '\n' {
 			break
 		}
-		if j >= 4 {
-			spans = append(spans, [2]int{i + 1, i + 1 + j})
+	}
+	return 0, 0, len(s), false
+}
+
+// arrayElementSpans returns the value spans of elements in an
+// array body: quoted elements of 4+ characters, and unquoted
+// YAML-flow elements passing qualifiesUnquotedElement (r233).
+// RE2 has no backreferences, so this is a manual scan.
+func arrayElementSpans(body string) [][2]int {
+	var spans [][2]int
+	for i := 0; i < len(body); {
+		c := body[i]
+		switch {
+		case c == '"' || c == '\'':
+			start, end, next, ok := quotedSpan(body, i)
+			if !ok {
+				return spans
+			}
+			if end-start >= 4 {
+				spans = append(spans, [2]int{start, end})
+			}
+			i = next
+		case isArrayTokenChar(c):
+			j := i
+			for j < len(body) && isArrayTokenChar(body[j]) {
+				j++
+			}
+			if qualifiesUnquotedElement(body[i:j]) {
+				spans = append(spans, [2]int{i, j})
+			}
+			i = j
+		default:
+			i++
 		}
-		i += 1 + j
 	}
 	return spans
 }
 
-// redactArrayBody redacts each quoted element in an array body,
+// blockItemSpan returns the value span of one YAML block item
+// value (the text after "- "), or ok=false when the item is a
+// mapping entry ("- name: x", whose inner credential keys the
+// assignment leg handles itself) or fails the element guards.
+func blockItemSpan(value string) (int, int, bool) {
+	if value == "" {
+		return 0, 0, false
+	}
+	if value[0] == '"' || value[0] == '\'' {
+		start, end, _, ok := quotedSpan(value, 0)
+		return start, end, ok && end-start >= 4
+	}
+	if strings.Contains(value, ": ") || strings.HasSuffix(strings.TrimSpace(value), ":") {
+		return 0, 0, false
+	}
+	j := 0
+	for j < len(value) && isArrayTokenChar(value[j]) {
+		j++
+	}
+	if qualifiesUnquotedElement(value[:j]) {
+		return 0, j, true
+	}
+	return 0, 0, false
+}
+
+// blockItemLines splits block-array item text into lines,
+// keeping each line's trailing newline attached.
+func blockItemLines(items string) []string {
+	var lines []string
+	for len(items) > 0 {
+		if i := strings.IndexByte(items, '\n'); i >= 0 {
+			lines = append(lines, items[:i+1])
+			items = items[i+1:]
+		} else {
+			lines = append(lines, items)
+			break
+		}
+	}
+	return lines
+}
+
+// blockItemValue locates the value span within one "- item"
+// line, returning offsets into the line itself.
+func blockItemValue(line string) (int, int, bool) {
+	dash := strings.IndexByte(line, '-')
+	if dash < 0 {
+		return 0, 0, false
+	}
+	v := dash + 1
+	for v < len(line) && (line[v] == ' ' || line[v] == '\t') {
+		v++
+	}
+	start, end, ok := blockItemSpan(strings.TrimRight(line[v:], " \t\r\n"))
+	if !ok {
+		return 0, 0, false
+	}
+	return v + start, v + end, true
+}
+
+// redactBlockItems redacts each qualifying item value in YAML
+// block-array item text, keeping dashes and structure verbatim.
+func redactBlockItems(items string) string {
+	var b strings.Builder
+	b.Grow(len(items))
+	for _, line := range blockItemLines(items) {
+		if start, end, ok := blockItemValue(line); ok {
+			b.WriteString(line[:start])
+			b.WriteString(Redacted)
+			b.WriteString(line[end:])
+		} else {
+			b.WriteString(line)
+		}
+	}
+	return b.String()
+}
+
+// redactArrayBody redacts each element in an array body,
 // keeping quotes, commas and whitespace verbatim.
 func redactArrayBody(body string) string {
-	spans := quotedArrayElements(body)
+	spans := arrayElementSpans(body)
 	if len(spans) == 0 {
 		return body
 	}
@@ -465,17 +620,36 @@ func RedactSecrets(text string) string {
 		strings.Contains(lower, "accesskey") ||
 		strings.Contains(lower, "private_key") || strings.Contains(lower, "private-key") ||
 		strings.Contains(lower, "privatekey") ||
+		strings.Contains(lower, "encryption") || strings.Contains(lower, "signing") ||
+		strings.Contains(lower, "consumer") || strings.Contains(lower, "license") ||
+		strings.Contains(lower, "licence") ||
+		strings.Contains(lower, "masterkey") || strings.Contains(lower, "master_key") ||
+		strings.Contains(lower, "master-key") ||
+		strings.Contains(lower, "sessionkey") || strings.Contains(lower, "session_key") ||
+		strings.Contains(lower, "session-key") ||
+		strings.Contains(lower, "authkey") || strings.Contains(lower, "auth_key") ||
+		strings.Contains(lower, "auth-key") ||
+		strings.Contains(lower, "sharedkey") || strings.Contains(lower, "shared_key") ||
+		strings.Contains(lower, "shared-key") ||
 		strings.Contains(lower, "token") ||
 		strings.Contains(lower, "password") || strings.Contains(lower, "passwd") ||
 		strings.Contains(lower, "secret") {
-		// Credential arrays first (r232): redact each quoted
-		// element, keep the structure. Counter keys skipped.
+		// Credential arrays first (r232 flow, r233 YAML block):
+		// redact each element, keep the structure. Counter
+		// keys skipped.
 		redacted = arrayAssignmentRe.ReplaceAllStringFunc(redacted, func(m string) string {
 			sub := arrayAssignmentRe.FindStringSubmatch(m)
 			if len(sub) < 4 || isCounterArrayKey(sub[1]) {
 				return m
 			}
 			return sub[1] + sub[2] + redactArrayBody(sub[3]) + "]"
+		})
+		redacted = blockArrayRe.ReplaceAllStringFunc(redacted, func(m string) string {
+			sub := blockArrayRe.FindStringSubmatch(m)
+			if len(sub) < 5 || isCounterArrayKey(sub[2]) {
+				return m
+			}
+			return sub[1] + sub[2] + sub[3] + redactBlockItems(sub[4])
 		})
 		redacted = assignmentRe.ReplaceAllStringFunc(redacted, func(m string) string {
 			sub := assignmentRe.FindStringSubmatch(m)
@@ -484,6 +658,16 @@ func RedactSecrets(text string) string {
 			}
 			if strings.HasPrefix(sub[3], Redacted) {
 				return sub[1] + sub[2] + sub[3]
+			}
+			// An already-redacted array value (singular key,
+			// r233): the array leg handled the elements, do
+			// not mangle the structure into one marker.
+			if strings.HasPrefix(sub[3], "[") && strings.Contains(sub[3], Redacted) {
+				return m
+			}
+			// Quoted value (r233): keep the quotes.
+			if len(sub[3]) >= 2 && (sub[3][0] == '"' || sub[3][0] == '\'') {
+				return sub[1] + sub[2] + sub[3][:1] + Redacted + sub[3][:1]
 			}
 			return sub[1] + sub[2] + Redacted
 		})
@@ -582,16 +766,26 @@ func ScanSecrets(text string) []Finding {
 		add("url_query_credential", value)
 	}
 
-	// Credential arrays (r232): one generic finding per distinct
-	// quoted element; elements already seen under a specific
-	// type (sk-... pool keys) dedup by value. Counter keys
-	// skipped, matching RedactSecrets.
+	// Credential arrays (r232 flow, r233 YAML block): one
+	// generic finding per distinct element; elements already
+	// seen under a specific type (sk-... pool keys) dedup by
+	// value. Counter keys skipped, matching RedactSecrets.
 	for _, m := range arrayAssignmentRe.FindAllStringSubmatch(text, -1) {
 		if len(m) < 4 || isCounterArrayKey(m[1]) {
 			continue
 		}
-		for _, sp := range quotedArrayElements(m[3]) {
+		for _, sp := range arrayElementSpans(m[3]) {
 			add("generic", m[3][sp[0]:sp[1]])
+		}
+	}
+	for _, m := range blockArrayRe.FindAllStringSubmatch(text, -1) {
+		if len(m) < 5 || isCounterArrayKey(m[2]) {
+			continue
+		}
+		for _, line := range blockItemLines(m[4]) {
+			if start, end, ok := blockItemValue(line); ok {
+				add("generic", line[start:end])
+			}
 		}
 	}
 
@@ -606,7 +800,17 @@ func ScanSecrets(text string) []Finding {
 			continue
 		}
 		value := m[3]
-		if i := strings.IndexAny(value, "&#;"); i >= 0 {
+		// Singular-key array chunk (r233): elements were
+		// reported by the array leg; the joined chunk is not
+		// a second secret.
+		if strings.HasPrefix(value, "[") && strings.ContainsAny(value, ",]") {
+			continue
+		}
+		if len(value) >= 2 && (value[0] == '"' || value[0] == '\'') {
+			// Quoted value (r233): record the content so it
+			// dedups against a specific-type finding.
+			value = value[1 : len(value)-1]
+		} else if i := strings.IndexAny(value, "&#;"); i >= 0 {
 			value = value[:i]
 		}
 		add("generic", value)
