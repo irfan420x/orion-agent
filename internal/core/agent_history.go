@@ -333,9 +333,13 @@ func trimHistoryToBudget(msgs []model.Message, budget int) ([]model.Message, tri
 // recentWindowBudget is the token budget for the recent-history
 // window fed to the model each turn (M-H6): an eighth of the
 // history budget, floored so a tiny configured budget still
-// carries a few turns and capped so a huge context window does
-// not re-inflate per-turn cost. The window is continuity, not
-// archive — recall covers older facts — and the rest of the
+// carries a few turns and capped flat at 4096 so a huge context
+// window does not re-inflate per-turn cost (histcap r245: the
+// saturated derived leg, 65536/8 = 8192, was 62.4% of every
+// call and is resent on every step; 4096 keeps a simple turn
+// under 25k while recall covers older facts). Budgets at or
+// below 32768 already yielded at most 4096 and are unchanged.
+// The window is continuity, not archive, and the rest of the
 // history budget is headroom for the system prompt, recall, and
 // in-turn tool results. trimHistoryToBudget remains the
 // per-step backstop.
@@ -344,8 +348,8 @@ func recentWindowBudget(maxHistory int) int {
 	if budget < 1024 {
 		budget = 1024
 	}
-	if budget > 8192 {
-		budget = 8192
+	if budget > 4096 {
+		budget = 4096
 	}
 	return budget
 }

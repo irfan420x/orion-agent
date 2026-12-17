@@ -24,8 +24,8 @@ func TestRecentWindowBudget(t *testing.T) {
 	if got := recentWindowBudget(32768); got != 4096 {
 		t.Fatalf("recentWindowBudget(32768) = %d, want 4096", got)
 	}
-	if got := recentWindowBudget(131072); got != 8192 {
-		t.Fatalf("recentWindowBudget(131072) = %d, want capped 8192", got)
+	if got := recentWindowBudget(131072); got != 4096 {
+		t.Fatalf("recentWindowBudget(131072) = %d, want capped 4096 (histcap r245)", got)
 	}
 	if got := recentWindowBudget(1024); got != 1024 {
 		t.Fatalf("recentWindowBudget(1024) = %d, want floor 1024", got)
