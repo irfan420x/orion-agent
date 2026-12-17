@@ -1,0 +1,65 @@
+package tools
+
+import "fmt"
+
+// r309 lane B: DOM type/click effect read-back verdict (Lyra
+// 9c5e58cf: the verdict belongs in the action result; Playwright
+// fill/check assert end state, not dispatch). Type returned
+// ok:true unconditionally: a <select> value with no matching
+// option, a sanitised number/date input, maxlength truncation
+// or a framework controlled component reverting on the input
+// event all landed nothing while the model believed the fill
+// and submitted or snapshot-probed blind. Click on a
+// checkbox/radio likewise carried no checked state, so a
+// handler that reverted the toggle was invisible. Mirrors the
+// atspiact308 desktop set_text pattern: compare inside the
+// page, return only booleans and lengths — the held value
+// never leaves the page (it may not be what was typed).
+// Mismatch is not a refusal: the act already happened, so the
+// result carries verified=no with lengths and the next step,
+// never bare success and never a blind repeat.
+
+// readback309Def is injected into the click and type scripts
+// after the find script (checked309 uses its labeledControl).
+const readback309Def = `
+/*readback309-start*/
+  const readback309 = (el, value) => {
+    const held = el.isContentEditable
+      ? String(el.textContent || "")
+      : String(el.value === undefined || el.value === null ? "" : el.value);
+    return {verified: held === value, held: held.length, expected: value.length};
+  };
+  const checked309 = el => {
+    const control = labeledControl(el);
+    const c = (control && control !== el) ? control : el;
+    const type = String(c.getAttribute && c.getAttribute("type") || "").toLowerCase();
+    if (c.tagName === "INPUT" && (type === "checkbox" || type === "radio"))
+      return {checked: !!c.checked};
+    const aria = c.getAttribute && c.getAttribute("aria-checked");
+    if (aria === "true" || aria === "false") return {checked: aria === "true"};
+    return {};
+  };
+/*readback309-end*/
+`
+
+// browserTypeVerdict309 renders the type read-back. A nil
+// verified (page reply without the leg) is honest unknown,
+// never assumed landed.
+func browserTypeVerdict309(verified *bool, held, expected int) string {
+	if verified == nil {
+		return " verified=unknown (field state was not read back); snapshot to confirm before submitting."
+	}
+	if *verified {
+		return fmt.Sprintf(" verified=yes (field holds the typed %d chars).", held)
+	}
+	return fmt.Sprintf(" verified=no (field holds %d chars, expected %d — the page rejected or transformed the value, e.g. no such select option); snapshot to see the field, do not submit blindly.", held, expected)
+}
+
+// browserClickChecked309 renders the post-click toggle state;
+// empty for non-toggle targets.
+func browserClickChecked309(checked *bool) string {
+	if checked == nil {
+		return ""
+	}
+	return fmt.Sprintf(" Now checked=%v.", *checked)
+}

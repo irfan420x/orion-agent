@@ -362,6 +362,7 @@ func (t *browserTool) executeSession(ctx context.Context, a browserargs.Args) (T
 			Tag      string `json:"tag"`
 			Text     string `json:"text"`
 			Selector string `json:"selector"`
+			Checked  *bool  `json:"checked"`
 		}
 		if err := json.Unmarshal([]byte(raw), &res); err != nil {
 			return ToolResult{}, t.sessionError("execution", "click: undecodable page reply")
@@ -386,8 +387,9 @@ func (t *browserTool) executeSession(ctx context.Context, a browserargs.Args) (T
 		if label == "" {
 			label = selector
 		}
-		return ToolResult{Text: fmt.Sprintf("Browser session (%s): clicked <%s> %s (%s).%s Snapshot again to see the result.",
-			conn.engine(), sanitizeSessionField(res.Tag, 32), label, selector, landed)}, nil
+		return ToolResult{Text: fmt.Sprintf("Browser session (%s): clicked <%s> %s (%s).%s%s Snapshot again to see the result.",
+			conn.engine(), sanitizeSessionField(res.Tag, 32), label, selector,
+			browserClickChecked309(res.Checked), landed)}, nil
 	case "type":
 		raw, err := conn.evaluate(runCtx, browserTypeScriptBound297(t.deps.AccessMode, a.Selector, a.Value, a.ExpectOrigin, boundIdentity297))
 		if err != nil {
@@ -398,6 +400,9 @@ func (t *browserTool) executeSession(ctx context.Context, a browserargs.Args) (T
 			Error    string `json:"error"`
 			Tag      string `json:"tag"`
 			Selector string `json:"selector"`
+			Verified *bool  `json:"verified"`
+			Held     int    `json:"held"`
+			Expected int    `json:"expected"`
 		}
 		if err := json.Unmarshal([]byte(raw), &res); err != nil {
 			return ToolResult{}, t.sessionError("execution", "type: undecodable page reply")
@@ -416,9 +421,10 @@ func (t *browserTool) executeSession(ctx context.Context, a browserargs.Args) (T
 		if err != nil {
 			return ToolResult{}, err
 		}
-		return ToolResult{Text: fmt.Sprintf("Browser session (%s): typed into <%s> %s.%s Snapshot again to see the result; click to submit.",
+		return ToolResult{Text: fmt.Sprintf("Browser session (%s): typed into <%s> %s.%s%s Snapshot again to see the result; click to submit.",
 			conn.engine(), sanitizeSessionField(res.Tag, 32),
-			sanitizeSessionField(res.Selector, 512), landed)}, nil
+			sanitizeSessionField(res.Selector, 512),
+			browserTypeVerdict309(res.Verified, res.Held, res.Expected), landed)}, nil
 	case "scroll":
 		raw, err := conn.evaluate(runCtx, browserScrollScriptForMode(t.deps.AccessMode, a.Selector, a.Direction, a.ExpectOrigin))
 		if err != nil {
@@ -1316,7 +1322,7 @@ func browserClickScriptBound297(mode accessmode.Mode, selector, text, expectOrig
 		find = strings.Replace(find,
 			"const allowPrivatePage = false;", "const allowPrivatePage = true;", 1)
 	}
-	return `(() => {` + find + actionGate306Def + stale297GuardDef(identity) + `
+	return `(() => {` + find + actionGate306Def + readback309Def + stale297GuardDef(identity) + `
   // Origin first, before the element search reads anything on
   // a page the operator did not approve; validate() re-checks
   // it after scrolling, immediately before the click.
@@ -1404,7 +1410,9 @@ func browserClickScriptBound297(mode accessmode.Mode, selector, text, expectOrig
   err = gate306(found.el);
   if (err) return JSON.stringify({ok: false, error: err});
   found.el.click();
-  return JSON.stringify(describe(found.el));
+  // r309: post-click toggle state read back in the same turn
+  // (a reverting handler must not read as a landed toggle).
+  return JSON.stringify(Object.assign(describe(found.el), checked309(found.el)));
 })()`
 }
 
@@ -1434,7 +1442,7 @@ func browserTypeScriptBound297(mode accessmode.Mode, selector, value, expectOrig
 		find = strings.Replace(find,
 			"const allowPrivatePage = false;", "const allowPrivatePage = true;", 1)
 	}
-	return `(() => {` + find + actionGate306Def + stale297GuardDef(identity) + `
+	return `(() => {` + find + actionGate306Def + readback309Def + stale297GuardDef(identity) + `
   const originErr = originGuard(` + jsLiteral(expectOrigin) + `);
   if (originErr) return JSON.stringify({ok: false, error: originErr});
   const found = find306(` + jsLiteral(selector) + `, "");
@@ -1473,8 +1481,12 @@ func browserTypeScriptBound297(mode accessmode.Mode, selector, value, expectOrig
   }
   el.dispatchEvent(new Event("input", {bubbles: true}));
   el.dispatchEvent(new Event("change", {bubbles: true}));
+  // r309: read the field back in the same turn; only the
+  // verdict and lengths leave the page, never the held value.
+  const rb = readback309(el, value);
   return JSON.stringify({ok: true, tag: el.tagName.toLowerCase(),
-    selector: el.id ? "#" + esc(el.id) : el.tagName.toLowerCase()});
+    selector: el.id ? "#" + esc(el.id) : el.tagName.toLowerCase(),
+    verified: rb.verified, held: rb.held, expected: rb.expected});
 })()`
 }
 
