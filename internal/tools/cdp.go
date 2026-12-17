@@ -677,6 +677,36 @@ func (c *cdpClient) quiesceEvents(timeout time.Duration) bool {
 	return !c.poisoned
 }
 
+// waitInflightEvents332 waits (bounded) until every in-flight
+// event handler has finished, WITHOUT beginning teardown
+// (closing stays false, unlike quiesceEvents). r332: evidence
+// drains at action-result time must not race a handler that is
+// still recording its evidence after its verdict RPC returns.
+// Returns false on timeout; the caller proceeds regardless
+// (bounded, never hangs a result on a stuck handler).
+func (c *cdpClient) waitInflightEvents332(timeout time.Duration) bool {
+	deadline := time.Now().Add(timeout)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.cond == nil {
+		c.cond = sync.NewCond(&c.mu)
+	}
+	for c.inflight > 0 {
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			return false
+		}
+		timer := time.AfterFunc(remaining, func() {
+			c.mu.Lock()
+			c.cond.Broadcast()
+			c.mu.Unlock()
+		})
+		c.cond.Wait()
+		timer.Stop()
+	}
+	return true
+}
+
 // close disconnects, idempotently. Callers that must deliver
 // intercept verdicts first quiesceEvents before calling this.
 func (c *cdpClient) close() {

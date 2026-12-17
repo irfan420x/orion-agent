@@ -94,7 +94,25 @@ func browserDialogEvidence319(conn browserSessionConn) string {
 	return d.drainDialogs319()
 }
 
+// browserDialogDrainWait332 bounds the r332 drain wait. The
+// dialog dismiss / auth cancel RPCs time out at 5s, so 6s
+// covers a handler that started before the drain; a handler
+// stuck past the bound loses its evidence line (disclosed
+// residual) rather than hanging the action result. Var so
+// tests can shrink it.
+var browserDialogDrainWait332 = 6 * time.Second
+
 func (c *bidiConn) drainDialogs319() string {
+	// r332: evidence is recorded only after the dismiss/cancel
+	// RPC returns, but dismissing unblocks page JS, so the
+	// action result can reach this drain before the handler
+	// goroutine records — evidence silently lost (r331 326b
+	// snapshot FAIL). Wait bounded for in-flight handlers
+	// first. Innocent case (none in flight) is immediate and
+	// byte-identical; teardown/closing is NOT begun here.
+	if c.client != nil {
+		c.client.waitInflightEvents332(browserDialogDrainWait332)
+	}
 	c.mu.Lock()
 	out := strings.Join(c.dialogs319, "")
 	c.dialogs319 = nil
