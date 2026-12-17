@@ -120,6 +120,14 @@ func (r *Registry) DeferredDefinitions() []model.ToolDefinition {
 }
 
 // SearchDeferred finds deferred tools matching query, best first.
+// An exact deferred-tool name matches ONLY that tool
+// (browser-cost-293): the catalog tells the model to search the
+// exact name and call the revealed tool, so substring-matching
+// that name against other descriptions only drags unused tools
+// into the result payload and into every later call's
+// definitions (tool_search("launch") also revealed browser+input:
+// 3073-token result, 3149 tokens/call of definitions). A purpose
+// phrase still discovers multiple candidates below.
 // An exact core-tool name matches nothing: the tool is already
 // visible, so there is nothing to reveal — a query of "web_search"
 // must not surface an unrelated deferred tool whose description
@@ -138,6 +146,14 @@ func (r *Registry) SearchDeferred(query string, limit int) []Tool {
 	// Exact core-tool name: already visible, nothing to reveal.
 	if IsCoreTool(strings.TrimSpace(query)) {
 		return nil
+	}
+	// Exact deferred-tool name: reveal only that tool.
+	if folded := permissions.NormalizeToolName(query); folded != "" {
+		for _, t := range r.List() {
+			if !IsCoreTool(t.Name()) && permissions.NormalizeToolName(t.Name()) == folded {
+				return []Tool{t}
+			}
+		}
 	}
 	words := searchWords(query)
 	if len(words) == 0 {

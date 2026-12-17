@@ -99,15 +99,19 @@ func TestToolSearchCoreDefinitions(t *testing.T) {
 
 func TestToolSearchFindsDeferred(t *testing.T) {
 	reg := fullTestRegistry(t)
-	// "screenshot" matches screenshot (name hit) and ground (its
-	// description is about screenshots): screenshot ranks first.
+	// Exact name reveals only that tool (browser-cost-293);
+	// purpose-phrase discovery still finds related tools:
+	// "screenshot elements" matches ground (its description is
+	// about screenshot elements).
 	found := reg.SearchDeferred("screenshot", 5)
 	names := toolNames(found)
-	if len(names) < 1 || names[0] != "screenshot" {
-		t.Fatalf("SearchDeferred(screenshot) = %v, want screenshot first", names)
+	if len(names) != 1 || names[0] != "screenshot" {
+		t.Fatalf("SearchDeferred(screenshot) = %v, want exactly [screenshot]", names)
 	}
+	found = reg.SearchDeferred("screenshot elements", 5)
+	names = toolNames(found)
 	if !contains(names, "ground") {
-		t.Fatalf("SearchDeferred(screenshot) = %v, want ground among the matches", names)
+		t.Fatalf("SearchDeferred(screenshot elements) = %v, want ground among the matches", names)
 	}
 	found = reg.SearchDeferred("schedule a reminder", 5)
 	names = toolNames(found)
