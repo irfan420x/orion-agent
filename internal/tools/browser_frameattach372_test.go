@@ -62,12 +62,18 @@ func TestBrowserFrameAttach372WiringPinned(t *testing.T) {
 		t.Fatal("browser.go missing client.onOverflow after onEventSync closure")
 	}
 	closure := s[start : start+end]
+	// r374: guard ALL five sync legs inside the closure —
+	// 7b306902 dropped frameAttached while restoring
+	// Network+withinDoc; the next whole-file promotion
+	// dropping any leg must fail here.
 	for _, want := range []string{
+		`method == "Network.responseReceived"`,
 		`case "Page.frameAttached":`,
 		"frameAttach372.record(sessionID, params)",
 		`case "Page.frameNavigated":`,
 		`case "Page.navigatedWithinDocument":`,
 		`case "Page.interstitialShown":`,
+		`case "Page.interstitialHidden":`,
 	} {
 		if !strings.Contains(closure, want) {
 			t.Fatalf("onEventSync closure missing leg %q (dropped by promotion?)", want)
