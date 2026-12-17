@@ -29,9 +29,23 @@ func (t *browserTool) executeAuto(ctx context.Context, a browserargs.Args) (Tool
 	}
 	var attempts []string
 
+	// r324b: parent-ctx cancellation is terminal for the ladder.
+	// Checked at every leg boundary so a cancelled turn never
+	// navigates the operator's tab, auto-launches Firefox, or
+	// opens a real browser window after cancellation. A leg's
+	// OWN internal timeout (browserToolTimeout /
+	// browserSessionTimeout) with a live parent ctx is the
+	// designed fallback trigger and still falls through — only
+	// ctx.Err() on the parent stops the ladder.
+	if cerr := autoCtxDone(ctx, "before headless extract"); cerr != nil {
+		return ToolResult{}, cerr
+	}
 	headless, err := t.executeExtract(ctx, a)
 	if err == nil {
 		return ToolResult{Text: "Browser auto: headless extract worked.\n" + headless}, nil
+	}
+	if cerr := autoCtxDone(ctx, "during headless extract"); cerr != nil {
+		return ToolResult{}, cerr
 	}
 	if autoGuardRefusal(err) && !autoPrivateFallthrough(t, err) {
 		return ToolResult{}, autoDenied(err)
@@ -61,6 +75,9 @@ func (t *browserTool) executeAuto(ctx context.Context, a browserargs.Args) (Tool
 			// same URL again. Terminal-unknown.
 			return ToolResult{}, serr
 		}
+		if cerr := autoCtxDone(ctx, "during the Firefox session leg"); cerr != nil {
+			return ToolResult{}, cerr
+		}
 		if autoGuardRefusal(serr) {
 			return ToolResult{}, autoDenied(serr)
 		}
@@ -70,6 +87,9 @@ func (t *browserTool) executeAuto(ctx context.Context, a browserargs.Args) (Tool
 		attempts = append(attempts, "firefox session: "+sessionReason)
 	}
 
+	if cerr := autoCtxDone(ctx, "before the real-browser launch"); cerr != nil {
+		return ToolResult{}, cerr
+	}
 	msg, lerr := t.launchURL(ctx, a.URL)
 	if lerr == nil {
 		return ToolResult{Text: fmt.Sprintf(
@@ -119,6 +139,19 @@ func autoGuardRefusal(err error) bool {
 // guard refusal stays terminal in default mode.
 func autoPrivateFallthrough(t *browserTool, err error) bool {
 	return t.deps.AccessMode.Full() && errors.Is(err, errNonPublicBrowserTarget)
+}
+
+// autoCtxDone returns the terminal ladder error when the parent
+// ctx is done, nil while it is live. Wraps ctx.Err() so callers
+// can errors.Is context.Canceled / DeadlineExceeded; kind
+// "timeout" matches the other tools' cancellation reporting.
+func autoCtxDone(ctx context.Context, stage string) error {
+	if err := ctx.Err(); err != nil {
+		return &ToolError{Tool: "browser", Kind: "timeout", Err: fmt.Errorf(
+			"browser auto stopped %s: the turn was cancelled or its deadline fired (%w); no further mode was tried after cancellation, so nothing more was navigated or opened; do not repeat this call unless the user asks again",
+			stage, err)}
+	}
+	return nil
 }
 
 // autoDenied is the terminal error for a guard refusal: honest,
