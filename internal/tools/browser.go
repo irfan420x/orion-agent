@@ -250,7 +250,7 @@ func (t *browserTool) Name() string { return "browser" }
 func (t *browserTool) RiskClass() permissions.Class { return permissions.ClassDestructive }
 
 func (t *browserTool) Description() string {
-	return "Browser control, DOM-first. Default (no action, or action=\"extract\"): open a public page in a one-shot headless Chromium and return title, visible text and links — no login state. Existing-session actions (navigate, snapshot, click, type, scroll) drive the operator's Firefox — WebDriver BiDi loopback 9222, first tab only — and need browser.session.enabled in config; in full access, if Firefox is not running Orion auto-launches it with --remote-debugging-port 9222 on the same profile and retries once (default access never launches; Firefox already running without the port cannot be driven — navigate then falls back to opening the URL in a real browser window); snapshot returns the page Origin line plus visible text and interactive elements with CSS selectors; click/type/scroll REQUIRE expect_origin copied exactly from that Origin line — the approval card names that site (and for type the exact value) and the tool refuses if the tab has moved to another origin; type fills one editable element by selector and never submits (click submits); scroll moves one viewport up/down or one element into view, then snapshot to read (detectable field values, cookies and storage are never returned; clicking/typing on a credential field or in a form containing a detectable password/OTP/payment field is refused; navigate/click/type requests are intercepted and loopback/private targets failed in-browser in default access (full access may open the owner's own router/localhost pages); every session action prompts for approval — an always-allow rule never covers it). ONE-CALL ACT (prefer this): navigate with selector+value+text chains navigate→type→click→snapshot in a SINGLE call, origin bound from the url — e.g. search: action=navigate url=https://duckduckgo.com/ selector=input[name=q] value=<query> text=Search returns the results page title/text/elements; navigate+selector+value types only, navigate+text or navigate+selector clicks only. Use separate snapshot then click/type with expect_origin only when selectors are unknown or the page is already open. Approval-gated. Session navigate is public https only in default access; in full access http/https to the owner's own private/loopback pages is allowed."
+	return "Browser, DOM-first. Default/extract: public page in one-shot headless Chromium -> title/visible text/links, no login state. Session actions drive operator's Firefox (first tab; browser.session.enabled; full access auto-launches 9222 same-profile retry-once, default never; running-without-port undrivable -> navigate falls back to real browser window). snapshot: Origin line + visible text + interactive elements w/ CSS selectors. click/type/scroll REQUIRE expect_origin copied exactly from Origin; approval card names site (type: exact value); refused if tab moved origin. type fills one editable by selector, never submits (click submits). scroll viewport/element into view, then snapshot. Field values, cookies/storage never returned; credential/password/OTP/payment fields refused; loopback/private failed in-browser default (full: owner's router/localhost OK). Every session action approval-gated; always-allow never covers it. ONE-CALL ACT (prefer): navigate+selector+value+text = navigate->type->click->snapshot in ONE call, origin from url, e.g. action=navigate url=https://duckduckgo.com/ selector=input[name=q] value=<query> text=Search -> results title/text/elements; +selector+value types only, +text/+selector clicks only. Separate snapshot->click/type only if selectors unknown/page open. Session navigate public https only (default); full http/https private/loopback OK."
 }
 
 func (t *browserTool) Definition() model.ToolDefinition {
@@ -261,20 +261,20 @@ func (t *browserTool) Definition() model.ToolDefinition {
 		Parameters: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
-				"action":        str("extract (default, one-shot headless) | auto (headless → Firefox session → real browser window, with fallbacks) | navigate | snapshot | click | type | scroll (existing Firefox session)."),
-				"url":           str("Public https URL for navigate; public http/https for extract (inline data:text/html extract only)."),
-				"selector":      str("CSS selector: element to click (exactly one of selector/text), editable element to type into, or element to scroll into view (exactly one of selector/direction). On navigate: type target when value is also given, else click target (one-call chain)."),
-				"text":          str("Visible text (or label/placeholder) of the element to click. Exactly one of selector/text for click; on navigate, the element to click after typing (one-call chain)."),
-				"value":         str("Type (required) or navigate chain: exact text to fill (max 512 bytes, no control characters; empty string clears on type only). Shown whole on the approval card. Never a password/OTP/payment value — those fields are refused."),
-				"direction":     str("Scroll only: up or down one viewport (exactly one of direction/selector)."),
-				"expect_origin": str("Click/type/scroll only, required: the Origin line snapshot returned for the page the target was seen on, copied exactly (e.g. https://www.youtube.com). The approval card names this site; the click is refused if the tab has moved to another origin."),
+				"action":        str("extract (default)|auto (fallbacks)|navigate|snapshot|click|type|scroll (session)."),
+				"url":           str("navigate public https; extract public http/https (data:text/html extract only)."),
+				"selector":      str("click (exactly one of selector/text), type, or scroll-into-view target (one of selector/direction); navigate: type if value else click target."),
+				"text":          str("click visible text/label (one of selector/text); navigate: clicked after typing."),
+				"value":         str("type (required)/navigate exact fill, max 512 bytes, no control chars, empty clears (type only); approval shows whole; never password/OTP/payment."),
+				"direction":     str("scroll: up|down viewport (one of direction/selector)."),
+				"expect_origin": str("click/type/scroll required: snapshot Origin copied exactly; approval names site; refused if tab moved."),
 				"max_chars": map[string]any{
 					"type":        "integer",
-					"description": "Max characters of page text to return (default 8000, max 32000).",
+					"description": "page text chars (default 8000, max 32000).",
 				},
 				"wait_ms": map[string]any{
 					"type":        "integer",
-					"description": "Extra milliseconds to wait after load/action for JS rendering (default 500, max 5000; 0 for none).",
+					"description": "ms wait after load/action for JS (default 500, max 5000; 0 none).",
 				},
 			},
 		},
@@ -1064,7 +1064,17 @@ const browserCollectSecretsScript = `
     // text/elements keep the fail-closed withheld path above.
     const redactTitle384 = s => {
       let out = String(s || "");
-      for (const v of secrets) out = out.split(v).join("[field value redacted]");
+      // r389: titleExempt389 is the value Orion itself typed in
+      // this chain (approval-shown, e.g. a search query) — it is
+      // not a secret from the model, so it stays in the title.
+      // Every other collected value is still redacted here, and
+      // body/element redaction above is untouched.
+      const exempt389 = (typeof titleExempt389 === "string") ? titleExempt389.trim() : "";
+      const exemptVariants389 = exempt389 ? [exempt389, exempt389.replace(/\s+/g, " ")] : [];
+      for (const v of secrets) {
+        if (exemptVariants389.includes(v)) continue;
+        out = out.split(v).join("[field value redacted]");
+      }
       return out;
     };
     return {overflow, redact, redactTitle384, withheld};

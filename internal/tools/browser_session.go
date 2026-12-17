@@ -1208,7 +1208,14 @@ type sessionSnapshot struct {
 }
 
 func (t *browserTool) sessionSnapshot(ctx context.Context, conn browserSessionConn, maxChars int) (string, error) {
-	raw, err := conn.evaluate(ctx, browserSnapshotScriptForMode(t.deps.AccessMode))
+	return t.sessionSnapshotTitleExempt389(ctx, conn, maxChars, "")
+}
+
+// sessionSnapshotTitleExempt389 is sessionSnapshot with one
+// title-redaction exemption (r389): the chain-typed value.
+// Empty exemption is byte-identical to sessionSnapshot.
+func (t *browserTool) sessionSnapshotTitleExempt389(ctx context.Context, conn browserSessionConn, maxChars int, titleExempt string) (string, error) {
+	raw, err := conn.evaluate(ctx, browserSnapshotScriptTitleExempt389(t.deps.AccessMode, titleExempt))
 	if err != nil {
 		return "", t.sessionError("execution", "snapshot via %s: %v", conn.engine(), err)
 	}
@@ -1389,7 +1396,22 @@ func browserSnapshotScriptForMode(mode accessmode.Mode) string {
 	return browserSnapshotScript
 }
 
-const browserSnapshotScript = `(() => {` + browserPageGuardScript + browserCollectSecretsScript + submitVal383Def + `
+// browserSnapshotScriptTitleExempt389 binds the r389 title
+// exemption into the snapshot script. Empty = ForMode exactly.
+func browserSnapshotScriptTitleExempt389(mode accessmode.Mode, exempt string) string {
+	script := browserSnapshotScriptForMode(mode)
+	if strings.TrimSpace(exempt) == "" {
+		return script
+	}
+	quoted, err := json.Marshal(exempt)
+	if err != nil {
+		return script
+	}
+	return strings.Replace(script, `const titleExempt389 = "";`,
+		"const titleExempt389 = "+string(quoted)+";", 1)
+}
+
+const browserSnapshotScript = `(() => { const titleExempt389 = "";` + browserPageGuardScript + browserCollectSecretsScript + submitVal383Def + `
   if (pageGuard()) return JSON.stringify({blocked: true, url: String(location.href).slice(0, 4096), title: "", text: "", elements: []});
   // Redact editable values out of everything returned (shared
   // collectSecrets: shadow/iframe/short-value/designMode all

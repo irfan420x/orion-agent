@@ -46,7 +46,13 @@ func (t *browserTool) browserNavigateChain379b(ctx context.Context, conn browser
 	head := fmt.Sprintf("Browser session (%s): navigated to %s%s",
 		conn.engine(), stripURLSecrets(strings.TrimSpace(a.URL)), browserDialogEvidence319(conn))
 	withSnapshot := func(verdict string) (string, error) {
-		snap, serr := t.sessionSnapshot(ctx, conn, a.MaxChars)
+		// r389: exempt the chain-typed value from title
+		// redaction only (Atlas title FAIL: own query redacted).
+		titleExempt := ""
+		if a.ChainType379b() {
+			titleExempt = a.Value
+		}
+		snap, serr := t.sessionSnapshotTitleExempt389(ctx, conn, a.MaxChars, titleExempt)
 		if serr != nil {
 			return head + verdict + fmt.Sprintf(" Snapshot failed: %v", serr), nil
 		}
