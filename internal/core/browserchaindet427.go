@@ -397,7 +397,80 @@ func putInputQueryIntent441(input string) bool {
 // field/browser/site signal) no longer arms that class;
 // bare-value real forms ("put orion agent in the box, tell me
 // the title") and strong-context forms still arm.
-var chainDefiniteObject508 = regexp.MustCompile(`\b(?:put|query|input)\s+the\b`)
+// r514 (Vega 1a5710ab residuals 1-3): the r508 veto was
+// definite-article-only and turn-global, and strong context
+// was raw substring. Non-definite determiner/possessive-led
+// and quoted objects ("put this/my/a book...", `put "the
+// book"...`) still armed on weak context; "research" (contains
+// search) and "field trip" manufactured strong context for
+// innocents; and one definite object vetoed a real bare-value
+// form in the same turn ("put orion agent in the box, query
+// the database, tell me the title" under-armed). Now object
+// classification is per occurrence (weak context arms iff a
+// bare-value occurrence or a non-put/query/input intent such
+// as likhe exists) and latin strong words are word-boundary
+// matched, with field-trip excluded (chainForceVerb416
+// precedent). Extraction and secret guards untouched —
+// extraction alone still returns the object, safe only behind
+// this armed gate.
+var (
+	chainStrongWord514 = regexp.MustCompile(`\b(?:search(?:ing|ed|es)?|browsers?|duckduckgo|google|youtube)\b`)
+	chainField514      = regexp.MustCompile(`\bfields?\b`)
+	chainObject514     = regexp.MustCompile(`\b(put|query|input)\s+(\S+)`)
+)
+
+// chainFieldStrong514 reports a field/fields mention that is
+// an input field, not a field trip.
+func chainFieldStrong514(lower string) bool {
+	for _, loc := range chainField514.FindAllStringIndex(lower, -1) {
+		rest := strings.TrimLeft(lower[loc[1]:], " -")
+		if rest == "trip" || strings.HasPrefix(rest, "trip ") ||
+			strings.HasPrefix(rest, "trip,") ||
+			strings.HasPrefix(rest, "trips ") {
+			continue // field trip(s): location, not a field
+		}
+		return true
+	}
+	return false
+}
+
+// chainObjects514 classifies each put/query/input occurrence
+// by its object: determiner/possessive-led (optional opening
+// quote, hyphenated determiner included) is a physical/system
+// object, anything else is a bare typed value. Noun uses
+// ("click the input button", "input the ...") are skipped,
+// mirroring putInputQueryIntent441.
+func chainObjects514(lower string) (bare, determiner bool) {
+	for _, m := range chainObject514.FindAllStringSubmatch(lower, -1) {
+		token := strings.Trim(m[2], `"'“”‘’.,;:!?()[]`)
+		switch token {
+		case "box", "field", "button":
+			continue // noun use (r441)
+		case "the":
+			if m[1] == "input" {
+				continue
+			}
+		}
+		head := token
+		if i := strings.Index(head, "-"); i >= 0 {
+			head = head[:i]
+		}
+		switch head {
+		case "the", "this", "that", "these", "those", "a", "an",
+			"my", "your", "his", "her", "its", "our", "their",
+			"some", "any":
+			determiner = true
+		default:
+			if strings.HasSuffix(token, "'s") ||
+				strings.HasSuffix(token, "’s") {
+				determiner = true // possessive-led object
+			} else {
+				bare = true
+			}
+		}
+	}
+	return bare, determiner
+}
 
 func chainArm441(input string) bool {
 	lower := strings.ToLower(input)
@@ -407,16 +480,14 @@ func chainArm441(input string) bool {
 		// dropped — a location noun, not a browser-task
 		// signal; it armed innocents ("query the database
 		// on the website") and helped no real extraction.
-		for _, w := range []string{
-			"search", "field", "browser",
-			"duckduckgo", "google", "youtube", ".com", "সার্চ",
-		} {
-			if strings.Contains(lower, w) ||
-				strings.Contains(input, w) {
-				strong = true
-				break
-			}
-		}
+		// r514: latin words word-boundary matched so
+		// research/battlefield/fieldwork stay innocent;
+		// .com (site suffix) and সার্চ (no ASCII boundary)
+		// stay substring.
+		strong = chainStrongWord514.MatchString(lower) ||
+			chainFieldStrong514(lower) ||
+			strings.Contains(lower, ".com") ||
+			strings.Contains(input, "সার্চ")
 	}
 	if strong {
 		return chainTypeIntent427(input)
@@ -432,7 +503,24 @@ func chainArm441(input string) bool {
 			break
 		}
 	}
-	if !weak || chainDefiniteObject508.MatchString(lower) {
+	if !weak {
+		return false
+	}
+	if bare, determiner := chainObjects514(lower); determiner && !bare {
+		// Every put/query/input object is determiner-led:
+		// innocent unless a separate likhe-family intent
+		// carries the turn (find/value-before-field need
+		// strong context, handled above).
+		for _, form := range []string{
+			" likhe", " likho", " lekho", " likhun",
+			" type kore", " type koro",
+			" search kore", " search koro",
+			" khuje", " khujo", " khujun",
+		} {
+			if strings.Contains(lower, form) {
+				return chainTypeIntent427(input)
+			}
+		}
 		return false
 	}
 	return chainTypeIntent427(input)
