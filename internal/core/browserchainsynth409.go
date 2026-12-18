@@ -198,8 +198,17 @@ func extractChainSynth409(input string) chainSynth409 {
 			break
 		}
 	}
+	// r445 clickaux445: an auxiliary captured as the label
+	// ("click করো") is cleared, never executed; the clearing
+	// is remembered so the implied Search leg below can fire
+	// in search context instead of a type-only chain that
+	// never submits.
+	labelAuxCleared445 := false
 	if m := chainSynthLabelVerb409.FindStringSubmatch(input); m != nil {
 		l := strings.TrimSpace(cutSynth409(m[1], chainSynthLabelCut409))
+		if l != "" && startsAux427(l) {
+			labelAuxCleared445 = true
+		}
 		ll := strings.ToLower(l)
 		switch {
 		case l == "" || len(l) > 192:
@@ -227,6 +236,27 @@ func extractChainSynth409(input string) chainSynth409 {
 	}
 	// r429: clause-sized label captures reduce to the button word.
 	out.label = sanitizeLabel429(out.label)
+	// r445: final validity gate for every label source — a
+	// clause reduced to its last token can still land on an
+	// auxiliary ("... সার্চ করো ক্লিক" -> "করো"); clear it so
+	// recovery/implied legs decide, never click garbage.
+	if out.label != "" && startsAux427(out.label) {
+		out.label = ""
+		labelAuxCleared445 = true
+	}
+	// r445: a Bengali সার্চ label in search context is the
+	// English Search button (mirrors banglish search->Search);
+	// outside search context the literal label is untouched.
+	if out.label == "সার্চ" && chainSearchContext429(input) {
+		out.label = "Search"
+	}
+	if out.label == "" && out.value != "" && labelAuxCleared445 &&
+		chainSearchContext429(input) {
+		// r445 implied submit leg: click intent was present
+		// but its label was auxiliary garbage; in search
+		// context with a typed value the submit leg is Search.
+		out.label = "Search"
+	}
 	if out.label == "" && out.value != "" && submitSearchLabel423(input) {
 		// r423 implied submit leg in search context.
 		out.label = "Search"

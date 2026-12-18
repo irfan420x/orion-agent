@@ -53,16 +53,27 @@ func sanitizeValue427(v string) string {
 	return strings.TrimSpace(chainValueSuffix427.ReplaceAllString(v, ""))
 }
 
-// startsAux427 reports whether a capture is only a Banglish
-// auxiliary phrase ("kore title bolo" captured after an English
-// verb in a Banglish sentence), never a value or label.
+// startsAux427 reports whether a capture is only an auxiliary
+// phrase ("kore title bolo" captured after an English verb in
+// a Banglish sentence), never a value or label. r445
+// clickaux445 (Atlas 33c1536d live FAIL 23,272 tok, value
+// "orion agent" correct, click text "করো" garbage): the guard
+// was romanized-only, so a Bengali auxiliary after click
+// ("click করো") became the label leg and blocked every
+// recovery path. Bengali auxiliaries are instruction in every
+// phrasing family, exactly like their romanized forms; real
+// labels (Search, Home, Sign in with Google) never start with
+// one.
 func startsAux427(s string) bool {
 	fields := strings.Fields(strings.ToLower(s))
 	if len(fields) == 0 {
 		return true
 	}
-	switch fields[0] {
-	case "kore", "koro", "korun", "dao", "bolo", "bolen", "bolun":
+	switch strings.Trim(fields[0], `"'“”.,;:!?`) {
+	case "kore", "koro", "korun", "dao", "bolo", "bolen", "bolun",
+		"করে", "করো", "করুন", "করতে", "দাও", "দিয়ে",
+		"বলো", "বলুন", "বলতে", "খুলো", "খুলুন", "খুলে",
+		"লিখো", "লেখো", "লিখুন":
 		return true
 	}
 	return false
@@ -228,11 +239,17 @@ func valueBeforeFieldRest427(input string) (string, bool) {
 
 // banglishLabel427 extracts <label> from "<label> click kore" /
 // "<label> button e click kore": the last clause before click,
-// minus a trailing button/e/te, last one or two words.
+// minus a trailing button/e/te, last one or two words. r445:
+// the auxiliary after click may be Bengali script ("Search
+// button e click করো", "সার্চ বাটনে click করো") — same recovery,
+// বাটনে/বাটন suffix stripped like button e.
 func banglishLabel427(input string) (string, bool) {
 	lower := strings.ToLower(input)
 	i := -1
-	for _, verb := range []string{" click kore", " click koro", " click korun"} {
+	for _, verb := range []string{
+		" click kore", " click koro", " click korun",
+		" click করে", " click করো", " click করুন",
+	} {
 		if j := strings.Index(lower, verb); j >= 0 && (i < 0 || j < i) {
 			i = j
 		}
@@ -246,7 +263,10 @@ func banglishLabel427(input string) (string, bool) {
 			seg = strings.TrimSpace(seg[j+len(sep):])
 		}
 	}
-	for _, suf := range []string{" button e", " botton e", " button", " e", " te"} {
+	for _, suf := range []string{
+		" button e", " botton e", " button", " e", " te",
+		" বাটনে", " বাটন",
+	} {
 		if strings.HasSuffix(strings.ToLower(seg), suf) {
 			seg = strings.TrimSpace(seg[:len(seg)-len(suf)])
 		}
@@ -263,9 +283,21 @@ func banglishLabel427(input string) (string, bool) {
 		}
 	}
 	ll := strings.ToLower(label)
+	if startsAux427(label) {
+		return "", false // r445: auxiliary is never the label
+	}
 	switch ll {
 	case "", "kore", "koro", "title", "bolo", "button", "e", "te",
-		"it", "there", "something", "anything":
+		"it", "there", "something", "anything",
+		// r445: last-token fallback on a clause with no real
+		// preceding label lands on a conjunction, the field,
+		// or the type verb ("...search box and click করো"
+		// -> "and", "...likhe click করো" -> "likhe") — none
+		// is a button label; reject so implied legs decide.
+		"and", "then", "box", "field", "type", "click",
+		"likhe", "likho", "lekho", "likhun",
+		"আর", "এবং", "বক্সে", "বক্স", "টাইপ", "ক্লিক",
+		"লিখে", "লিখুন":
 		return "", false
 	}
 	if strings.Contains(ll, ".com") || len(label) > 192 {
