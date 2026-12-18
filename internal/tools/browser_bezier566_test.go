@@ -47,7 +47,7 @@ func TestHumanCurve566Bounds(t *testing.T) {
 func TestHumanCurvedActions566Shape(t *testing.T) {
 	p := humanPace563{MoveMS: 300, HoverMS: 200, HoldMS: 90}
 	c := humanCurve566{DX1: -60, DY1: 40, DX2: -20, DY2: 12}
-	acts := humanCurvedActions566(120.5, 240, p, c)
+	acts := humanCurvedActions566(120.5, 240, 1280, 800, p, c)
 	if len(acts) != 7 {
 		t.Fatalf("actions=%d want 7: %v", len(acts), acts)
 	}
@@ -90,7 +90,7 @@ func TestHumanCurvedActions566Shape(t *testing.T) {
 func TestHumanCurvedActions566EdgeFlip(t *testing.T) {
 	p := humanPace563{MoveMS: 260, HoverMS: 120, HoldMS: 60}
 	c := humanCurve566{DX1: -84, DY1: -52, DX2: -28, DY2: -18}
-	acts := humanCurvedActions566(10, 5, p, c)
+	acts := humanCurvedActions566(10, 5, 1280, 800, p, c)
 	for i := 0; i < 3; i++ {
 		if x := acts[i]["x"].(float64); x < 0 {
 			t.Fatalf("move[%d] x=%v negative", i, x)

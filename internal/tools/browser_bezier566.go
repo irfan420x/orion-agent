@@ -26,7 +26,10 @@ package tools
 // or automated-abuse mode, no captcha handling, no credential
 // surface.
 
-import "math/rand/v2"
+import (
+	"math"
+	"math/rand/v2"
+)
 
 // humanCurve566 is one click's waypoint offsets from the
 // target centre, CSS pixels. DX2/DY2 share DX1/DY1 signs and
@@ -54,25 +57,48 @@ func nextHumanCurve566() humanCurve566 {
 	}
 }
 
+// clampWaypoint574 keeps one waypoint coordinate inside
+// [0, max] when max is a known viewport bound (finite, >0);
+// unknown bounds keep the legacy origin-only behaviour.
+// Platform-independent core (Windows-ready): pure float64
+// math, no OS calls; the BiDi layer only passes numbers in.
+func clampWaypoint574(v, max float64) float64 {
+	if v < 0 {
+		v = 0
+	}
+	if max > 0 && !math.IsNaN(max) && !math.IsInf(max, 0) && v > max {
+		v = max
+	}
+	return v
+}
+
 // humanCurvedActions566 builds the paced, curved pointer
-// sequence for one trusted press at viewport coords (x, y):
-// far waypoint, near waypoint, exact centre, hover pause,
-// down (button 0), hold pause, up. Move durations split
-// 55/25/remainder of p.MoveMS and sum to it exactly.
-func humanCurvedActions566(x, y float64, p humanPace563, c humanCurve566) []map[string]any {
+// sequence for one trusted press at viewport coords (x, y)
+// inside viewport (vw, vh): far waypoint, near waypoint,
+// exact centre, hover pause, down (button 0), hold pause,
+// up. Move durations split 55/25/remainder of p.MoveMS and
+// sum to it exactly.
+//
+// r574 viewportclamp574 (Vega R1, 93fbb790): offsets flip
+// inside at the right/bottom edge exactly like the origin
+// edge, and waypoints clamp into the viewport so a tiny
+// viewport cannot dispatch outside it. The final move is
+// never clamped: exact gated centre. Unknown bounds
+// (non-finite or <=0) keep legacy origin-flip only.
+func humanCurvedActions566(x, y, vw, vh float64, p humanPace563, c humanCurve566) []map[string]any {
 	dx1, dy1, dx2, dy2 := c.DX1, c.DY1, c.DX2, c.DY2
-	if x+dx1 < 0 {
+	if x+dx1 < 0 || (vw > 0 && !math.IsNaN(vw) && !math.IsInf(vw, 0) && x+dx1 > vw) {
 		dx1, dx2 = -dx1, -dx2
 	}
-	if y+dy1 < 0 {
+	if y+dy1 < 0 || (vh > 0 && !math.IsNaN(vh) && !math.IsInf(vh, 0) && y+dy1 > vh) {
 		dy1, dy2 = -dy1, -dy2
 	}
 	d1 := p.MoveMS * 55 / 100
 	d2 := p.MoveMS * 25 / 100
 	d3 := p.MoveMS - d1 - d2
 	return []map[string]any{
-		{"type": "pointerMove", "x": x + dx1, "y": y + dy1, "duration": d1},
-		{"type": "pointerMove", "x": x + dx2, "y": y + dy2, "duration": d2},
+		{"type": "pointerMove", "x": clampWaypoint574(x+dx1, vw), "y": clampWaypoint574(y+dy1, vh), "duration": d1},
+		{"type": "pointerMove", "x": clampWaypoint574(x+dx2, vw), "y": clampWaypoint574(y+dy2, vh), "duration": d2},
 		{"type": "pointerMove", "x": x, "y": y, "duration": d3},
 		{"type": "pause", "duration": p.HoverMS},
 		{"type": "pointerDown", "button": 0},

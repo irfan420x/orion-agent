@@ -40,7 +40,7 @@ func TestHumanPace563Bounds(t *testing.T) {
 // pause, up. Exactly one press, at the gated coords.
 func TestHumanPointerActions563Shape(t *testing.T) {
 	p := humanPace563{MoveMS: 300, HoverMS: 200, HoldMS: 90}
-	acts := humanPointerActions563(120.5, 240, p)
+	acts := humanPointerActions563(120.5, 240, 1280, 800, p)
 	if len(acts) != 7 {
 		t.Fatalf("actions=%d want 7: %v", len(acts), acts)
 	}

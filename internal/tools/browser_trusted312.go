@@ -46,7 +46,7 @@ import (
 // browserTrustedClicker312 is the optional conn seam for trusted
 // pointer input (tabs311 optional-interface precedent).
 type browserTrustedClicker312 interface {
-	performPointerClick312(ctx context.Context, x, y float64) error
+	performPointerClick312(ctx context.Context, x, y, vw, vh float64) error
 }
 
 // browserClickResult312 is the click/probe page reply.
@@ -83,14 +83,14 @@ func (r browserClickResult312) coordsValid312() bool {
 // input.performActions (one sequence, button 0), paced
 // human-like since r563: move with duration, hover pause,
 // down, press-hold pause, up (browser_humanpace563.go).
-func (c *bidiConn) performPointerClick312(ctx context.Context, x, y float64) error {
+func (c *bidiConn) performPointerClick312(ctx context.Context, x, y, vw, vh float64) error {
 	_, err := c.client.call(ctx, "input.performActions", map[string]any{
 		"context": c.contextID,
 		"actions": []map[string]any{{
 			"type":       "pointer",
 			"id":         "orion-pointer",
 			"parameters": map[string]any{"pointerType": "mouse"},
-			"actions":    humanPointerActions563(x, y, nextHumanPace563()),
+			"actions":    humanPointerActions563(x, y, vw, vh, nextHumanPace563()),
 		}},
 	})
 	return err
@@ -137,7 +137,7 @@ func (t *browserTool) browserClick312(ctx context.Context, conn browserSessionCo
 		// the full guard stack before its single activation.
 		return legacy()
 	}
-	if err := tc.performPointerClick312(ctx, res.X, res.Y); err != nil {
+	if err := tc.performPointerClick312(ctx, res.X, res.Y, res.VW, res.VH); err != nil {
 		// Dispatched-or-not is unprovable from here: terminal
 		// unknown, never a DOM fallback (double activation) and
 		// never plain failure (reads as safe-to-retry).

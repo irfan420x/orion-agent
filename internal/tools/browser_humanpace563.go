@@ -53,6 +53,6 @@ func nextHumanPace563() humanPace563 {
 // waypoints (browser_bezier566.go) and still ends exactly at
 // the probed centre with the same total move time, hover
 // pause, down (button 0), hold pause, up.
-func humanPointerActions563(x, y float64, p humanPace563) []map[string]any {
-	return humanCurvedActions566(x, y, p, nextHumanCurve566())
+func humanPointerActions563(x, y, vw, vh float64, p humanPace563) []map[string]any {
+	return humanCurvedActions566(x, y, vw, vh, p, nextHumanCurve566())
 }
