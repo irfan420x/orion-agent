@@ -632,7 +632,10 @@ func selectorRequest(manifest []TypedMemory, input string, recentTools []string,
 	return model.ChatRequest{
 		Messages: []model.Message{
 			{Role: "system", Content: "You select which saved memories are relevant to the user's current message. Reply with ONLY a JSON array of memory names, e.g. [\"name-one\", \"name-two\"]. No other text."},
-			{Role: "user", Content: selectorPrompt(selectorCandidates489(manifest, input), input, recentTools, surfaced)},
+			// r513: surfaced headers are excluded inside
+			// selectorCandidates489 before the cap, so the
+			// prompt needs no redundant do-not-reselect list.
+			{Role: "user", Content: selectorPrompt(selectorCandidates489(manifest, input, surfaced), input, recentTools, nil)},
 		},
 		MaxTokens:   maxSelectorTokens,
 		Temperature: &temp,

@@ -25,7 +25,27 @@ import "sort"
 // returned unchanged, so its prompt is byte-identical.
 const maxSelectorManifest489 = 25
 
-func selectorCandidates489(manifest []TypedMemory, input string) []TypedMemory {
+// r513 sidecap (Vega sidecost490 residuals b+c): cap slots are
+// spent only on selectable headers — already-surfaced names are
+// excluded before ranking/capping, so they cannot crowd out
+// mem-025+ at the selectorRequest seam — and ranking scores the
+// bounded description the model actually sees
+// (boundSelectorDescription, 240 runes), so a tail token past
+// the display bound cannot rank a header in on invisible text.
+func selectorCandidates489(manifest []TypedMemory, input string, surfaced []string) []TypedMemory {
+	if len(surfaced) > 0 {
+		excluded := make(map[string]struct{}, len(surfaced))
+		for _, name := range surfaced {
+			excluded[name] = struct{}{}
+		}
+		eligible := make([]TypedMemory, 0, len(manifest))
+		for _, m := range manifest {
+			if _, wasSurfaced := excluded[m.Name]; !wasSurfaced {
+				eligible = append(eligible, m)
+			}
+		}
+		manifest = eligible
+	}
 	if len(manifest) <= maxSelectorManifest489 {
 		return manifest
 	}
@@ -38,7 +58,7 @@ func selectorCandidates489(manifest []TypedMemory, input string) []TypedMemory {
 	for i, m := range manifest {
 		score := 0
 		if len(query) > 0 {
-			score = sharedTokenCount(query, contentTokens(m.Name+" "+m.Description+" "+m.Type))
+			score = sharedTokenCount(query, contentTokens(m.Name+" "+boundSelectorDescription(m.Description)+" "+m.Type))
 		}
 		order[i] = ranked{idx: i, score: score}
 	}
