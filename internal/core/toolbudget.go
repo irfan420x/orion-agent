@@ -119,6 +119,9 @@ type toolTurnState struct {
 	// nd is the r400 repeat-plain-navigate dedup state
 	// (browsernavdedup400b.go).
 	nd navDedupState
+	// cf is the r404 first-plain-navigate chain-force state
+	// (browserchainforce404.go).
+	cf chainForceState
 }
 
 // FailLoopError stops a turn whose model kept retrying an
@@ -558,6 +561,7 @@ func (s *toolTurnState) recordOutcome(toolName, arguments string, countAsFailure
 	// on every outcome (failure arms a leg, success clears it).
 	s.recordDesktopOutcome(toolName, countAsFailure, resultText)
 	key := failKey(toolName, arguments)
+	s.recordChainForceOutcome404(toolName)
 	if countAsFailure {
 		// Round 310: a failure is a different outcome; the
 		// fail-loop/same-error guards own it, so disarm the

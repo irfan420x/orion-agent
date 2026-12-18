@@ -418,6 +418,22 @@ func (a *Agent) executeToolWave(ctx context.Context, step int, wave []model.Tool
 			}
 			continue
 		}
+		// Chain-force (r404): first plain navigate on a
+		// type/click-intent turn is refused before execution,
+		// once — the chain is the default, not steer (Atlas
+		// 4c9d442d). Stub-only bookkeeping like r400: no
+		// simple-step charge, one recovery continuation.
+		if state.checkChainForce404(tc.Name, tc.Arguments) {
+			a.logf("step %d: chain-force refused first plain navigate of tool %q (type/click task must chain in ONE call)", step, tools.BoundEchoedName(foldedName))
+			prepared[i] = &preparedToolCall{
+				tc: tc, eventName: tc.Name,
+				result:       tools.TextOnly(chainForceStubResult404()),
+				done:         true,
+				deduped:      true,
+				navDedupStub: true,
+			}
+			continue
+		}
 		// Repeat-plain-navigate dedup (r400): the identical plain
 		// navigate already succeeded and the page is open.
 		// Refused here, before the gate (no repeat approval card)

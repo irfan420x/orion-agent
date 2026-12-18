@@ -1,0 +1,107 @@
+package core
+
+// r404 lane A chainforce: Atlas 4c9d442d live fail (main a402fcb5
+// deployed) — navigate, repeat navigate deduped with chain steer,
+// model did not chain, ceiling 30200/25000, type/click/title NOT
+// done. Atlas: chain must be forced/default, not steer; cost per
+// step too high.
+//
+// Root cause: the chain is advisory at every layer (tool
+// description ONE-CALL ACT, r379/r400 first-action steer, r400
+// dedup stub, r396 continuation notice) and the weak model ignored
+// all four. Recovery arithmetic cannot fit either: navigate +
+// dedup-stub step + chain + final = 4 prompts, and the first plain
+// navigate's snapshot rides every later prompt — the 30,200 ceiling
+// hit before type/click. The continuation step also offered the
+// full catalogue, so the model could detour instead of chaining
+// and every definition was re-sent in that prompt.
+//
+// Enforcement, bounded:
+//   - The FIRST plain navigate on a type/click-intent browser turn
+//     is refused before execution, once, demanding the one-call
+//     chain. The executed navigate + snapshot never enters history.
+//     A second plain navigate executes (escape hatch: unknown
+//     selectors / model cannot chain — no loop trip, no dead end).
+//     Read-only/open-only turns and turns where a browser call
+//     already acted are untouched. The stub batch reuses the r400
+//     stub-only bookkeeping: no simple-step charge, one recovery
+//     continuation at the reserve.
+//   - The chain-continuation / recovery step offers ONLY the
+//     browser definition (agent.go): browser-or-answer, catalogue
+//     cost shed from that prompt. Precedent:
+//     withoutExpensiveObservationTools (r314).
+//
+// Security: intent is read from the owner's own input only; the
+// stub echoes no URL or argument text; no new exec/network sink.
+
+import (
+	"strings"
+
+	"github.com/irfan/orion/internal/model"
+	"github.com/irfan/orion/internal/permissions"
+)
+
+// chainForceState is the per-turn first-plain-navigate refusal
+// state, embedded in toolTurnState.
+type chainForceState struct {
+	armed        bool // type/click-intent browser turn
+	stubbed      bool // refusal already given this turn
+	browserActed bool // a browser call already executed this turn
+}
+
+// chainForceIntent404 reports whether input asks to type/click in
+// a browser (the chain case), as opposed to open/read-only. Narrow:
+// a false positive costs one refusal round-trip with an executing
+// escape hatch; a false negative keeps today's steer/dedup path.
+func chainForceIntent404(input string) bool {
+	if !browserIntent379(input) {
+		return false
+	}
+	s := strings.ToLower(input)
+	return containsAny379(s, "type", "click", "fill", "submit", "press",
+		"টাইপ", "ক্লিক")
+}
+
+// checkChainForce404 decides one call in the decision phase,
+// before the gate and execution. Only the first plain navigate of
+// an armed turn with no prior browser action is refused.
+func (s *toolTurnState) checkChainForce404(toolName, arguments string) bool {
+	if !s.cf.armed || s.cf.stubbed || s.cf.browserActed {
+		return false
+	}
+	if plainNavigateKey400b(toolName, arguments) == "" {
+		return false
+	}
+	s.cf.stubbed = true
+	return true
+}
+
+// recordChainForceOutcome404 folds one executed call outcome: any
+// browser execution (success or failure) means the page state is
+// real and later plain navigates are the model's informed choice.
+func (s *toolTurnState) recordChainForceOutcome404(toolName string) {
+	if permissions.NormalizeToolName(toolName) == "browser" {
+		s.cf.browserActed = true
+	}
+}
+
+// chainForceStubResult404 refuses the split flow and names the
+// exact chain shape. No URL/argument echo.
+func chainForceStubResult404() string {
+	return "[plain navigate refused: browser was not executed — this task needs typing/clicking, so the chain is the default, not navigate-then-act. Make ONE browser call now: action=navigate with url+selector+value+text (e.g. selector=input[name=q] value=<query> text=Search). If the selectors are genuinely unknown, repeat the plain navigate and it will execute.]"
+}
+
+// onlyBrowserToolDefs404 narrows a step's definitions to the
+// browser tool only (folded identity, r309). Nil stays nil.
+func onlyBrowserToolDefs404(defs []model.ToolDefinition) []model.ToolDefinition {
+	if defs == nil {
+		return nil
+	}
+	out := defs[:0:0]
+	for _, d := range defs {
+		if permissions.NormalizeToolName(d.Name) == "browser" {
+			out = append(out, d)
+		}
+	}
+	return out
+}

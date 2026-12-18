@@ -908,6 +908,7 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 	// r379 Lane A: browser-intent turns pre-reveal browser +
 	// first-action steer, so step 1 is the browser action, not
 	// tool_search/detours (see stepwaste379.go).
+	turnState.cf.armed = chainForceIntent404(input)
 	if a.preRevealBrowser379(input) {
 		messages = append(messages, model.Message{Role: "system", Content: browserFirstActionSteer379})
 	}
@@ -1046,6 +1047,7 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 		// backstop for usage jumps inside a step.
 		forceFinalStep := false
 		withholdExpensive := false
+		chainContinuationStep := false
 		// Simple-browser budget enforcement (r314 P0-5): before the
 		// general hard budget stop, because 25,000 binds first.
 		// Already over budget: stop with partial findings, zero
@@ -1081,12 +1083,13 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 				// prompt (at the live ~4.7k floor the total still
 				// lands under 25k; at an 8.6k floor completing the
 				// click/type beats a forced-final failure).
-				if simpleBrowserSteps == 1 && ((!reserveContinuationUsed && saturatingAdd(used, lastPromptTokens) < simpleBrowserBudgetTokens) || (navDedupRecoveryPending && !navDedupRecoveryUsed)) {
-					if reserveContinuationUsed {
+				if (simpleBrowserSteps == 1 && !reserveContinuationUsed && saturatingAdd(used, lastPromptTokens) < simpleBrowserBudgetTokens) || (navDedupRecoveryPending && !navDedupRecoveryUsed && simpleBrowserSteps <= 1) {
+					if navDedupRecoveryPending {
 						navDedupRecoveryUsed = true
 						navDedupRecoveryPending = false
 					}
 					reserveContinuationUsed = true
+					chainContinuationStep = true
 					messages = append(messages, model.Message{
 						Role:    "user",
 						Content: simpleBrowserContinuationNotice(used, lastPromptTokens),
@@ -1210,6 +1213,14 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 			// on calls the ceiling would discard, and the prompt
 			// also sheds the catalogue cost.
 			toolDefs, stableTools = nil, 0
+		}
+		if chainContinuationStep && !forceFinalStep {
+			// r404: the continuation step is browser-or-answer —
+			// only the browser definition rides this prompt, so
+			// the model cannot detour and the catalogue cost is
+			// shed (Atlas 4c9d442d: forced/default, not steer).
+			toolDefs = onlyBrowserToolDefs404(toolDefs)
+			stableTools = 0
 		}
 		if withholdExpensive && !forceFinalStep {
 			// r314 P0-5 cheapest-evidence enforcement at the 75%
