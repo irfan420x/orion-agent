@@ -1638,7 +1638,7 @@ const browserFindScript = browserPageGuardScript + submitVal383Def + `
     while ((node = walker.nextNode())) {
       if (++budget.visited > 50000) { budget.overflow = true; return false; }
       if ((node.tagName === "INPUT" || node.tagName === "SELECT" || node.tagName === "TEXTAREA") &&
-          credentialAutocomplete(node)) return true;
+          (credentialAutocomplete(node) || credentialHint384(node))) return true;
       if (node.shadowRoot) {
         if (deepHasPassword(node.shadowRoot, budget, depth + 1)) return true;
       } else if (node.tagName && node.tagName.includes("-")) {
@@ -1657,13 +1657,41 @@ const browserFindScript = browserPageGuardScript + submitVal383Def + `
     }
     return false;
   };
-  // Target credential hint (r384): name/id/aria-label/
+  // Credential hint (r384, tightened r496): name/id/aria-label/
   // placeholder/autocomplete plus associated label text marking
-  // the target itself as a credential field even when its type
-  // is plain text (e.g. name=user_password, label "Password").
+  // a field as a credential field even when its type is plain
+  // text (e.g. name=user_password, label "Password"). Applied
+  // to the target AND to form siblings (form.elements and the
+  // deep walker above; the walker only calls this after the
+  // const below is initialized). Identifier attrs are tokenized
+  // (snake/kebab/camel) and matched as credential token
+  // sequences; phrase attrs match credential phrases only.
+  // Bare token/card/secret as a topic no longer refuses
+  // (card_size, secret_question, "Search token prices" pass),
+  // while a field actually named token/secret still does.
   const credentialHint384 = el => {
-    const parts = ["name", "id", "aria-label", "placeholder", "autocomplete"]
-      .map(n => String(el.getAttribute && el.getAttribute(n) || ""));
+    const attr = n => String(el.getAttribute && el.getAttribute(n) || "");
+    const strong = ["password", "passwd", "pwd", "passcode",
+      "passphrase", "otp", "pin", "cvv", "cvc"];
+    const seqs = [["one", "time"], ["verification", "code"],
+      ["auth", "code"], ["credit", "card"], ["card", "number"],
+      ["card", "num"], ["card", "no"], ["secret", "key"],
+      ["secret", "answer"], ["security", "answer"],
+      ["client", "secret"], ["api", "secret"], ["api", "key"],
+      ["private", "key"], ["access", "token"], ["auth", "token"],
+      ["api", "token"], ["cc", "number"], ["cc", "csc"],
+      ["cc", "exp"]];
+    for (const n of ["name", "id", "autocomplete"]) {
+      const toks = attr(n).replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+        .toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+      if (toks.some(t => strong.includes(t) ||
+          /password|passwd|passcode|passphrase/.test(t))) return true;
+      if (seqs.some(s => toks.some((t, i) =>
+          s.every((w, k) => toks[i + k] === w)))) return true;
+      if (toks.length === 1 && (toks[0] === "token" ||
+          toks[0] === "secret")) return true;
+    }
+    const parts = [attr("aria-label"), attr("placeholder")];
     if (el.id) {
       try {
         const l = document.querySelector("label[for=" + esc(el.id) + "]");
@@ -1672,9 +1700,12 @@ const browserFindScript = browserPageGuardScript + submitVal383Def + `
     }
     const wrap = el.closest && el.closest("label");
     if (wrap) parts.push(wrap.innerText || wrap.textContent || "");
-    const hint = parts.join(" ").toLowerCase();
-    return /password|passwd|passcode|passphrase|one-time|onetime|cc-|credit|cvv|cvc|secret|auth-code|verification-code/.test(hint) ||
-      /(^|[^a-z])(otp|pwd|pin|token|card)([^a-z]|$)/.test(hint);
+    const phrase = parts.join(" ").toLowerCase();
+    if (/password|passwd|passcode|passphrase|one[- ]time|verification code|auth code|credit card|card number|secret key|access token|\bcvv\b|\bcvc\b|\botp\b|\bpin\b/.test(phrase))
+      return true;
+    const words = phrase.split(/[^a-z0-9]+/).filter(Boolean);
+    return words.length > 0 && words.length <= 2 &&
+      words.some(w => w === "token" || w === "secret");
   };
   const passwordGuard = el => {
     const type = (el.getAttribute && el.getAttribute("type") || "").toLowerCase();
@@ -1692,7 +1723,9 @@ const browserFindScript = browserPageGuardScript + submitVal383Def + `
       for (let i = 0; i < els.length; i++) {
         const c = els[i];
         const ct = String(c.getAttribute && c.getAttribute("type") || "").toLowerCase();
-        if (ct === "password" || credentialAutocomplete(c))
+        if (ct === "password" || credentialAutocomplete(c) ||
+            ((c.tagName === "INPUT" || c.tagName === "SELECT" ||
+              c.tagName === "TEXTAREA") && credentialHint384(c)))
           return "refusing to act in a form containing a password/OTP/payment field (credential entry and submit are the operator's, not the agent's)";
       }
     }
