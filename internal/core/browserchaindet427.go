@@ -515,15 +515,23 @@ var (
 // residual 2): sentence punctuation after trip(s) ("field
 // trip." / "field trips," / "field-trip.") escaped the old
 // prefix match; compare the first following word stripped of
-// punctuation instead.
+// punctuation instead. r544 (Vega cc9eb7ab chaindet525
+// residual 2): separators beyond space/hyphen escaped too —
+// tab/LF/CR left an empty/glued word, en/em dash stayed glued
+// to trip, possessive "trip's" != "trip". Strip whitespace +
+// dash-class separators, split on any whitespace, and drop a
+// possessive suffix before comparing. Comma/colon/semicolon
+// are not separators: a real "field, ..." stays strong.
 func chainFieldStrong514(lower string) bool {
 	for _, loc := range chainField514.FindAllStringIndex(lower, -1) {
-		rest := strings.TrimLeft(lower[loc[1]:], " -")
+		rest := strings.TrimLeft(lower[loc[1]:], " \t\r\n-–—")
 		word := rest
-		if i := strings.IndexAny(word, " \t"); i >= 0 {
+		if i := strings.IndexAny(word, " \t\r\n"); i >= 0 {
 			word = word[:i]
 		}
-		word = strings.Trim(word, `.,;:!?()[]"'`)
+		word = strings.Trim(word, `.,;:!?()[]"'’`)
+		word = strings.TrimSuffix(word, "'s")
+		word = strings.TrimSuffix(word, "’s")
 		if word == "trip" || word == "trips" {
 			continue // field trip(s): location, not a field
 		}
