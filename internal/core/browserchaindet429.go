@@ -1,0 +1,250 @@
+package core
+
+// r429 lane A chaindet429: Atlas 83a2f34c live fail — chaindet427
+// promoted main 183d731e + deployed, plain navigate refused only,
+// ceiling 29172, type/click/title NOT done. Refusal proves
+// armed+plain-url (checkChainForce404/plainNavigateKey400b), and
+// synthesizeChain409 converts exactly that shape iff extraction
+// is non-empty, so extractChainSynth409 returned empty again
+// (exact prompt UNVERIFIED). Rounds 409/412/416/423/427 each
+// added verb/phrasing lists and the live phrasing still fell
+// outside them — verb-list extraction is whack-a-mole.
+//
+// Class fix: a phrasing-independent LAST-RESORT extraction,
+// tried only after every existing rest fails. In search context
+// with type/search intent, strip scaffolding tokens (open /
+// browser / site / domain / search-box / type / click / title /
+// tell + Banglish and Bengali equivalents, URLs, budget numbers)
+// from the owner's own input; the leftover 1-8 tokens are the
+// value, with the implied Search leg. Garbage-leg guards ride
+// along: a candidate starting with a conjunction/report clause
+// ("and tell me the title", captured after a label "Search") is
+// rejected so the generic rest can win, trailing Banglish/
+// Bengali auxiliaries ("orion agent দিয়ে") are trimmed, and a
+// clause-sized click label (contains a domain/scaffolding) is
+// reduced to its last token ("... Search" -> "Search").
+//
+// Innocent paths preserved: click-only turns (no type/search
+// intent) never invent a value; a value-less type instruction
+// leaves no leftover and still falls back to refusal+escape;
+// the r423 secret guard runs before extraction and the leg
+// recheck after, so a typed password never synthesizes; legs
+// come from owner input only and the approval card shows
+// exactly what runs.
+
+import (
+	"regexp"
+	"strings"
+)
+
+// Scaffolding tokens that are instruction, never query content,
+// in the three phrasing families seen live (English, Banglish,
+// Bengali script). "agent" is deliberately absent: it is query
+// content in the acceptance task.
+var chainScaffold429 = map[string]bool{
+	// English instruction / filler.
+	"open": true, "opening": true, "opened": true, "go": true,
+	"going": true, "goto": true, "navigate": true, "navigating": true,
+	"visit": true, "visiting": true, "browser": true, "firefox": true,
+	"chromium": true, "website": true, "site": true, "web": true,
+	"page": true, "homepage": true, "home": true, "results": true,
+	"result": true, "title": true, "heading": true, "tell": true,
+	"report": true, "read": true, "show": true, "see": true,
+	"check": true, "what": true, "is": true, "are": true,
+	"the": true, "a": true, "an": true, "and": true, "or": true,
+	"to": true, "of": true, "in": true, "into": true, "on": true,
+	"at": true, "for": true, "with": true, "using": true,
+	"use": true, "used": true, "back": true, "me": true,
+	"my": true, "i": true, "you": true, "your": true, "we": true,
+	"want": true, "wanted": true, "need": true, "please": true,
+	"just": true, "now": true, "first": true, "then": true,
+	"after": true, "that": true, "this": true, "it": true,
+	"do": true, "does": true, "done": true, "finish": true,
+	"complete": true, "task": true, "turn": true, "step": true,
+	"steps": true, "tool": true, "tools": true, "one": true,
+	"single": true, "call": true, "only": true, "keep": true,
+	"under": true, "below": true, "within": true, "maximum": true,
+	"max": true, "limit": true, "ceiling": true, "budget": true,
+	"tokens": true, "token": true, "lean": true, "cheap": true,
+	"fast": true, "quickly": true,
+	// Type / click / search instruction.
+	"type": true, "typing": true, "typed": true, "enter": true,
+	"entering": true, "write": true, "writing": true, "written": true,
+	"fill": true, "put": true, "input": true, "query": true,
+	"search": true, "searching": true, "click": true, "clicking": true,
+	"press": true, "pressing": true, "hit": true, "tap": true,
+	"submit": true, "button": true, "link": true, "box": true,
+	"field": true, "look": true, "looking": true, "find": true,
+	"finding": true, "duckduckgo": true, "google": true,
+	"youtube": true, "bing": true,
+	// Banglish (romanized Bengali) instruction / filler.
+	"e": true, "te": true, "ta": true, "tar": true, "ar": true,
+	"ebong": true, "khule": true, "khulo": true, "khula": true,
+	"kore": true, "koro": true, "korun": true, "kor": true,
+	"dao": true, "diye": true, "dia": true, "bolo": true,
+	"bolen": true, "bolun": true, "bolte": true, "likhe": true,
+	"likho": true, "lekho": true, "likhun": true, "likha": true,
+	"likhte": true, "giye": true, "jeye": true, "ami": true,
+	"tumi": true, "apni": true, "amar": true, "tomar": true,
+	"dekho": true, "dekha": true, "janao": true, "janaw": true,
+	"hobe": true, "chai": true, "chao": true, "korte": true,
+	"khuje": true, "khujo": true, "khujun": true, "khoj": true,
+	"boxe": true,
+	// Bengali script instruction / filler.
+	"ব্রাউজারে": true, "ব্রাউজার": true, "খুলে": true, "খুলুন": true,
+	"খুলো": true, "করে": true, "করো": true, "করুন": true,
+	"করতে": true, "দিয়ে": true, "দাও": true, "বলো": true,
+	"বলুন": true, "বলতে": true, "লিখে": true, "লিখুন": true,
+	"লেখো": true, "লিখতে": true, "টাইপ": true, "ক্লিক": true,
+	"সার্চ": true, "বক্সে": true, "বক্স": true, "বাটনে": true,
+	"বাটন": true, "টাইটেল": true, "পেজ": true, "গিয়ে": true,
+	"যেয়ে": true, "খুঁজে": true, "খুঁজুন": true, "খোঁজ": true,
+	"এ": true, "তে": true, "টা": true, "আর": true, "এবং": true,
+	"আমি": true, "তুমি": true, "আপনি": true, "আমার": true,
+	"দেখো": true, "জানাও": true, "হবে": true, "চাই": true,
+	"ডাকডাকগো": true, "গুগল": true, "ইউটিউব": true,
+	"ওয়েবসাইট": true, "হোমপেজ": true, "রেজাল্ট": true,
+	"ফলাফল": true, "শিরোনাম": true, "কি": true, "কী": true,
+}
+
+var chainGenericIntent429 = regexp.MustCompile(`(?i)\b(?:type|typing|typed|enter|entering|write|writing|fill|put|input|query|likhe|likho|lekho|likhun|search\s+for|searching|search\s+kore|search\s+diye|look\s+for|looking\s+for)\b`)
+
+// chainTypeIntent429 reports type/search intent for the generic
+// fallback and the click-only gate: a turn that wants typing
+// must never click-only synthesize with an empty box.
+func chainTypeIntent429(input string) bool {
+	if chainGenericIntent429.MatchString(input) {
+		return true
+	}
+	lower := strings.ToLower(input)
+	if strings.Contains(lower, "search box for") ||
+		strings.Contains(lower, "search field for") {
+		return true
+	}
+	return strings.Contains(input, "টাইপ") ||
+		strings.Contains(input, "লিখ") ||
+		strings.Contains(input, "খুঁজ") ||
+		strings.Contains(input, "সার্চ")
+}
+
+func chainSearchContext429(input string) bool {
+	lower := strings.ToLower(input)
+	return strings.Contains(lower, "duckduckgo") ||
+		strings.Contains(lower, "google") ||
+		strings.Contains(lower, "youtube") ||
+		strings.Contains(lower, "search box") ||
+		strings.Contains(lower, "search field") ||
+		strings.Contains(input, "সার্চ") ||
+		strings.Contains(input, "ডাকডাকগো") ||
+		strings.Contains(input, "গুগল")
+}
+
+// genericSearchValue429 is the last-resort value source: strip
+// scaffolding from the owner input, leftover is the query.
+// Gated on search context + type/search intent; more than 8
+// leftover tokens is too ambiguous to type blind.
+func genericSearchValue429(input string) (string, bool) {
+	if !chainSearchContext429(input) || !chainTypeIntent429(input) {
+		return "", false
+	}
+	var keep []string
+	for _, tok := range strings.Fields(strings.ReplaceAll(input, "-", " ")) {
+		tok = strings.Trim(tok, `"'“”.,;:!?()[]{}<>`)
+		if tok == "" {
+			continue
+		}
+		lower := strings.ToLower(tok)
+		if chainScaffold429[lower] {
+			continue
+		}
+		if strings.Contains(lower, "://") ||
+			strings.HasPrefix(lower, "www.") ||
+			strings.Contains(lower, ".com") ||
+			strings.Contains(lower, ".org") ||
+			strings.Contains(lower, ".net") ||
+			strings.Contains(lower, ".io") ||
+			strings.Contains(lower, ".bd") {
+			continue // URL / domain, never query content here
+		}
+		if isBudgetNumber429(lower) {
+			continue
+		}
+		keep = append(keep, tok)
+	}
+	if len(keep) == 0 || len(keep) > 8 {
+		return "", false
+	}
+	return strings.Join(keep, " "), true
+}
+
+// isBudgetNumber429 drops token-budget figures ("25000",
+// "25,000", "25k") that ride along in lean-turn instructions.
+func isBudgetNumber429(tok string) bool {
+	s := strings.TrimSuffix(tok, "k")
+	s = strings.ReplaceAll(s, ",", "")
+	if len(s) < 4 && !strings.HasSuffix(tok, "k") {
+		return false
+	}
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return len(s) > 0
+}
+
+// trimAux429 drops trailing Banglish/Bengali auxiliaries from
+// an extracted candidate ("orion agent দিয়ে" -> "orion agent").
+// Leading conjunctions are NOT trimmed: "and click Search" must
+// stay rejected by startsReport429, never become a value.
+func trimAux429(v string) string {
+	fields := strings.Fields(v)
+	for len(fields) > 0 {
+		switch strings.ToLower(fields[len(fields)-1]) {
+		case "diye", "dia", "dao", "kore", "koro", "bolo",
+			"দিয়ে", "দাও", "করে", "করো", "বলো":
+			fields = fields[:len(fields)-1]
+			continue
+		}
+		break
+	}
+	return strings.Join(fields, " ")
+}
+
+// startsReport429 reports a candidate that is really the
+// report clause captured after a click label ("Search and tell
+// me the title" -> value "and tell me the title"), never a query.
+func startsReport429(v string) bool {
+	lower := strings.ToLower(strings.TrimSpace(v))
+	return strings.HasPrefix(lower, "and ") ||
+		strings.HasPrefix(lower, "then ") ||
+		strings.HasPrefix(lower, "tell me") ||
+		strings.HasPrefix(lower, "report back")
+}
+
+// sanitizeLabel429 reduces a clause-sized label capture (the
+// whole instruction prefix before ক্লিক/click, containing a
+// domain or scaffolding) to its last token, the button word.
+// Short labels ("Log in", "Sign in with Google" has no
+// scaffolding/domain) pass through untouched.
+func sanitizeLabel429(l string) string {
+	fields := strings.Fields(l)
+	if len(fields) <= 3 && !strings.Contains(l, ".com") &&
+		!strings.Contains(l, "://") {
+		return l
+	}
+	clause := strings.Contains(l, ".com") || strings.Contains(l, "://")
+	if !clause {
+		for _, f := range fields {
+			if chainScaffold429[strings.ToLower(
+				strings.Trim(f, `"'“”.,;:!?`))] {
+				clause = true
+				break
+			}
+		}
+	}
+	if !clause || len(fields) == 0 {
+		return l
+	}
+	return strings.Trim(fields[len(fields)-1], `"'“”.,;:!?`)
+}

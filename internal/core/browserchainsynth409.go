@@ -161,6 +161,11 @@ func extractChainSynth409(input string) chainSynth409 {
 	if rest, ok := quotedValueRest423(input); ok {
 		rests = append(rests, valueRest416{rest: rest})
 	}
+	// r429: phrasing-independent last resort — scaffolding-strip
+	// leftover in search context (browserchaindet429.go).
+	if rest, ok := genericSearchValue429(input); ok {
+		rests = append(rests, valueRest416{rest: rest, search: true})
+	}
 	searchValue416 := false
 	for _, cand := range rests {
 		rest := cand.rest
@@ -169,6 +174,7 @@ func extractChainSynth409(input string) chainSynth409 {
 		// r427: truncate field/site/auxiliary suffixes instead
 		// of rejecting the whole capture.
 		v = sanitizeValue427(v)
+		v = trimAux429(v)
 		v = strings.TrimSuffix(v, " please")
 		// Reject captures that are really the field, a pronoun
 		// placeholder, or a missed delimiter.
@@ -181,6 +187,7 @@ func extractChainSynth409(input string) chainSynth409 {
 			// covers " clicking" too (" click" prefix)
 		case strings.Contains(lv, "ক্লিক") || strings.Contains(lv, "টাইপ"):
 		case startsAux427(v):
+		case startsReport429(v):
 		case hasSynthControl409(v):
 		default:
 			out.value = v
@@ -217,6 +224,8 @@ func extractChainSynth409(input string) chainSynth409 {
 			out.label = l
 		}
 	}
+	// r429: clause-sized label captures reduce to the button word.
+	out.label = sanitizeLabel429(out.label)
 	if out.label == "" && out.value != "" && submitSearchLabel423(input) {
 		// r423 implied submit leg in search context.
 		out.label = "Search"
@@ -234,6 +243,7 @@ func extractChainSynth409(input string) chainSynth409 {
 		chainSynthFieldFirst412.MatchString(input) ||
 		chainSynthColon423.MatchString(input) ||
 		chainTypeIntent427(input) ||
+		chainTypeIntent429(input) ||
 		strings.Contains(input, "টাইপ") || strings.Contains(input, "লিখ") ||
 		strings.Contains(input, "খুঁজ")
 	if typeVerb && out.value == "" {
