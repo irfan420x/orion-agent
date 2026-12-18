@@ -687,6 +687,7 @@ func (t *browserTool) drivePage(ctx context.Context, proc *browserProcess, guard
 	var frameNav368 cdpFrameNav368
 	var withinDoc370 cdpWithinDoc370
 	var wsHandshakeResp375 cdpWSHandshakeResp375
+	var wsClosed376b cdpWSClosed376b
 	var frameAttach372 cdpFrameAttach372
 	var frameLoad374b cdpFrameLoad374b
 	var dialogClosed375b cdpDialogClosed375b
@@ -782,6 +783,12 @@ func (t *browserTool) drivePage(ctx context.Context, proc *browserProcess, guard
 			// passive, status int only, headers never
 			// decoded, nothing blocked, no verdict owed.
 			wsHandshakeResp375.record(sessionID, params)
+		case "Network.webSocketClosed":
+			// r376b: main-session abnormal WebSocket close
+			// evidence (browser_wsclosed376b.go); passive,
+			// code int only, reason never decoded, nothing
+			// blocked, no verdict owed.
+			wsClosed376b.record(sessionID, params)
 		case "Page.frameStartedLoading":
 			// r374b: still-loading frame evidence, paired
 			// inline via onEventSync below; this async case
@@ -1005,7 +1012,7 @@ func (t *browserTool) drivePage(ctx context.Context, proc *browserProcess, guard
 		if ev := interstitial359.drain(); ev != "" {
 			interEv = "; " + ev
 		}
-		return nil, false, fmt.Errorf("CDP extraction evaluate: %w%s%s%s%s%s%s", err, crashEv, interEv, dialogs325.drain(), auth327b.drain(), guard.drainContinueFailed328b(), loadFail358b.drain()+cdpLog360.drain()+windowOpen364b.drain()+frameNav368.drain()+withinDoc370.drain()+wsHandshakeResp375.drain()+frameAttach372.drain()+frameLoad374b.drain()+dialogClosed375b.drain())
+		return nil, false, fmt.Errorf("CDP extraction evaluate: %w%s%s%s%s%s%s", err, crashEv, interEv, dialogs325.drain(), auth327b.drain(), guard.drainContinueFailed328b(), loadFail358b.drain()+cdpLog360.drain()+windowOpen364b.drain()+frameNav368.drain()+withinDoc370.drain()+wsHandshakeResp375.drain()+frameAttach372.drain()+frameLoad374b.drain()+dialogClosed375b.drain()+wsClosed376b.drain())
 	}
 	var page browserPage
 	if err := json.Unmarshal([]byte(evalValue), &page); err != nil {
@@ -1022,7 +1029,7 @@ func (t *browserTool) drivePage(ctx context.Context, proc *browserProcess, guard
 	if err := checkBrowserFinalURL346(ctx, guard, page.URL); err != nil {
 		return nil, false, err
 	}
-	page.Dialogs325 = dialogs325.drain() + guard.drainContinueFailed328b() + loadFail358b.drain() + cdpLog360.drain() + windowOpen364b.drain() + frameNav368.drain() + withinDoc370.drain() + wsHandshakeResp375.drain() + frameAttach372.drain() + frameLoad374b.drain() + dialogClosed375b.drain()
+	page.Dialogs325 = dialogs325.drain() + guard.drainContinueFailed328b() + loadFail358b.drain() + cdpLog360.drain() + windowOpen364b.drain() + frameNav368.drain() + withinDoc370.drain() + wsHandshakeResp375.drain() + frameAttach372.drain() + frameLoad374b.drain() + dialogClosed375b.drain() + wsClosed376b.drain()
 	page.Auth327b = auth327b.drain()
 	page.Interstitial359 = interstitial359.drain()
 	return &page, loadTimedOut, nil
