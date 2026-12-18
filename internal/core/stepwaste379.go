@@ -47,7 +47,8 @@ func browserIntent379(input string) bool {
 		return false
 	}
 	return containsAny379(s, "open", "navigate", "visit", "go to", "type",
-		"click", "snapshot", "scroll", "kholo", "ক্লিক", "টাইপ", "খুল")
+		"click", "snapshot", "scroll", "kholo", "ক্লিক", "টাইপ", "খুল",
+		"সার্চ", "খুঁজ")
 }
 
 func containsAny379(s string, words ...string) bool {

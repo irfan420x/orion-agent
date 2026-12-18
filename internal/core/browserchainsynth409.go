@@ -72,14 +72,14 @@ type chainSynth409 struct {
 // Go RE2 has no lookahead, so extraction is verb+rest regex
 // plus delimiter cutting in code (cutSynth409).
 var (
-	chainSynthValueVerb409 = regexp.MustCompile(`(?is)\b(?:type|typing|fill|enter|write|search\s+for)\b\s+(?:in\s+)?(.+)$`)
+	chainSynthValueVerb409 = regexp.MustCompile(`(?is)\b(?:type|typing|fill|enter|entering|write|writing|search\s+for|searching\s+for)\b\s+(?:in\s+)?(.+)$`)
 	// r412: field-first phrasing (Atlas e1b3cdac armed-but-empty:
 	// "type in the search box <value>" captured the field and was
 	// rejected, discarding the label too).
-	chainSynthFieldFirst412 = regexp.MustCompile(`(?is)\b(?:type|typing|fill|enter|write)\b\s+(?:(?:in|into|on)\s+)?(?:the\s+)?(?:search\s+box|search\s+field|box|field|input)\b\s*(?:with\s+|:\s*)?(.+)$`)
+	chainSynthFieldFirst412 = regexp.MustCompile(`(?is)\b(?:type|typing|fill|enter|entering|write|writing)\b\s+(?:(?:in|into|on)\s+)?(?:the\s+)?(?:search\s+box|search\s+field|box|field|input)\b\s*(?:with\s+|:\s*)?(.+)$`)
 	chainSynthSearchVerb412 = regexp.MustCompile(`(?is)\bsearch\b\s+(.+)$`)
-	chainSynthLabelVerb409  = regexp.MustCompile(`(?is)\b(?:click|press)\b\s+(?:on\s+)?(?:the\s+)?(.+)$`)
-	chainSynthValueCut409   = regexp.MustCompile(`(?i)\s+(?:and|then)\s+(?:click|press|submit|tell|report|read)\b|\s*[,;]\s*(?:click|press|submit)\b|\s+(?:in|into|on)\s+(?:the\s+)?(?:search\s+box|search\s+field|box|field)\b|\s+(?:on|in)\s+(?:duckduckgo\.com|duckduckgo|google|youtube)\b|[.!?\n]`)
+	chainSynthLabelVerb409  = regexp.MustCompile(`(?is)\b(?:click|clicking|press|pressing)\b\s*:?\s*(?:on\s+)?(?:the\s+)?(.+)$`)
+	chainSynthValueCut409   = regexp.MustCompile(`(?i)\s+(?:and|then)\s+(?:click|clicking|press|pressing|submit|tell|report|read)\b|\s*[,;]\s*(?:click|clicking|press|pressing|submit)\b|\s+(?:in|into|on)\s+(?:the\s+)?(?:search\s+box|search\s+field|box|field)\b|\s+(?:on|in)\s+(?:duckduckgo\.com|duckduckgo|google|youtube)\b|[.!?\n]`)
 	chainSynthLabelCut409   = regexp.MustCompile(`(?i)\s+button\b|\s*[,;.]|\s+(?:and|then)\s+|\s+to\s+|\n`)
 )
 
@@ -102,20 +102,16 @@ func cutSynth409(rest string, cut *regexp.Regexp) string {
 	return strings.TrimSpace(rest)
 }
 
-var chainSynthSecret409 = []string{
-	"password", "passwd", "otp", "one-time", "one time code",
-	"pin code", "secret", "token", "api key", "api_key",
-	"credential", "পাসওয়ার্ড",
-}
-
 // extractChainSynth409 parses owner input. Zero value = no
 // synthesis (fallback path). Only called on armed turns.
 func extractChainSynth409(input string) chainSynth409 {
 	lower := strings.ToLower(input)
-	for _, w := range chainSynthSecret409 {
-		if strings.Contains(lower, w) {
-			return chainSynth409{}
-		}
+	// r423: typed-value secret context only; a bare mention
+	// (budget "tokens", "needs no password") must not kill
+	// synthesis of a plain query. Extracted legs are re-checked
+	// below via chainSecretRefuse423.
+	if chainSecretRefuse423(input, "", "") {
+		return chainSynth409{}
 	}
 	var out chainSynth409
 	// r412 candidate value rests, most specific first: field-first,
@@ -133,15 +129,26 @@ func extractChainSynth409(input string) chainSynth409 {
 	if m := chainSynthFieldFirst412.FindStringSubmatch(input); m != nil {
 		rests = append(rests, valueRest416{rest: m[1]})
 	}
+	if m := chainSynthColon423.FindStringSubmatch(input); m != nil {
+		rests = append(rests, valueRest416{rest: m[2],
+			search: strings.EqualFold(m[1], "search")})
+	}
+	if m := chainSynthFieldColon423.FindStringSubmatch(input); m != nil {
+		rests = append(rests, valueRest416{rest: m[1]})
+	}
 	if m := chainSynthValueVerb409.FindStringSubmatch(input); m != nil {
 		rests = append(rests, valueRest416{rest: m[1],
-			search: strings.Contains(lower, "search for")})
+			search: strings.Contains(lower, "search for") ||
+				strings.Contains(lower, "searching for")})
 	}
 	if rest, ok := searchVerbRest412(input); ok {
 		rests = append(rests, valueRest416{rest: rest, search: true})
 	}
 	if rest, search, ok := bengaliValueRest412(input); ok {
 		rests = append(rests, valueRest416{rest: rest, search: search})
+	}
+	if rest, ok := quotedValueRest423(input); ok {
+		rests = append(rests, valueRest416{rest: rest})
 	}
 	searchValue416 := false
 	for _, cand := range rests {
@@ -157,6 +164,7 @@ func extractChainSynth409(input string) chainSynth409 {
 		case strings.Contains(lv, "search box") || strings.Contains(lv, "search field"):
 		case lv == "the" || lv == "it" || lv == "something" || lv == "anything":
 		case strings.Contains(lv, " click") || strings.Contains(lv, " then "):
+			// covers " clicking" too (" click" prefix)
 		case strings.Contains(lv, "ক্লিক") || strings.Contains(lv, "টাইপ"):
 		case hasSynthControl409(v):
 		default:
@@ -186,6 +194,10 @@ func extractChainSynth409(input string) chainSynth409 {
 			out.label = l
 		}
 	}
+	if out.label == "" && out.value != "" && submitSearchLabel423(input) {
+		// r423 implied submit leg in search context.
+		out.label = "Search"
+	}
 	if out.label == "" && out.value != "" && searchValue416 {
 		// r416 implied submit leg for search-verb intent; the
 		// approval card shows text=Search exactly as it runs.
@@ -197,9 +209,13 @@ func extractChainSynth409(input string) chainSynth409 {
 	// A value alone synthesizes a type-only chain.
 	typeVerb := chainSynthValueVerb409.MatchString(input) ||
 		chainSynthFieldFirst412.MatchString(input) ||
+		chainSynthColon423.MatchString(input) ||
 		strings.Contains(input, "টাইপ") || strings.Contains(input, "লিখ") ||
 		strings.Contains(input, "খুঁজ")
 	if typeVerb && out.value == "" {
+		return chainSynth409{}
+	}
+	if chainSecretRefuse423(input, out.value, out.label) {
 		return chainSynth409{}
 	}
 	return out
@@ -241,14 +257,14 @@ func bengaliValueRest412(input string) (string, bool, bool) {
 	}{
 		{" টাইপ", false}, {" লিখে", false}, {" লিখুন", false},
 		{" লেখো", false}, {" খুঁজে", true}, {" খুঁজুন", true},
-		{" খোঁজো", true},
+		{" খোঁজো", true}, {" সার্চ", true},
 	} {
 		i := strings.Index(input, verb.text)
 		if i < 0 {
 			continue
 		}
 		seg := input[:i]
-		for _, sep := range []string{"খুলে ", "করে ", ", ", "। "} {
+		for _, sep := range []string{"খুলে ", "করে ", ", ", "। ", "বক্সে "} {
 			if j := strings.LastIndex(seg, sep); j >= 0 {
 				seg = seg[j+len(sep):]
 			}
@@ -269,7 +285,7 @@ func bengaliLabel412(input string) (string, bool) {
 		return "", false
 	}
 	seg := input[:i]
-	for _, sep := range []string{"করে ", ", ", "। "} {
+	for _, sep := range []string{"করে ", "লিখে ", ", ", "। "} {
 		if j := strings.LastIndex(seg, sep); j >= 0 {
 			seg = seg[j+len(sep):]
 		}

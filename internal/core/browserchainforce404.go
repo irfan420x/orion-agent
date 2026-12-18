@@ -66,7 +66,7 @@ type chainForceState struct {
 // class — "open duckduckgo.com, search orion agent" was never
 // armed, so no synth/refusal and reserve-final ate type/click).
 // Word-boundary so "research"/"center"/"writer" do not arm.
-var chainForceVerb416 = regexp.MustCompile(`\b(?:search|enter|write)\b`)
+var chainForceVerb416 = regexp.MustCompile(`\b(?:search|searching|enter|entering|write|writing)\b`)
 
 func chainForceIntent404(input string) bool {
 	if !browserIntent379(input) {
@@ -74,7 +74,7 @@ func chainForceIntent404(input string) bool {
 	}
 	s := strings.ToLower(input)
 	if containsAny379(s, "type", "click", "fill", "submit", "press",
-		"টাইপ", "ক্লিক", "খুঁজ") {
+		"টাইপ", "ক্লিক", "খুঁজ", "সার্চ", "খোঁজ") {
 		return true
 	}
 	return chainForceVerb416.MatchString(s)
