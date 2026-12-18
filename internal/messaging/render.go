@@ -69,32 +69,71 @@ func FormatFooter(stats *core.TurnStats) string {
 	// hcnauto515/523: a custom aggregator turn names the routed
 	// model (provider/model, consistent with the /model card) —
 	// with server-side selection the concrete model is the one
-	// fact the operator cannot see from config alone. Every
-	// distinct serving model is named (deduped, first-served
-	// order, "+"-joined) so a multi-model turn hides none;
-	// otherwise the configured form (custom/auto) is shown,
-	// and with neither reported only bare "custom" — never a
-	// guessed auto for a possibly pinned entry. Normal
-	// providers keep the tokens+cache-only footer.
+	// fact the operator cannot see from config alone. Distinct
+	// serving models are named (deduped, first-served order,
+	// "+"-joined) so a multi-model turn hides none; otherwise
+	// the configured form (custom/auto) is shown, and with
+	// neither reported only bare "custom" — never a guessed
+	// auto for a possibly pinned entry. Normal providers keep
+	// the tokens+cache-only footer.
+	// footer533 (Vega hcnauto523 residual 1): the list is
+	// bounded and sanitised — case-insensitive dedupe (first
+	// form kept), control runes stripped from provider-reported
+	// names so a newline cannot break the one-line footer, at
+	// most maxFooterServingModels533 named with a "+N more"
+	// remainder, each name rune-capped. A name that sanitises
+	// to empty is dropped, never rendered as an empty custom/.
 	if strings.EqualFold(strings.TrimSpace(stats.Provider), "custom") {
 		seen := map[string]bool{}
 		var serving []string
 		for _, m := range stats.ServingModels {
-			if m = strings.TrimSpace(m); m != "" && !seen[m] {
-				seen[m] = true
+			m = sanitizeFooterModel533(m)
+			if m == "" {
+				continue
+			}
+			if key := strings.ToLower(m); !seen[key] {
+				seen[key] = true
 				serving = append(serving, m)
 			}
 		}
 		switch {
+		case len(serving) > maxFooterServingModels533:
+			tokens += " · custom/" + strings.Join(serving[:maxFooterServingModels533], "+") +
+				fmt.Sprintf("+%d more", len(serving)-maxFooterServingModels533)
 		case len(serving) > 0:
 			tokens += " · custom/" + strings.Join(serving, "+")
-		case strings.TrimSpace(stats.Model) != "":
-			tokens += " · custom/" + strings.TrimSpace(stats.Model)
+		case sanitizeFooterModel533(stats.Model) != "":
+			tokens += " · custom/" + sanitizeFooterModel533(stats.Model)
 		default:
 			tokens += " · custom"
 		}
 	}
 	return "— " + tokens
+}
+
+// footer533 bounds for the custom serving-model footer list.
+const (
+	maxFooterServingModels533 = 3
+	maxFooterModelRunes533    = 48
+)
+
+// sanitizeFooterModel533 trims a provider-reported model name,
+// strips control runes (a newline must not break the one-line
+// footer) and caps it at maxFooterModelRunes533 runes with an
+// ellipsis. Ordinary names pass through byte-identical.
+func sanitizeFooterModel533(name string) string {
+	name = strings.TrimSpace(name)
+	name = strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f {
+			return -1
+		}
+		return r
+	}, name)
+	name = strings.TrimSpace(name)
+	if runes := []rune(name); len(runes) > maxFooterModelRunes533 {
+		name = string(runes[:maxFooterModelRunes533-1]) + "…"
+	}
+	return name
 }
 
 // formatThousands renders n with "," thousands separators ("1240" ->
