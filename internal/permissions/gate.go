@@ -828,6 +828,31 @@ func browserSessionAction(tool, argsJSON string) bool {
 	return a.IsSession()
 }
 
+// ordinaryBrowser561 reports whether a browser call is ordinary
+// browsing that full access must not block (r561, Atlas pivot
+// 4b193ee7 priority 3): read-only or tab-navigation actions with
+// no chained mutation. Click, type and navigate with a chained
+// type/click leg mutate the operator's logged-in session and
+// still prompt every time, in every mode. Unparseable args fail
+// closed as not ordinary, decided by the same strict parser the
+// tool executes with.
+func ordinaryBrowser561(tool, argsJSON string) bool {
+	if NormalizeToolName(tool) != "browser" {
+		return false
+	}
+	a, err := browserargs.Parse([]byte(argsJSON))
+	if err != nil {
+		return false
+	}
+	switch a.Action {
+	case "extract", "auto", "snapshot", "scroll":
+		return true
+	case "navigate":
+		return a.Selector == "" && a.Text == "" && a.Value == ""
+	}
+	return false
+}
+
 // maxLaunchSummaryRunes: launchargs caps target at 512 bytes and
 // argv at 16×256 bytes (plus the kind); this budget always shows the
 // whole decision on the card instead of truncating it away.
@@ -1736,6 +1761,18 @@ func (g *Gate) check(ctx context.Context, tool, args string) (bool, string, stri
 				return false, fmt.Sprintf("denied by permission rule for tool %q", tool), "rule", nil
 			}
 		}
+	}
+	// r561: full access does not block ordinary browser work.
+	// The owner already chose full access; a fresh prompt (or a
+	// 90s timeout, census560b) for navigate/snapshot/scroll/
+	// extract/auto on every call made real tasks stall. Mutating
+	// session actions still prompt (ordinaryBrowser561). This
+	// sits after the rules lookup so a deny rule still denies,
+	// and never applies to unattended turns (denied promptly
+	// below). Tool-less, child-policy, denylist, egress-absolute
+	// and unclassified legs above are untouched.
+	if !unattended && g.accessMode.Full() && ordinaryBrowser561(tool, args) {
+		return true, "", "full-access-browser", nil
 	}
 	if g.classify(tool) == ClassSafe {
 		return true, "", "", nil

@@ -925,7 +925,8 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 			a.logf("chain-synth armed but no owner value/label extracted (input %d bytes); plain navigate will fall back to chain-force refusal+escape", len(input))
 		}
 	}
-	if a.preRevealBrowser379(input) {
+	browserSteer561 := a.preRevealBrowser379(input)
+	if browserSteer561 {
 		messages = append(messages, model.Message{Role: "system", Content: browserFirstActionSteer379})
 	}
 	// r549 shot549: screenshot-intent turns pre-reveal screenshot
@@ -935,6 +936,15 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 	turnState.shot549.armed = a.armScreenshot549(input)
 	if turnState.shot549.armed {
 		messages = append(messages, model.Message{Role: "system", Content: screenshotFirstActionSteer549})
+	}
+	// r561 computeruse561: desktop-intent turns pre-reveal
+	// input/ground/launch + first-action steer, so step 1 is the
+	// desktop action, not tool_search/skill/shell probes (Atlas
+	// pivot 4b193ee7; see computeruse561.go). The bundle reveals
+	// even on browser/screenshot turns (fallback path); the steer
+	// rides only when neither steer above already does.
+	if a.preRevealComputerUse561(input) && !browserSteer561 && !turnState.shot549.armed {
+		messages = append(messages, model.Message{Role: "system", Content: computerUseFirstActionSteer561})
 	}
 	userMsg := model.Message{Role: "user", Content: input, Images: images}
 	messages = append(messages, userMsg)
