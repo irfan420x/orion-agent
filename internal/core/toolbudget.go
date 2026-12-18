@@ -116,6 +116,9 @@ type toolTurnState struct {
 	// rv is the round-310 same-action/same-verdict repetition
 	// state (browserrepeat310.go).
 	rv repeatVerdictState
+	// nd is the r400 repeat-plain-navigate dedup state
+	// (browsernavdedup400b.go).
+	nd navDedupState
 }
 
 // FailLoopError stops a turn whose model kept retrying an
@@ -152,6 +155,11 @@ type FailLoopError struct {
 	// identical action+verdict successes preceded the stop;
 	// LastError carries the bounded verdict text.
 	RepeatVerdict bool
+	// NavRepeat marks the r400 stop: an identical plain navigate
+	// was deduped with a steering stub (the page was already
+	// open) and requested again unchanged instead of chaining
+	// the type/click in one call.
+	NavRepeat bool
 }
 
 func (e *FailLoopError) Error() string {
@@ -162,6 +170,10 @@ func (e *FailLoopError) Error() string {
 	if e.RepeatVerdict {
 		return fmt.Sprintf("core: stopped a same-verdict action loop: tool %q returned the identical non-progress verdict %d times with identical arguments and was requested again unchanged after a no-repeat warning; last verdict: %s — snapshot to see the current state, change the approach, or ask the owner how to proceed",
 			e.Tool, e.Attempts, e.LastError)
+	}
+	if e.NavRepeat {
+		return fmt.Sprintf("core: stopped a repeat-navigate loop: tool %q was asked to navigate plain to the already-open page again after a dedup warning instead of chaining the type/click in one call — act on the open page, change the approach, or ask the owner how to proceed",
+			e.Tool)
 	}
 	if e.ObservationLoop {
 		return fmt.Sprintf("core: stopped an observation loop: %d consecutive screenshot/ground captures returned unchanged evidence with no intervening action and observation was requested again after a no-progress warning (last tool %q) — act on the evidence already gathered, change the approach, or ask the owner how to proceed",
@@ -551,6 +563,7 @@ func (s *toolTurnState) recordOutcome(toolName, arguments string, countAsFailure
 		// fail-loop/same-error guards own it, so disarm the
 		// same-verdict arm rather than let it go stale.
 		s.rv = repeatVerdictState{}
+		s.nd = navDedupState{}
 		s.failures[key]++
 		s.lastFail[key] = boundFailText(resultText)
 		if countSameError {
@@ -568,6 +581,10 @@ func (s *toolTurnState) recordOutcome(toolName, arguments string, countAsFailure
 	// same-verdict repetition guard (a non-progress verdict on
 	// browser/input may arm it; any other success resets it).
 	s.recordRepeatVerdictSuccess(toolName, arguments, resultText)
+	// r400: fold the success into the repeat-plain-navigate
+	// dedup guard (a plain navigate arms it; any other success
+	// is intervening observation/progress and resets it).
+	s.recordNavDedupSuccess400b(toolName, arguments)
 	// Round 221 dedup bookkeeping on success: a dedupable
 	// success arms the stub for an identical repeat; any other
 	// success may have changed the world (a write, a launch, a

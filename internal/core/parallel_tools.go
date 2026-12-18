@@ -109,6 +109,11 @@ type toolBatchStats struct {
 	resultBytes    int
 	resultMaxBytes int
 	capHits        int
+	// navDedupOnly reports every call in the batch was an r400
+	// repeat-plain-navigate dedup stub: nothing executed, so
+	// the batch is not charged as a simple-browser step and
+	// one recovery continuation may be re-granted (agent.go).
+	navDedupOnly bool
 }
 
 // noteResult folds one appended tool result into the batch's
@@ -413,6 +418,34 @@ func (a *Agent) executeToolWave(ctx context.Context, step int, wave []model.Tool
 			}
 			continue
 		}
+		// Repeat-plain-navigate dedup (r400): the identical plain
+		// navigate already succeeded and the page is open.
+		// Refused here, before the gate (no repeat approval card)
+		// and execution (no re-navigation). First refusal is a
+		// steering stub demanding the one-call chain (deduped
+		// bookkeeping, no simple-step charge); a further identical
+		// request trips the typed loop error.
+		if stub, loopErr := state.checkNavDedup400b(tc.Name, tc.Arguments); loopErr != nil {
+			a.logf("step %d: repeat-navigate dedup guard stopped the turn: tool %q requested again after dedup stub", step, tools.BoundEchoedName(foldedName))
+			prepared[i] = &preparedToolCall{
+				tc: tc, eventName: tc.Name,
+				result:      tools.TextOnly(fmt.Sprintf("Error: tool %q was not executed: the turn was stopped by the repeat-navigate dedup guard (identical plain navigate to the already-open page requested again after a dedup warning). Act on the open page or report to the owner.", tools.BoundEchoedName(foldedName))),
+				failed:      true,
+				done:        true,
+				loopRefused: true,
+			}
+			continue
+		} else if stub {
+			a.logf("step %d: repeat-navigate dedup guard refused identical plain navigate of tool %q (page already open)", step, tools.BoundEchoedName(foldedName))
+			prepared[i] = &preparedToolCall{
+				tc: tc, eventName: tc.Name,
+				result:       tools.TextOnly(navDedupStubResult400b()),
+				done:         true,
+				deduped:      true,
+				navDedupStub: true,
+			}
+			continue
+		}
 		// Fetch budget (P2-9): decided in call order, before the
 		// gate — a fetch over budget never prompts and never
 		// executes; the model gets the graceful budget result.
@@ -566,6 +599,21 @@ func (a *Agent) executeToolWave(ctx context.Context, step int, wave []model.Tool
 		}
 		stats.noteResult(p.result.Text, p.result.Truncated)
 		appendResult(model.Message{Role: "tool", Content: p.result.Text, ToolCallID: p.tc.ID, Images: p.result.Images})
+	}
+	// r400: a batch of nothing but repeat-navigate dedup stubs
+	// executed nothing — agent.go must not charge it as a
+	// simple-browser step. Across waves every wave must qualify.
+	navDedupOnly := len(prepared) > 0
+	for _, p := range prepared {
+		if !p.navDedupStub {
+			navDedupOnly = false
+			break
+		}
+	}
+	if stats.calls == len(prepared) {
+		stats.navDedupOnly = navDedupOnly
+	} else {
+		stats.navDedupOnly = stats.navDedupOnly && navDedupOnly
 	}
 	return cancelErr
 }

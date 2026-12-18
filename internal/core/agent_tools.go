@@ -113,6 +113,10 @@ type preparedToolCall struct {
 	// (recording it as a success would re-arm itself; the
 	// original success already armed the dedup).
 	deduped bool
+	// navDedupStub marks an r400 repeat-plain-navigate dedup
+	// stub (browsernavdedup400b.go): deduped bookkeeping, and
+	// the batch is not charged as a simple-browser step.
+	navDedupStub bool
 	// loopCounted marks a graceful refusal that is NOT a tool
 	// failure for outcome counting (failed stays false, no
 	// tool_errors increment) but must still count toward the

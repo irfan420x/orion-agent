@@ -205,6 +205,9 @@ func trippedGuardReason(e *FailLoopError) string {
 	if e != nil && e.DesktopFailFast {
 		return "the desktop fail-fast guard (launch and browser both failed this turn; observation retries refused)"
 	}
+	if e != nil && e.NavRepeat {
+		return "the repeat-navigate dedup guard (identical plain navigate to the already-open page requested again after a dedup warning)"
+	}
 	if e != nil && e.RepeatVerdict {
 		return fmt.Sprintf("the same-verdict action-loop guard (%d identical actions returned the identical non-progress verdict)", e.Attempts)
 	}

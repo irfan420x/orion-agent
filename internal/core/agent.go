@@ -981,6 +981,12 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 	// and whether the one continuation step was already granted.
 	simpleBrowserSteps := 0
 	reserveContinuationUsed := false
+	// r400 navdedup recovery: the continuation step was wasted
+	// on an identical plain navigate (dedup-stubbed, nothing
+	// executed); exactly one recovery continuation may be
+	// re-granted at the reserve, then reserve-final governs.
+	navDedupRecoveryPending := false
+	navDedupRecoveryUsed := false
 	checkpoint50Sent := false
 	checkpoint75Sent := false
 	// General budget-checkpoint tier already notified (r289,
@@ -1068,7 +1074,18 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 				// tools-available step when one more prompt
 				// itself fits the budget; spent once, then
 				// reserve-final governs as before.
-				if simpleBrowserSteps == 1 && !reserveContinuationUsed && saturatingAdd(used, lastPromptTokens) < simpleBrowserBudgetTokens {
+				// r400 recovery exception: the stub step itself burned
+				// a prompt, so used+prompt<25000 can never hold here;
+				// grant exactly once anyway — the chain/type step
+				// latches complex, overshoot bounded by that one
+				// prompt (at the live ~4.7k floor the total still
+				// lands under 25k; at an 8.6k floor completing the
+				// click/type beats a forced-final failure).
+				if simpleBrowserSteps == 1 && ((!reserveContinuationUsed && saturatingAdd(used, lastPromptTokens) < simpleBrowserBudgetTokens) || (navDedupRecoveryPending && !navDedupRecoveryUsed)) {
+					if reserveContinuationUsed {
+						navDedupRecoveryUsed = true
+						navDedupRecoveryPending = false
+					}
 					reserveContinuationUsed = true
 					messages = append(messages, model.Message{
 						Role:    "user",
@@ -1610,7 +1627,16 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 			simpleBrowserFlow = false
 		} else if batchSimple && !complexFlow {
 			simpleBrowserFlow = true
-			simpleBrowserSteps++
+			// r400: a batch of nothing but repeat-navigate dedup
+			// stubs executed nothing — no simple-step charge, and
+			// one recovery continuation may be re-granted at the
+			// reserve so the wasted repeat does not kill the
+			// click/type task (Atlas 4c621087).
+			if batchStats.navDedupOnly {
+				navDedupRecoveryPending = true
+			} else {
+				simpleBrowserSteps++
+			}
 		}
 		turnToolCalls += batchStats.calls
 		turnGateDeniedCalls += batchStats.gateDenied

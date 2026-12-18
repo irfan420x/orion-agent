@@ -61,8 +61,13 @@ func containsAny379(s string, words ...string) bool {
 
 // browserFirstActionSteer379 rides after the history on a
 // browser-intent turn only. It names the exact first move and
-// the detours that burned the d1fb99ee steps.
-const browserFirstActionSteer379 = "Browser task: the browser tool is already available — do not tool_search for it, and do not use web_search, web_fetch or shell_exec first. Make your first tool call the browser action itself (navigate to the site, then snapshot, type and click with expect_origin from the snapshot)."
+// the detours that burned the d1fb99ee steps. r400 (Atlas
+// 4c621087: navigate x2 plain, chain never emitted, 14125
+// tokens, type/click/title NOT done): the steer must demand the
+// ONE-CALL chain in the FIRST call — the old wording taught the
+// split navigate-then-snapshot-type flow, contradicting the
+// browser tool description's ONE-CALL ACT.
+const browserFirstActionSteer379 = "Browser task: the browser tool is already available — do not tool_search for it, and do not use web_search, web_fetch or shell_exec first. Make your first tool call the browser action itself. If the task needs typing or clicking, chain it all in that ONE first call: action=navigate with url+selector+value+text (e.g. selector=input[name=q] value=<query> text=Search) — do not navigate plain first and do not split type/click into later steps. Plain navigate/snapshot first only when selectors are unknown or the task is read-only."
 
 // preRevealBrowser379 reveals browser for this session when the
 // turn is a browser task and the tool is registered, so step 1
