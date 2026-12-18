@@ -252,17 +252,26 @@ func putInputRest427(input string) (string, bool, bool) {
 // and/then), so bare-value preference in putInputRest427
 // never promotes a noun use buried mid-phrase ("query my
 // database about put options") over the real first rest.
+// r552 (Vega c7a345e7 mixextract528 residual 2): colon,
+// please/also lead-ins and a trailing newline are clause
+// breaks too; TrimSpace alone erased the newline.
 func chainClauseInitial528(prefix string) bool {
+	if strings.HasSuffix(strings.TrimRight(strings.ToLower(prefix), " \t"), "\n") {
+		return true
+	}
 	prefix = strings.TrimSpace(strings.ToLower(prefix))
 	if prefix == "" {
 		return true
 	}
 	switch prefix[len(prefix)-1] {
-	case ',', ';', '.':
+	case ',', ';', '.', ':':
 		return true
 	}
 	return strings.HasSuffix(prefix, " and") ||
-		strings.HasSuffix(prefix, " then")
+		strings.HasSuffix(prefix, " then") ||
+		strings.HasSuffix(prefix, " please") ||
+		strings.HasSuffix(prefix, " also") ||
+		prefix == "please" || prefix == "also"
 }
 
 // banglishValueRest427 extracts <value> from romanized-Bengali
