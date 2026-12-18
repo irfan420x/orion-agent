@@ -61,6 +61,14 @@ package core
 // reverse, or decomposed vs precomposed). normLeg521 now
 // folds Latin diacritics to base letters; other scripts'
 // marks are untouched.
+//
+// r541 lane A legtail541: Vega legmatch527 verdict 933df950
+// residual 4 — shortening was head-prefix only, so a legit
+// tail-shortened leg ("settings" for "account settings")
+// never counted while the symmetric head form at >=half
+// coverage did. Shortening is now symmetric (head-prefix or
+// tail-suffix, both >=half character coverage); under-half
+// tail tokens ("101", "now", "agent") still fail closed.
 
 import (
 	"encoding/json"
@@ -192,9 +200,11 @@ func legTokensContiguous527(haystack, needle []string) bool {
 // must occur contiguously in the content tokens (exact and
 // expanded forms: "orion agent", "the orion agent review",
 // "search button"), or the content tokens must be a
-// head-prefix of the extracted tokens covering at least
-// half its characters ("Search" for "Search now" counts;
-// "agent"/"orion" for "orion agent" do not). A non-ASCII
+// head-prefix or tail-suffix of the extracted tokens
+// covering at least half its characters ("Search" for
+// "Search now" and "settings" for "account settings"
+// count, r541; "agent"/"orion" for "orion agent" and
+// "101"/"now" do not). A non-ASCII
 // substring fallback keeps no-space scripts working in the
 // expansion direction only (r539: extracted inside longer
 // content, >=2 runes, >=half coverage, never glued to an
@@ -230,17 +240,32 @@ func legContentMatches521(content, extracted string) bool {
 	if legTokensContiguous527(ct, et) {
 		return true
 	}
-	if len(ct) < len(et) && legTokensContiguous527(et[:len(ct)], ct) &&
+	if len(ct) < len(et) &&
 		2*utf8.RuneCountInString(c) >= utf8.RuneCountInString(e) {
-		return true
+		if legTokensContiguous527(et[:len(ct)], ct) {
+			return true
+		}
+		// r541 legtail541: tail-suffix shortening, ASCII only.
+		// Non-ASCII legs keep the r539 bound (tail tokens fail
+		// closed: "খুঁজুন" for "ঢাকা খুঁজুন" never counts).
+		ascii := true
+		for _, r := range e {
+			if r > unicode.MaxASCII {
+				ascii = false
+				break
+			}
+		}
+		if ascii && legTokensContiguous527(et[len(et)-len(ct):], ct) {
+			return true
+		}
 	}
 	// No-space scripts (r539 legglue539): substring fallback
 	// in the expansion direction only — the extracted leg
 	// inside longer content ("ঢাকায়" for "ঢাকা", "搜索按钮"
 	// for "搜索"). Shortening never uses substring: partial
-	// words ("খুঁজু" for "খুঁজুন") and tail tokens fail
-	// closed, exactly like ASCII; the head-prefix rule above
-	// is the only shortening path. The extracted side must
+	// words ("খুঁজু" for "খুঁজুন") fail closed, exactly like
+	// ASCII; the head/tail token rule above is the only
+	// shortening path. The extracted side must
 	// contain a non-ASCII rune, be at least 2 runes, cover
 	// half the content, and occur at a position not glued to
 	// an ASCII letter/digit ("xঢাকা"/"ঢাকাx" never count).
