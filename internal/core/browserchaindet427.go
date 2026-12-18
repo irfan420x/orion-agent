@@ -40,10 +40,13 @@ var (
 	// Field/site suffixes truncated from a value capture instead
 	// of rejecting the whole capture (site-intervening form).
 	chainValueSuffix427 = regexp.MustCompile(`(?i)\s+(?:in|into|on|at)\s+(?:the\s+)?(?:duckduckgo|google|youtube)(?:\.com)?(?:'s)?\s+(?:search\s+box|search\s+field|box|field)\b.*$|\s+(?:in|into|on|at)\s+(?:the\s+)?(?:search\s+box|search\s+field)\b.*$|\s+(?:search\s+box|search\s+field)\b.*$|\s+(?:kore|koro|korun|dao)\b.*$`)
-	chainPutInput427    = regexp.MustCompile(`(?is)\b(?:put|input|query)\b\s+(.+)$`)
-	chainFind427        = regexp.MustCompile(`(?is)\b(?:find|look\s+up)\b\s+(.+)$`)
-	chainBeforeField427 = regexp.MustCompile(`(?is)(.+?)\s+(?:in|into|to)\s+(?:the\s+)?(?:duckduckgo|google|youtube)?\s*(?:search\s+box|search\s+field)\b`)
-	chainQuoted427      = regexp.MustCompile(`"([^"]+)"|'([^']+)'|“([^”]+)”`)
+	// r528: verb-only pattern — the old rest-to-end capture
+	// made FindAll see only the first occurrence, so a later
+	// bare-value occurrence was invisible to extraction.
+	chainPutInputVerb528 = regexp.MustCompile(`(?i)\b(put|input|query)\b\s+`)
+	chainFind427         = regexp.MustCompile(`(?is)\b(?:find|look\s+up)\b\s+(.+)$`)
+	chainBeforeField427  = regexp.MustCompile(`(?is)(.+?)\s+(?:in|into|to)\s+(?:the\s+)?(?:duckduckgo|google|youtube)?\s*(?:search\s+box|search\s+field)\b`)
+	chainQuoted427       = regexp.MustCompile(`"([^"]+)"|'([^']+)'|“([^”]+)”`)
 )
 
 // sanitizeValue427 truncates field/site/auxiliary suffixes from a
@@ -179,17 +182,35 @@ func nounRest441(rest string) bool {
 
 func putInputRest427(input string) (string, bool) {
 	lower := strings.ToLower(input)
-	for _, loc := range chainPutInput427.FindAllStringSubmatchIndex(input, -1) {
-		verb := strings.ToLower(strings.Fields(input[loc[0]:])[0])
-		rest := input[loc[2]:loc[3]]
+	// r528 (Vega 2ea8ddfe residual 3): in a mixed-intent turn
+	// the first occurrence may be a determiner-led physical/
+	// system object ("query my database, put orion agent...")
+	// while a later occurrence carries the bare typed value.
+	// Prefer the first bare-value occurrence; a lone
+	// determiner-led occurrence keeps its existing behaviour.
+	var first string
+	for _, loc := range chainPutInputVerb528.FindAllStringSubmatchIndex(input, -1) {
+		verb := strings.ToLower(input[loc[2]:loc[3]])
+		rest := input[loc[1]:]
 		if nounRest441(rest) {
 			continue // noun use, not a type verb (r441)
 		}
-		if verb != "put" || strings.Contains(lower, "search box") ||
-			strings.Contains(lower, "search field") ||
-			strings.Contains(lower, " box") {
+		if verb == "put" && !strings.Contains(lower, "search box") &&
+			!strings.Contains(lower, "search field") &&
+			!strings.Contains(lower, " box") {
+			continue
+		}
+		if first == "" {
+			first = rest
+		}
+		object := strings.ToLower(strings.Fields(rest + " ")[0])
+		if determiner, skip := chainObjectDeterminer514(verb, object); !determiner && !skip &&
+			chainClauseInitial528(input[:loc[0]]) {
 			return rest, true
 		}
+	}
+	if first != "" {
+		return first, true
 	}
 	if strings.Contains(lower, "search") ||
 		strings.Contains(lower, "duckduckgo") ||
@@ -202,6 +223,24 @@ func putInputRest427(input string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// chainClauseInitial528 reports whether a put/input/query
+// occurrence starts a clause (turn start, or after , ; . or
+// and/then), so bare-value preference in putInputRest427
+// never promotes a noun use buried mid-phrase ("query my
+// database about put options") over the real first rest.
+func chainClauseInitial528(prefix string) bool {
+	prefix = strings.TrimSpace(strings.ToLower(prefix))
+	if prefix == "" {
+		return true
+	}
+	switch prefix[len(prefix)-1] {
+	case ',', ';', '.':
+		return true
+	}
+	return strings.HasSuffix(prefix, " and") ||
+		strings.HasSuffix(prefix, " then")
 }
 
 // banglishValueRest427 extracts <value> from romanized-Bengali
@@ -472,44 +511,59 @@ func chainFieldStrong514(lower string) bool {
 // mirroring putInputQueryIntent441.
 func chainObjects514(lower string) (bare, determiner bool) {
 	for _, m := range chainObject514.FindAllStringSubmatch(lower, -1) {
-		token := strings.Trim(m[2], `"'“”‘’.,;:!?()[]`)
-		switch token {
-		case "box", "field", "button":
-			continue // noun use (r441)
-		case "the":
-			if m[1] == "input" {
-				continue
-			}
-		}
-		head := token
-		if i := strings.Index(head, "-"); i >= 0 {
-			head = head[:i]
-		}
-		switch head {
-		case "the", "this", "that", "these", "those", "a", "an",
-			"my", "your", "his", "her", "its", "our", "their",
-			"some", "any",
-			// r525 (Vega 2ea8ddfe residual 1): quantifier-led
-			// objects are physical/system objects too.
-			"each", "every", "all", "another", "one", "two",
-			"no", "both", "either", "neither":
+		det, skip := chainObjectDeterminer514(m[1], m[2])
+		switch {
+		case skip:
+		case det:
 			determiner = true
 		default:
-			// Possessive check on the raw token: the trim
-			// above strips a trailing apostrophe, which
-			// would hide plural possessives (teachers').
-			raw := strings.Trim(m[2], `"“”.,;:!?()[]`)
-			if strings.HasSuffix(raw, "'s") ||
-				strings.HasSuffix(raw, "’s") ||
-				strings.HasSuffix(raw, "s'") ||
-				strings.HasSuffix(raw, "s’") {
-				determiner = true // possessive-led object (incl. plural)
-			} else {
-				bare = true
-			}
+			bare = true
 		}
 	}
 	return bare, determiner
+}
+
+// chainObjectDeterminer514 classifies one put/query/input
+// object token (lowercase): skip = noun use, determiner =
+// determiner/possessive/quantifier-led physical/system
+// object, neither = bare typed value. Shared by arming
+// (chainObjects514) and extraction preference (r528
+// putInputRest427) so both layers agree per occurrence.
+func chainObjectDeterminer514(verb, rawToken string) (determiner, skip bool) {
+	token := strings.Trim(rawToken, `"'“”‘’.,;:!?()[]`)
+	switch token {
+	case "box", "field", "button":
+		return false, true // noun use (r441)
+	case "the":
+		if verb == "input" {
+			return false, true
+		}
+	}
+	head := token
+	if i := strings.Index(head, "-"); i >= 0 {
+		head = head[:i]
+	}
+	switch head {
+	case "the", "this", "that", "these", "those", "a", "an",
+		"my", "your", "his", "her", "its", "our", "their",
+		"some", "any",
+		// r525 (Vega 2ea8ddfe residual 1): quantifier-led
+		// objects are physical/system objects too.
+		"each", "every", "all", "another", "one", "two",
+		"no", "both", "either", "neither":
+		return true, false
+	}
+	// Possessive check on the raw token: the trim above
+	// strips a trailing apostrophe, which would hide plural
+	// possessives (teachers').
+	raw := strings.Trim(rawToken, `"“”.,;:!?()[]`)
+	if strings.HasSuffix(raw, "'s") ||
+		strings.HasSuffix(raw, "’s") ||
+		strings.HasSuffix(raw, "s'") ||
+		strings.HasSuffix(raw, "s’") {
+		return true, false // possessive-led object (incl. plural)
+	}
+	return false, false
 }
 
 func chainArm441(input string) bool {

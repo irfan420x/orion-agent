@@ -151,12 +151,17 @@ func extractChainSynth409(input string) chainSynth409 {
 		rests = append(rests, valueRest416{rest: rest, search: search})
 	}
 	// r427: put/input/query verbs, Banglish value-before-verb,
-	// value-before-field (browserchaindet427.go).
-	if rest, ok := putInputRest427(input); ok {
-		rests = append(rests, valueRest416{rest: rest})
-	}
+	// value-before-field (browserchaindet427.go). r528 (Vega
+	// 2ea8ddfe residual 3): Banglish value-before-verb precedes
+	// the put rest, mirroring Bengali-script order above — in
+	// "put the book in the box, orion agent likhe..." the
+	// likhe clause carries the typed value, not the earlier
+	// determiner-led put object.
 	if rest, search, ok := banglishValueRest427(input); ok {
 		rests = append(rests, valueRest416{rest: rest, search: search})
+	}
+	if rest, ok := putInputRest427(input); ok {
+		rests = append(rests, valueRest416{rest: rest})
 	}
 	if rest, ok := valueBeforeFieldRest427(input); ok {
 		rests = append(rests, valueRest416{rest: rest})
