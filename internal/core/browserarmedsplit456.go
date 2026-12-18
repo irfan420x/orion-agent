@@ -46,6 +46,13 @@ package core
 // punctuation was not normalized ("orion-agent" rejected
 // for "orion agent", leg never completes). Matching is now
 // token-boundary with punctuation normalized to spaces.
+//
+// r539 lane A legglue539: Vega legmatch527 verdict 933df950
+// residual 1 — the non-ASCII substring fallback was
+// direction- and boundary-blind: glued ASCII ("xঢাকা")
+// and partial words ("খুঁজু" for "খুঁজুন") completed a leg.
+// The fallback is now expansion-only with an ASCII-glue
+// boundary check; shortening uses the head-prefix rule.
 
 import (
 	"encoding/json"
@@ -100,10 +107,15 @@ func legTokensContiguous527(haystack, needle []string) bool {
 // head-prefix of the extracted tokens covering at least
 // half its characters ("Search" for "Search now" counts;
 // "agent"/"orion" for "orion agent" do not). A non-ASCII
-// substring fallback (>=3 runes, >=half coverage) keeps
-// no-space scripts working. Trivial substrings and
-// morphological variants ("ear", "S", "Searching") never
-// count; punctuated forms ("orion-agent") do.
+// substring fallback keeps no-space scripts working in the
+// expansion direction only (r539: extracted inside longer
+// content, >=2 runes, >=half coverage, never glued to an
+// ASCII letter/digit — "ঢাকায়"/"搜索按钮" count, "xঢাকা"
+// does not; partial-word shortening "খুঁজু" for "খুঁজুন"
+// fails closed via the head-prefix rule). Trivial
+// substrings and morphological variants ("ear", "S",
+// "Searching") never count; punctuated forms
+// ("orion-agent") do.
 func legContentMatches521(content, extracted string) bool {
 	c := normLeg521(content)
 	e := normLeg521(extracted)
@@ -134,18 +146,49 @@ func legContentMatches521(content, extracted string) bool {
 		2*utf8.RuneCountInString(c) >= utf8.RuneCountInString(e) {
 		return true
 	}
-	// No-space scripts: substring only when the shorter side
-	// is non-ASCII, at least 3 runes, and covers half.
-	short, long := c, e
-	if utf8.RuneCountInString(short) > utf8.RuneCountInString(long) {
-		short, long = long, short
-	}
-	if utf8.RuneCountInString(short) >= 3 &&
-		2*utf8.RuneCountInString(short) >= utf8.RuneCountInString(long) &&
-		strings.Contains(long, short) {
-		for _, r := range short {
+	// No-space scripts (r539 legglue539): substring fallback
+	// in the expansion direction only — the extracted leg
+	// inside longer content ("ঢাকায়" for "ঢাকা", "搜索按钮"
+	// for "搜索"). Shortening never uses substring: partial
+	// words ("খুঁজু" for "খুঁজুন") and tail tokens fail
+	// closed, exactly like ASCII; the head-prefix rule above
+	// is the only shortening path. The extracted side must
+	// contain a non-ASCII rune, be at least 2 runes, cover
+	// half the content, and occur at a position not glued to
+	// an ASCII letter/digit ("xঢাকা"/"ঢাকাx" never count).
+	// Same-script glued expansion remains a documented bound:
+	// it is indistinguishable from a legit suffixed label.
+	if utf8.RuneCountInString(e) >= 2 &&
+		2*utf8.RuneCountInString(e) >= utf8.RuneCountInString(c) {
+		nonASCII := false
+		for _, r := range e {
 			if r > unicode.MaxASCII {
-				return true
+				nonASCII = true
+				break
+			}
+		}
+		if nonASCII {
+			for from := 0; from < len(c); {
+				i := strings.Index(c[from:], e)
+				if i < 0 {
+					break
+				}
+				i += from
+				glued := false
+				if i > 0 {
+					r, _ := utf8.DecodeLastRuneInString(c[:i])
+					glued = r <= unicode.MaxASCII &&
+						(unicode.IsLetter(r) || unicode.IsDigit(r))
+				}
+				if !glued && i+len(e) < len(c) {
+					r, _ := utf8.DecodeRuneInString(c[i+len(e):])
+					glued = r <= unicode.MaxASCII &&
+						(unicode.IsLetter(r) || unicode.IsDigit(r))
+				}
+				if !glued {
+					return true
+				}
+				from = i + 1
 			}
 		}
 	}
