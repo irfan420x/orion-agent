@@ -354,8 +354,15 @@ type inputSummary struct {
 	ClickMayHaveLanded   bool       `json:"click_may_have_landed,omitempty"`
 	// SetTextVerified (atspiact308): true only when the AT-SPI
 	// helper read the field back and it matched exactly.
-	SetTextVerified bool   `json:"set_text_verified,omitempty"`
-	Warning         string `json:"warning,omitempty"`
+	SetTextVerified bool `json:"set_text_verified,omitempty"`
+	// ClickVia (atspiclick560): "atspi_action" when a snapshot
+	// click on a known non-Plasma desktop was actuated through
+	// the AT-SPI Action interface (no KWin cursor oracle, no
+	// cursor move). Empty on the cursor path. ClickVerified
+	// stays false there: do_action's return is a hint, not
+	// proof of effect, and Warning says to verify.
+	ClickVia string `json:"click_via,omitempty"`
+	Warning  string `json:"warning,omitempty"`
 }
 
 type inputElement struct {
@@ -495,6 +502,9 @@ type inputTool struct {
 	diffCapture func(ctx context.Context) (image.Image, error)
 	// runAtspiSetText is the set_text helper seam (atspiact308).
 	runAtspiSetText func(ctx context.Context, req atspiSetTextRequest) (atspiSetTextResult, error)
+	// runAtspiClick is the AT-SPI action click seam
+	// (atspiclick560, non-Plasma snapshot click).
+	runAtspiClick func(ctx context.Context, req atspiClickRequest) (atspiClickResult, error)
 }
 
 func newInputTool() *inputTool {
@@ -535,6 +545,7 @@ func newInputToolWithBudgetMode(budget *CaptureBudget, owner bool, mode accessmo
 	t.writeKWinHelper = t.defaultWriteKWinHelper
 	t.socketPath = defaultYdotoolSocketPath
 	t.runAtspiSetText = t.defaultRunAtspiSetText
+	t.runAtspiClick = t.defaultRunAtspiClick
 	// The embedded screenshot tool supplies input's xdotool
 	// title legs: it must classify the same effective session
 	// input's gate saw (r302; desktopenv300 makes this the
@@ -586,7 +597,7 @@ func sleepCtx(ctx context.Context, d time.Duration) error {
 func (t *inputTool) Name() string { return "input" }
 
 func (t *inputTool) Description() string {
-	return "Act on the desktop: move the cursor, click, scroll, drag, type text or press a single key (ydotool). move takes absolute {x, y} and corrects itself against the compositor's cursor position until it lands within a few pixels or gives up honestly; click takes {button, clicks} plus either {x, y} or {snapshot_id, element_id} from a ground call (the snapshot form is preferred — it clicks a grounded element, never a guessed coordinate; a coordinate click needs a grounding from the last 60 s (10 min in full access), or it is refused — ground first); type takes printable {text} (no control characters — Tab/Return only via key); set_text takes {snapshot_id, element_id, text} and sets that grounded field directly via AT-SPI (no ydotool daemon needed), reporting set_text_verified only when the field reads back exactly — credential fields are refused; scroll takes {delta_x, delta_y} wheel notches (positive delta_y = down, at most 20 per axis) plus a target like click ({x, y} with a fresh grounding, or {snapshot_id, element_id}); drag takes a from and a to (each {from_x, from_y}/{to_x, to_y} with a fresh grounding, or snapshot element ids), optional {button, steps (1–50), duration_ms (0–5000)}; a failed drag is cancelled (return + Escape) before release; key takes one allowlisted key (Return, Escape, Tab, BackSpace, Delete, Home, End, PageUp, PageDown, arrows, Space, F1–F12) or one chord of up to 3 modifiers (ctrl/alt/shift/super) plus such a key, a letter, or a digit (e.g. ctrl+c, ctrl+shift+t, alt+tab); session/lock/close/terminal/launcher/move-resize chords (ctrl+alt+delete, super+l, alt+f4, alt+f2, super+digit) are denied. Gated (destructive): click/scroll/drag/type/key can activate, close or submit things. Refuses on sensitive windows (password manager / bank / payment / one-time-code), in unattended (cron) turns, when the ydotool daemon is not running, and on Plasma/unknown Wayland when the KWin window list cannot verify the screen."
+	return "Act on the desktop: move the cursor, click, scroll, drag, type text or press a single key (ydotool). move takes absolute {x, y} and corrects itself against the compositor's cursor position until it lands within a few pixels or gives up honestly; click takes {button, clicks} plus either {x, y} or {snapshot_id, element_id} from a ground call (the snapshot form is preferred — it clicks a grounded element, never a guessed coordinate; a coordinate click needs a grounding from the last 60 s (10 min in full access), or it is refused — ground first); type takes printable {text} (no control characters — Tab/Return only via key); set_text takes {snapshot_id, element_id, text} and sets that grounded field directly via AT-SPI (no ydotool daemon needed), reporting set_text_verified only when the field reads back exactly — credential fields are refused; scroll takes {delta_x, delta_y} wheel notches (positive delta_y = down, at most 20 per axis) plus a target like click ({x, y} with a fresh grounding, or {snapshot_id, element_id}); drag takes a from and a to (each {from_x, from_y}/{to_x, to_y} with a fresh grounding, or snapshot element ids), optional {button, steps (1–50), duration_ms (0–5000)}; a failed drag is cancelled (return + Escape) before release; key takes one allowlisted key (Return, Escape, Tab, BackSpace, Delete, Home, End, PageUp, PageDown, arrows, Space, F1–F12) or one chord of up to 3 modifiers (ctrl/alt/shift/super) plus such a key, a letter, or a digit (e.g. ctrl+c, ctrl+shift+t, alt+tab); session/lock/close/terminal/launcher/move-resize chords (ctrl+alt+delete, super+l, alt+f4, alt+f2, super+digit) are denied. On a known non-Plasma desktop (GNOME Wayland) there is no KWin cursor oracle: a snapshot left-click actuates the element directly via AT-SPI action (click_via atspi_action, no cursor move, no ydotool daemon needed; verify the effect with ground/screenshot before retrying), set_text/type/key work as above, and move/coordinate-click/scroll/drag/right-click refuse fast — ground first and click by snapshot element there, open apps/files/URLs with launch. Gated (destructive): click/scroll/drag/type/key can activate, close or submit things. Refuses on sensitive windows (password manager / bank / payment / one-time-code), in unattended (cron) turns, when the ydotool daemon is not running, and on Plasma/unknown Wayland when the KWin window list cannot verify the screen."
 }
 
 func (t *inputTool) Definition() model.ToolDefinition {
@@ -732,6 +743,7 @@ func (t *inputTool) ExecuteResult(ctx context.Context, args json.RawMessage) (re
 	deltaX, deltaY := 0, 0
 	var chord keyChord
 	var setTextRole, setTextName string
+	var clickRole, clickName string
 	button := a.Button
 	clicks := 1
 	switch strings.ToLower(strings.TrimSpace(a.Op)) {
@@ -773,6 +785,13 @@ func (t *inputTool) ExecuteResult(ctx context.Context, args json.RawMessage) (re
 				return invalid("cannot click element %d in snapshot %s: %v", *a.ElementID, a.SnapshotID, err)
 			}
 			target = &cursorPos{X: centre.X, Y: centre.Y}
+			// The element identity, for the AT-SPI action path
+			// on non-Plasma desktops (atspiclick560): the helper
+			// re-matches role+name live, exactly like set_text.
+			if snap, lerr := groundSnapshots.lookupTTL(a.SnapshotID, chatIDFromContext(ctx), *a.ElementID, time.Now(), groundSnapshotTTLFor(t.mode)); lerr == nil {
+				want := snap.details[*a.ElementID]
+				clickRole, clickName = want.Role, want.Name
+			}
 		} else {
 			if a.X == nil || a.Y == nil {
 				return invalid("click by coordinates needs both x and y")
@@ -890,6 +909,28 @@ func (t *inputTool) ExecuteResult(ctx context.Context, args json.RawMessage) (re
 	}
 	op := strings.ToLower(strings.TrimSpace(a.Op))
 
+	// atspiclick560 (Atlas pivot 4b193ee7): on a known
+	// non-Plasma desktop (GNOME Wayland) KWin does not exist,
+	// so the cursor oracle can never answer and every pointer
+	// op used to die inside doMove after burning the helper.
+	// A snapshot left-click actuates via AT-SPI Action instead
+	// (no oracle, no ydotool daemon); the pointer ops that
+	// have no AT-SPI equivalent refuse FAST with the working
+	// path named, before the daemon/rate checks — the model
+	// must not wander into launch/shell retries. Plasma,
+	// unknown and X11 sessions keep the cursor path untouched.
+	nonPlasma := desktopKind(t.sessionGetenv()("XDG_CURRENT_DESKTOP")) == "non-plasma"
+	atspiClick := nonPlasma && op == "click" && a.SnapshotID != "" && a.ElementID != nil && button == "left"
+	if atspiClick && clickRole == "" && clickName == "" {
+		return invalid("element %d in snapshot %s has no recorded identity to match in the accessibility tree — ground again", *a.ElementID, a.SnapshotID)
+	}
+	if nonPlasma && !atspiClick {
+		switch op {
+		case "move", "click", "scroll", "drag":
+			return denied("%s by cursor is not available on this desktop (not KDE Plasma: no KWin cursor oracle on GNOME/Wayland) — ground first, then click the element by snapshot_id + element_id (actuated via AT-SPI action here), set field text with set_text, type/press keys with type/key, and open apps/files/URLs with the launch tool", op)
+		}
+	}
+
 	if getenv := t.sessionGetenv(); getenv("DISPLAY") == "" && getenv("WAYLAND_DISPLAY") == "" {
 		return failed("no graphical session available: neither DISPLAY nor WAYLAND_DISPLAY is set")
 	}
@@ -907,7 +948,9 @@ func (t *inputTool) ExecuteResult(ctx context.Context, args json.RawMessage) (re
 	// daemon itself.
 	// set_text actuates via AT-SPI, not ydotool: it is the
 	// fallback when the daemon is down, so it skips this check.
-	if op != "set_text" {
+	// The non-Plasma snapshot click (atspiclick560) is the
+	// same: AT-SPI Action needs no daemon either.
+	if op != "set_text" && !atspiClick {
 		if err := t.checkDaemon(); err != nil {
 			return failed("%v", err)
 		}
@@ -957,6 +1000,28 @@ func (t *inputTool) ExecuteResult(ctx context.Context, args json.RawMessage) (re
 		// towards a sensitive window.
 		if err := t.checkClickSensitive(ctx, target.X, target.Y, a.SnapshotID, a.ElementID); err != nil {
 			return denied("%v", err)
+		}
+		if atspiClick {
+			// atspiclick560: actuate the grounded element via
+			// AT-SPI Action. The helper re-matches role+name
+			// live (exactly one SHOWING match or it refuses),
+			// so a stale snapshot cannot click a different
+			// control. do_action's return is a hint, never
+			// proof of effect: ClickVerified stays false.
+			run := t.runAtspiClick
+			if run == nil {
+				run = t.defaultRunAtspiClick
+			}
+			if _, err := run(ctx, atspiClickRequest{Role: clickRole, Name: clickName, Clicks: clicks}); err != nil {
+				return failed("click via AT-SPI action failed: %v", err)
+			}
+			summary.Target = target
+			summary.Button = button
+			summary.Clicks = clicks
+			summary.ClickVia = "atspi_action"
+			summary.Element = &inputElement{SnapshotID: a.SnapshotID, ElementID: *a.ElementID}
+			summary.Warning = "the click was sent via AT-SPI action (this desktop has no KWin cursor oracle; the cursor did not move) — verify the effect on screen (ground/screenshot) before retrying; do not click again blindly."
+			break
 		}
 		out, err := t.doClick(ctx, button, clicks, a.SnapshotID, a.ElementID, *target)
 		if err != nil {
@@ -1301,6 +1366,18 @@ func (t *inputTool) defaultRunKWinHelper(ctx context.Context, helperPath string)
 // error: a move without a position proof cannot run closed-loop,
 // so it does not run at all.
 func (t *inputTool) readCursor(ctx context.Context) (inputCursorOutput, error) {
+	// atspiclick560: on a known non-Plasma desktop KWin cannot
+	// exist, so never spawn its helper — ground/screenshot
+	// already skip it via kwinPrecheck, input did not, and
+	// every windowInfo/focusIdentity call burned the helper
+	// (5 s timeout cap) on GNOME. Callers already treat an
+	// oracle error as "no KWin signal" (partial/tree policy);
+	// pointer ops on such desktops refuse fast in
+	// ExecuteResult or actuate via AT-SPI, never reaching a
+	// move. Plasma/unknown/X11 keep the oracle untouched.
+	if desktopKind(t.sessionGetenv()("XDG_CURRENT_DESKTOP")) == "non-plasma" {
+		return inputCursorOutput{}, fmt.Errorf("no KWin cursor oracle on this desktop (not KDE Plasma)%s", inputDesktopHintWith(t.sessionGetenv()))
+	}
 	helperPath, err := t.writeKWinHelper()
 	if err != nil {
 		return inputCursorOutput{}, fmt.Errorf("cannot install the KWin cursor helper: %v", err)

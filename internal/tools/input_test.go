@@ -697,7 +697,7 @@ func TestInputClickValidation(t *testing.T) {
 		`{"op": "click", "x": -5, "y": 1}`:                            "non-negative",
 		`{"op": "move"}`:                                              "move needs x and y",
 		`{"op": "move", "x": -1, "y": 1}`:                             "non-negative",
-		`{"op": "hover", "x": 1, "y": 1}`:                             "op must be move, click, type, key, scroll or drag",
+		`{"op": "hover", "x": 1, "y": 1}`:                             "op must be move, click, type, key, scroll, drag or set_text",
 		`{"op": "type", "text": ""}`:                                  "needs non-empty text",
 		`{"op": "key", "key": ""}`:                                    "not in the allowlist",
 		`{"op": "key", "key": "a"}`:                                   "not in the allowlist",
