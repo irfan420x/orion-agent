@@ -1130,7 +1130,16 @@ const browserCollectSecretsScript = `
       // Every other collected value is still redacted here, and
       // body/element redaction above is untouched.
       const exempt389 = (typeof titleExempt389 === "string") ? titleExempt389.trim() : "";
-      const exemptVariants389 = exempt389 ? [exempt389, exempt389.replace(/\s+/g, " ")] : [];
+      // r512 (Vega union390 residual 3): mirror addSecret's
+      // variant construction — per-line variants of a multiline
+      // typed value are collected as secrets, so they must be
+      // exempt here too or a title echoing one typed line
+      // redacts. Other fields' lines still redact.
+      const exemptVariants389 = exempt389
+        ? [exempt389, exempt389.replace(/\s+/g, " "),
+           exempt389.replace(/\u00a0/g, " "),
+           ...exempt389.split(/\n/).map(l => l.trim()).filter(Boolean)]
+        : [];
       for (const v of secrets) {
         if (exemptVariants389.includes(v)) continue;
         out = out.split(v).join("[field value redacted]");
