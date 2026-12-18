@@ -909,6 +909,11 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 	// first-action steer, so step 1 is the browser action, not
 	// tool_search/detours (see stepwaste379.go).
 	turnState.cf.armed = chainForceIntent404(input)
+	// r459 detfinal459: deterministic simple-flow Title final
+	// (r456) only on inputs with no type/click/search intent;
+	// armed-but-empty / unarmed-paraphrase chain turns must
+	// not read as open-only (detfinal459.go).
+	detfinalSimpleOK459 := !chainIntent459(input)
 	if turnState.cf.armed {
 		// r409: extract type value + click label from the
 		// owner's own input for deterministic chain synthesis
@@ -1078,7 +1083,7 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 		if step > 0 && (simpleBrowserFlow || turnState.armedBudgetBinds439()) && a.simpleBrowserBudgetActive() { // r434: armed legs undone keep 25k even after a failed complex latch
 			used := a.simpleBrowserUsedSoFar(usage)
 			switch {
-			case used >= simpleBrowserBudgetTokens && (turnState.cf.chainDone || (simpleBrowserFlow && !turnState.armedUndone434() && deterministicChainFinal454(messages) != "")):
+			case used >= simpleBrowserBudgetTokens && (turnState.cf.chainDone || (simpleBrowserFlow && detfinalSimpleOK459 && !turnState.armedUndone434() && deterministicChainFinal454(messages) != "")):
 				// r439 passcap: legs already done (a synth leg may
 				// legitimately execute past 25k, r434) — deliver
 				// the tool-free final with the evidence in hand
@@ -1141,7 +1146,7 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 				// only burn a prompt or trip the repeat loop —
 				// grant nothing and let reserve-final deliver
 				// the deterministic Title final below.
-				titleInHand456 := navDedupRecoveryPending && !turnState.armedUndone434() && deterministicChainFinal454(messages) != ""
+				titleInHand456 := navDedupRecoveryPending && detfinalSimpleOK459 && !turnState.armedUndone434() && deterministicChainFinal454(messages) != ""
 				reserveGrant416 := ((simpleBrowserSteps == 1 && !reserveContinuationUsed && saturatingAdd(used, lastPromptTokens) < simpleBrowserBudgetTokens) || (navDedupRecoveryPending && !navDedupRecoveryUsed && simpleBrowserSteps <= 1)) && !titleInHand456
 				chainGrant416 := turnState.cf.armed && !turnState.cf.chainDone && !chainReserveUsed416 && !titleInHand456
 				if reserveGrant416 || chainGrant416 {
@@ -1187,7 +1192,7 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 				withholdExpensive = used >= simpleBrowserCheckpoint75
 			}
 		}
-		if forceFinalStep && (turnState.cf.chainDone || (simpleBrowserFlow && !turnState.armedUndone434())) {
+		if forceFinalStep && (turnState.cf.chainDone || (simpleBrowserFlow && detfinalSimpleOK459 && !turnState.armedUndone434())) {
 			// r454 detfinal: budget already forces evidence-
 			// only synthesis and the chain legs are done; a
 			// tool-free provider final can 400 on request
