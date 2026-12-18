@@ -271,12 +271,38 @@ func sanitizeLabel429(l string) string {
 	// before the clause decision so "Log in to your account
 	// please now" keeps its label instead of reducing to
 	// "now". A sole-token label is never emptied.
+	// r524 (Vega 52486ebd residuals 1+4): "now" is part of a
+	// short CTA label ("Buy now", "Apply now please"), so it
+	// strips only when instruction-shaped — preceded by
+	// please, or on a clause-sized capture (>5 tokens) where
+	// clause reduction would otherwise land on it. A capture
+	// of nothing but politeness ("please now") is no label.
+	norm524 := func(f string) string {
+		return strings.ToLower(strings.Trim(f, `"'“”.,;:!?`))
+	}
+	if len(fields) > 1 {
+		allPolite := true
+		for _, f := range fields {
+			if n := norm524(f); n != "please" && n != "now" {
+				allPolite = false
+				break
+			}
+		}
+		if allPolite {
+			return ""
+		}
+	}
 	for len(fields) > 1 {
-		switch strings.ToLower(strings.Trim(
-			fields[len(fields)-1], `"'“”.,;:!?`)) {
-		case "please", "now":
+		switch norm524(fields[len(fields)-1]) {
+		case "please":
 			fields = fields[:len(fields)-1]
 			continue
+		case "now":
+			if norm524(fields[len(fields)-2]) == "please" ||
+				len(fields) > 5 {
+				fields = fields[:len(fields)-1]
+				continue
+			}
 		}
 		break
 	}
@@ -306,6 +332,13 @@ func sanitizeLabel429(l string) string {
 // an auth phrasal and whose remainder is a determiner-headed
 // noun phrase ("Log in to your account" stays whole). r516,
 // Vega 1a5710ab residual 4.
+// r524 (Vega 52486ebd residuals 2+3): the keep is narrowed to
+// possessive/demonstrative + account-class noun, or a
+// proper-noun remainder ("Log in to Facebook"); the/a/an
+// remainders ("Sign up to the newsletter") cut to the auth
+// head, out/off heads join the auth set, and a later purpose
+// " to " cuts even after a keep ("...your account to
+// continue" -> "...your account").
 func cutLabelTo516(l string) string {
 	fields := strings.Fields(l)
 	for i, f := range fields {
@@ -314,13 +347,45 @@ func cutLabelTo516(l string) string {
 		}
 		head := strings.ToLower(strings.Join(fields[:i], " "))
 		switch head {
-		case "log in", "sign in", "sign up", "log on", "sign on":
-			switch strings.ToLower(fields[i+1]) {
-			case "your", "my", "the", "a", "an", "this", "that":
+		case "log in", "sign in", "sign up", "log on", "sign on",
+			"log out", "sign out", "log off", "sign off":
+			if keepAuthRemainder524(fields[i+1:]) {
+				for j := i + 1; j < len(fields); j++ {
+					if strings.EqualFold(fields[j], "to") &&
+						j < len(fields)-1 {
+						return strings.Join(fields[:j], " ")
+					}
+				}
 				return l // real label, not a purpose clause
 			}
 		}
 		return strings.Join(fields[:i], " ")
 	}
 	return l
+}
+
+// keepAuthRemainder524 reports an auth "to" remainder that is
+// label text: possessive/demonstrative + account-class noun
+// ("your account", "our dashboard"), or a proper noun
+// ("Facebook"). r524, Vega 52486ebd residuals 2+3.
+func keepAuthRemainder524(rest []string) bool {
+	if len(rest) == 0 {
+		return false
+	}
+	switch strings.ToLower(rest[0]) {
+	case "your", "my", "our", "this", "that":
+		if len(rest) < 2 {
+			return false
+		}
+		switch strings.ToLower(strings.Trim(
+			rest[1], `"'“”.,;:!?`)) {
+		case "account", "profile", "dashboard", "workspace":
+			return true
+		}
+		return false
+	case "the", "a", "an":
+		return false
+	}
+	// Proper noun: ASCII capital initial ("Facebook", "Gmail").
+	return rest[0][0] >= 'A' && rest[0][0] <= 'Z'
 }
