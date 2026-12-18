@@ -377,19 +377,25 @@ func putInputQueryIntent441(input string) bool {
 // the title" / "input orion agent, tell me the title" never
 // armed, so extraction never ran and the chain never fired —
 // the chain-not-done class of Atlas 8c61b5c3 lean FAIL (exact
-// prompt UNVERIFIED). Context-gated (browser/search/box/field/
-// title/site) so innocent non-browser put/input stays unarmed;
-// noun uses are excluded by chainTypeIntent427. A false arm
-// costs at most the r404 refusal+escape on a plain navigate;
-// synthesis still needs extracted legs and the approval card
-// shows exactly what runs.
+// prompt UNVERIFIED). Context-gated so innocent non-browser
+// put/input stays unarmed; noun uses are excluded by
+// chainTypeIntent427. A false arm costs at most the r404
+// refusal+escape on a plain navigate; synthesis still needs
+// extracted legs and the approval card shows exactly what runs.
+// r455 (Vega 1dc73f25 item 2): bare "box"/"title" are too weak
+// alone ("put the book in the box", "query the database for
+// the title", "put the title on the poster" armed) — context
+// now needs a stronger browser signal: search/search-box/
+// field/browser/site, or the title-report shape ("tell me
+// the title" / "title bolo" / "page title").
 func chainArm441(input string) bool {
 	lower := strings.ToLower(input)
 	ctx := browserIntent379(input)
 	if !ctx {
 		for _, w := range []string{
-			"search", "box", "field", "title", "browser",
+			"search", "field", "browser", "website", "webpage",
 			"duckduckgo", "google", "youtube", ".com",
+			"tell me the title", "title bolo", "page title",
 			"bolo", "টাইটেল", "সার্চ",
 		} {
 			if strings.Contains(lower, w) ||

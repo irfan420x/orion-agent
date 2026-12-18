@@ -36,7 +36,12 @@ import (
 // a short window by a strong secret term ("type my password",
 // "enter the otp"). A bare mention elsewhere ("needs no password",
 // budget "tokens") does not refuse.
-var chainSecretTyped423 = regexp.MustCompile(`(?i)\b(?:type|typing|enter|entering|fill|write|writing|input|submit)\b[^.!?\n]{0,32}?\b(?:password|passwd|otp|one[- ]time(?:\s+code)?|pin\s+code|secret|api[ _-]?key|credential)s?\b|\b(?:type|typing|enter|entering|fill|write|writing|input|submit)\b[^.!?\n]{0,24}?\b(?:my|the|your|a|an)\s+token\b|\b(?:type|typing|enter|entering|fill|write|writing|input|submit)\s+token\b|\btoken\s*(?:is|:|=)`)
+// r455 (Vega 1dc73f25 item 1): put/query/likhe are typed-value
+// verbs too — r441 arming reopened bare-token secrets via
+// "put/query token <value>"; likhe is value-first, so the token
+// clause also matches token-before-likhe. Token stays out of
+// chainSecretValue423: "search for token prices" still extracts.
+var chainSecretTyped423 = regexp.MustCompile(`(?i)\b(?:type|typing|enter|entering|fill|write|writing|input|submit|put|query|likhe|likho|lekho|likhun)\b[^.!?\n]{0,32}?\b(?:password|passwd|otp|one[- ]time(?:\s+code)?|pin\s+code|secret|api[ _-]?key|credential)s?\b|\b(?:type|typing|enter|entering|fill|write|writing|input|submit|put|query|likhe|likho|lekho|likhun)\b[^.!?\n]{0,24}?\b(?:my|the|your|a|an)\s+token\b|\b(?:type|typing|enter|entering|fill|write|writing|input|submit|put|query|likhe|likho|lekho|likhun)\s+token\b|\btoken\b[^.!?\n]{0,24}?\b(?:likhe|likho|lekho|likhun)\b|\btoken\s*(?:is|:|=)`)
 
 var chainSecretValue423 = regexp.MustCompile(`(?i)\b(?:password|passwd|otp|one[- ]time(?:\s+code)?|pin\s+code|secret|api[ _-]?key|credential)s?\b|পাসওয়ার্ড`)
 
