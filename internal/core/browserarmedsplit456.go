@@ -53,6 +53,14 @@ package core
 // and partial words ("খুঁজু" for "খুঁজুন") completed a leg.
 // The fallback is now expansion-only with an ASCII-glue
 // boundary check; shortening uses the head-prefix rule.
+//
+// r540 lane A legaccent540: Vega legmatch527 verdict
+// 933df950 residual 5 — matching was accent-sensitive
+// ("café" != "cafe", fail-closed), so a legit diacritic
+// leg never completed against plain-ASCII content (or the
+// reverse, or decomposed vs precomposed). normLeg521 now
+// folds Latin diacritics to base letters; other scripts'
+// marks are untouched.
 
 import (
 	"encoding/json"
@@ -61,19 +69,99 @@ import (
 	"unicode/utf8"
 )
 
+// foldLatin540 maps a lowercased Latin letter carrying a
+// diacritic to its base letter(s) (r540 legaccent540).
+// The module is stdlib-only, so this is a bounded table
+// over Latin-1, Latin Extended-A and the Vietnamese block
+// instead of a normalization library. ok=false leaves the
+// rune unchanged.
+func foldLatin540(r rune) (string, bool) {
+	switch {
+	case r >= 'à' && r <= 'å' || r >= 'ā' && r <= 'ą' ||
+		r >= '\u1ea0' && r <= '\u1eb7':
+		return "a", true
+	case r == 'æ':
+		return "ae", true
+	case r == 'ç' || r >= 'ć' && r <= 'č':
+		return "c", true
+	case r == 'ð' || r == 'ď' || r == 'đ':
+		return "d", true
+	case r >= 'è' && r <= 'ë' || r >= 'ē' && r <= 'ě' ||
+		r >= '\u1eb8' && r <= '\u1ec7':
+		return "e", true
+	case r >= 'ĝ' && r <= 'ģ':
+		return "g", true
+	case r == 'ĥ' || r == 'ħ':
+		return "h", true
+	case r >= 'ì' && r <= 'ï' || r >= 'ĩ' && r <= 'ı' ||
+		r >= '\u1ec8' && r <= '\u1ecb':
+		return "i", true
+	case r == 'ĳ':
+		return "ij", true
+	case r == 'ĵ':
+		return "j", true
+	case r == 'ķ':
+		return "k", true
+	case r >= 'ĺ' && r <= 'ł':
+		return "l", true
+	case r == 'ñ' || r >= 'ń' && r <= 'ŋ':
+		return "n", true
+	case r >= 'ò' && r <= 'ö' || r == 'ø' ||
+		r >= 'ō' && r <= 'ő' ||
+		r >= '\u1ecc' && r <= '\u1ee3':
+		return "o", true
+	case r == 'œ':
+		return "oe", true
+	case r >= 'ŕ' && r <= 'ř':
+		return "r", true
+	case r >= 'ś' && r <= 'š' || r == '\u0219':
+		return "s", true
+	case r == 'ß':
+		return "ss", true
+	case r >= 'ţ' && r <= 'ŧ' || r == '\u021b':
+		return "t", true
+	case r >= 'ù' && r <= 'ü' || r >= 'ũ' && r <= 'ų' ||
+		r >= '\u1ee4' && r <= '\u1ef1':
+		return "u", true
+	case r == 'ŵ':
+		return "w", true
+	case r == 'ý' || r == 'ÿ' || r == 'ŷ' ||
+		r >= '\u1ef2' && r <= '\u1ef9':
+		return "y", true
+	case r >= 'ź' && r <= 'ž':
+		return "z", true
+	}
+	return "", false
+}
+
 // normLeg521 normalizes leg content for comparison:
-// casefolded, punctuation/symbols become spaces, whitespace
+// casefolded, Latin diacritics folded to base letters
+// (r540), punctuation/symbols become spaces, whitespace
 // collapsed. Letters, digits and combining marks survive,
-// so Bengali vowel signs are preserved (r527).
+// so Bengali vowel signs are preserved (r527); only
+// combining diacritical marks (the Latin accent blocks)
+// are dropped, so decomposed "cafe\u0301" equals "café".
 func normLeg521(s string) string {
-	mapped := strings.Map(func(r rune) rune {
+	var b strings.Builder
+	for _, r := range s {
+		if r >= '\u0300' && r <= '\u036f' ||
+			r >= '\u1ab0' && r <= '\u1aff' ||
+			r >= '\u1dc0' && r <= '\u1dff' {
+			continue
+		}
 		if unicode.IsLetter(r) || unicode.IsDigit(r) ||
 			unicode.Is(unicode.Mn, r) || unicode.Is(unicode.Mc, r) {
-			return unicode.ToLower(r)
+			lower := unicode.ToLower(r)
+			if folded, ok := foldLatin540(lower); ok {
+				b.WriteString(folded)
+			} else {
+				b.WriteRune(lower)
+			}
+			continue
 		}
-		return ' '
-	}, s)
-	return strings.Join(strings.Fields(mapped), " ")
+		b.WriteByte(' ')
+	}
+	return strings.Join(strings.Fields(b.String()), " ")
 }
 
 // legTokensContiguous527 reports whether needle tokens occur
