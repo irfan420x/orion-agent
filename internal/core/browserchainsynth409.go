@@ -257,6 +257,21 @@ func extractChainSynth409(input string) chainSynth409 {
 			strings.HasPrefix(raw, "'") ||
 			strings.HasPrefix(raw, "“")
 		l := cutLabelTo516(strings.TrimSpace(cutSynth409(m[1], chainSynthLabelCut409)))
+		if !labelQuoted518 {
+			// r556 (Vega 9a603c58 residual 2): press/click
+			// capture "<label> বাটনে click করো" is the
+			// pre-marker label, never marker+click+aux
+			// garbage.
+			fields := strings.Fields(l)
+			for i := 1; i+1 < len(fields); i++ {
+				switch fields[i] {
+				case "বাটনে", "বাটন", "বক্সে", "বক্স", "ফিল্ডে", "ফিল্ড":
+					if fields[i+1] == "click" || fields[i+1] == "ক্লিক" {
+						l = strings.Join(fields[:i], " ")
+					}
+				}
+			}
+		}
 		if l != "" && !labelQuoted518 && startsAux427(l) {
 			labelAuxCleared445 = true
 		}
@@ -348,6 +363,11 @@ func extractChainSynth409(input string) chainSynth409 {
 	for _, noun := range []string{
 		"click টাইপ", "press টাইপ", "ক্লিক টাইপ",
 		"টাইপ বাটনে", "টাইপ বাটন",
+		// r556 (Vega 9a603c58 residuals 2+6): টাইপ/সার্চ
+		// before a box/field marker is noun use too.
+		"টাইপ বক্সে", "টাইপ বক্স", "টাইপ ফিল্ডে", "টাইপ ফিল্ড",
+		"সার্চ বাটনে", "সার্চ বাটন", "সার্চ বক্সে", "সার্চ বক্স",
+		"সার্চ ফিল্ডে", "সার্চ ফিল্ড",
 	} {
 		typeNoun531 = strings.ReplaceAll(typeNoun531, noun, " ")
 	}
@@ -355,7 +375,7 @@ func extractChainSynth409(input string) chainSynth409 {
 		chainSynthFieldFirst412.MatchString(input) ||
 		chainSynthColon423.MatchString(input) ||
 		chainTypeIntent427(input) ||
-		chainTypeIntent429(input) ||
+		chainTypeIntent429(typeNoun531) ||
 		strings.Contains(typeNoun531, "টাইপ") ||
 		strings.Contains(input, "লিখ") ||
 		strings.Contains(input, "খুঁজ")
@@ -422,8 +442,19 @@ func bengaliValueRest412(input string) (string, bool, bool) {
 		// invented value "browser e example".
 		if verb.text == " সার্চ" || verb.text == " টাইপ" {
 			rest := input[i+len(verb.text):]
-			if strings.HasPrefix(rest, " বাটনে") ||
-				strings.HasPrefix(rest, " বাটন") {
+			// r556 (Vega 9a603c58 residual 6): box/field
+			// markers are noun use too ("সার্চ বক্সে").
+			noun := false
+			for _, marker := range []string{
+				" বাটনে", " বাটন", " বক্সে", " বক্স",
+				" ফিল্ডে", " ফিল্ড",
+			} {
+				if strings.HasPrefix(rest, marker) {
+					noun = true
+					break
+				}
+			}
+			if noun {
 				continue
 			}
 		}
@@ -502,14 +533,29 @@ func bengaliLabel412(input string) (string, bool) {
 	// auxiliary after ক্লিক ("সার্চ বাটনে ক্লিক করো")
 	// falls through to label-before recovery.
 	if rest := strings.TrimSpace(input[i+len(" ক্লিক"):]); rest != "" {
-		cand := strings.Trim(strings.Fields(rest)[0], `"'“”.,;:!?।`)
-		if cand != "" && !startsAux427(cand) {
+		// r556 (Vega 9a603c58 residual 3): label after
+		// ক্লিক is multiword ("ক্লিক Sign in with
+		// Google"), bounded by aux/title/button/comma.
+		var kept []string
+		for _, f := range strings.Fields(rest) {
+			cand := strings.Trim(f, `"'“”.,;:!?।`)
+			if cand == "" || startsAux427(cand) {
+				break
+			}
 			switch strings.ToLower(cand) {
 			case "title", "টাইটেল", "button", "বাটনে", "বাটন",
 				"and", "then", "আর", "এবং":
-			default:
-				return cand, true
+				goto collected
 			}
+			kept = append(kept, cand)
+			if strings.HasSuffix(f, ",") || strings.HasSuffix(f, "।") ||
+				len(kept) >= 5 {
+				break
+			}
+		}
+	collected:
+		if len(kept) > 0 {
+			return cutLabelTo516(strings.Join(kept, " ")), true
 		}
 	}
 	seg := input[:i]

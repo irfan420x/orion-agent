@@ -77,8 +77,11 @@ func startsAux427(s string) bool {
 	// punctuation, so "করো।" is still the auxiliary.
 	switch strings.Trim(fields[0], `"'“”.,;:!?।`) {
 	case "kore", "koro", "korun", "dao", "bolo", "bolen", "bolun",
+		// r556 (Vega 9a603c58 residual 4): khulo/দিন are
+		// the same auxiliary family after click.
+		"khulo",
 		"করে", "করো", "করুন", "করতে", "করবেন", "কর",
-		"দাও", "দিয়ে",
+		"দাও", "দিয়ে", "দিন",
 		"বলো", "বলুন", "বলতে", "বল", "খুলো", "খুলুন", "খুলে",
 		"খোলো", "লিখো", "লেখো", "লিখুন":
 		return true
@@ -345,6 +348,8 @@ func banglishLabel427(input string) (string, bool) {
 		" click খুলো", " click খুলুন", " click বল",
 		" click dao", " click bolo", " click bolun",
 		" click bolen",
+		// r556 (Vega 9a603c58 residual 4): দিন/khulo too.
+		" click দিন", " click khulo",
 	} {
 		if j := strings.Index(lower, verb); j >= 0 && (i < 0 || j < i) {
 			i = j
@@ -367,6 +372,9 @@ func banglishLabel427(input string) (string, bool) {
 	for _, suf := range []string{
 		" button e", " botton e", " button", " e", " te",
 		" বাটনে", " বাটন",
+		// r556 (Vega 9a603c58 residual 1): field/box nouns
+		// are markers too ("Type ফিল্ডে/বক্সে click করো").
+		" ফিল্ডে", " ফিল্ড", " বক্সে", " বক্স",
 	} {
 		if strings.HasSuffix(strings.ToLower(seg), suf) {
 			if suf != " e" && suf != " te" {
@@ -392,7 +400,10 @@ func banglishLabel427(input string) (string, bool) {
 	}
 	if buttonMarked {
 		switch ll {
-		case "box", "field", "type":
+		case "box", "field", "type",
+			// r556 (Vega 9a603c58 residual 2): টাইপ/সার্চ
+			// before a marker is the literal label.
+			"টাইপ", "সার্চ":
 			return label, true // r518 residual 6
 		}
 	}
@@ -406,7 +417,7 @@ func banglishLabel427(input string) (string, bool) {
 		// is a button label; reject so implied legs decide.
 		"and", "then", "box", "field", "type", "click",
 		"likhe", "likho", "lekho", "likhun",
-		"আর", "এবং", "বক্সে", "বক্স", "টাইপ", "ক্লিক",
+		"আর", "এবং", "বক্সে", "বক্স", "ফিল্ডে", "ফিল্ড", "টাইপ", "ক্লিক",
 		"লিখে", "লিখুন":
 		return "", false
 	}
