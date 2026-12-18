@@ -403,24 +403,12 @@ func (t *browserTool) executeSession(ctx context.Context, a browserargs.Args) (T
 		if err != nil {
 			return ToolResult{}, err
 		}
-		raw, err := conn.evaluate(runCtx, browserTypeScriptBound297(t.deps.AccessMode, typeSelector432, a.Value, a.ExpectOrigin, boundIdentity297))
+		// r564: paced trusted key input when eligible
+		// (probe-then-act, browser_humantype564.go); legacy
+		// DOM setter otherwise / pre-dispatch fallback only.
+		res, trusted564, err := t.browserType564(runCtx, conn, typeSelector432, a.Value, a.ExpectOrigin, boundIdentity297)
 		if err != nil {
-			return ToolResult{}, t.sessionError("execution", "type via %s: %v", conn.engine(), err)
-		}
-		var res struct {
-			OK       bool   `json:"ok"`
-			Error    string `json:"error"`
-			Tag      string `json:"tag"`
-			Selector string `json:"selector"`
-			Verified *bool  `json:"verified"`
-			Held     int    `json:"held"`
-			Expected int    `json:"expected"`
-		}
-		if err := json.Unmarshal([]byte(raw), &res); err != nil {
-			return ToolResult{}, t.sessionError("execution", "type: undecodable page reply")
-		}
-		if !res.OK {
-			return ToolResult{}, t.sessionError("denied", "type refused: %s", sanitizeSessionField(res.Error, 300))
+			return ToolResult{}, err
 		}
 		if err := settle(); err != nil {
 			return ToolResult{}, t.sessionError("execution", "%v", err)
@@ -433,9 +421,13 @@ func (t *browserTool) executeSession(ctx context.Context, a browserargs.Args) (T
 		if err != nil {
 			return ToolResult{}, err
 		}
-		return ToolResult{Text: fmt.Sprintf("Browser session (%s): typed into <%s> %s.%s%s Snapshot again to see the result; click to submit.",
+		trustedNote564 := ""
+		if trusted564 {
+			trustedNote564 = " via trusted input"
+		}
+		return ToolResult{Text: fmt.Sprintf("Browser session (%s): typed into <%s> %s%s.%s%s Snapshot again to see the result; click to submit.",
 			conn.engine(), sanitizeSessionField(res.Tag, 32),
-			sanitizeSessionField(res.Selector, 512),
+			sanitizeSessionField(res.Selector, 512), trustedNote564,
 			browserTypeVerdict309(res.Verified, res.Held, res.Expected), landed+browserDialogEvidence319(conn))}, nil
 	case "scroll":
 		raw, err := conn.evaluate(runCtx, browserScrollScriptForMode(t.deps.AccessMode, a.Selector, a.Direction, a.ExpectOrigin))
@@ -1943,6 +1935,14 @@ func browserTypeScriptForMode(mode accessmode.Mode, selector, value, expectOrigi
 // snapshot-identity leg: identity nil keeps the script
 // byte-identical to the unbound form.
 func browserTypeScriptBound297(mode accessmode.Mode, selector, value, expectOrigin string, identity *browserElementIdentity297) string {
+	return browserTypeScriptBound297Mode564(mode, selector, value, expectOrigin, identity, typeActLegacy564)
+}
+
+// browserTypeScriptBound297Mode564 adds the r564 probe and
+// readback final acts (browser_humantype564.go): the guard
+// stack is identical in every mode, only the final act
+// differs; legacy mode is byte-identical to pre-r564.
+func browserTypeScriptBound297Mode564(mode accessmode.Mode, selector, value, expectOrigin string, identity *browserElementIdentity297, act564 int) string {
 	find := browserFindScript
 	if mode.Full() {
 		find = strings.Replace(find,
@@ -1984,24 +1984,7 @@ func browserTypeScriptBound297(mode accessmode.Mode, selector, value, expectOrig
   if (err) return JSON.stringify({ok: false, error: err});
   err = gate306(found.el);
   if (err) return JSON.stringify({ok: false, error: err});
-  const el = found.el, value = ` + jsLiteral(value) + `;
-  el.focus();
-  if (el.isContentEditable) {
-    el.textContent = value;
-  } else {
-    const proto = el.tagName === "TEXTAREA" ? HTMLTextAreaElement.prototype
-      : el.tagName === "SELECT" ? HTMLSelectElement.prototype : HTMLInputElement.prototype;
-    const setter = Object.getOwnPropertyDescriptor(proto, "value");
-    if (setter && setter.set) setter.set.call(el, value); else el.value = value;
-  }
-  el.dispatchEvent(new Event("input", {bubbles: true}));
-  el.dispatchEvent(new Event("change", {bubbles: true}));
-  // r309: read the field back in the same turn; only the
-  // verdict and lengths leave the page, never the held value.
-  const rb = readback309(el, value);
-  return JSON.stringify({ok: true, tag: el.tagName.toLowerCase(),
-    selector: el.id ? "#" + esc(el.id) : el.tagName.toLowerCase(),
-    verified: rb.verified, held: rb.held, expected: rb.expected});
+` + browserTypeAct564(act564, value) + `
 })()`
 }
 

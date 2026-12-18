@@ -117,31 +117,28 @@ func (t *browserTool) browserNavigateChain379b(ctx context.Context, conn browser
 			}
 			typeSelector = res.Selector
 		}
-		raw, err := conn.evaluate(ctx, browserTypeScriptBound297(t.deps.AccessMode, typeSelector, a.Value, origin, nil))
+		// r564: paced trusted key input when eligible
+		// (browser_humantype564.go), legacy DOM otherwise.
+		// Denied (in-page refusal, nothing typed) keeps the
+		// partial verdict; execution/terminal-unknown returns
+		// raw like the chain click leg.
+		res, trusted564, err := t.browserType564(ctx, conn, typeSelector, a.Value, origin, nil)
 		if err != nil {
-			return "", t.sessionError("execution",
-				"navigate landed on %s; type via %s: %v; click not attempted; snapshot before retrying", origin, conn.engine(), err)
-		}
-		var res struct {
-			OK       bool   `json:"ok"`
-			Error    string `json:"error"`
-			Tag      string `json:"tag"`
-			Selector string `json:"selector"`
-			Verified *bool  `json:"verified"`
-			Held     int    `json:"held"`
-			Expected int    `json:"expected"`
-		}
-		if err := json.Unmarshal([]byte(raw), &res); err != nil {
-			return "", t.sessionError("execution",
-				"navigate landed on %s; type: undecodable page reply; click not attempted; snapshot before retrying", origin)
-		}
-		if !res.OK {
-			return withSnapshot(fmt.Sprintf(
-				"; type NOT performed: %s; click not attempted.", sanitizeSessionField(res.Error, 300)))
+			var te *ToolError
+			if errors.As(err, &te) && te.Kind == "denied" {
+				return withSnapshot(fmt.Sprintf(
+					"; type NOT performed: %v; click not attempted.", te.Err))
+			}
+			return "", err
 		}
 		typed510 = true
-		verdict += fmt.Sprintf("; typed into <%s> %s.%s",
+		trustedNote564 := ""
+		if trusted564 {
+			trustedNote564 = " via trusted input"
+		}
+		verdict += fmt.Sprintf("; typed into <%s> %s%s.%s",
 			sanitizeSessionField(res.Tag, 32), sanitizeSessionField(res.Selector, 512),
+			trustedNote564,
 			browserTypeVerdict309(res.Verified, res.Held, res.Expected))
 		if a.DefaultSelector406 {
 			verdict += fmt.Sprintf(" (default selector %s)", typeSelector)
