@@ -144,6 +144,20 @@ func providerStepError448(perr error, messages []model.Message) error {
 // and a later about:blank result superseded the title-bearing
 // one. Deterministic extraction, newest-first, redacted+capped;
 // "" when no title was ever verified (honest blank, no invention).
+//
+// r473 titleanchor473 (Vega 9584ada1 residual 1): the scan
+// returned the first "Title:" line anywhere in a result, so a
+// Title: line in page text — spoof above the real header, or
+// text-only when the real title is absent — was delivered as
+// verified. Real headers are emitted only in the header block
+// (tools/browser.go shapeBrowserResult, browser_session.go
+// snapshot): a Page:/Browser page: line, optional Origin:/
+// HTTP status:/(error response) lines, then Title:. Anchor
+// to that block: first Page line in the result, Title only
+// within the next 3 lines with known header lines between.
+// A result with no anchored title yields nothing and older
+// results are still scanned (later about:blank keeps the
+// earlier title); unanchored Title: is never evidence.
 func titleEvidence452(msgs []model.Message) string {
 	for i := len(msgs) - 1; i >= 0; i-- {
 		if msgs[i].Role == "user" {
@@ -155,22 +169,41 @@ func titleEvidence452(msgs []model.Message) string {
 		if msgs[i].Role != "tool" {
 			continue
 		}
-		lines := strings.Split(msgs[i].Content, "\n")
-		for j, line := range lines {
-			line = strings.TrimSpace(line)
-			if !strings.HasPrefix(line, "Title:") || strings.TrimSpace(line[len("Title:"):]) == "" {
-				continue
-			}
-			evidence := line
-			for k := j - 1; k >= 0 && k >= j-3; k-- {
-				prev := strings.TrimSpace(lines[k])
-				if strings.HasPrefix(prev, "Page:") || strings.HasPrefix(prev, "Browser page:") {
-					evidence = prev + "\n" + line
-					break
-				}
-			}
+		if evidence := anchoredTitle473(msgs[i].Content); evidence != "" {
 			return "• " + capRunes(security.RedactDisplayText(evidence), 400)
 		}
+	}
+	return ""
+}
+
+// anchoredTitle473 extracts "Page: ...\nTitle: ..." from one
+// tool result's header block only (r473). "" when the result
+// has no header block or its header carries no title.
+func anchoredTitle473(content string) string {
+	lines := strings.Split(content, "\n")
+	for j, line := range lines {
+		page := strings.TrimSpace(line)
+		if !strings.HasPrefix(page, "Page:") && !strings.HasPrefix(page, "Browser page:") {
+			continue
+		}
+		// First Page line is the header anchor; page text
+		// below it (fake pairs included) is never scanned.
+		for k := j + 1; k < len(lines) && k <= j+3; k++ {
+			next := strings.TrimSpace(lines[k])
+			if strings.HasPrefix(next, "Title:") {
+				if strings.TrimSpace(next[len("Title:"):]) == "" {
+					return ""
+				}
+				return page + "\n" + next
+			}
+			if strings.HasPrefix(next, "Origin:") ||
+				strings.HasPrefix(next, "HTTP status:") ||
+				strings.HasPrefix(next, "(error response") {
+				continue
+			}
+			return ""
+		}
+		return ""
 	}
 	return ""
 }
