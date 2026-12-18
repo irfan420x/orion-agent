@@ -928,6 +928,14 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 	if a.preRevealBrowser379(input) {
 		messages = append(messages, model.Message{Role: "system", Content: browserFirstActionSteer379})
 	}
+	// r549 shot549: screenshot-intent turns pre-reveal screenshot
+	// + first-action steer and arm the decision-phase guard, so
+	// step 1 is the capture, not tool_search/shell detours
+	// (Atlas 0dbd62b9 live fail; see shot549.go).
+	turnState.shot549.armed = a.armScreenshot549(input)
+	if turnState.shot549.armed {
+		messages = append(messages, model.Message{Role: "system", Content: screenshotFirstActionSteer549})
+	}
 	userMsg := model.Message{Role: "user", Content: input, Images: images}
 	messages = append(messages, userMsg)
 	// recordMessage stores in memory AND appends to the wired

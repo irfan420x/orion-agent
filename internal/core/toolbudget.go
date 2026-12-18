@@ -125,6 +125,9 @@ type toolTurnState struct {
 	// cs is the r409 deterministic chain-synthesis intent
 	// extracted from owner input (browserchainsynth409.go).
 	cs chainSynth409
+	// shot549 is the r549 screenshot-intent forcing state
+	// (shot549.go).
+	shot549 shotForceState549
 	// r432 clickrepair state (browserclickrepair432.go): last
 	// successful browser origin for expect_origin fill, invalid
 	// browser call count for the terminal trip, and once-per-leg
@@ -174,6 +177,11 @@ type FailLoopError struct {
 	// open) and requested again unchanged instead of chaining
 	// the type/click in one call.
 	NavRepeat bool
+	// ShotCapture549 marks the r549 stop: on a screenshot-intent
+	// turn the model attempted its own shell/code screen capture
+	// again after the own-capture block stub. Attempts is how
+	// many own-capture attempts were refused.
+	ShotCapture549 bool
 }
 
 func (e *FailLoopError) Error() string {
@@ -188,6 +196,10 @@ func (e *FailLoopError) Error() string {
 	if e.NavRepeat {
 		return fmt.Sprintf("core: stopped a repeat-navigate loop: tool %q was asked to navigate plain to the already-open page again after a dedup warning instead of chaining the type/click in one call — act on the open page, change the approach, or ask the owner how to proceed",
 			e.Tool)
+	}
+	if e.ShotCapture549 {
+		return fmt.Sprintf("core: stopped a screenshot own-capture loop: tool %q was asked to capture the screen via shell/code again after the own-capture block (%d attempts refused) instead of using the screenshot tool — read the delivered screenshot image or report to the owner",
+			e.Tool, e.Attempts)
 	}
 	if e.ObservationLoop {
 		return fmt.Sprintf("core: stopped an observation loop: %d consecutive screenshot/ground captures returned unchanged evidence with no intervening action and observation was requested again after a no-progress warning (last tool %q) — act on the evidence already gathered, change the approach, or ask the owner how to proceed",

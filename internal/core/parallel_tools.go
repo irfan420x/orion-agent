@@ -418,6 +418,33 @@ func (a *Agent) executeToolWave(ctx context.Context, step int, wave []model.Tool
 			}
 			continue
 		}
+		// Screenshot-force (r549): on a screenshot-intent turn,
+		// shell/code own-capture attempts are refused before the
+		// gate (no bypass of the screenshot approval/sensitive
+		// union, no ceiling burn — Atlas 0dbd62b9), repeat trips;
+		// the first non-capture detour before a capture executed
+		// is refused once with an executing escape hatch (r404
+		// pattern, deduped bookkeeping).
+		if stub, loopErr := state.checkShotForce549(tc.Name, tc.Arguments); loopErr != nil {
+			a.logf("step %d: screenshot-force guard stopped the turn: own-capture via tool %q requested again after own-capture block", step, tools.BoundEchoedName(foldedName))
+			prepared[i] = &preparedToolCall{
+				tc: tc, eventName: tc.Name,
+				result:      tools.TextOnly(fmt.Sprintf("Error: tool %q was not executed: the turn was stopped by the screenshot own-capture guard (shell/code screen capture requested again after the block on a screenshot task). Use the screenshot tool, or read the screenshot image already delivered and answer from it.", tools.BoundEchoedName(foldedName))),
+				failed:      true,
+				done:        true,
+				loopRefused: true,
+			}
+			continue
+		} else if stub {
+			a.logf("step %d: screenshot-force guard refused tool %q on screenshot task (capture-first / own-capture block)", step, tools.BoundEchoedName(foldedName))
+			prepared[i] = &preparedToolCall{
+				tc: tc, eventName: tc.Name,
+				result:  tools.TextOnly(shotForceStubResult549(isCaptureAttempt549(tc.Name, tc.Arguments))),
+				done:    true,
+				deduped: true,
+			}
+			continue
+		}
 		// Chain-force (r404): first plain navigate on a
 		// type/click-intent turn is refused before execution,
 		// once — the chain is the default, not steer (Atlas
@@ -608,6 +635,9 @@ func (a *Agent) executeToolWave(ctx context.Context, step int, wave []model.Tool
 			// denial = legs done/terminal) for synth completion
 			// and the reserve chain exemption.
 			state.recordChainOutcome416(p.tc.Name, p.tc.Arguments, p.failed, p.gateDenied)
+			// r549: fold capture outcome (executed ends forcing;
+			// gate denial ends forcing, own-capture block stays).
+			state.recordShotOutcome549(p.tc.Name, p.failed, p.gateDenied)
 		}
 		// P1 aggregate budget at the append seam: the text
 		// admitted here is what every later step re-sends.

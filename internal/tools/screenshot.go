@@ -401,7 +401,9 @@ func defaultExecCmd(ctx context.Context, name string, args ...string) (string, e
 	// the desktop session (DISPLAY/WAYLAND_DISPLAY/
 	// XDG_RUNTIME_DIR survive scrubEnv; DBUS_SESSION_BUS_ADDRESS
 	// is kept by name, r254) but never the daemon's credentials.
-	cmd.Env = scrubEnvKeeping("DBUS_SESSION_BUS_ADDRESS")
+	// r549: discovered session vars fill what the daemon env
+	// lacked (sessionenv549.go).
+	cmd.Env = childEnv549(scrubEnvKeeping("DBUS_SESSION_BUS_ADDRESS"))
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error {
 		if cmd.Process != nil {
@@ -731,6 +733,11 @@ func (t *screenshotTool) executeCaptureInner(ctx context.Context, args json.RawM
 	// call spawns nothing. Nothing installed is a clean error
 	// naming the session, the desktop, what was tried and what
 	// to install — never a stub capture.
+	// r549: recover graphical-session vars the daemon env lacks
+	// (systemd user manager) before classifying the session —
+	// otherwise capture refuses before the portal backend is
+	// tried (sessionenv549.go).
+	ensureSessionEnv549(ctx, t.getenv)
 	session := t.sessionKind()
 	if session == "" {
 		return failed("no graphical session available: neither DISPLAY nor WAYLAND_DISPLAY is set")
@@ -1175,7 +1182,8 @@ var captureBackends = []captureBackend{
 // must not capture its root), else "x11" when DISPLAY is set,
 // else "" (no graphical session).
 func (t *screenshotTool) sessionKind() string {
-	return sessionKindFrom(t.getenv)
+	// r549: discovered session vars fill unset daemon vars.
+	return sessionKindFrom(sessionGetenv549(t.getenv))
 }
 
 // sessionKindFrom is sessionKind over an injected getenv, shared
@@ -1198,7 +1206,7 @@ func sessionKindFrom(getenv func(string) string) string {
 // grim). XDG_CURRENT_DESKTOP is a colon-separated list, matched
 // case-insensitively by substring.
 func (t *screenshotTool) orderedBackends(session string) []captureBackend {
-	desktop := strings.ToLower(t.getenv("XDG_CURRENT_DESKTOP"))
+	desktop := strings.ToLower(sessionGetenv549(t.getenv)("XDG_CURRENT_DESKTOP"))
 	var preferred []string
 	switch {
 	case strings.Contains(desktop, "kde") || strings.Contains(desktop, "plasma"):
@@ -1516,7 +1524,7 @@ func desktopKind(desktop string) string {
 // absent and cap at "partial".
 func (t *screenshotTool) unionSources(session string, reg *region) sensitiveUnionSources {
 	src := sensitiveUnionSources{
-		class:           screenshotSessionClass(session, t.getenv),
+		class:           screenshotSessionClass(session, sessionGetenv549(t.getenv)),
 		kwinWindows:     t.kwinWindows,
 		windowTitles:    t.windowTitles,
 		activeWindow:    t.activeWindow,

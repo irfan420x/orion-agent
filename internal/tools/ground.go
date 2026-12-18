@@ -2418,8 +2418,10 @@ func runHelperProcess(ctx context.Context, name string, args []string, timeout t
 	// Scrubbed env (audit P1-3/P2-5): the helper needs the
 	// desktop session (DISPLAY/WAYLAND_DISPLAY/XDG_RUNTIME_DIR
 	// survive scrubEnv; DBUS_SESSION_BUS_ADDRESS is kept by name,
-	// r254) but never the daemon's credentials.
-	cmd.Env = scrubEnvKeeping("DBUS_SESSION_BUS_ADDRESS")
+	// r254) but never the daemon's credentials. r549:
+	// discovered session vars fill what the daemon env lacked
+	// (sessionenv549.go).
+	cmd.Env = childEnv549(scrubEnvKeeping("DBUS_SESSION_BUS_ADDRESS"))
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	// Stdout capped too (r321b): it was a bare bytes.Buffer, so
 	// a spewing helper buffered unbounded in the daemon for the
