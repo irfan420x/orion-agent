@@ -60,6 +60,11 @@ type chainForceState struct {
 	// leg while a successful split type still allows its click
 	// leg to repair (browserclickrepair432.go).
 	chainDenied bool
+	// typeDone456 / clickDone456 (r456): per-leg completion
+	// against the extracted legs; chainDone is set only when
+	// every extracted leg succeeded (browserarmedsplit456.go).
+	typeDone456  bool
+	clickDone456 bool
 }
 
 // chainForceIntent404 reports whether input asks to type/click in
@@ -143,19 +148,34 @@ func browserChainLegs416(arguments string) bool {
 // done on gate denial so deterministic completion never
 // re-prompts a chain the owner refused. An execution failure
 // leaves legs undone — synth/reserve may still help the model
-// retry with the failure evidence in hand.
+// retry with the failure evidence in hand. r456: success marks
+// only the legs this call carried; chainDone requires every
+// extracted leg done (split type-ok / click-undone is not
+// chain-complete).
 func (s *toolTurnState) recordChainOutcome416(toolName, arguments string, failed, gateDenied bool) {
 	if permissions.NormalizeToolName(toolName) != "browser" {
 		return
 	}
-	if !browserChainLegs416(arguments) {
+	typeLeg, clickLeg := chainLegs456(arguments)
+	if !typeLeg && !clickLeg {
 		return
 	}
-	if gateDenied || !failed {
-		s.cf.chainDone = true
-	}
 	if gateDenied {
+		s.cf.chainDone = true
 		s.cf.chainDenied = true
+		return
+	}
+	if failed {
+		return
+	}
+	if typeLeg {
+		s.cf.typeDone456 = true
+	}
+	if clickLeg {
+		s.cf.clickDone456 = true
+	}
+	if s.chainLegsComplete456() {
+		s.cf.chainDone = true
 	}
 }
 
