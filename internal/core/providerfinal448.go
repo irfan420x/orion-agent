@@ -71,6 +71,20 @@ func (e *ProviderStepError) PartialSummary() string {
 	}
 	msgs := e.Transcript()
 	summary := partialSummary(msgs)
+	// r452: verified Title header is guaranteed evidence even
+	// when the latest result is about:blank or its head cap
+	// would cut the Title line (shared partialSummary already
+	// carries it; this keeps the guarantee if that changes).
+	if title := titleEvidence452(msgs); title != "" {
+		if !strings.Contains(summary, title) {
+			if summary == "" {
+				summary = title
+			} else {
+				summary = capRunes(title+"\n\n"+summary, maxPartialSummaryRunes)
+			}
+		}
+		return summary
+	}
 	latest := latestToolResult448(msgs)
 	if latest == "" {
 		return summary
@@ -120,4 +134,43 @@ func providerStepError448(perr error, messages []model.Message) error {
 		Err:      perr,
 		Messages: append([]model.Message(nil), messages...),
 	}
+}
+
+// titleEvidence452 (r452, Atlas f1b7591b repeat FAIL about:blank
+// provider 400 title NOT verified): the newest verified Title:
+// header from any tool result this turn, with its Page: line.
+// r448 guaranteed only the latest result head-truncated to 400
+// runes — a real chain verdict head pushes Title past that cap,
+// and a later about:blank result superseded the title-bearing
+// one. Deterministic extraction, newest-first, redacted+capped;
+// "" when no title was ever verified (honest blank, no invention).
+func titleEvidence452(msgs []model.Message) string {
+	for i := len(msgs) - 1; i >= 0; i-- {
+		if msgs[i].Role == "user" {
+			msgs = msgs[i+1:]
+			break
+		}
+	}
+	for i := len(msgs) - 1; i >= 0; i-- {
+		if msgs[i].Role != "tool" {
+			continue
+		}
+		lines := strings.Split(msgs[i].Content, "\n")
+		for j, line := range lines {
+			line = strings.TrimSpace(line)
+			if !strings.HasPrefix(line, "Title:") || strings.TrimSpace(line[len("Title:"):]) == "" {
+				continue
+			}
+			evidence := line
+			for k := j - 1; k >= 0 && k >= j-3; k-- {
+				prev := strings.TrimSpace(lines[k])
+				if strings.HasPrefix(prev, "Page:") || strings.HasPrefix(prev, "Browser page:") {
+					evidence = prev + "\n" + line
+					break
+				}
+			}
+			return "• " + capRunes(security.RedactDisplayText(evidence), 400)
+		}
+	}
+	return ""
 }

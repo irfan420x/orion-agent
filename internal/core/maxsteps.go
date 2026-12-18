@@ -121,6 +121,14 @@ func partialSummary(msgs []model.Message) string {
 		}
 		parts = append(parts, capRunes("Tools run: "+strings.Join(names, ", "), maxToolsRunRunes))
 	}
+	// r452: verified Title header first, so preamble findings
+	// and the total cap can never crowd it out (repeat FAIL
+	// class: title in hand, deterministic delivery dropped it).
+	// Skipped when a rendered part already carries it.
+	if title := titleEvidence452(msgs); title != "" &&
+		!strings.Contains(strings.Join(parts, "\n"), title) {
+		parts = append([]string{title}, parts...)
+	}
 	return capRunes(strings.Join(parts, "\n\n"), maxPartialSummaryRunes)
 }
 
