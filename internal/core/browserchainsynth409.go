@@ -80,7 +80,12 @@ var (
 	chainSynthFieldFirst412 = regexp.MustCompile(`(?is)\b(?:type|typing|fill|enter|entering|write|writing)\b\s+(?:(?:in|into|on)\s+)?(?:the\s+)?(?:search\s+box|search\s+field|box|field|input)\b\s*(?:with\s+|:\s*)?(.+)$`)
 	chainSynthSearchVerb412 = regexp.MustCompile(`(?is)\bsearch\b\s+(.+)$`)
 	chainSynthLabelVerb409  = regexp.MustCompile(`(?is)\b(?:click|clicking|press|pressing)\b\s*:?\s*(?:on\s+)?(?:the\s+)?(.+)$`)
-	chainSynthValueCut409   = regexp.MustCompile(`(?i)\s+(?:and|then)\s+(?:click|clicking|press|pressing|submit|tell|report|read)\b|\s*[,;]\s*(?:click|clicking|press|pressing|submit|tell|report|read)\b|\s+(?:in|into|on)\s+(?:the\s+)?(?:search\s+box|search\s+field|box|field)\b|\s+(?:on|in)\s+(?:duckduckgo\.com|duckduckgo|google|youtube)\b|[.!?\n]`)
+	// r542: a comma clause ending in a Banglish likhe/type-kore
+	// verb is a separate instruction clause, never part of an
+	// earlier bare put/input/query value ("input orion agent,
+	// note likhe rakho..." captured through the clause once
+	// the bare put rest correctly won over the likhe rest).
+	chainSynthValueCut409 = regexp.MustCompile(`(?i)\s+(?:and|then)\s+(?:click|clicking|press|pressing|submit|tell|report|read)\b|\s*[,;]\s*(?:click|clicking|press|pressing|submit|tell|report|read)\b|\s*[,;][^,;.!?\n]*\b(?:likhe|likho|lekho|likhun|type\s+kore|type\s+koro|search\s+kore|search\s+koro)\b|\s+(?:in|into|on)\s+(?:the\s+)?(?:search\s+box|search\s+field|box|field)\b|\s+(?:on|in)\s+(?:duckduckgo\.com|duckduckgo|google|youtube)\b|[.!?\n]`)
 	// r516: " to " is cut purpose-aware in cutLabelTo516, not
 	// here — a blanket cut truncated "Log in to your account".
 	chainSynthLabelCut409 = regexp.MustCompile(`(?i)\s+button\b|\s*[,;.]|\s+(?:and|then)\s+|\n`)
@@ -153,15 +158,24 @@ func extractChainSynth409(input string) chainSynth409 {
 	// r427: put/input/query verbs, Banglish value-before-verb,
 	// value-before-field (browserchaindet427.go). r528 (Vega
 	// 2ea8ddfe residual 3): Banglish value-before-verb precedes
-	// the put rest, mirroring Bengali-script order above — in
-	// "put the book in the box, orion agent likhe..." the
-	// likhe clause carries the typed value, not the earlier
-	// determiner-led put object.
-	if rest, search, ok := banglishValueRest427(input); ok {
-		rests = append(rests, valueRest416{rest: rest, search: search})
+	// a determiner-led put rest, mirroring Bengali-script
+	// order above — in "put the book in the box, orion agent
+	// likhe..." the likhe clause carries the typed value, not
+	// the earlier determiner-led put object. r542 (Vega
+	// c7a345e7 mixextract528 residual 1): a bare put rest is
+	// the explicit typed value and wins over a later likhe
+	// clause ("put orion agent in the box, note likhe
+	// rakho..." extracted "note").
+	banglishRest, banglishSearch, banglishOK := banglishValueRest427(input)
+	putRest, putBare, putOK := putInputRest427(input)
+	if putOK && putBare {
+		rests = append(rests, valueRest416{rest: putRest})
 	}
-	if rest, ok := putInputRest427(input); ok {
-		rests = append(rests, valueRest416{rest: rest})
+	if banglishOK {
+		rests = append(rests, valueRest416{rest: banglishRest, search: banglishSearch})
+	}
+	if putOK && !putBare {
+		rests = append(rests, valueRest416{rest: putRest})
 	}
 	if rest, ok := valueBeforeFieldRest427(input); ok {
 		rests = append(rests, valueRest416{rest: rest})

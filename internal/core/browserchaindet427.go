@@ -188,7 +188,11 @@ func nounRest441(rest string) bool {
 	return false
 }
 
-func putInputRest427(input string) (string, bool) {
+// r542: bare reports whether the chosen rest is a bare-value
+// occurrence (not determiner-led), so extractChainSynth409
+// can order it against the Banglish rest (Vega c7a345e7
+// mixextract528 residual 1).
+func putInputRest427(input string) (string, bool, bool) {
 	lower := strings.ToLower(input)
 	// r528 (Vega 2ea8ddfe residual 3): in a mixed-intent turn
 	// the first occurrence may be a determiner-led physical/
@@ -197,6 +201,7 @@ func putInputRest427(input string) (string, bool) {
 	// Prefer the first bare-value occurrence; a lone
 	// determiner-led occurrence keeps its existing behaviour.
 	var first string
+	firstBare := false
 	for _, loc := range chainPutInputVerb528.FindAllStringSubmatchIndex(input, -1) {
 		verb := strings.ToLower(input[loc[2]:loc[3]])
 		rest := input[loc[1]:]
@@ -208,17 +213,19 @@ func putInputRest427(input string) (string, bool) {
 			!strings.Contains(lower, " box") {
 			continue
 		}
+		object := strings.ToLower(strings.Fields(rest + " ")[0])
+		determiner, skip := chainObjectDeterminer514(verb, object)
 		if first == "" {
 			first = rest
+			firstBare = !determiner && !skip
 		}
-		object := strings.ToLower(strings.Fields(rest + " ")[0])
-		if determiner, skip := chainObjectDeterminer514(verb, object); !determiner && !skip &&
+		if !determiner && !skip &&
 			chainClauseInitial528(input[:loc[0]]) {
-			return rest, true
+			return rest, true, true
 		}
 	}
 	if first != "" {
-		return first, true
+		return first, firstBare, true
 	}
 	if strings.Contains(lower, "search") ||
 		strings.Contains(lower, "duckduckgo") ||
@@ -227,10 +234,10 @@ func putInputRest427(input string) (string, bool) {
 			!nounRest441(m[1]) &&
 			!strings.HasSuffix(strings.ToLower(
 				strings.TrimSpace(m[1])), " button") {
-			return m[1], true
+			return m[1], true, true
 		}
 	}
-	return "", false
+	return "", false, false
 }
 
 // chainClauseInitial528 reports whether a put/input/query
