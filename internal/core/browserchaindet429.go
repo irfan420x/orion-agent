@@ -291,14 +291,26 @@ func sanitizeLabel429(l string) string {
 		return strings.ToLower(strings.Trim(f, `"'“”.,;:!?`))
 	}
 	if len(fields) > 1 {
-		allPolite := true
+		allPolite, anyPlease := true, false
 		for _, f := range fields {
-			if n := norm524(f); n != "please" && n != "now" {
+			switch norm524(f) {
+			case "please":
+				anyPlease = true
+			case "now":
+			default:
 				allPolite = false
+			}
+			if !allPolite {
 				break
 			}
 		}
 		if allPolite {
+			// r555 (Vega dac34031 residual 4): all-now with
+			// no please is a repeated CTA word, collapse
+			// to one Now; please+now stays no label.
+			if !anyPlease {
+				return strings.Trim(fields[0], `"'“”.,;:!?`)
+			}
 			return ""
 		}
 	}
@@ -320,6 +332,11 @@ func sanitizeLabel429(l string) string {
 		}
 		break
 	}
+	// r555 (Vega dac34031 residual 5): stripping a trailing
+	// now/please can leave punctuation residue on the new
+	// last token ("Shop now, now" -> "Shop now,").
+	fields[len(fields)-1] = strings.TrimRight(
+		fields[len(fields)-1], ",;:")
 	l = strings.Join(fields, " ")
 	if strings.Contains(l, ".com") || strings.Contains(l, "://") {
 		return strings.Trim(fields[len(fields)-1], `"'“”.,;:!?`)
@@ -414,7 +431,11 @@ func keepAuthRemainder536(rest []string) int {
 	}
 	switch norm(rest[0]) {
 	case "your", "my", "our", "this", "that":
-		if len(rest) < 2 || norm(rest[1]) == "to" {
+		// r555 (Vega dac34031 residual 3): possessive +
+		// purpose verb is a clause, not a noun phrase
+		// ("our continue reading", "your continue").
+		if len(rest) < 2 || norm(rest[1]) == "to" ||
+			purposeHead555(norm(rest[1])) {
 			return 0
 		}
 		if len(rest) >= 3 && accountClass536(rest[2]) {
@@ -430,16 +451,60 @@ func keepAuthRemainder536(rest []string) int {
 		return 0
 	}
 	// Purpose verbs are clauses, never the target name.
-	switch norm(rest[0]) {
-	case "continue", "see", "view", "access", "manage",
-		"check", "get", "start", "begin", "finish",
-		"complete", "read", "watch", "use", "update",
-		"change", "edit", "buy", "shop", "join",
-		"register", "open", "visit", "go", "proceed":
+	if purposeHead555(norm(rest[0])) {
 		return 0
 	}
 	if len(rest) >= 2 && accountClass536(rest[1]) {
 		return 2
 	}
+	// r555 (Vega dac34031 residual 2): two-word service
+	// names keep both tokens ("google drive").
+	if len(rest) >= 2 && twoWordService555(norm(rest[0]), norm(rest[1])) {
+		if len(rest) >= 3 && accountClass536(rest[2]) {
+			return 3
+		}
+		return 2
+	}
 	return 1
+}
+
+// purposeHead555 reports a purpose-clause head token: base
+// purpose verbs plus gerund and adverb forms (r555, Vega
+// dac34031 residual 1 — "to managing/viewing/securely ..."
+// kept truncated before). Explicit lists, never an -ing/-ly
+// suffix rule, so service names (Grammarly) stay labels.
+func purposeHead555(tok string) bool {
+	switch tok {
+	case "continue", "see", "view", "access", "manage",
+		"check", "get", "start", "begin", "finish",
+		"complete", "read", "watch", "use", "update",
+		"change", "edit", "buy", "shop", "join",
+		"register", "open", "visit", "go", "proceed",
+		"continuing", "seeing", "viewing", "accessing",
+		"managing", "checking", "getting", "starting",
+		"beginning", "finishing", "completing", "reading",
+		"watching", "using", "updating", "changing",
+		"editing", "buying", "shopping", "joining",
+		"registering", "opening", "visiting", "going",
+		"proceeding",
+		"securely", "quickly", "easily", "safely",
+		"instantly", "automatically", "directly":
+		return true
+	}
+	return false
+}
+
+func twoWordService555(first, second string) bool {
+	switch first {
+	case "google", "microsoft", "apple", "amazon":
+	default:
+		return false
+	}
+	switch second {
+	case "drive", "docs", "sheets", "slides", "maps",
+		"mail", "photos", "calendar", "meet", "cloud",
+		"music", "tv", "prime", "one", "teams", "outlook":
+		return true
+	}
+	return false
 }
