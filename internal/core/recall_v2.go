@@ -624,12 +624,15 @@ func (a *Agent) defaultMemorySelector(ctx context.Context, manifest []TypedMemor
 
 // selectorRequest builds the selector side-query: manifest
 // headers plus the input, tiny max_tokens, temperature 0.
+// r489: headers are relevance-capped (selectorCandidates489)
+// so this every-turn side call's cost cannot scale with
+// memory-store size.
 func selectorRequest(manifest []TypedMemory, input string, recentTools []string, surfaced []string) model.ChatRequest {
 	temp := 0.0
 	return model.ChatRequest{
 		Messages: []model.Message{
 			{Role: "system", Content: "You select which saved memories are relevant to the user's current message. Reply with ONLY a JSON array of memory names, e.g. [\"name-one\", \"name-two\"]. No other text."},
-			{Role: "user", Content: selectorPrompt(manifest, input, recentTools, surfaced)},
+			{Role: "user", Content: selectorPrompt(selectorCandidates489(manifest, input), input, recentTools, surfaced)},
 		},
 		MaxTokens:   maxSelectorTokens,
 		Temperature: &temp,
