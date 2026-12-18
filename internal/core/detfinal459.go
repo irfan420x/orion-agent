@@ -53,7 +53,21 @@ var chainClickSearchIntent459 = regexp.MustCompile(`(?i)\b(?:click|clicking|pres
 // open-only "open the results page and tell me its title"
 // innocents stay false; a false positive only withholds
 // the deterministic final, never refuses or synthesizes.
-var chainResultsPage484 = regexp.MustCompile(`(?i)\b(?:go|get|take\s+me|navigate|head|move|proceed|continue|jump)\b[^.]{0,30}?\bresults?\s+page\b|\blog\s*in\s+koro\b`)
+var chainResultsPage484 = regexp.MustCompile(`(?i)\b(?:go|get|take\s+me|navigate|head|move|proceed|continue|jump)\b[^.]{0,30}?\bresults?\s+page\b|\blog[\s-]*in\s+kor(?:o|en)\b|\bresults?\s+page\s*-?\s*e\s+jao\b`)
+
+// chainResultsPageWeak493 covers the Vega union485 residual
+// (f6e93034): "show me / bring up / visit the results page"
+// missed chainIntent459, same false-Verified homepage class.
+// These verbs are weak/open-like and overlap title-report
+// innocents, so they count only when the turn carries no
+// title-report ask at all — "show me the results page
+// title" and "visit the results page and tell me its title"
+// stay false, consistent with the open-results-page+title
+// pin. A false positive only withholds the deterministic
+// final, never refuses or synthesizes.
+var chainResultsPageWeak493 = regexp.MustCompile(`(?i)\b(?:show\s+me|bring\s+up|visit)\b[^.]{0,30}?\bresults?\s+page\b`)
+
+var chainTitleReport493 = regexp.MustCompile(`(?i)\btitle\b`)
 
 // chainIntent459 reports whether the owner input asks for
 // any type/click/search action, armed or not, extracted or
@@ -62,6 +76,10 @@ func chainIntent459(input string) bool {
 	if chainForceIntent404(input) || chainTypeIntent427(input) ||
 		chainTypeIntent429(input) || chainClickSearchIntent459.MatchString(input) ||
 		chainResultsPage484.MatchString(input) {
+		return true
+	}
+	if chainResultsPageWeak493.MatchString(input) &&
+		!chainTitleReport493.MatchString(input) {
 		return true
 	}
 	return strings.Contains(input, "ক্লিক") || strings.Contains(input, "চাপ") ||
