@@ -104,16 +104,27 @@ var chainScaffold429 = map[string]bool{
 	"দেখো": true, "জানাও": true, "হবে": true, "চাই": true,
 	"ডাকডাকগো": true, "গুগল": true, "ইউটিউব": true,
 	"ওয়েবসাইট": true, "হোমপেজ": true, "রেজাল্ট": true,
+	// r440: noun-সার্চ read-only residue (Vega f5f50f5f) must
+	// not become a generic-fallback value.
+	"রেজাল্টের": true, "ফলাফলের": true, "পড়ো": true,
+	"পড়ুন": true, "পড়ে": true,
 	"ফলাফল": true, "শিরোনাম": true, "কি": true, "কী": true,
 }
 
-var chainGenericIntent429 = regexp.MustCompile(`(?i)\b(?:type|typing|typed|enter|entering|write|writing|fill|put|input|query|likhe|likho|lekho|likhun|search\s+for|searching|search\s+kore|search\s+diye|look\s+for|looking\s+for)\b`)
+var chainGenericIntent429 = regexp.MustCompile(`(?i)\b(?:type|typing|typed|enter|entering|write|writing|fill|likhe|likho|lekho|likhun|search\s+for|searching|search\s+kore|search\s+diye|look\s+for|looking\s+for)\b`)
 
 // chainTypeIntent429 reports type/search intent for the generic
 // fallback and the click-only gate: a turn that wants typing
 // must never click-only synthesize with an empty box.
+// r441: put/input/query go through the noun-guarded
+// putInputQueryIntent441 — "click the input button" is
+// click-only innocent, its label leg must survive (Vega
+// 73eaad20 item 1). Find/value-before-field gate intent lives
+// in chainTypeIntent427, ORed at the synth gate; it must not
+// widen this generic-fallback intent ("look up it" -> "up").
 func chainTypeIntent429(input string) bool {
-	if chainGenericIntent429.MatchString(input) {
+	if chainGenericIntent429.MatchString(input) ||
+		putInputQueryIntent441(input) {
 		return true
 	}
 	lower := strings.ToLower(input)
@@ -223,28 +234,33 @@ func startsReport429(v string) bool {
 }
 
 // sanitizeLabel429 reduces a clause-sized label capture (the
-// whole instruction prefix before ক্লিক/click, containing a
-// domain or scaffolding) to its last token, the button word.
-// Short labels ("Log in", "Sign in with Google" has no
-// scaffolding/domain) pass through untouched.
+// whole instruction prefix before ক্লিক/click) to its last
+// token, the button word. r441 (Vega 9637f1e6): only a
+// domain/URL capture, or a clearly clause-sized one (>5
+// tokens, scaffolding-majority), reduces — multiword button
+// labels ("Sign in with Google", "Log in to your account")
+// pass through untouched even though they contain scaffolding
+// words (in/with/to/your).
 func sanitizeLabel429(l string) string {
 	fields := strings.Fields(l)
-	if len(fields) <= 3 && !strings.Contains(l, ".com") &&
-		!strings.Contains(l, "://") {
+	if len(fields) == 0 {
 		return l
 	}
-	clause := strings.Contains(l, ".com") || strings.Contains(l, "://")
-	if !clause {
-		for _, f := range fields {
-			if chainScaffold429[strings.ToLower(
-				strings.Trim(f, `"'“”.,;:!?`))] {
-				clause = true
-				break
-			}
+	if strings.Contains(l, ".com") || strings.Contains(l, "://") {
+		return strings.Trim(fields[len(fields)-1], `"'“”.,;:!?`)
+	}
+	if len(fields) <= 5 {
+		return l
+	}
+	scaffold := 0
+	for _, f := range fields {
+		if chainScaffold429[strings.ToLower(
+			strings.Trim(f, `"'“”.,;:!?`))] {
+			scaffold++
 		}
 	}
-	if !clause || len(fields) == 0 {
-		return l
+	if scaffold*2 <= len(fields) {
+		return l // real multiword label, not a clause
 	}
 	return strings.Trim(fields[len(fields)-1], `"'“”.,;:!?`)
 }

@@ -1,5 +1,9 @@
 package core
 
+// r440 chaindetfix440: bare "type token <value>" is typed-
+// value context too (Vega f5f50f5f FIX-NEEDED); "search for
+// token prices" still synthesizes (search is not a type verb).
+//
 // r423 lane A chaindet423: Atlas 96eccab8 live fail — costtrim420
 // deployed c51391dc, plain navigate refused -> navigate -> repeat
 // deduped -> ceiling 27538, type/click/title NOT done. Refusal
@@ -32,7 +36,7 @@ import (
 // a short window by a strong secret term ("type my password",
 // "enter the otp"). A bare mention elsewhere ("needs no password",
 // budget "tokens") does not refuse.
-var chainSecretTyped423 = regexp.MustCompile(`(?i)\b(?:type|typing|enter|entering|fill|write|writing|input|submit)\b[^.!?\n]{0,32}?\b(?:password|passwd|otp|one[- ]time(?:\s+code)?|pin\s+code|secret|api[ _-]?key|credential)s?\b|\b(?:type|typing|enter|entering|fill|write|writing|input|submit)\b[^.!?\n]{0,24}?\b(?:my|the|your|a|an)\s+token\b|\btoken\s*(?:is|:|=)`)
+var chainSecretTyped423 = regexp.MustCompile(`(?i)\b(?:type|typing|enter|entering|fill|write|writing|input|submit)\b[^.!?\n]{0,32}?\b(?:password|passwd|otp|one[- ]time(?:\s+code)?|pin\s+code|secret|api[ _-]?key|credential)s?\b|\b(?:type|typing|enter|entering|fill|write|writing|input|submit)\b[^.!?\n]{0,24}?\b(?:my|the|your|a|an)\s+token\b|\b(?:type|typing|enter|entering|fill|write|writing|input|submit)\s+token\b|\btoken\s*(?:is|:|=)`)
 
 var chainSecretValue423 = regexp.MustCompile(`(?i)\b(?:password|passwd|otp|one[- ]time(?:\s+code)?|pin\s+code|secret|api[ _-]?key|credential)s?\b|পাসওয়ার্ড`)
 

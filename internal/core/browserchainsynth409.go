@@ -80,7 +80,7 @@ var (
 	chainSynthFieldFirst412 = regexp.MustCompile(`(?is)\b(?:type|typing|fill|enter|entering|write|writing)\b\s+(?:(?:in|into|on)\s+)?(?:the\s+)?(?:search\s+box|search\s+field|box|field|input)\b\s*(?:with\s+|:\s*)?(.+)$`)
 	chainSynthSearchVerb412 = regexp.MustCompile(`(?is)\bsearch\b\s+(.+)$`)
 	chainSynthLabelVerb409  = regexp.MustCompile(`(?is)\b(?:click|clicking|press|pressing)\b\s*:?\s*(?:on\s+)?(?:the\s+)?(.+)$`)
-	chainSynthValueCut409   = regexp.MustCompile(`(?i)\s+(?:and|then)\s+(?:click|clicking|press|pressing|submit|tell|report|read)\b|\s*[,;]\s*(?:click|clicking|press|pressing|submit)\b|\s+(?:in|into|on)\s+(?:the\s+)?(?:search\s+box|search\s+field|box|field)\b|\s+(?:on|in)\s+(?:duckduckgo\.com|duckduckgo|google|youtube)\b|[.!?\n]`)
+	chainSynthValueCut409   = regexp.MustCompile(`(?i)\s+(?:and|then)\s+(?:click|clicking|press|pressing|submit|tell|report|read)\b|\s*[,;]\s*(?:click|clicking|press|pressing|submit|tell|report|read)\b|\s+(?:in|into|on)\s+(?:the\s+)?(?:search\s+box|search\s+field|box|field)\b|\s+(?:on|in)\s+(?:duckduckgo\.com|duckduckgo|google|youtube)\b|[.!?\n]`)
 	chainSynthLabelCut409   = regexp.MustCompile(`(?i)\s+button\b|\s*[,;.]|\s+(?:and|then)\s+|\s+to\s+|\n`)
 )
 
@@ -304,11 +304,44 @@ func bengaliValueRest412(input string) (string, bool, bool) {
 				seg = seg[j+len(sep):]
 			}
 		}
-		if seg = strings.TrimSpace(seg); seg != "" {
+		seg = strings.TrimSpace(seg)
+		// r440 chaindetfix440 (Vega f5f50f5f): noun-সার্চ
+		// ("...খুলে সার্চ রেজাল্টের টাইটেল পড়ো", read-only) made
+		// the browser/site prefix the value: separators need a
+		// trailing space, so a seg-final খুলে/করে survived.
+		// Strip it, drop a leading ব্রাউজারে, and reject a seg
+		// that is only browser/site words — zero legs.
+		for {
+			trimmed := strings.TrimSpace(strings.TrimSuffix(
+				strings.TrimSuffix(seg, " খুলে"), " করে"))
+			trimmed = strings.TrimSpace(
+				strings.TrimPrefix(trimmed, "ব্রাউজারে "))
+			if trimmed == seg {
+				break
+			}
+			seg = trimmed
+		}
+		if seg != "" && !bengaliSiteOnly440(seg) {
 			return seg, verb.search, true
 		}
 	}
 	return "", false, false
+}
+
+// bengaliSiteOnly440 reports a Bengali value seg made only of
+// browser/site words ("duckduckgo.com", "ব্রাউজারে google") —
+// the noun-সার্চ prefix, never a query.
+func bengaliSiteOnly440(seg string) bool {
+	for _, f := range strings.Fields(strings.ToLower(seg)) {
+		switch strings.Trim(f, `"'“”.,;:!?()[]{}`) {
+		case "ব্রাউজারে", "ব্রাউজার", "browser", "the", "in", "খুলে", "করে",
+			"duckduckgo.com", "duckduckgo", "google.com", "google",
+			"youtube.com", "youtube":
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 // bengaliLabel412 extracts <label> from "<label> ক্লিক" /

@@ -139,20 +139,50 @@ stripped:
 // field context ("put X in the search box"); find/look up
 // require search context, so a read-only find never synthesizes
 // a type leg on an armed click turn.
+// nounRest441 reports a rest that is really the field/button
+// noun phrase after a noun-used verb ("click the input
+// button" -> rest "button", "click the input box" -> "box"):
+// r441 Vega 73eaad20 item 1, innocent click-only turns must
+// never synthesize a type leg typing "button".
+func nounRest441(rest string) bool {
+	fields := strings.Fields(strings.ToLower(rest))
+	for i := range fields {
+		fields[i] = strings.Trim(fields[i], `"'“”.,;:!?`)
+	}
+	if len(fields) > 0 && fields[0] == "the" {
+		fields = fields[1:]
+	}
+	if len(fields) == 0 {
+		return true
+	}
+	switch fields[0] {
+	case "button", "box", "field":
+		return true
+	}
+	return false
+}
+
 func putInputRest427(input string) (string, bool) {
 	lower := strings.ToLower(input)
-	if loc := chainPutInput427.FindStringSubmatchIndex(input); loc != nil {
+	for _, loc := range chainPutInput427.FindAllStringSubmatchIndex(input, -1) {
 		verb := strings.ToLower(strings.Fields(input[loc[0]:])[0])
+		rest := input[loc[2]:loc[3]]
+		if nounRest441(rest) {
+			continue // noun use, not a type verb (r441)
+		}
 		if verb != "put" || strings.Contains(lower, "search box") ||
 			strings.Contains(lower, "search field") ||
 			strings.Contains(lower, " box") {
-			return input[loc[2]:loc[3]], true
+			return rest, true
 		}
 	}
 	if strings.Contains(lower, "search") ||
 		strings.Contains(lower, "duckduckgo") ||
 		strings.Contains(lower, "google") {
-		if m := chainFind427.FindStringSubmatch(input); m != nil {
+		if m := chainFind427.FindStringSubmatch(input); m != nil &&
+			!nounRest441(m[1]) &&
+			!strings.HasSuffix(strings.ToLower(
+				strings.TrimSpace(m[1])), " button") {
 			return m[1], true
 		}
 	}
@@ -250,19 +280,55 @@ func banglishLabel427(input string) (string, bool) {
 // chainTypeIntent427 extends the typeVerb gate to the new
 // verbs so an unextractable value never click-only synthesizes.
 // "input" as a noun ("click the input button") is not intent.
+// r441 (Vega 73eaad20 item 2): find/look-up in search context
+// and the value-before-field shape are type intent too —
+// "find it on duckduckgo and click Search" and "something in
+// the search box, click Search" must not click-only fire on
+// an empty box.
 func chainTypeIntent427(input string) bool {
 	lower := strings.ToLower(input)
-	if strings.Contains(lower, " likhe") ||
-		strings.Contains(lower, " likho") ||
-		strings.Contains(lower, " type kore") ||
-		strings.Contains(lower, " search kore") {
+	for _, form := range []string{
+		" likhe", " likho", " lekho", " likhun",
+		" type kore", " type koro",
+		" search kore", " search koro",
+		" khuje", " khujo", " khujun",
+	} {
+		if strings.Contains(lower, form) {
+			return true
+		}
+	}
+	if _, ok := valueBeforeFieldRest427(input); ok {
+		// Value-before-field shape with a value-like clause
+		// (incl. pronoun placeholders the synth loop rejects);
+		// "click Search in the search box" clause-rejects and
+		// stays click-only innocent.
 		return true
 	}
+	if (strings.Contains(lower, "search") ||
+		strings.Contains(lower, "duckduckgo") ||
+		strings.Contains(lower, "google") ||
+		strings.Contains(lower, "youtube")) &&
+		chainFind427.MatchString(input) {
+		return true // find/look up in search context (r441)
+	}
+	return putInputQueryIntent441(input)
+}
+
+// putInputQueryIntent441 reports put/input/query used as a
+// type verb, noun uses excluded ("click the input button").
+// Shared by the gate (chainTypeIntent427) and the generic
+// fallback intent (chainTypeIntent429) — the generic fallback
+// must NOT inherit find/value-before-field intent, or its
+// scaffolding strip invents values ("look up it" -> "up").
+func putInputQueryIntent441(input string) bool {
+	lower := strings.ToLower(input)
 	for _, verb := range []string{"put", "input", "query"} {
 		for _, loc := range regexp.MustCompile(`\b`+verb+`\b\s+(\S+)`).
 			FindAllStringSubmatch(lower, -1) {
-			switch loc[1] {
-			case "box", "field", "button", "the":
+			switch strings.Trim(loc[1], `"'“”.,;:!?`) {
+			case "box", "field", "button":
+				continue // noun use (r441)
+			case "the":
 				if verb == "input" {
 					continue
 				}
@@ -271,4 +337,35 @@ func chainTypeIntent427(input string) bool {
 		}
 	}
 	return false
+}
+
+// chainArm441 arms pure put/input/query/likhe/find/value-
+// before-field forms with no click/search/type word (r441,
+// Vega 73eaad20 item 3): "put orion agent in the box, tell me
+// the title" / "input orion agent, tell me the title" never
+// armed, so extraction never ran and the chain never fired —
+// the chain-not-done class of Atlas 8c61b5c3 lean FAIL (exact
+// prompt UNVERIFIED). Context-gated (browser/search/box/field/
+// title/site) so innocent non-browser put/input stays unarmed;
+// noun uses are excluded by chainTypeIntent427. A false arm
+// costs at most the r404 refusal+escape on a plain navigate;
+// synthesis still needs extracted legs and the approval card
+// shows exactly what runs.
+func chainArm441(input string) bool {
+	lower := strings.ToLower(input)
+	ctx := browserIntent379(input)
+	if !ctx {
+		for _, w := range []string{
+			"search", "box", "field", "title", "browser",
+			"duckduckgo", "google", "youtube", ".com",
+			"bolo", "টাইটেল", "সার্চ",
+		} {
+			if strings.Contains(lower, w) ||
+				strings.Contains(input, w) {
+				ctx = true
+				break
+			}
+		}
+	}
+	return ctx && chainTypeIntent427(input)
 }

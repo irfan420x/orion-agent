@@ -74,6 +74,12 @@ type chainForceState struct {
 var chainForceVerb416 = regexp.MustCompile(`\b(?:search|searching|enter|entering|write|writing)\b`)
 
 func chainForceIntent404(input string) bool {
+	// r441: pure put/input/query/likhe/find/value-before-field
+	// forms arm too (chainArm441, context-gated), even with no
+	// click/search/type word for browserIntent379 to see.
+	if chainArm441(input) {
+		return true
+	}
 	if !browserIntent379(input) {
 		return false
 	}
