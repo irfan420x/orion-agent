@@ -52,7 +52,8 @@ func (t *browserTool) browserNavigateChain379b(ctx context.Context, conn browser
 		if a.ChainType379b() {
 			titleExempt = a.Value
 		}
-		snap, serr := t.sessionSnapshotTitleExempt389(ctx, conn, a.MaxChars, titleExempt)
+		textChars, elementCap := chainSnapshotCaps420(a)
+		snap, serr := t.sessionSnapshotCapped420(ctx, conn, textChars, titleExempt, elementCap)
 		if serr != nil {
 			return head + verdict + fmt.Sprintf(" Snapshot failed: %v", serr), nil
 		}

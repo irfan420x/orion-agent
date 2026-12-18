@@ -118,10 +118,12 @@ func TestToolSearchFindsDeferred(t *testing.T) {
 	if !contains(names, "cron_schedule") {
 		t.Fatalf("SearchDeferred(schedule a reminder) = %v, want cron_schedule among them", names)
 	}
-	// A core tool is never a search hit: it is already visible.
+	// r420: an exact core name reveals only that tool (escape
+	// when post-browser narrowing dropped the core catalogue);
+	// it must not surface unrelated deferred tools.
 	found = reg.SearchDeferred("web_search", 5)
-	if len(found) != 0 {
-		t.Fatalf("SearchDeferred(web_search) = %v, want none (core tools are already visible)", toolNames(found))
+	if len(found) != 1 || found[0].Name() != "web_search" {
+		t.Fatalf("SearchDeferred(web_search) = %v, want exactly [web_search]", toolNames(found))
 	}
 	if found := reg.SearchDeferred("zzzznothing", 5); len(found) != 0 {
 		t.Fatalf("SearchDeferred(zzzznothing) = %v, want none", toolNames(found))

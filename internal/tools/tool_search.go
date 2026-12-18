@@ -128,10 +128,10 @@ func (r *Registry) DeferredDefinitions() []model.ToolDefinition {
 // definitions (tool_search("launch") also revealed browser+input:
 // 3073-token result, 3149 tokens/call of definitions). A purpose
 // phrase still discovers multiple candidates below.
-// An exact core-tool name matches nothing: the tool is already
-// visible, so there is nothing to reveal — a query of "web_search"
-// must not surface an unrelated deferred tool whose description
-// happens to contain "web" or "search". Matching is otherwise by
+// An exact tool name (core or deferred, r420) reveals only that
+// tool — a query of "web_search" must not surface an unrelated
+// deferred tool whose description happens to contain "web" or
+// "search". Matching is otherwise by
 // word: every query word must appear in the tool's name or
 // description (a name hit weighs more than a description hit), so
 // "schedule a reminder" finds cron_schedule and "take a
@@ -143,14 +143,15 @@ func (r *Registry) SearchDeferred(query string, limit int) []Tool {
 	if limit <= 0 {
 		limit = maxToolSearchResults
 	}
-	// Exact core-tool name: already visible, nothing to reveal.
-	if IsCoreTool(strings.TrimSpace(query)) {
-		return nil
-	}
-	// Exact deferred-tool name: reveal only that tool.
+	// Exact tool name: reveal only that tool. Core tools are
+	// included (r420): post-browser steps narrow definitions to
+	// tool_search + revealed, so an exact core name must reveal
+	// its definition back or the catalogue would be a dead end.
+	// When the core definition is already offered the reveal is
+	// a deduped no-op (core.toolDefinitions).
 	if folded := permissions.NormalizeToolName(query); folded != "" {
 		for _, t := range r.List() {
-			if !IsCoreTool(t.Name()) && permissions.NormalizeToolName(t.Name()) == folded {
+			if permissions.NormalizeToolName(t.Name()) == folded {
 				return []Tool{t}
 			}
 		}

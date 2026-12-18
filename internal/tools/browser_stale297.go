@@ -80,9 +80,16 @@ func capBrowserIdentityField297(s string, max int) string {
 // a selector) are bound; duplicate selectors keep the first
 // identity, matching querySelector first-match semantics.
 func (t *browserTool) registerBrowserSnapshot297(chatID int64, origin string, snap sessionSnapshot) {
+	t.registerBrowserSnapshotCapped420(chatID, origin, snap, maxSnapshotElements)
+}
+
+// registerBrowserSnapshotCapped420 binds only the first
+// elementCap elements — exactly the ones the capped snapshot
+// output showed (r420).
+func (t *browserTool) registerBrowserSnapshotCapped420(chatID int64, origin string, snap sessionSnapshot, elementCap int) {
 	elements := make(map[string]browserElementIdentity297)
 	for i, el := range snap.Elements {
-		if i >= maxSnapshotElements {
+		if i >= elementCap {
 			break
 		}
 		selector := capBrowserIdentityField297(el.Selector, 2048)

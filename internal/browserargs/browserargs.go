@@ -87,7 +87,11 @@ type Args struct {
 	// Selector stays empty; the card names the fallback.
 	DefaultSelector406 bool
 	MaxChars           int
-	WaitMs             int
+	// MaxCharsExplicit marks a caller-supplied max_chars (r420):
+	// default-only result caps must never override an explicit
+	// request for more page text.
+	MaxCharsExplicit bool
+	WaitMs           int
 }
 
 // IsSession reports whether the call drives the operator's
@@ -232,6 +236,7 @@ func Parse(raw []byte) (Args, error) {
 			return Args{}, fmt.Errorf("max_chars must be between 1 and %d", MaxMaxChars)
 		}
 		a.MaxChars = n
+		a.MaxCharsExplicit = true
 	}
 	switch a.Action {
 	case "extract", "auto", "navigate", "click", "type", "scroll":

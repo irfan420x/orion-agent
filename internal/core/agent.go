@@ -1258,6 +1258,16 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 			toolDefs = onlyBrowserToolDefs404(toolDefs)
 			stableTools = 0
 		}
+		if (flowActive || simpleBrowserFlow) && !forceFinalStep && !chainContinuationStep {
+			// r420: the step after an interactive/simple browser
+			// batch is answer-or-browser — the full core catalogue
+			// (<=4,168 wire tok) is dead weight there. Narrow to
+			// tool_search + revealed tools; exact tool_search
+			// reveals any core tool back (one step, only if the
+			// task actually leaves the browser).
+			toolDefs = narrowDefsAfterBrowser420(toolDefs, stableTools)
+			stableTools = 0
+		}
 		if withholdExpensive && !forceFinalStep {
 			// r314 P0-5 cheapest-evidence enforcement at the 75%
 			// tier: screenshot/ground cannot be chosen this step.

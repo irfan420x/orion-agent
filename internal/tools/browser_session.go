@@ -1215,6 +1215,13 @@ func (t *browserTool) sessionSnapshot(ctx context.Context, conn browserSessionCo
 // title-redaction exemption (r389): the chain-typed value.
 // Empty exemption is byte-identical to sessionSnapshot.
 func (t *browserTool) sessionSnapshotTitleExempt389(ctx context.Context, conn browserSessionConn, maxChars int, titleExempt string) (string, error) {
+	return t.sessionSnapshotCapped420(ctx, conn, maxChars, titleExempt, maxSnapshotElements)
+}
+
+// sessionSnapshotCapped420 is sessionSnapshotTitleExempt389 with
+// an interactive-element cap (r420 chain cost trim). The stale-297
+// registry binds only the elements actually shown.
+func (t *browserTool) sessionSnapshotCapped420(ctx context.Context, conn browserSessionConn, maxChars int, titleExempt string, elementCap int) (string, error) {
 	raw, err := conn.evaluate(ctx, browserSnapshotScriptTitleExempt389(t.deps.AccessMode, titleExempt))
 	if err != nil {
 		return "", t.sessionError("execution", "snapshot via %s: %v", conn.engine(), err)
@@ -1245,7 +1252,7 @@ func (t *browserTool) sessionSnapshotTitleExempt389(ctx context.Context, conn br
 	// a later click/type by selector refuses stale instead of
 	// landing on a same-origin retargeted control
 	// (browser_stale297.go). Supersedes any previous snapshot.
-	t.registerBrowserSnapshot297(chatIDFromContext(ctx), origin, snap)
+	t.registerBrowserSnapshotCapped420(chatIDFromContext(ctx), origin, snap, elementCap)
 	var b strings.Builder
 	fmt.Fprintf(&b, "Page: %s\n", stripURLSecrets(snap.URL))
 	fmt.Fprintf(&b, "Origin: %s (pass exactly this as expect_origin when clicking/typing/scrolling below)\n", origin)
@@ -1269,7 +1276,7 @@ func (t *browserTool) sessionSnapshotTitleExempt389(ctx context.Context, conn br
 	if len(snap.Elements) > 0 {
 		b.WriteString("\nInteractive elements (click by selector/text, type/scroll by selector):\n")
 		for i, el := range snap.Elements {
-			if i >= maxSnapshotElements {
+			if i >= elementCap {
 				break
 			}
 			label := sanitizeSessionField(el.Text, 120)
@@ -1287,6 +1294,9 @@ func (t *browserTool) sessionSnapshotTitleExempt389(ctx context.Context, conn br
 				fmt.Fprintf(&b, " href=%s", sanitizeSessionField(stripURLSecrets(el.Href), 512))
 			}
 			b.WriteString("\n")
+		}
+		if elementCap < maxSnapshotElements && len(snap.Elements) > elementCap {
+			fmt.Fprintf(&b, "[elements truncated: showing %d of %d; snapshot again for the full list]\n", elementCap, len(snap.Elements))
 		}
 	}
 	return strings.TrimRight(b.String(), "\n"), nil

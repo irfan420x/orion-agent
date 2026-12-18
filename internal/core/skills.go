@@ -245,9 +245,20 @@ func (a *Agent) toolDefinitions() []model.ToolDefinition {
 func (a *Agent) toolDefinitionsWithStable() ([]model.ToolDefinition, int) {
 	defs := a.tools.CoreDefinitions()
 	stable := len(defs)
+	seen := make(map[string]bool, len(defs))
+	for _, d := range defs {
+		seen[permissions.NormalizeToolName(d.Name)] = true
+	}
 	for _, name := range a.revealedToolNames() {
+		// r420: a revealed core tool (exact tool_search escape
+		// after post-browser narrowing) is already in the core
+		// prefix — never offer it twice.
+		if seen[permissions.NormalizeToolName(name)] {
+			continue
+		}
 		if t, ok := a.tools.Get(name); ok {
 			defs = append(defs, t.Definition())
+			seen[permissions.NormalizeToolName(name)] = true
 		}
 	}
 	active, ok := a.activeSkillState()
