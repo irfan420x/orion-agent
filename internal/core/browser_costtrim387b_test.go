@@ -54,8 +54,15 @@ func TestBrowserRevealAckCompact387b(t *testing.T) {
 	if err != nil {
 		t.Fatalf("registry tool_search: %v", err)
 	}
-	if saved := len(full) - len(res.Text); saved < 3000 {
-		t.Errorf("saving = %d chars (full %d, ack %d), want >=3000", saved, len(full), len(res.Text))
+	// r509 ackthresh509 (Vega union390 residual 1): the old absolute
+	// >=3000 threshold went stale when desclean388b shrank the
+	// definition (4149 -> 2708 chars); saving fell to ~2679 with the
+	// ack unchanged at 122. Pin the durable invariant instead: the
+	// ack must save at least 85% of the full result AND at least
+	// 2000 chars (~500 tok/step) so the saving stays material even
+	// as the definition keeps shrinking.
+	if saved := len(full) - len(res.Text); saved < 2000 || saved*100 < len(full)*85 {
+		t.Errorf("saving = %d chars (full %d, ack %d), want >=2000 and >=85%% of full", saved, len(full), len(res.Text))
 	} else {
 		t.Logf("browser reveal: full %d chars -> ack %d chars, saved %d chars (~%d tok/step resent)", len(full), len(res.Text), saved, saved/4)
 	}
