@@ -308,7 +308,11 @@ func sanitizeLabel429(l string) string {
 			fields = fields[:len(fields)-1]
 			continue
 		case "now":
+			// r536 (Vega 993486f8 residual 5): repeated
+			// trailing now is instruction duplication,
+			// collapse to the single CTA now.
 			if norm524(fields[len(fields)-2]) == "please" ||
+				norm524(fields[len(fields)-2]) == "now" ||
 				len(fields) > 5 {
 				fields = fields[:len(fields)-1]
 				continue
@@ -349,6 +353,11 @@ func sanitizeLabel429(l string) string {
 // head, out/off heads join the auth set, and a later purpose
 // " to " cuts even after a keep ("...your account to
 // continue" -> "...your account").
+// r536 (Vega 993486f8 residuals 1-4): plural account nouns,
+// lowercase service targets ("facebook"), possessive + any
+// noun ("our newsletter") and the + account-class noun keep;
+// the keep is BOUNDED to the noun phrase, trailing words drop
+// ("my account settings" -> "my account").
 func cutLabelTo516(l string) string {
 	fields := strings.Fields(l)
 	for i, f := range fields {
@@ -359,14 +368,19 @@ func cutLabelTo516(l string) string {
 		switch head {
 		case "log in", "sign in", "sign up", "log on", "sign on",
 			"log out", "sign out", "log off", "sign off":
-			if keepAuthRemainder524(fields[i+1:]) {
-				for j := i + 1; j < len(fields); j++ {
+			if n := keepAuthRemainder536(fields[i+1:]); n > 0 {
+				end := i + 1 + n
+				for j := i + 1; j < end && j < len(fields); j++ {
 					if strings.EqualFold(fields[j], "to") &&
 						j < len(fields)-1 {
-						return strings.Join(fields[:j], " ")
+						end = j
+						break
 					}
 				}
-				return l // real label, not a purpose clause
+				if end > len(fields) {
+					end = len(fields)
+				}
+				return strings.Join(fields[:end], " ")
 			}
 		}
 		return strings.Join(fields[:i], " ")
@@ -374,28 +388,58 @@ func cutLabelTo516(l string) string {
 	return l
 }
 
-// keepAuthRemainder524 reports an auth "to" remainder that is
-// label text: possessive/demonstrative + account-class noun
-// ("your account", "our dashboard"), or a proper noun
-// ("Facebook"). r524, Vega 52486ebd residuals 2+3.
-func keepAuthRemainder524(rest []string) bool {
+func accountClass536(tok string) bool {
+	switch strings.ToLower(strings.Trim(tok, `"'“”.,;:!?`)) {
+	case "account", "accounts", "profile", "profiles",
+		"dashboard", "dashboards", "workspace", "workspaces":
+		return true
+	}
+	return false
+}
+
+// keepAuthRemainder536 returns how many remainder tokens are
+// label text (0 = purpose clause, cut): possessive/
+// demonstrative + noun ("your accounts", "our newsletter",
+// optionally + account-class noun "your facebook account"),
+// the + account-class noun, or a service/target token in any
+// case ("Facebook", "facebook", optionally + account-class
+// noun). Purpose-verb heads ("to continue/view/see") and
+// the/a/an + non-account noun ("the newsletter", r524) cut.
+func keepAuthRemainder536(rest []string) int {
 	if len(rest) == 0 {
-		return false
+		return 0
 	}
-	switch strings.ToLower(rest[0]) {
+	norm := func(s string) string {
+		return strings.ToLower(strings.Trim(s, `"'“”.,;:!?`))
+	}
+	switch norm(rest[0]) {
 	case "your", "my", "our", "this", "that":
-		if len(rest) < 2 {
-			return false
+		if len(rest) < 2 || norm(rest[1]) == "to" {
+			return 0
 		}
-		switch strings.ToLower(strings.Trim(
-			rest[1], `"'“”.,;:!?`)) {
-		case "account", "profile", "dashboard", "workspace":
-			return true
+		if len(rest) >= 3 && accountClass536(rest[2]) {
+			return 3
 		}
-		return false
-	case "the", "a", "an":
-		return false
+		return 2
+	case "the":
+		if len(rest) >= 2 && accountClass536(rest[1]) {
+			return 2
+		}
+		return 0
+	case "a", "an", "it":
+		return 0
 	}
-	// Proper noun: ASCII capital initial ("Facebook", "Gmail").
-	return rest[0][0] >= 'A' && rest[0][0] <= 'Z'
+	// Purpose verbs are clauses, never the target name.
+	switch norm(rest[0]) {
+	case "continue", "see", "view", "access", "manage",
+		"check", "get", "start", "begin", "finish",
+		"complete", "read", "watch", "use", "update",
+		"change", "edit", "buy", "shop", "join",
+		"register", "open", "visit", "go", "proceed":
+		return 0
+	}
+	if len(rest) >= 2 && accountClass536(rest[1]) {
+		return 2
+	}
+	return 1
 }
