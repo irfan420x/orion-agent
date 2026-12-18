@@ -28,6 +28,12 @@ package core
 // byte-identical. Model-emitted chains and read-only turns are
 // untouched.
 //
+// r412: Atlas e1b3cdac — synth deployed but not triggering.
+// Refusal firing proves armed+plain-key, so extraction was
+// empty: verb-first English only. Field-first, bare search
+// verb and Bengali value/label-first phrasings now extract;
+// armed-but-empty logs (no input echo) in agent.go.
+//
 // Security: value/label come from the owner's own input only,
 // never page/model text; secret-looking input (password/otp/
 // pin/token/...) is never synthesized; caps mirror browserargs
@@ -50,10 +56,15 @@ type chainSynth409 struct {
 // Go RE2 has no lookahead, so extraction is verb+rest regex
 // plus delimiter cutting in code (cutSynth409).
 var (
-	chainSynthValueVerb409 = regexp.MustCompile(`(?is)\b(?:type|fill|enter|search\s+for)\b\s+(?:in\s+)?(.+)$`)
-	chainSynthLabelVerb409 = regexp.MustCompile(`(?is)\b(?:click|press)\b\s+(?:on\s+)?(?:the\s+)?(.+)$`)
-	chainSynthValueCut409  = regexp.MustCompile(`(?i)\s+(?:and|then)\s+(?:click|press|submit|tell|report|read)\b|\s*[,;]\s*(?:click|press|submit)\b|\s+(?:in|into|on)\s+(?:the\s+)?(?:search\s+box|search\s+field|box|field)\b|[.!?\n]`)
-	chainSynthLabelCut409  = regexp.MustCompile(`(?i)\s+button\b|\s*[,;.]|\s+(?:and|then)\s+|\s+to\s+|\n`)
+	chainSynthValueVerb409 = regexp.MustCompile(`(?is)\b(?:type|typing|fill|enter|write|search\s+for)\b\s+(?:in\s+)?(.+)$`)
+	// r412: field-first phrasing (Atlas e1b3cdac armed-but-empty:
+	// "type in the search box <value>" captured the field and was
+	// rejected, discarding the label too).
+	chainSynthFieldFirst412 = regexp.MustCompile(`(?is)\b(?:type|typing|fill|enter|write)\b\s+(?:(?:in|into|on)\s+)?(?:the\s+)?(?:search\s+box|search\s+field|box|field|input)\b\s*(?:with\s+|:\s*)?(.+)$`)
+	chainSynthSearchVerb412 = regexp.MustCompile(`(?is)\bsearch\b\s+(.+)$`)
+	chainSynthLabelVerb409  = regexp.MustCompile(`(?is)\b(?:click|press)\b\s+(?:on\s+)?(?:the\s+)?(.+)$`)
+	chainSynthValueCut409   = regexp.MustCompile(`(?i)\s+(?:and|then)\s+(?:click|press|submit|tell|report|read)\b|\s*[,;]\s*(?:click|press|submit)\b|\s+(?:in|into|on)\s+(?:the\s+)?(?:search\s+box|search\s+field|box|field)\b|\s+(?:on|in)\s+(?:duckduckgo\.com|duckduckgo|google|youtube)\b|[.!?\n]`)
+	chainSynthLabelCut409   = regexp.MustCompile(`(?i)\s+button\b|\s*[,;.]|\s+(?:and|then)\s+|\s+to\s+|\n`)
 )
 
 // cutSynth409 takes the text after a verb: a quoted span keeps
@@ -91,8 +102,25 @@ func extractChainSynth409(input string) chainSynth409 {
 		}
 	}
 	var out chainSynth409
+	// r412 candidate value rests, most specific first: field-first,
+	// verb-first, bare search verb, Bengali value-first
+	// (<value> টাইপ/লিখে). First candidate that survives the
+	// reject guards wins.
+	var rests []string
+	if m := chainSynthFieldFirst412.FindStringSubmatch(input); m != nil {
+		rests = append(rests, m[1])
+	}
 	if m := chainSynthValueVerb409.FindStringSubmatch(input); m != nil {
-		v := cutSynth409(m[1], chainSynthValueCut409)
+		rests = append(rests, m[1])
+	}
+	if rest, ok := searchVerbRest412(input); ok {
+		rests = append(rests, rest)
+	}
+	if rest, ok := bengaliValueRest412(input); ok {
+		rests = append(rests, rest)
+	}
+	for _, rest := range rests {
+		v := cutSynth409(rest, chainSynthValueCut409)
 		v = strings.TrimSpace(strings.Trim(v, `"'“”`))
 		v = strings.TrimSuffix(v, " please")
 		// Reject captures that are really the field, a pronoun
@@ -103,9 +131,13 @@ func extractChainSynth409(input string) chainSynth409 {
 		case strings.Contains(lv, "search box") || strings.Contains(lv, "search field"):
 		case lv == "the" || lv == "it" || lv == "something" || lv == "anything":
 		case strings.Contains(lv, " click") || strings.Contains(lv, " then "):
+		case strings.Contains(lv, "ক্লিক") || strings.Contains(lv, "টাইপ"):
 		case hasSynthControl409(v):
 		default:
 			out.value = v
+		}
+		if out.value != "" {
+			break
 		}
 	}
 	if m := chainSynthLabelVerb409.FindStringSubmatch(input); m != nil {
@@ -120,14 +152,94 @@ func extractChainSynth409(input string) chainSynth409 {
 			out.label = l
 		}
 	}
+	if out.label == "" {
+		// r412 Bengali label-first: <label> ক্লিক / <label> বাটনে ক্লিক.
+		if l, ok := bengaliLabel412(input); ok && len(l) <= 192 &&
+			!hasSynthControl409(l) {
+			out.label = l
+		}
+	}
 	// A click label alone synthesizes a click-only chain only
 	// when no type verb was present: type intent with an
 	// unextractable value must fall back, never click empty.
 	// A value alone synthesizes a type-only chain.
-	if chainSynthValueVerb409.MatchString(input) && out.value == "" {
+	typeVerb := chainSynthValueVerb409.MatchString(input) ||
+		chainSynthFieldFirst412.MatchString(input) ||
+		strings.Contains(input, "টাইপ") || strings.Contains(input, "লিখ")
+	if typeVerb && out.value == "" {
 		return chainSynth409{}
 	}
 	return out
+}
+
+// searchVerbRest412 returns the text after a bare "search" verb
+// ("search orion agent and click Search"). A "search" that is
+// really the click label or the field (click Search, the Search
+// button, search box) is skipped: RE2 has no lookbehind, so the
+// preceding/following word is checked in code.
+func searchVerbRest412(input string) (string, bool) {
+	for _, loc := range chainSynthSearchVerb412.FindAllStringSubmatchIndex(input, -1) {
+		rest := input[loc[2]:loc[3]]
+		first := strings.ToLower(strings.Fields(rest + " ")[0])
+		if first == "box" || first == "field" || first == "button" ||
+			first == "for" {
+			continue
+		}
+		before := strings.ToLower(strings.TrimSpace(input[:loc[0]]))
+		if strings.HasSuffix(before, "click") ||
+			strings.HasSuffix(before, "press") ||
+			strings.HasSuffix(before, " the") {
+			continue
+		}
+		return rest, true
+	}
+	return "", false
+}
+
+// bengaliValueRest412 extracts <value> from Bengali value-first
+// phrasing: "<value> টাইপ করে" / "<value> লিখে". The value is the
+// last clause before the verb (after খুলে/করে/comma), quoted or
+// bare; returned as a rest for cutSynth409.
+func bengaliValueRest412(input string) (string, bool) {
+	for _, verb := range []string{" টাইপ", " লিখে", " লিখুন", " লেখো"} {
+		i := strings.Index(input, verb)
+		if i < 0 {
+			continue
+		}
+		seg := input[:i]
+		for _, sep := range []string{"খুলে ", "করে ", ", ", "। "} {
+			if j := strings.LastIndex(seg, sep); j >= 0 {
+				seg = seg[j+len(sep):]
+			}
+		}
+		if seg = strings.TrimSpace(seg); seg != "" {
+			return seg, true
+		}
+	}
+	return "", false
+}
+
+// bengaliLabel412 extracts <label> from "<label> ক্লিক" /
+// "<label> বাটনে ক্লিক": the last clause before ক্লিক, minus a
+// trailing বাটনে/বাটন.
+func bengaliLabel412(input string) (string, bool) {
+	i := strings.Index(input, " ক্লিক")
+	if i < 0 {
+		return "", false
+	}
+	seg := input[:i]
+	for _, sep := range []string{"করে ", ", ", "। "} {
+		if j := strings.LastIndex(seg, sep); j >= 0 {
+			seg = seg[j+len(sep):]
+		}
+	}
+	seg = strings.TrimSpace(seg)
+	seg = strings.TrimSuffix(seg, " বাটনে")
+	seg = strings.TrimSuffix(seg, " বাটন")
+	if seg == "" || strings.Contains(seg, "টাইপ") {
+		return "", false
+	}
+	return strings.TrimSpace(strings.Trim(seg, `"'“”`)), true
 }
 
 func hasSynthControl409(s string) bool {

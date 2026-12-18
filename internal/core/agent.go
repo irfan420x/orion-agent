@@ -914,6 +914,11 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 		// owner's own input for deterministic chain synthesis
 		// (browserchainsynth409.go).
 		turnState.cs = extractChainSynth409(input)
+		if turnState.cs.value == "" && turnState.cs.label == "" {
+			// r412: armed-but-empty was invisible live (Atlas
+			// e1b3cdac). Log lengths only, never input text.
+			a.logf("chain-synth armed but no owner value/label extracted (input %d bytes); plain navigate will fall back to chain-force refusal+escape", len(input))
+		}
 	}
 	if a.preRevealBrowser379(input) {
 		messages = append(messages, model.Message{Role: "system", Content: browserFirstActionSteer379})
