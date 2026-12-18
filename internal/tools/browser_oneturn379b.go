@@ -240,6 +240,14 @@ const browserChainWait383bScript = `/*chainwait383b*/ JSON.stringify({u:location
 // not answering; urlUnchanged when polls answered but the URL
 // never left the pre-click URL. Both false = settled (or the
 // wait could not run and the snapshot surfaces the real state).
+//
+// r492 lane A (lean385 item 4): a same-URL reload (submit-to-
+// same-URL) polls {u:<same>, r:"loading"} and never sets
+// navigated, so expiry used to mislabel a loading page
+// urlUnchanged and a completed reload still hinted URL-unchanged
+// (wasted snapshot-again step). sawLoading/lastLoading fix both:
+// expiry while loading is stillLoading; loading-then-stable-
+// complete on the same URL is settled.
 func browserChainWait383b(ctx context.Context, conn browserSessionConn, preClickURL string) (bool, bool) {
 	if preClickURL == "" {
 		return false, false
@@ -247,6 +255,7 @@ func browserChainWait383b(ctx context.Context, conn browserSessionConn, preClick
 	navDeadline := time.Now().Add(browserChainWait383bNavBudget)
 	loadDeadline := navDeadline
 	navigated, sawErr, lastErr := false, false, false
+	sawLoading, lastLoading := false, false
 	lastURL, stable := "", 0
 	for {
 		raw, err := conn.evaluate(ctx, browserChainWait383bScript)
@@ -270,6 +279,10 @@ func browserChainWait383b(ctx context.Context, conn browserSessionConn, preClick
 				return false, false // undecodable: snapshot surfaces the real state
 			}
 			lastErr = false
+			lastLoading = res.R == "loading"
+			if lastLoading {
+				sawLoading = true
+			}
 			if res.U == lastURL {
 				stable++
 			} else {
@@ -283,7 +296,10 @@ func browserChainWait383b(ctx context.Context, conn browserSessionConn, preClick
 				return false, false
 			}
 			if !navigated && !sawErr && stable >= browserURLSettle390StablePolls && res.R != "loading" {
-				return false, true
+				// r492: loading seen then complete on the same
+				// URL = reload finished, settled — no false
+				// URL-unchanged hint.
+				return false, !sawLoading
 			}
 		}
 		deadline := navDeadline
@@ -291,10 +307,10 @@ func browserChainWait383b(ctx context.Context, conn browserSessionConn, preClick
 			deadline = loadDeadline
 		}
 		if time.Now().After(deadline) {
-			if navigated || lastErr {
+			if navigated || lastErr || lastLoading {
 				return true, false
 			}
-			return false, true
+			return false, !sawLoading
 		}
 		select {
 		case <-time.After(browserChainWait383bPoll):
