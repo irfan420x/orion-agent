@@ -1072,8 +1072,11 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 		// still fits under budget. Otherwise 50%/75% checkpoint
 		// steering once per tier, and at >=75% screenshot/ground
 		// definitions are withheld (cheapest evidence only).
+		// r418: used is browser work only (main + subagent);
+		// side-channel overhead must not eat this budget
+		// (simpleBrowserUsedSoFar, Atlas a5ba04bd).
 		if step > 0 && simpleBrowserFlow && a.simpleBrowserBudgetActive() {
-			used := a.ceilingUsedSoFar(usage)
+			used := a.simpleBrowserUsedSoFar(usage)
 			switch {
 			case used >= simpleBrowserBudgetTokens:
 				cerr := &TurnCeilingError{
@@ -1081,7 +1084,7 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 					Used:     used,
 					Messages: append([]model.Message(nil), messages...),
 				}
-				a.logf("step %d: simple browser budget: %d used >= %d; stopping before further spend", step+1, used, simpleBrowserBudgetTokens)
+				a.logf("step %d: simple browser budget: %d used >= %d (side %d excluded, r418); stopping before further spend", step+1, used, simpleBrowserBudgetTokens, a.sideChannelUsageSoFar().TotalTokens)
 				finishTurn(cerr)
 				return "", cerr
 			case lastPromptTokens > 0 && saturatingAdd(used, saturatingAdd(lastPromptTokens, lastPromptTokens)) >= simpleBrowserBudgetTokens:
@@ -1494,7 +1497,11 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 					}
 				}
 				if !pendingComplex {
-					if used := a.ceilingUsedSoFar(usage); used >= simpleBrowserBudgetTokens {
+					// r418: same browser-work-only total as
+					// the pre-step enforcement — side
+					// overhead excluded here too, or the
+					// backstop re-imposes the live failure.
+					if used := a.simpleBrowserUsedSoFar(usage); used >= simpleBrowserBudgetTokens {
 						cerr := &TurnCeilingError{
 							Ceiling:  simpleBrowserBudgetTokens,
 							Used:     used,

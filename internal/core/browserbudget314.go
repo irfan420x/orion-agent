@@ -46,6 +46,21 @@ package core
 // Honest bound: a 15k prompt floor cannot fit tool+final under 25k
 // (2 calls = 30k); enforcement then is one tool step + forced final,
 // overshoot bounded by one prompt — never the 65,536/131,072 run.
+//
+// r418 (Atlas a5ba04bd): the 25k enforcement total is browser work
+// only — main loop + subagent (simpleBrowserUsedSoFar), NOT the
+// side-channel leg. Live chainfirst416 retest hit ceiling
+// 26,699/25,000 with side=13,329: main-loop work was 13,370, but
+// mechanical overhead the browser task did not choose and cannot
+// shed (memory-selector side-query, auto-compaction summariser,
+// background extraction folded in from the previous turn) ate
+// over half the budget and stopped the turn before type/click/
+// title. Side spend stays fully counted in TurnFinished/footer,
+// the daily budget check, and the general per-turn ceiling +
+// hard stop (ceilingUsedSoFar unchanged) — only this budget stops
+// charging overhead to the browser task. Aux-vision tool usage
+// also rides the side leg, but only ground/screenshot produce it
+// and both are complex-flow, never inside this budget.
 
 import (
 	"encoding/json"
@@ -71,6 +86,18 @@ const (
 // word and is respected exactly, like the r289 grace.
 func (a *Agent) simpleBrowserBudgetActive() bool {
 	return a == nil || a.cfg == nil || a.cfg.PerTurnTokenCeiling == 0
+}
+
+// simpleBrowserUsedSoFar is the r314 enforcement total: main-loop
+// usage plus the subagent leg (delegated work the turn chose),
+// saturating like ceilingUsedSoFar. The side-channel leg is
+// deliberately excluded (r418, see header): selector/compaction/
+// extraction overhead must not eat the browser turn's 25,000
+// budget. Every other accounting surface — TurnFinished total
+// and SideTokens breakout, daily budget, general ceiling —
+// still counts side spend in full.
+func (a *Agent) simpleBrowserUsedSoFar(usage model.Usage) int {
+	return saturatingAdd(usage.TotalTokens, a.subagentUsageSoFar())
 }
 
 // browserActionOf extracts the folded browser action from call
