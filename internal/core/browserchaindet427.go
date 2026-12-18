@@ -388,26 +388,52 @@ func putInputQueryIntent441(input string) bool {
 // now needs a stronger browser signal: search/search-box/
 // field/browser/site, or the title-report shape ("tell me
 // the title" / "title bolo" / "page title").
+// r508 (Vega 66695280 union444 item 2): the title-report shape
+// alone is still too weak when the put/query/input object is
+// definite-article-led — "put the book in the box, tell me the
+// title" / "query the database, tell me the title" armed and
+// extraction invented the physical/system object as the type
+// value. Weak context (title-report/bolo only, no search/
+// field/browser/site signal) no longer arms that class;
+// bare-value real forms ("put orion agent in the box, tell me
+// the title") and strong-context forms still arm.
+var chainDefiniteObject508 = regexp.MustCompile(`\b(?:put|query|input)\s+the\b`)
+
 func chainArm441(input string) bool {
 	lower := strings.ToLower(input)
-	ctx := browserIntent379(input)
-	if !ctx {
+	strong := browserIntent379(input)
+	if !strong {
 		// r462 (Vega a83edd3e item 4): bare website/webpage
 		// dropped — a location noun, not a browser-task
 		// signal; it armed innocents ("query the database
 		// on the website") and helped no real extraction.
 		for _, w := range []string{
 			"search", "field", "browser",
-			"duckduckgo", "google", "youtube", ".com",
-			"tell me the title", "title bolo", "page title",
-			"bolo", "টাইটেল", "সার্চ",
+			"duckduckgo", "google", "youtube", ".com", "সার্চ",
 		} {
 			if strings.Contains(lower, w) ||
 				strings.Contains(input, w) {
-				ctx = true
+				strong = true
 				break
 			}
 		}
 	}
-	return ctx && chainTypeIntent427(input)
+	if strong {
+		return chainTypeIntent427(input)
+	}
+	weak := false
+	for _, w := range []string{
+		"tell me the title", "title bolo", "page title",
+		"bolo", "টাইটেল",
+	} {
+		if strings.Contains(lower, w) ||
+			strings.Contains(input, w) {
+			weak = true
+			break
+		}
+	}
+	if !weak || chainDefiniteObject508.MatchString(lower) {
+		return false
+	}
+	return chainTypeIntent427(input)
 }
