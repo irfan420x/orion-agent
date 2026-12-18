@@ -123,7 +123,13 @@ var chainGenericIntent429 = regexp.MustCompile(`(?i)\b(?:type|typing|typed|enter
 // in chainTypeIntent427, ORed at the synth gate; it must not
 // widen this generic-fallback intent ("look up it" -> "up").
 func chainTypeIntent429(input string) bool {
-	if chainGenericIntent429.MatchString(input) ||
+	// r518 (Vega 12696e6f residuals 5+6): noun uses are not
+	// type intent — "Type button e click করো" (Type is the
+	// button name) and "click সার্চ" / "সার্চ বাটনে" (সার্চ
+	// is the click label object) must stay click-only, or
+	// this gate kills the recovered label leg.
+	intentInput := chainTypeNoun518.ReplaceAllString(input, " ")
+	if chainGenericIntent429.MatchString(intentInput) ||
 		putInputQueryIntent441(input) {
 		return true
 	}
@@ -132,20 +138,34 @@ func chainTypeIntent429(input string) bool {
 		strings.Contains(lower, "search field for") {
 		return true
 	}
+	search518 := input
+	for _, noun := range []string{
+		"click সার্চ", "ক্লিক সার্চ", "সার্চ বাটনে", "সার্চ বাটন",
+	} {
+		search518 = strings.ReplaceAll(search518, noun, " ")
+	}
 	return strings.Contains(input, "টাইপ") ||
 		strings.Contains(input, "লিখ") ||
 		strings.Contains(input, "খুঁজ") ||
-		strings.Contains(input, "সার্চ")
+		strings.Contains(search518, "সার্চ")
 }
+
+var chainTypeNoun518 = regexp.MustCompile(`(?i)\btype\s+(?:button|box|field)\b`)
 
 func chainSearchContext429(input string) bool {
 	lower := strings.ToLower(input)
+	// r518 (Vega 12696e6f residual 5): bare সার্চ is the
+	// verb/label itself, not context evidence — it made
+	// "click সার্চ" on example.com convert to Search and let
+	// the generic fallback invent a value ("open example").
+	// সার্চ বক্স/ফিল্ড (search box/field) is real context.
 	return strings.Contains(lower, "duckduckgo") ||
 		strings.Contains(lower, "google") ||
 		strings.Contains(lower, "youtube") ||
 		strings.Contains(lower, "search box") ||
 		strings.Contains(lower, "search field") ||
-		strings.Contains(input, "সার্চ") ||
+		strings.Contains(input, "সার্চ বক্স") ||
+		strings.Contains(input, "সার্চ ফিল্ড") ||
 		strings.Contains(input, "ডাকডাকগো") ||
 		strings.Contains(input, "গুগল")
 }

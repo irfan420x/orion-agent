@@ -174,11 +174,23 @@ func extractChainSynth409(input string) chainSynth409 {
 		rest := cand.rest
 		v := cutSynth409(rest, chainSynthValueCut409)
 		v = strings.TrimSpace(strings.Trim(v, `"'“”`))
-		// r427: truncate field/site/auxiliary suffixes instead
-		// of rejecting the whole capture.
-		v = sanitizeValue427(v)
-		v = trimAux429(v)
-		v = strings.TrimSuffix(v, " please")
+		// r518 (Vega 12696e6f residual 3): an explicitly
+		// quoted span is owner-specified literal text, never
+		// instruction — no suffix/aux trimming and no
+		// startsAux427 rejection, or type "করে দেখুন" is
+		// rejected whole and the generic fallback invents
+		// the truncated tail "দেখুন". Secret/control/length
+		// guards below still apply.
+		quoted518 := strings.HasPrefix(strings.TrimSpace(rest), `"`) ||
+			strings.HasPrefix(strings.TrimSpace(rest), "'") ||
+			strings.HasPrefix(strings.TrimSpace(rest), "“")
+		if !quoted518 {
+			// r427: truncate field/site/auxiliary suffixes
+			// instead of rejecting the whole capture.
+			v = sanitizeValue427(v)
+			v = trimAux429(v)
+			v = strings.TrimSuffix(v, " please")
+		}
 		// Reject captures that are really the field, a pronoun
 		// placeholder, or a missed delimiter.
 		lv := strings.ToLower(v)
@@ -189,7 +201,7 @@ func extractChainSynth409(input string) chainSynth409 {
 		case strings.Contains(lv, " click") || strings.Contains(lv, " then "):
 			// covers " clicking" too (" click" prefix)
 		case strings.Contains(lv, "ক্লিক") || strings.Contains(lv, "টাইপ"):
-		case startsAux427(v):
+		case !quoted518 && startsAux427(v):
 		case startsReport429(v):
 		case hasSynthControl409(v):
 		default:
@@ -206,9 +218,18 @@ func extractChainSynth409(input string) chainSynth409 {
 	// in search context instead of a type-only chain that
 	// never submits.
 	labelAuxCleared445 := false
+	// r518 (Vega 12696e6f residual 4): quoted label is literal
+	// button text (click "খুলুন" / "করে দেখুন"); the aux
+	// guard and clause reduction must not clear it into a
+	// wrong recovery ("browser").
+	labelQuoted518 := false
 	if m := chainSynthLabelVerb409.FindStringSubmatch(input); m != nil {
+		raw := strings.TrimSpace(m[1])
+		labelQuoted518 = strings.HasPrefix(raw, `"`) ||
+			strings.HasPrefix(raw, "'") ||
+			strings.HasPrefix(raw, "“")
 		l := cutLabelTo516(strings.TrimSpace(cutSynth409(m[1], chainSynthLabelCut409)))
-		if l != "" && startsAux427(l) {
+		if l != "" && !labelQuoted518 && startsAux427(l) {
 			labelAuxCleared445 = true
 		}
 		ll := strings.ToLower(l)
@@ -216,10 +237,13 @@ func extractChainSynth409(input string) chainSynth409 {
 		case l == "" || len(l) > 192:
 		case ll == "it" || ll == "there" || ll == "something" ||
 			ll == "anything" || ll == "button" || ll == "link":
-		case startsAux427(l):
+		case !labelQuoted518 && startsAux427(l):
 		case hasSynthControl409(l):
 		default:
 			out.label = l
+		}
+		if out.label == "" {
+			labelQuoted518 = false
 		}
 	}
 	if out.label == "" {
@@ -236,13 +260,17 @@ func extractChainSynth409(input string) chainSynth409 {
 			out.label = l
 		}
 	}
-	// r429: clause-sized label captures reduce to the button word.
-	out.label = sanitizeLabel429(out.label)
+	// r429: clause-sized label captures reduce to the button
+	// word. r518: a quoted literal label is never reduced.
+	if !labelQuoted518 {
+		out.label = sanitizeLabel429(out.label)
+	}
 	// r445: final validity gate for every label source — a
 	// clause reduced to its last token can still land on an
 	// auxiliary ("... সার্চ করো ক্লিক" -> "করো"); clear it so
 	// recovery/implied legs decide, never click garbage.
-	if out.label != "" && startsAux427(out.label) {
+	// r518: quoted literal label exempt (residual 4).
+	if out.label != "" && !labelQuoted518 && startsAux427(out.label) {
 		out.label = ""
 		labelAuxCleared445 = true
 	}
@@ -272,7 +300,20 @@ func extractChainSynth409(input string) chainSynth409 {
 	// when no type verb was present: type intent with an
 	// unextractable value must fall back, never click empty.
 	// A value alone synthesizes a type-only chain.
-	typeVerb := chainSynthValueVerb409.MatchString(input) ||
+	// r518 (Vega 12696e6f residual 6): "Type button e click
+	// করো" — Type is the button name (noun), not a type verb;
+	// counting it as type intent killed the click-only chain
+	// at this gate even after the label recovered. A value
+	// verb whose rest starts button/box/field is noun use
+	// (nounRest441 precedent).
+	valueVerb518 := false
+	for _, m := range chainSynthValueVerb409.FindAllStringSubmatch(input, -1) {
+		if !nounRest441(m[1]) {
+			valueVerb518 = true
+			break
+		}
+	}
+	typeVerb := valueVerb518 ||
 		chainSynthFieldFirst412.MatchString(input) ||
 		chainSynthColon423.MatchString(input) ||
 		chainTypeIntent427(input) ||
@@ -337,6 +378,17 @@ func bengaliValueRest412(input string) (string, bool, bool) {
 			}
 		}
 		seg = strings.TrimSpace(seg)
+		// r518 (Vega 12696e6f residual 5): সার্চ/টাইপ right
+		// after click/ক্লিক is the click label object, not a
+		// value-first verb — "click সার্চ" on example.com
+		// made the instruction prefix the value ("open
+		// example", cut at the .com period). Mirror
+		// searchVerbRest412's click-before guard.
+		if strings.HasSuffix(strings.ToLower(seg), "click") ||
+			strings.HasSuffix(strings.ToLower(seg), "press") ||
+			strings.HasSuffix(seg, "ক্লিক") {
+			continue
+		}
 		// r440 chaindetfix440 (Vega f5f50f5f): noun-সার্চ
 		// ("...খুলে সার্চ রেজাল্টের টাইটেল পড়ো", read-only) made
 		// the browser/site prefix the value: separators need a

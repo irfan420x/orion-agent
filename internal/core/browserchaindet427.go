@@ -69,11 +69,15 @@ func startsAux427(s string) bool {
 	if len(fields) == 0 {
 		return true
 	}
-	switch strings.Trim(fields[0], `"'“”.,;:!?`) {
+	// r518 (Vega 12696e6f residual 1): করবেন/কর/খোলো/বল are
+	// the same auxiliary family; danda । is sentence
+	// punctuation, so "করো।" is still the auxiliary.
+	switch strings.Trim(fields[0], `"'“”.,;:!?।`) {
 	case "kore", "koro", "korun", "dao", "bolo", "bolen", "bolun",
-		"করে", "করো", "করুন", "করতে", "দাও", "দিয়ে",
-		"বলো", "বলুন", "বলতে", "খুলো", "খুলুন", "খুলে",
-		"লিখো", "লেখো", "লিখুন":
+		"করে", "করো", "করুন", "করতে", "করবেন", "কর",
+		"দাও", "দিয়ে",
+		"বলো", "বলুন", "বলতে", "বল", "খুলো", "খুলুন", "খুলে",
+		"খোলো", "লিখো", "লেখো", "লিখুন":
 		return true
 	}
 	return false
@@ -249,6 +253,11 @@ func banglishLabel427(input string) (string, bool) {
 	for _, verb := range []string{
 		" click kore", " click koro", " click korun",
 		" click করে", " click করো", " click করুন",
+		// r518 (Vega 12696e6f residual 2): দাও/বলো after
+		// click is the same instruction auxiliary; the real
+		// label before the click must be recovered, not an
+		// invented Search.
+		" click দাও", " click বলো",
 	} {
 		if j := strings.Index(lower, verb); j >= 0 && (i < 0 || j < i) {
 			i = j
@@ -263,11 +272,19 @@ func banglishLabel427(input string) (string, bool) {
 			seg = strings.TrimSpace(seg[j+len(sep):])
 		}
 	}
+	// r518 (Vega 12696e6f residual 6): an explicit button
+	// marker means the preceding word IS the label, even
+	// when it is Box/Type/Field; the reject set below exists
+	// for unmarked clause-reduction landings only.
+	buttonMarked := false
 	for _, suf := range []string{
 		" button e", " botton e", " button", " e", " te",
 		" বাটনে", " বাটন",
 	} {
 		if strings.HasSuffix(strings.ToLower(seg), suf) {
+			if suf != " e" && suf != " te" {
+				buttonMarked = true
+			}
 			seg = strings.TrimSpace(seg[:len(seg)-len(suf)])
 		}
 	}
@@ -285,6 +302,12 @@ func banglishLabel427(input string) (string, bool) {
 	ll := strings.ToLower(label)
 	if startsAux427(label) {
 		return "", false // r445: auxiliary is never the label
+	}
+	if buttonMarked {
+		switch ll {
+		case "box", "field", "type":
+			return label, true // r518 residual 6
+		}
 	}
 	switch ll {
 	case "", "kore", "koro", "title", "bolo", "button", "e", "te",
