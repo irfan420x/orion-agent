@@ -1078,12 +1078,17 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 		if step > 0 && (simpleBrowserFlow || turnState.armedBudgetBinds439()) && a.simpleBrowserBudgetActive() { // r434: armed legs undone keep 25k even after a failed complex latch
 			used := a.simpleBrowserUsedSoFar(usage)
 			switch {
-			case used >= simpleBrowserBudgetTokens && turnState.cf.chainDone:
+			case used >= simpleBrowserBudgetTokens && (turnState.cf.chainDone || (simpleBrowserFlow && !turnState.armedUndone434() && deterministicChainFinal454(messages) != "")):
 				// r439 passcap: legs already done (a synth leg may
 				// legitimately execute past 25k, r434) — deliver
 				// the tool-free final with the evidence in hand
 				// instead of a ceiling error that discards it.
-				// Overshoot is that one final prompt.
+				// Overshoot is that one final prompt. r456: an
+				// open-only/login-verify turn (simple flow, no
+				// legs pending) with verified Title evidence in
+				// hand gets the same delivery — chainDone can
+				// never set there, so the ceiling error would
+				// discard a verified title (Atlas 83f1a24).
 				forceFinalStep = true
 				messages = append(messages, model.Message{
 					Role:    "user",
@@ -1126,8 +1131,19 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 				// (r400 precedent: completing type/click
 				// beats a forced-final failure). The
 				// already-over-25k stop above is unchanged.
-				reserveGrant416 := (simpleBrowserSteps == 1 && !reserveContinuationUsed && saturatingAdd(used, lastPromptTokens) < simpleBrowserBudgetTokens) || (navDedupRecoveryPending && !navDedupRecoveryUsed && simpleBrowserSteps <= 1)
-				chainGrant416 := turnState.cf.armed && !turnState.cf.chainDone && !chainReserveUsed416
+				// r456 groq456: the dedup-recovery/continuation
+				// grant exists so undone click/type legs can
+				// still execute. When the repeat navigate was
+				// already deduped, no armed legs are pending,
+				// and verified Title evidence is in hand
+				// (open-only/login-verify turn, Atlas 83f1a24
+				// groq FAIL 39166 tok), another tool step can
+				// only burn a prompt or trip the repeat loop —
+				// grant nothing and let reserve-final deliver
+				// the deterministic Title final below.
+				titleInHand456 := navDedupRecoveryPending && !turnState.armedUndone434() && deterministicChainFinal454(messages) != ""
+				reserveGrant416 := ((simpleBrowserSteps == 1 && !reserveContinuationUsed && saturatingAdd(used, lastPromptTokens) < simpleBrowserBudgetTokens) || (navDedupRecoveryPending && !navDedupRecoveryUsed && simpleBrowserSteps <= 1)) && !titleInHand456
+				chainGrant416 := turnState.cf.armed && !turnState.cf.chainDone && !chainReserveUsed416 && !titleInHand456
 				if reserveGrant416 || chainGrant416 {
 					if !reserveGrant416 {
 						chainReserveUsed416 = true
@@ -1171,7 +1187,7 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 				withholdExpensive = used >= simpleBrowserCheckpoint75
 			}
 		}
-		if forceFinalStep && turnState.cf.chainDone {
+		if forceFinalStep && (turnState.cf.chainDone || (simpleBrowserFlow && !turnState.armedUndone434())) {
 			// r454 detfinal: budget already forces evidence-
 			// only synthesis and the chain legs are done; a
 			// tool-free provider final can 400 on request
@@ -1180,7 +1196,13 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 			// the deterministic evidence answer instead —
 			// no provider call, stable repeat. No title
 			// evidence: fall through to the tool-free final
-			// exactly as before.
+			// exactly as before. r456: simple-flow turns with
+			// no legs pending (open-only/login-verify, where
+			// chainDone can never set) deliver the same way;
+			// a complex latch (click/type/screenshot) turns
+			// simpleBrowserFlow off, so login-grace turns are
+			// untouched, and armed-undone legs still wait
+			// for their chain.
 			if answer := deterministicChainFinal454(messages); answer != "" {
 				assistantMsg := model.Message{Role: "assistant", Content: answer}
 				messages = append(messages, assistantMsg)
