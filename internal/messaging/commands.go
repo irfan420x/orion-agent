@@ -937,11 +937,11 @@ func autoRouteNote(route string) string {
 	// does no server-side selection, and claiming it does would
 	// be false.
 	switch strings.ToLower(strings.TrimSpace(route)) {
-	case "auto", "openrouter/auto", "or-free/auto":
+	case "auto", "openrouter/auto", "or-free/auto", "custom/auto":
 	default:
 		return ""
 	}
-	return "\nAuto: the model is picked server-side per call (or-free aggregator cascade when or-free is the default/fallback, else openrouter/auto) — the turn log names the model that actually served each turn."
+	return "\nAuto: the model is picked server-side per call (custom aggregator when custom/auto, or-free aggregator cascade when or-free is the default/fallback, else openrouter/auto) — the turn log names the model that actually served each turn."
 }
 
 // DefaultRegistry returns a registry with the 29 registered commands

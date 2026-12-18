@@ -2885,18 +2885,53 @@ func (c *Config) providerConfigured(name string) bool {
 	}
 }
 
+// customAutoInPlay reports whether the custom entry is a
+// server-side aggregator running model `auto` (hcnauto515): an
+// explicit base_url (Validate already requires one for custom)
+// plus configured model auto, placed as default (isDefault) or
+// in the fallback chain. A custom entry pinned to a concrete
+// model is not an auto route and never captures bare `auto`.
+func (c *Config) customAutoInPlay() (isDefault, inChain bool) {
+	if c == nil {
+		return false, false
+	}
+	entry, ok := c.providerEntry("custom")
+	if !ok || strings.TrimSpace(entry.BaseURL) == "" ||
+		!strings.EqualFold(strings.TrimSpace(entry.Model), "auto") {
+		return false, false
+	}
+	isDefault = strings.EqualFold(strings.TrimSpace(c.DefaultProvider), "custom")
+	for _, name := range c.FallbackChain() {
+		if name == "custom" {
+			inChain = true
+			break
+		}
+	}
+	return isDefault, inChain
+}
+
 // autoTarget resolves the `auto` route's target under the P2-1
-// gate: the or-free aggregator cascade when or-free is in play,
-// else OpenRouter's server-side auto model when openrouter has a
-// key, else ok=false (auto is unavailable — an honest error at
-// the call site, never a guessed model or a dial to an aggregator
-// nobody started).
+// gate: a custom aggregator that IS the default provider running
+// model auto wins first (the operator's chosen endpoint, e.g.
+// HCN custom/auto), else the or-free aggregator cascade when
+// or-free is in play, else OpenRouter's server-side auto model
+// when openrouter has a key, else a custom aggregator in the
+// fallback chain, else ok=false (auto is unavailable — an honest
+// error at the call site, never a guessed model or a dial to an
+// aggregator nobody started).
 func (c *Config) autoTarget() (provider, modelName string, ok bool) {
+	customDefault, customInChain := c.customAutoInPlay()
+	if customDefault {
+		return "custom", "auto", true
+	}
 	if c.orFreeInPlay() {
 		return "or-free", "or-free", true
 	}
 	if c.openRouterInPlay() {
 		return "openrouter", "openrouter/auto", true
+	}
+	if customInChain {
+		return "custom", "auto", true
 	}
 	return "", "", false
 }
@@ -2967,7 +3002,7 @@ func (c *Config) ResolveRoute(route string) (provider, modelName string, err err
 		if provider, modelName, ok := c.autoTarget(); ok {
 			return provider, modelName, nil
 		}
-		return "", "", errors.New("config: auto route unavailable (make or-free the default provider or a fallback, or set an openrouter API key, for server-side model selection — or name a provider/model explicitly)")
+		return "", "", errors.New("config: auto route unavailable (make or-free the default provider or a fallback, set an openrouter API key, or configure a custom aggregator with base_url and model auto, for server-side model selection — or name a provider/model explicitly)")
 	}
 	providerPart, modelPart := route, ""
 	if i := strings.Index(route, "/"); i >= 0 {
@@ -2997,16 +3032,26 @@ func (c *Config) ResolveRoute(route string) (provider, modelName string, err err
 		return "", "", fmt.Errorf("config: provider %q is not configured (supported providers: %s)", provider, strings.Join(KnownProviderNames(), ", "))
 	}
 	modelName = strings.TrimSpace(modelPart)
-	// Explicit auto form ("openrouter/auto", "or-free/auto"): only
-	// providers with a real server-side auto model accept it.
+	// Explicit auto form ("openrouter/auto", "or-free/auto",
+	// "custom/auto"): only providers with a real server-side
+	// auto model accept it. Custom qualifies only with an
+	// explicit base_url — that endpoint IS the aggregator doing
+	// the selection (hcnauto515, e.g. HCN); without one there is
+	// no endpoint to select anything, so it stays an honest
+	// error naming the missing field.
 	if strings.EqualFold(modelName, "auto") {
 		switch provider {
 		case "or-free":
 			return provider, "or-free", nil
 		case "openrouter":
 			return provider, "openrouter/auto", nil
+		case "custom":
+			if strings.TrimSpace(entry.BaseURL) == "" {
+				return "", "", errors.New("config: provider \"custom\" auto requires an explicit base_url (set providers.custom.base_url to the aggregator endpoint that does server-side model selection)")
+			}
+			return provider, "auto", nil
 		default:
-			return "", "", fmt.Errorf("config: provider %q has no server-side auto model (auto is available via the or-free aggregator or openrouter/auto; name a model explicitly for %s)", provider, provider)
+			return "", "", fmt.Errorf("config: provider %q has no server-side auto model (auto is available via the or-free aggregator, openrouter/auto, or a custom aggregator with an explicit base_url; name a model explicitly for %s)", provider, provider)
 		}
 	}
 	if modelName == "" {
@@ -3028,12 +3073,15 @@ func (c *Config) ResolveRoute(route string) (provider, modelName string, err err
 // actually served each turn. It never consults the network.
 func (c *Config) AutoRouteExplanation() string {
 	if provider, _, ok := c.autoTarget(); ok {
-		if provider == "or-free" {
+		switch provider {
+		case "or-free":
 			return "Auto route: /model auto -> or-free/or-free (the local aggregator cascades across live free models server-side, tool-capable first, with cooldown + retry; the turn log names the model that actually served each turn)"
+		case "custom":
+			return "Auto route: /model auto -> custom/auto (the custom aggregator at providers.custom.base_url picks the model server-side; the turn log names the model that actually served each turn)"
 		}
 		return "Auto route: /model auto -> openrouter/openrouter/auto (OpenRouter picks the model server-side; the turn log names the model that actually served each turn)"
 	}
-	return "Auto route: /model auto is unavailable (make or-free the default provider or a fallback, or set an openrouter API key, for server-side model selection)"
+	return "Auto route: /model auto is unavailable (make or-free the default provider or a fallback, set an openrouter API key, or configure a custom aggregator with base_url and model auto, for server-side model selection)"
 }
 
 // ResolveProviderModel resolves an explicit (provider, model) pair —

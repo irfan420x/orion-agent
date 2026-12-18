@@ -64,6 +64,25 @@ func FormatFooter(stats *core.TurnStats) string {
 	if stats.CacheReported && stats.CacheHitTokens > 0 {
 		tokens += fmt.Sprintf(" (prompt %s, %s cached)", formatThousands(stats.PromptTokens), formatThousands(stats.CacheHitTokens))
 	}
+	// hcnauto515: a custom aggregator turn names the routed
+	// model (provider/model, consistent with the /model card) —
+	// with server-side selection the concrete model is the one
+	// fact the operator cannot see from config alone. The
+	// serving model wins when reported; otherwise the
+	// configured form (custom/auto) is shown, never a guess.
+	// Normal providers keep the tokens+cache-only footer.
+	if strings.EqualFold(strings.TrimSpace(stats.Provider), "custom") {
+		routed := strings.TrimSpace(stats.Model)
+		if n := len(stats.ServingModels); n > 0 {
+			if last := strings.TrimSpace(stats.ServingModels[n-1]); last != "" {
+				routed = last
+			}
+		}
+		if routed == "" {
+			routed = "auto"
+		}
+		tokens += " · custom/" + routed
+	}
 	return "— " + tokens
 }
 
