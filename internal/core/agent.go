@@ -1075,7 +1075,7 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 		// r418: used is browser work only (main + subagent);
 		// side-channel overhead must not eat this budget
 		// (simpleBrowserUsedSoFar, Atlas a5ba04bd).
-		if step > 0 && simpleBrowserFlow && a.simpleBrowserBudgetActive() {
+		if step > 0 && (simpleBrowserFlow || turnState.armedUndone434()) && a.simpleBrowserBudgetActive() { // r434: armed legs undone keep 25k even after a failed complex latch
 			used := a.simpleBrowserUsedSoFar(usage)
 			switch {
 			case used >= simpleBrowserBudgetTokens:
@@ -1202,7 +1202,7 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 		// is unreported, and suppressed while the r314
 		// simple-browser 25k budget binds (its own 50%/75%
 		// steering already speaks; no double steering).
-		if step > 0 && !forceFinalStep && !(simpleBrowserFlow && a.simpleBrowserBudgetActive()) {
+		if step > 0 && !forceFinalStep && !((simpleBrowserFlow || turnState.armedUndone434()) && a.simpleBrowserBudgetActive()) {
 			if ceiling := a.effectiveTurnCeiling(flowActive); ceiling > 0 {
 				used := a.ceilingUsedSoFar(usage)
 				if tier := budgetCheckpointTier(used, ceiling); tier > budgetCheckpointTierSent {
@@ -1408,6 +1408,22 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 		if lastPromptTokens < 0 {
 			lastPromptTokens = 0
 		}
+		// r434 rewrite-before-classify: r409 chainsynth (plain
+		// navigate -> one-call chain from owner intent) and r432
+		// standalone repair run HERE, before pending complex/
+		// flow/backstop classification, so a deterministic leg
+		// is never refused as its raw simple/invalid shape.
+		// History, approval card and execution still show the
+		// same repaired call (toolCalls copies these args).
+		for i := range resp.Message.ToolCalls {
+			if synth := turnState.synthesizeChain409(resp.Message.ToolCalls[i].Name, resp.Message.ToolCalls[i].Arguments); synth != "" {
+				a.logf("step %d: chain-synth completed navigate-shaped call of tool %q into navigate+type+click chain from owner intent (missing legs only; no selector added, default resolves in-page)", step+1, tools.BoundEchoedName(resp.Message.ToolCalls[i].Name))
+				resp.Message.ToolCalls[i].Arguments = synth
+			} else if repaired := turnState.repairStandalone432(resp.Message.ToolCalls[i].Name, resp.Message.ToolCalls[i].Arguments); repaired != "" {
+				a.logf("step %d: clickrepair completed standalone call of tool %q from owner intent (validity-checked repair, origin-bound)", step+1, tools.BoundEchoedName(resp.Message.ToolCalls[i].Name))
+				resp.Message.ToolCalls[i].Arguments = repaired
+			}
+		}
 		// Per-step token accounting (r289, unioned r317): one
 		// journal line per provider step — this step's reported
 		// usage beside the cumulative turn total (main + side +
@@ -1498,7 +1514,7 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 			// is at/over 25,000. A pending click/type/observation
 			// call is complex escalation — the grace ceiling
 			// governs it (login escape preserved).
-			if simpleBrowserFlow && a.simpleBrowserBudgetActive() {
+			if (simpleBrowserFlow || turnState.armedUndone434()) && a.simpleBrowserBudgetActive() {
 				pendingComplex := false
 				for _, tc := range resp.Message.ToolCalls {
 					if validComplexCall432(tc.Name, tc.Arguments) {
@@ -1649,23 +1665,9 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 		for _, tc := range toolCalls {
 			deferred = removeDeferred(deferred, tc)
 		}
-		// r409 chainsynth: a plain navigate on an armed
-		// type/click turn is rewritten to the one-call chain
-		// from owner intent BEFORE recording/gate, so history,
-		// approval card and execution show the same call
-		// (Atlas b863e479: model plain navigated again).
-		for i := range toolCalls {
-			if synth := turnState.synthesizeChain409(toolCalls[i].Name, toolCalls[i].Arguments); synth != "" {
-				a.logf("step %d: chain-synth completed navigate-shaped call of tool %q into navigate+type+click chain from owner intent (missing legs only; no selector added, default resolves in-page)", step+1, tools.BoundEchoedName(toolCalls[i].Name))
-				toolCalls[i].Arguments = synth
-			} else if repaired := turnState.repairStandalone432(toolCalls[i].Name, toolCalls[i].Arguments); repaired != "" {
-				// r432: standalone click/type completed from
-				// owner intent pre-gate (Atlas 911f0ee3 loop);
-				// card shows exactly the repaired call.
-				a.logf("step %d: clickrepair completed standalone call of tool %q from owner intent (validity-checked repair, origin-bound)", step+1, tools.BoundEchoedName(toolCalls[i].Name))
-				toolCalls[i].Arguments = repaired
-			}
-		}
+		// r434: synth409/repair432 rewrite already applied to
+		// resp.Message.ToolCalls before pending classification
+		// above; toolCalls inherits the repaired arguments.
 		assistantMsg := model.Message{
 			Role:      "assistant",
 			Content:   resp.Message.Content,
