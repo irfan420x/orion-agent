@@ -141,16 +141,26 @@ func chainTypeIntent429(input string) bool {
 	search518 := input
 	for _, noun := range []string{
 		"click সার্চ", "ক্লিক সার্চ", "সার্চ বাটনে", "সার্চ বাটন",
+		// r531 (Vega 3178762b residual 5): press সার্চ and
+		// click/press/ক্লিক টাইপ are the same literal-label
+		// noun use; টাইপ বাটনে likewise.
+		"press সার্চ", "click টাইপ", "press টাইপ",
+		"ক্লিক টাইপ", "টাইপ বাটনে", "টাইপ বাটন",
 	} {
 		search518 = strings.ReplaceAll(search518, noun, " ")
 	}
-	return strings.Contains(input, "টাইপ") ||
+	return strings.Contains(search518, "টাইপ") ||
 		strings.Contains(input, "লিখ") ||
 		strings.Contains(input, "খুঁজ") ||
 		strings.Contains(search518, "সার্চ")
 }
 
-var chainTypeNoun518 = regexp.MustCompile(`(?i)\btype\s+(?:button|box|field)\b`)
+// r531 (Vega 3178762b residuals 2+6): enter-class value
+// verbs and Bengali button/box/field nouns are noun use
+// too ("enter button e click করো", "Type বাটনে click
+// করো"). No trailing \b: RE2 \b is ASCII-only and never
+// fires after a Bengali noun.
+var chainTypeNoun518 = regexp.MustCompile(`(?i)\b(?:type|typing|fill|enter|entering|write|writing)\s+(?:button|box|field|বাটনে|বাটন|বক্সে|বক্স|ফিল্ডে|ফিল্ড)(?:\s|$|[,.;:!?।])`)
 
 func chainSearchContext429(input string) bool {
 	lower := strings.ToLower(input)

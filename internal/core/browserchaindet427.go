@@ -102,6 +102,11 @@ func clauseValue427(seg string) (string, bool) {
 		changed := false
 		for _, sep := range []string{
 			" search box e ", " search box-e ", " box e ",
+			// r531 (Vega 3178762b residual 6): field-e
+			// clause separator, box-e precedent — "search
+			// field e hello likhe" polluted to "field e hello".
+			" search field e ", " search field-e ",
+			" field e ", " field-e ",
 			" khule ", " khulo ", " browser e ",
 			" duckduckgo te ", " google e ", " youtube e ",
 			", ", "; ", " kore ", " and then ", " then ",
@@ -174,7 +179,10 @@ func nounRest441(rest string) bool {
 		return true
 	}
 	switch fields[0] {
-	case "button", "box", "field":
+	case "button", "box", "field",
+		// r531 (Vega 3178762b residual 2): Bengali button/
+		// box/field nouns are noun use too ("Type বাটনে").
+		"বাটনে", "বাটন", "বক্সে", "বক্স", "ফিল্ডে", "ফিল্ড":
 		return true
 	}
 	return false
@@ -295,8 +303,15 @@ func banglishLabel427(input string) (string, bool) {
 		// r518 (Vega 12696e6f residual 2): দাও/বলো after
 		// click is the same instruction auxiliary; the real
 		// label before the click must be recovered, not an
-		// invented Search.
-		" click দাও", " click বলো",
+		// invented Search. r531 (Vega 3178762b residual 1):
+		// the whole startsAux427 family (বলুন/করবেন/খোলো/
+		// বল + romanized dao/bolo/bolun) is the same
+		// auxiliary after click.
+		" click দাও", " click বলো", " click বলুন",
+		" click করবেন", " click কর", " click খোলো",
+		" click খুলো", " click খুলুন", " click বল",
+		" click dao", " click bolo", " click bolun",
+		" click bolen",
 	} {
 		if j := strings.Index(lower, verb); j >= 0 && (i < 0 || j < i) {
 			i = j

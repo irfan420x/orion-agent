@@ -318,12 +318,23 @@ func extractChainSynth409(input string) chainSynth409 {
 			break
 		}
 	}
+	// r531 (Vega 3178762b residual 5): click/press/ক্লিক
+	// টাইপ and টাইপ বাটনে are literal-label noun use, not
+	// type intent (chainTypeIntent429 precedent).
+	typeNoun531 := input
+	for _, noun := range []string{
+		"click টাইপ", "press টাইপ", "ক্লিক টাইপ",
+		"টাইপ বাটনে", "টাইপ বাটন",
+	} {
+		typeNoun531 = strings.ReplaceAll(typeNoun531, noun, " ")
+	}
 	typeVerb := valueVerb518 ||
 		chainSynthFieldFirst412.MatchString(input) ||
 		chainSynthColon423.MatchString(input) ||
 		chainTypeIntent427(input) ||
 		chainTypeIntent429(input) ||
-		strings.Contains(input, "টাইপ") || strings.Contains(input, "লিখ") ||
+		strings.Contains(typeNoun531, "টাইপ") ||
+		strings.Contains(input, "লিখ") ||
 		strings.Contains(input, "খুঁজ")
 	if typeVerb && out.value == "" {
 		return chainSynth409{}
@@ -376,6 +387,17 @@ func bengaliValueRest412(input string) (string, bool, bool) {
 		if i < 0 {
 			continue
 		}
+		// r531 (Vega 3178762b residual 4): noun-সার্চ/টাইপ
+		// ("সার্চ বাটনে click করো") is the click label,
+		// never a value-first verb — the site prefix became
+		// invented value "browser e example".
+		if verb.text == " সার্চ" || verb.text == " টাইপ" {
+			rest := input[i+len(verb.text):]
+			if strings.HasPrefix(rest, " বাটনে") ||
+				strings.HasPrefix(rest, " বাটন") {
+				continue
+			}
+		}
 		seg := input[:i]
 		for _, sep := range []string{"খুলে ", "করে ", ", ", "। ", "বক্সে "} {
 			if j := strings.LastIndex(seg, sep); j >= 0 {
@@ -424,6 +446,10 @@ func bengaliSiteOnly440(seg string) bool {
 	for _, f := range strings.Fields(strings.ToLower(seg)) {
 		switch strings.Trim(f, `"'“”.,;:!?()[]{}`) {
 		case "ব্রাউজারে", "ব্রাউজার", "browser", "the", "in", "খুলে", "করে",
+			// r531 (Vega 3178762b residual 4): romanized
+			// site-prefix tokens are scaffolding too.
+			"e", "te", "khule", "khulo", "kore", "koro", "dao",
+			"বাটনে", "বাটন",
 			"duckduckgo.com", "duckduckgo", "google.com", "google",
 			"youtube.com", "youtube":
 		default:
@@ -441,6 +467,22 @@ func bengaliLabel412(input string) (string, bool) {
 	if i < 0 {
 		return "", false
 	}
+	// r531 (Vega 3178762b residual 3): label after ক্লিক
+	// ("ক্লিক সার্চ") is the literal button text; the
+	// label-before clause reduction landed on "and". An
+	// auxiliary after ক্লিক ("সার্চ বাটনে ক্লিক করো")
+	// falls through to label-before recovery.
+	if rest := strings.TrimSpace(input[i+len(" ক্লিক"):]); rest != "" {
+		cand := strings.Trim(strings.Fields(rest)[0], `"'“”.,;:!?।`)
+		if cand != "" && !startsAux427(cand) {
+			switch strings.ToLower(cand) {
+			case "title", "টাইটেল", "button", "বাটনে", "বাটন",
+				"and", "then", "আর", "এবং":
+			default:
+				return cand, true
+			}
+		}
+	}
 	seg := input[:i]
 	for _, sep := range []string{"করে ", "লিখে ", ", ", "। "} {
 		if j := strings.LastIndex(seg, sep); j >= 0 {
@@ -452,6 +494,14 @@ func bengaliLabel412(input string) (string, bool) {
 	seg = strings.TrimSuffix(seg, " বাটন")
 	if seg == "" || strings.Contains(seg, "টাইপ") {
 		return "", false
+	}
+	// r531: a clause ending in a conjunction has no label
+	// before ক্লিক ("...browser and ক্লিক করো").
+	if fields := strings.Fields(seg); len(fields) > 0 {
+		switch strings.ToLower(fields[len(fields)-1]) {
+		case "and", "then", "আর", "এবং":
+			return "", false
+		}
 	}
 	return strings.TrimSpace(strings.Trim(seg, `"'“”`)), true
 }
