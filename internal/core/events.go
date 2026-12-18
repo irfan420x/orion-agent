@@ -319,7 +319,8 @@ type TurnStats struct {
 	UsageDelta      int
 	// TrustState / SandboxOn / RedactionOn carry the trust state
 	// (M-G5) for the turn log's sandbox=/redaction= tags: the
-	// reply footer shows only tokens + cache hit, so the safety
+	// reply footer shows tokens + cache hit, plus the routed
+	// model on custom aggregator turns, so the safety
 	// core's state is auditable in the log instead. Stamped by
 	// internal/app from the effective config after the turn
 	// (config footer_trust_state, nil = on). Redaction has no

@@ -8,9 +8,11 @@ import (
 	"github.com/irfan/orion/internal/core"
 )
 
-// Footer contract: ONLY tokens + cache hit are user-facing.
-// Model, pre-turn estimate, steps, duration, sandbox and
-// redaction stay in the daemon turn log, never in the reply.
+// Footer contract (normal providers): tokens + cache hit are
+// user-facing; a custom aggregator turn also names its routed
+// model (hcnauto515/523). Pre-turn estimate, steps, duration,
+// sandbox and redaction stay in the daemon turn log, never in
+// the reply.
 func TestFormatFooterTokensAndCacheOnly(t *testing.T) {
 	stats := &core.TurnStats{
 		Model: "deepseek-chat", Provider: "deepseek",

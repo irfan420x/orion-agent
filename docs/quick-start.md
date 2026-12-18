@@ -84,8 +84,9 @@ the chat (one message, edited in place): each tool call appears as
 a block with its command, file writes as ✍️ lines, repeats collapse
 to (×N). Displayed commands are redacted, so secrets never leak
 into the chat. The final reply is a structured message in your
-language, with a runtime footer — the footer shows only tokens +
-cache hit (model, steps, duration and trust state are recorded in
+language, with a runtime footer — the footer shows tokens +
+cache hit, plus the routed model on custom aggregator turns
+(steps, duration and trust state are recorded in
 the daemon
 turn log, not shown in the footer; `footer_trust_state` now controls
 only that log stamp), which you can toggle with `/footer`. On
@@ -149,8 +150,9 @@ alias named `auto` still wins). `/model` explains which target
 `auto` resolves to; which model(s) actually served each turn — the
 concrete model behind the virtual route, as reported by the
 provider, listing every serving model on a multi-step turn — is
-recorded in the daemon turn log and `/usage`, not in the reply
-footer (which shows only tokens + cache hit). Usage is recorded
+recorded in the daemon turn log and `/usage`; the reply footer
+shows tokens + cache hit, plus the routed model on custom
+aggregator turns. Usage is recorded
 per (provider, serving model)
 step bucket, so each step is priced at its own model's rate.
 

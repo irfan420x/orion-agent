@@ -1041,8 +1041,9 @@ func (a *App) logTurnUsage(chatID int64, stats *core.TurnStats, turnErr error) {
 	}
 	// Footer slimming: model/steps/latency already ride this
 	// line; sandbox/redaction join them here (appended last)
-	// now that the user-facing footer shows only tokens +
-	// cache hit. Unstamped stats omit the tags, like planTags.
+	// now that the user-facing footer shows tokens + cache hit,
+	// plus the routed model on custom aggregator turns.
+	// Unstamped stats omit the tags, like planTags.
 	if stats.TrustState {
 		sandboxWord := "off"
 		if stats.SandboxOn && stats.SandboxUnavailable {
