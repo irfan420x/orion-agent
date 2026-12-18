@@ -1632,14 +1632,26 @@ func handleAttachedTarget(handlerCtx context.Context, client *cdpClient, params 
 		}
 		return
 	}
-	// r325: enable Page on child page/iframe targets before resume
-	// so a popup JS dialog fires Page.javascriptDialogOpening on
-	// its session and drivePage can dismiss it; workers have no
-	// Page domain. Best-effort: the Fetch guard above is the
-	// fail-closed leg, a refused Page.enable only loses dialog
-	// evidence/unblocking for that child.
-	if p.TargetInfo.Type == "page" || p.TargetInfo.Type == "iframe" {
-		_, _ = client.callWithSession(ctx, p.SessionID, "Page.enable", map[string]any{})
+	// r325+r345, restored r363: enable Page on child
+	// page/iframe targets before resume so a popup JS dialog
+	// fires Page.javascriptDialogOpening on its session and
+	// drivePage can dismiss it; workers have no Page domain.
+	// Refusal fails closed (poison + close, no resume) like
+	// the Fetch leg above — resuming unguarded hangs silently
+	// on a dialog (browser_childpage345.go). Dropped by the
+	// finalurl346 promotion (893b1fbe) whole-file browser.go
+	// replacement; helper survived with zero callers.
+	if !enableChildPage345(ctx,
+		func(callCtx context.Context, sess, method string, prm map[string]any) error {
+			_, err := client.callWithSession(callCtx, sess, method, prm)
+			return err
+		},
+		func(callCtx context.Context, method string, prm map[string]any) error {
+			_, err := client.call(callCtx, method, prm)
+			return err
+		},
+		client.poison, p.SessionID, p.TargetInfo.TargetID, p.TargetInfo.Type) {
+		return
 	}
 	// r336b: resume refusal fails closed (poison + close child)
 	// like the Fetch.enable leg above — a discarded result left
