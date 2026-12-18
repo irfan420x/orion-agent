@@ -34,32 +34,37 @@ func TestHumanPace563Bounds(t *testing.T) {
 	}
 }
 
-// The single pointer sequence is: move (with duration, ending
+// The single pointer sequence is: curved waypoint moves
+// (r566 beziermove566, durations summing to MoveMS, ending
 // exactly at the probed centre), hover pause, down, hold
 // pause, up. Exactly one press, at the gated coords.
 func TestHumanPointerActions563Shape(t *testing.T) {
 	p := humanPace563{MoveMS: 300, HoverMS: 200, HoldMS: 90}
 	acts := humanPointerActions563(120.5, 240, p)
-	if len(acts) != 5 {
-		t.Fatalf("actions=%d want 5: %v", len(acts), acts)
+	if len(acts) != 7 {
+		t.Fatalf("actions=%d want 7: %v", len(acts), acts)
 	}
-	wantTypes := []string{"pointerMove", "pause", "pointerDown", "pause", "pointerUp"}
+	wantTypes := []string{"pointerMove", "pointerMove", "pointerMove", "pause", "pointerDown", "pause", "pointerUp"}
 	for i, want := range wantTypes {
 		if acts[i]["type"] != want {
 			t.Fatalf("action[%d] type=%v want %s (all=%v)", i, acts[i]["type"], want, acts)
 		}
 	}
-	if acts[0]["x"] != 120.5 || acts[0]["y"] != float64(240) {
-		t.Fatalf("move target=%v,%v want exact centre 120.5,240", acts[0]["x"], acts[0]["y"])
+	if acts[2]["x"] != 120.5 || acts[2]["y"] != float64(240) {
+		t.Fatalf("final move=%v,%v want exact centre 120.5,240", acts[2]["x"], acts[2]["y"])
 	}
-	if acts[0]["duration"] != 300 {
-		t.Fatalf("move duration=%v want 300", acts[0]["duration"])
+	sum := 0
+	for i := 0; i < 3; i++ {
+		sum += acts[i]["duration"].(int)
 	}
-	if acts[1]["duration"] != 200 || acts[3]["duration"] != 90 {
-		t.Fatalf("pause durations=%v,%v want hover 200 hold 90", acts[1]["duration"], acts[3]["duration"])
+	if sum != 300 {
+		t.Fatalf("move durations sum=%d want MoveMS 300", sum)
 	}
-	if acts[2]["button"] != 0 {
-		t.Fatalf("pointerDown button=%v want 0", acts[2]["button"])
+	if acts[3]["duration"] != 200 || acts[5]["duration"] != 90 {
+		t.Fatalf("pause durations=%v,%v want hover 200 hold 90", acts[3]["duration"], acts[5]["duration"])
+	}
+	if acts[4]["button"] != 0 {
+		t.Fatalf("pointerDown button=%v want 0", acts[4]["button"])
 	}
 }
 

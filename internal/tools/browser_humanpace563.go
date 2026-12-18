@@ -48,15 +48,11 @@ func nextHumanPace563() humanPace563 {
 }
 
 // humanPointerActions563 builds the paced pointer action
-// sequence for one trusted press at viewport coords (x, y):
-// move with duration ending exactly at the probed centre,
-// hover pause, down (button 0), hold pause, up.
+// sequence for one trusted press at viewport coords (x, y).
+// r566 beziermove566: the move curves through two jittered
+// waypoints (browser_bezier566.go) and still ends exactly at
+// the probed centre with the same total move time, hover
+// pause, down (button 0), hold pause, up.
 func humanPointerActions563(x, y float64, p humanPace563) []map[string]any {
-	return []map[string]any{
-		{"type": "pointerMove", "x": x, "y": y, "duration": p.MoveMS},
-		{"type": "pause", "duration": p.HoverMS},
-		{"type": "pointerDown", "button": 0},
-		{"type": "pause", "duration": p.HoldMS},
-		{"type": "pointerUp", "button": 0},
-	}
+	return humanCurvedActions566(x, y, p, nextHumanCurve566())
 }
