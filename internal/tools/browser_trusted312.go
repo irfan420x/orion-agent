@@ -80,7 +80,9 @@ func (r browserClickResult312) coordsValid312() bool {
 
 // performPointerClick312 dispatches one trusted pointer press at
 // viewport coords on the chosen context via BiDi
-// input.performActions (move, down, up — one sequence, button 0).
+// input.performActions (one sequence, button 0), paced
+// human-like since r563: move with duration, hover pause,
+// down, press-hold pause, up (browser_humanpace563.go).
 func (c *bidiConn) performPointerClick312(ctx context.Context, x, y float64) error {
 	_, err := c.client.call(ctx, "input.performActions", map[string]any{
 		"context": c.contextID,
@@ -88,11 +90,7 @@ func (c *bidiConn) performPointerClick312(ctx context.Context, x, y float64) err
 			"type":       "pointer",
 			"id":         "orion-pointer",
 			"parameters": map[string]any{"pointerType": "mouse"},
-			"actions": []map[string]any{
-				{"type": "pointerMove", "x": x, "y": y},
-				{"type": "pointerDown", "button": 0},
-				{"type": "pointerUp", "button": 0},
-			},
+			"actions":    humanPointerActions563(x, y, nextHumanPace563()),
 		}},
 	})
 	return err
