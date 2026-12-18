@@ -36,12 +36,26 @@ func TestFooterDocs534CanonicalWording(t *testing.T) {
 		filepath.Join("internal", "app", "chats.go"),
 		filepath.Join("internal", "messaging", "footer_tokens_only_test.go"),
 		"docs_truth_test.go",
+		// footerdocs550 (Vega footerdocs534 residual 1): the same
+		// stale claim survived unqualified in these test comments
+		// and one secondary doc line.
+		filepath.Join("internal", "app", "turn_outcome_tool_errors_test.go"),
+		filepath.Join("internal", "messaging", "memory_v2_test.go"),
+		filepath.Join("internal", "messaging", "usage_cost_test.go"),
+		filepath.Join("internal", "messaging", "footer_trust_test.go"),
+		filepath.Join("internal", "messaging", "footer_turnplan_test.go"),
+		filepath.Join("internal", "messaging", "footer_usage_source_test.go"),
+		filepath.Join("docs", "cost-and-sessions.md"),
 	} {
 		got := read(rel)
 		for _, stale := range []string{
 			"only tokens + cache hit",
 			"tokens + cache hit only",
 			"shows only tokens",
+			"tokens-only footer",
+			"footer is tokens only",
+			"model at all, only its tokens",
+			"usual tokens+cache footer",
 		} {
 			if strings.Contains(got, stale) {
 				t.Errorf("%s still states stale footer claim %q", rel, stale)

@@ -28,8 +28,9 @@ func TestFooterMarksEstimatedUsage(t *testing.T) {
 }
 
 // Footer slimming: serving models are log-only now (turn log
-// model=/models= tags) — a multi-model turn's footer names no
-// model at all, only its tokens.
+// model=/models= tags) — on a non-custom turn like this fixture
+// the footer names no model, just tokens + cache hit; custom
+// aggregator turns name the routed model (footerdocs550).
 func TestFooterListsServingModels(t *testing.T) {
 	stats := &core.TurnStats{Model: "vendor/model-b", Tokens: 330, Steps: 2, Duration: time.Second,
 		ServingModels: []string{"vendor/model-a", "vendor/model-b"}}

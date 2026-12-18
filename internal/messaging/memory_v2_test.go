@@ -391,7 +391,8 @@ func TestCompressSessionMemoryNothingToCompress(t *testing.T) {
 }
 
 // TestFormatFooterWithMemories: memories are not tokens — the
-// footer (tokens + cache hit only) never carries a memory
+// footer (tokens + cache hit, plus the routed model on custom
+// aggregator turns) never carries a memory
 // segment, whatever MemoriesUsed says. The count still rides
 // TurnStats for logs/other surfaces.
 func TestFormatFooterWithMemories(t *testing.T) {
@@ -405,7 +406,8 @@ func TestFormatFooterWithMemories(t *testing.T) {
 }
 
 // TestFooterHelpDocumentsMemories verifies /footer documents the
-// tokens-only footer (and that the rest lives in the turn log).
+// tokens + cache hit footer, plus the routed model on custom
+// aggregator turns (and that the rest lives in the turn log).
 func TestFooterHelpDocumentsMemories(t *testing.T) {
 	s := newStubMemoryEnv()
 	reply := dispatch(t, s, "/footer")

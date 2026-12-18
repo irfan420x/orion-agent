@@ -10,7 +10,8 @@ import (
 // Footer slimming: the soft step budget and pre-turn estimate
 // are log-only now (turn log est_prompt=/soft_steps= tags). A
 // plan, no plan, disabled, or over-budget all render the same
-// tokens-only footer.
+// tokens + cache hit footer (plus the routed model on custom
+// aggregator turns; footerdocs550).
 func TestFormatFooterTurnPlan(t *testing.T) {
 	base := core.TurnStats{Provider: "deepseek", Model: "deepseek-chat", Tokens: 1240, Steps: 3, Duration: 4200 * time.Millisecond}
 	for _, tc := range []struct {

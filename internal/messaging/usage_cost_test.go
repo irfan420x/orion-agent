@@ -21,7 +21,8 @@ func TestFormatFooterWithSubagentTokens(t *testing.T) {
 		t.Fatalf("FormatFooter = %q, want %q", got, want)
 	}
 	// Memories are not tokens: they no longer ride the footer
-	// (tokens + cache hit only).
+	// (tokens + cache hit, plus the routed model on custom
+	// aggregator turns; footerdocs550).
 	stats.MemoriesUsed = 2
 	if got, want := FormatFooter(stats), "— 1,240 tokens (incl. 300 subagent)"; got != want {
 		t.Fatalf("FormatFooter with memories = %q, want %q", got, want)

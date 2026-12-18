@@ -13,7 +13,8 @@ import (
 // calls errored, even when the turn itself recovered and
 // answered (turnErr == nil). Model/steps/latency/sandbox/
 // redaction stay in this log line now that the user-facing
-// footer shows only tokens + cache hit.
+// footer shows tokens + cache hit (plus the routed model on
+// custom aggregator turns; footerdocs550).
 func TestTurnUsageLogToolErrorsNeverOutcomeOK(t *testing.T) {
 	var buf bytes.Buffer
 	a := &App{Logger: log.New(&buf, "", 0)}

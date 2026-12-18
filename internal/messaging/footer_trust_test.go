@@ -10,7 +10,8 @@ import (
 
 // Footer slimming: sandbox/redaction trust state is log-only now
 // (turn log sandbox=/redaction= tags). Whatever the stamped
-// trust state, the user-facing footer is tokens only.
+// trust state, the user-facing footer shows tokens + cache hit
+// (plus the routed model on custom aggregator turns).
 func TestFormatFooterTrustSegment(t *testing.T) {
 	base := core.TurnStats{Provider: "deepseek", Model: "deepseek-chat", Tokens: 1240, Steps: 3, Duration: 4200 * time.Millisecond}
 	for _, tc := range []struct {

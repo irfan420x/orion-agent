@@ -12,7 +12,8 @@ default, negative = off, positive 1,000–10,000,000 = explicit).
 The check runs after each provider response on every channel
 (Telegram and CLI): pending tool calls are not executed and no
 further provider call is made; the owner gets the partial
-findings plus the usual tokens+cache footer, never a fake ok.
+findings plus the usual footer (tokens + cache hit, plus the
+routed model on custom aggregator turns), never a fake ok.
 A final answer that itself crosses the ceiling is still
 delivered. The derived history budget is likewise capped at
 65,536 (half the provider window, explicit `max_history_tokens`
