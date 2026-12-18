@@ -38,23 +38,72 @@ package core
 // here; a click carrying a WRONG text does not count even
 // with a selector. No extracted leg on that side keeps
 // legacy non-empty-content counting.
+//
+// r527 lane A legmatch527: Vega legcontent521 verdict
+// 6847228a residuals 1-2 — raw substring containment let
+// trivial substrings complete a leg ("agent"/"or" for
+// "orion agent", "ear"/"S"/"Searching" for "Search"), and
+// punctuation was not normalized ("orion-agent" rejected
+// for "orion agent", leg never completes). Matching is now
+// token-boundary with punctuation normalized to spaces.
 
 import (
 	"encoding/json"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 // normLeg521 normalizes leg content for comparison:
-// casefolded, whitespace collapsed.
+// casefolded, punctuation/symbols become spaces, whitespace
+// collapsed. Letters, digits and combining marks survive,
+// so Bengali vowel signs are preserved (r527).
 func normLeg521(s string) string {
-	return strings.Join(strings.Fields(strings.ToLower(s)), " ")
+	mapped := strings.Map(func(r rune) rune {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) ||
+			unicode.Is(unicode.Mn, r) || unicode.Is(unicode.Mc, r) {
+			return unicode.ToLower(r)
+		}
+		return ' '
+	}, s)
+	return strings.Join(strings.Fields(mapped), " ")
+}
+
+// legTokensContiguous527 reports whether needle tokens occur
+// as a contiguous subsequence of haystack tokens.
+func legTokensContiguous527(haystack, needle []string) bool {
+	if len(needle) == 0 || len(needle) > len(haystack) {
+		return false
+	}
+	for i := 0; i+len(needle) <= len(haystack); i++ {
+		ok := true
+		for j := range needle {
+			if haystack[i+j] != needle[j] {
+				ok = false
+				break
+			}
+		}
+		if ok {
+			return true
+		}
+	}
+	return false
 }
 
 // legContentMatches521 reports whether call content counts
-// as the extracted leg: content must be non-empty, and when
-// a leg was extracted it must contain or be contained by it
-// (normalized), so " Orion  Agent review " counts for
-// extracted "orion agent" but "weather dhaka" never does.
+// as the extracted leg (r527 token-boundary rules): content
+// must be non-empty after normalization; no extracted leg
+// keeps legacy counting. Otherwise the extracted tokens
+// must occur contiguously in the content tokens (exact and
+// expanded forms: "orion agent", "the orion agent review",
+// "search button"), or the content tokens must be a
+// head-prefix of the extracted tokens covering at least
+// half its characters ("Search" for "Search now" counts;
+// "agent"/"orion" for "orion agent" do not). A non-ASCII
+// substring fallback (>=3 runes, >=half coverage) keeps
+// no-space scripts working. Trivial substrings and
+// morphological variants ("ear", "S", "Searching") never
+// count; punctuated forms ("orion-agent") do.
 func legContentMatches521(content, extracted string) bool {
 	c := normLeg521(content)
 	if c == "" {
@@ -64,7 +113,34 @@ func legContentMatches521(content, extracted string) bool {
 	if e == "" {
 		return true
 	}
-	return strings.Contains(c, e) || strings.Contains(e, c)
+	if c == e {
+		return true
+	}
+	ct := strings.Fields(c)
+	et := strings.Fields(e)
+	if legTokensContiguous527(ct, et) {
+		return true
+	}
+	if len(ct) < len(et) && legTokensContiguous527(et[:len(ct)], ct) &&
+		2*utf8.RuneCountInString(c) >= utf8.RuneCountInString(e) {
+		return true
+	}
+	// No-space scripts: substring only when the shorter side
+	// is non-ASCII, at least 3 runes, and covers half.
+	short, long := c, e
+	if utf8.RuneCountInString(short) > utf8.RuneCountInString(long) {
+		short, long = long, short
+	}
+	if utf8.RuneCountInString(short) >= 3 &&
+		2*utf8.RuneCountInString(short) >= utf8.RuneCountInString(long) &&
+		strings.Contains(long, short) {
+		for _, r := range short {
+			if r > unicode.MaxASCII {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // chainLegs456 reports which chain legs one browser call
