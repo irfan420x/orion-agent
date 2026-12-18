@@ -57,8 +57,15 @@ var chainClickSearchIntent459 = regexp.MustCompile(`(?i)\b(?:click|clicking|pres
 // widened to results-page-e-giye-dekho/dekhen, bare
 // results-page jao/jan/jaben (no -e), and login kore
 // dao/din/den/felo with space or hyphen (kore-dao).
-var chainResultsPage484 = regexp.MustCompile(`(?i)\b(?:go|get|take\s+me|navigate|head|move|proceed|continue|jump)\b[^.]{0,30}?\bresults?\s+page\b|\blog[\s-]*in\s+kor(?:o|en|ben|e[\s-]+(?:dao|din|den|felo))\b|\bresults?\s+page(?:\s*-?\s*e\s+(?:jao|jan|jaben|giye\s+(?:dekho|dekhen))|\s+(?:jao|jan|jaben))\b`)
+// r553 paraphrase553 (Vega 7e0b96ef residual 2): Banglish
+// widened to results page giye dekho (no -e), results
+// page e giye jan, results page theke jan, hyphenated
+// results-page-e, and login kore felun (formal).
+var chainResultsPage484 = regexp.MustCompile(`(?i)\b(?:go|get|take\s+me|navigate|head|move|proceed|continue|jump)\b[^.]{0,30}?\bresults?[\s-]+page\b|\blog[\s-]*in\s+kor(?:o|en|ben|e[\s-]+(?:dao|din|den|felo|felun))\b|\bresults?[\s-]+page(?:[\s-]*e)?\s+(?:jao|jan|jaben|giye\s+(?:dekho|dekhen|jan|jao)|theke\s+(?:jan|jao|jaben))\b`)
 
+// r553 paraphrase553 (Vega 7e0b96ef residual 1): weak verbs
+// widened to shows/showed/brought(-me-to), and show/
+// showing + bare results (no "page"), still title-gated.
 // r529 paraphrase529 (Vega 19f44429 residual 1): weak verbs
 // widened to showing/bringing/visits/visited, still
 // title-gated. r522 paraphrase522 (Vega e7991b53 residuals):
@@ -75,7 +82,7 @@ var chainResultsPage484 = regexp.MustCompile(`(?i)\b(?:go|get|take\s+me|navigate
 // stay false, consistent with the open-results-page+title
 // pin. A false positive only withholds the deterministic
 // final, never refuses or synthesizes.
-var chainResultsPageWeak493 = regexp.MustCompile(`(?i)\b(?:show(?:ing)?(?:\s+me)?|bring(?:ing)?(?:\s+(?:up|me(?:\s+to)?))?|visit(?:ing|s|ed)?)\b[^.]{0,30}?\bresults?\s+page\b`)
+var chainResultsPageWeak493 = regexp.MustCompile(`(?i)\bshow(?:ing|s|ed)?(?:\s+me)?\b[^.]{0,30}?\bresults?(?:[\s-]+page)?\b|\b(?:bring(?:ing)?(?:\s+(?:up|me(?:\s+to)?))?|brought(?:[\s-]+me(?:[\s-]+to)?)?|visit(?:ing|s|ed)?)\b[^.]{0,30}?\bresults?[\s-]+page\b`)
 
 var chainTitleReport493 = regexp.MustCompile(`(?i)\btitle\b`)
 
