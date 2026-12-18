@@ -45,11 +45,17 @@ func (t *browserTool) browserNavigateChain379b(ctx context.Context, conn browser
 	}
 	head := fmt.Sprintf("Browser session (%s): navigated to %s%s",
 		conn.engine(), stripURLSecrets(strings.TrimSpace(a.URL)), browserDialogEvidence319(conn))
+	// r510 (Vega union390 residual 2): the title exemption is
+	// for the value Orion itself typed, so it binds only after
+	// the type leg actually succeeded — failure-path snapshots
+	// (cross-origin landing, unreadable page, selector/type
+	// refusal) must not exempt a value that was never typed.
+	typed510 := false
 	withSnapshot := func(verdict string) (string, error) {
 		// r389: exempt the chain-typed value from title
 		// redaction only (Atlas title FAIL: own query redacted).
 		titleExempt := ""
-		if a.ChainType379b() {
+		if typed510 {
 			titleExempt = a.Value
 		}
 		textChars, elementCap := chainSnapshotCaps420(a)
@@ -133,6 +139,7 @@ func (t *browserTool) browserNavigateChain379b(ctx context.Context, conn browser
 			return withSnapshot(fmt.Sprintf(
 				"; type NOT performed: %s; click not attempted.", sanitizeSessionField(res.Error, 300)))
 		}
+		typed510 = true
 		verdict += fmt.Sprintf("; typed into <%s> %s.%s",
 			sanitizeSessionField(res.Tag, 32), sanitizeSessionField(res.Selector, 512),
 			browserTypeVerdict309(res.Verified, res.Held, res.Expected))
