@@ -45,6 +45,73 @@ var chainSecretTyped423 = regexp.MustCompile(`(?i)\b(?:type|typing|enter|enterin
 
 var chainSecretValue423 = regexp.MustCompile(`(?i)\b(?:password|passwd|otp|one[- ]time(?:\s+code)?|pin\s+code|secret|api[ _-]?key|credential)s?\b|পাসওয়ার্ড`)
 
+// secretLike462 reports a word that looks like a secret value
+// rather than a topic word: letter+digit mix ("abc123"), a long
+// pure-digit code ("123456"), or a long opaque token. Plain
+// topic words ("prices") and short years ("2026") are not
+// secret-like, so "token prices" stays innocent.
+func secretLike462(word string) bool {
+	word = strings.Trim(strings.ToLower(word), `"'“”.,;:!?()[]`)
+	if len(word) < 4 {
+		return false
+	}
+	letters, digits := 0, 0
+	for _, r := range word {
+		switch {
+		case r >= 'a' && r <= 'z':
+			letters++
+		case r >= '0' && r <= '9':
+			digits++
+		case r == '-' || r == '_':
+		default:
+			return false
+		}
+	}
+	return (letters > 0 && digits > 0) ||
+		(digits >= 6 && letters == 0) ||
+		(len(word) >= 16 && digits > 0)
+}
+
+// tokenValueRefuse462 is the order-independent token+value
+// refusal (r462, Vega a83edd3e items 1-3 + search residual):
+// the verb->token pattern enumeration in chainSecretTyped423
+// missed query-for / value-first / likhe-dao / put-koro /
+// search-for orders. Refuse when an extracted leg contains
+// `token` plus a secret-like companion, or the input puts
+// `token` within two words of a secret-like value in either
+// order (covers bare-secret extraction "likhe dao token
+// abc123" -> value "abc123"). Token-as-topic ("token prices")
+// has no secret-like companion and still synthesizes.
+func tokenValueRefuse462(input, value, label string) bool {
+	for _, leg := range []string{value, label} {
+		fields := strings.Fields(strings.ToLower(leg))
+		hasToken, hasSecret := false, false
+		for _, f := range fields {
+			if strings.Trim(f, `"'“”.,;:!?`) == "token" {
+				hasToken = true
+			} else if secretLike462(f) {
+				hasSecret = true
+			}
+		}
+		if hasToken && hasSecret {
+			return true
+		}
+	}
+	fields := strings.Fields(strings.ToLower(input))
+	for i, f := range fields {
+		if strings.Trim(f, `"'“”.,;:!?`) != "token" {
+			continue
+		}
+		for j := i - 2; j <= i+2; j++ {
+			if j >= 0 && j < len(fields) && j != i &&
+				secretLike462(fields[j]) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // chainSecretRefuse423 reports whether synthesis must refuse for
 // secret safety: typed-value context in the input, or a strong
 // secret term inside an extracted leg. Bengali পাসওয়ার্ড in the
@@ -54,6 +121,9 @@ func chainSecretRefuse423(input, value, label string) bool {
 		return true
 	}
 	if chainSecretTyped423.MatchString(input) {
+		return true
+	}
+	if tokenValueRefuse462(input, value, label) {
 		return true
 	}
 	return chainSecretValue423.MatchString(value) ||

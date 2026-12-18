@@ -392,8 +392,12 @@ func chainArm441(input string) bool {
 	lower := strings.ToLower(input)
 	ctx := browserIntent379(input)
 	if !ctx {
+		// r462 (Vega a83edd3e item 4): bare website/webpage
+		// dropped — a location noun, not a browser-task
+		// signal; it armed innocents ("query the database
+		// on the website") and helped no real extraction.
 		for _, w := range []string{
-			"search", "field", "browser", "website", "webpage",
+			"search", "field", "browser",
 			"duckduckgo", "google", "youtube", ".com",
 			"tell me the title", "title bolo", "page title",
 			"bolo", "টাইটেল", "সার্চ",
