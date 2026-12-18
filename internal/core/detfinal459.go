@@ -45,13 +45,25 @@ import (
 // final, never refuses or synthesizes a leg.
 var chainClickSearchIntent459 = regexp.MustCompile(`(?i)\b(?:click|clicking|press|pressing|submit|submitting|search|searching|tap|tapping|chap|scroll|scrolling|log\s+(?:me\s+)?in|sign\s+(?:me\s+)?in)\b`)
 
+// chainResultsPage484 covers the Vega detfinal480 residual
+// (91042bbb): "go to the results page" navigation and
+// Banglish "login koro" missed chainIntent459, delivering
+// the homepage Title as the deterministic Verified final
+// with the action never done. Navigation verbs only, so
+// open-only "open the results page and tell me its title"
+// innocents stay false; a false positive only withholds
+// the deterministic final, never refuses or synthesizes.
+var chainResultsPage484 = regexp.MustCompile(`(?i)\b(?:go|get|take\s+me|navigate|head|move|proceed|continue|jump)\b[^.]{0,30}?\bresults?\s+page\b|\blog\s*in\s+koro\b`)
+
 // chainIntent459 reports whether the owner input asks for
 // any type/click/search action, armed or not, extracted or
 // not. Open/read/verify/title-report inputs return false.
 func chainIntent459(input string) bool {
 	if chainForceIntent404(input) || chainTypeIntent427(input) ||
-		chainTypeIntent429(input) || chainClickSearchIntent459.MatchString(input) {
+		chainTypeIntent429(input) || chainClickSearchIntent459.MatchString(input) ||
+		chainResultsPage484.MatchString(input) {
 		return true
 	}
-	return strings.Contains(input, "ক্লিক") || strings.Contains(input, "চাপ")
+	return strings.Contains(input, "ক্লিক") || strings.Contains(input, "চাপ") ||
+		strings.Contains(input, "লগইন কর")
 }
