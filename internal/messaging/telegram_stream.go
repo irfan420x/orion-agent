@@ -1049,6 +1049,19 @@ func (g *TelegramGateway) PollStream(ctx context.Context, handler TurnFunc) erro
 					g.sendFinalReply(ctx, chatID, "token-ceiling partial findings", text)
 					return false
 				}
+				var provErr *core.ProviderStepError
+				if errors.As(herr, &provErr) {
+					if summary := provErr.PartialSummary(); summary != "" {
+						text := "⚠️ Provider error — partial findings:\n\n" + summary +
+							"\n\n⚠️ The model provider failed on the final step; the findings above are what the tools already gathered. 'continue' বললে আবার চেষ্টা করব।"
+						if stats != nil {
+							text += "\n\n" + FormatFooter(stats)
+						}
+						stream.retireToPointer()
+						g.sendFinalReply(ctx, chatID, "provider-error partial findings", text)
+						return false
+					}
+				}
 				var maxErr *core.MaxStepsError
 				if errors.As(herr, &maxErr) {
 					if summary := maxErr.PartialSummary(); summary != "" {

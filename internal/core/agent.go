@@ -1366,6 +1366,17 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 			} else {
 				perr = fmt.Errorf("core: provider call at step %d: %w", step+1, err)
 			}
+			// r448: terminal provider failure after tools ran
+			// (e.g. HTTP 400 on the tool-free final, FailoverNone)
+			// must not discard evidence in hand — wrap with the
+			// transcript so renderers deliver partial findings
+			// like ceiling/max-steps. No evidence: bare error
+			// unchanged. Cancelled path above stays bare too:
+			// the user stopped the turn.
+			if !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
+				a.logf("step %d: provider %s terminal failure (%s): %s", step+1, provider.Name(), model.ClassifyProviderError(err), capRunes(security.RedactDisplayText(err.Error()), 300))
+				perr = providerStepError448(perr, messages)
+			}
 			finishTurn(perr)
 			return "", perr
 		}

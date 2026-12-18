@@ -1,0 +1,123 @@
+package core
+
+import (
+	"strings"
+
+	"github.com/irfan/orion/internal/model"
+	"github.com/irfan/orion/internal/security"
+)
+
+// ProviderStepError (r448, Atlas 3bcc0485): a provider call failed
+// terminally (failover exhausted or FailoverNone — HTTP 400 never
+// fails over) AFTER the turn already executed tools, so evidence
+// is in hand. The chain was correct and under budget (9,223
+// tokens) yet the title the browser tool had already returned was
+// discarded, because this path returned a bare wrapped error while
+// TurnCeilingError/MaxStepsError carry a transcript and
+// PartialSummary for exactly this delivery. Recurring class:
+// reserve-final 400 (r409), nav-twice 400 (r400), 400/429 in
+// Atlas 33c1536d — any terminal provider failure after tools ran
+// threw the turn's work away.
+//
+// The fix is deterministic delivery, not request-shape guessing
+// (the aggregator's exact 400 body is unverified) and not another
+// provider call (could fail the same way, spends budget). Outcome
+// honesty is unchanged: this is still an error, exit codes and
+// stats stay failed; only the user message carries the findings.
+// A provider failure with no tool evidence this turn keeps today's
+// bare error exactly — nothing was found, nothing to deliver.
+type ProviderStepError struct {
+	// Err is the wrapped step error (cause chain preserved).
+	Err error
+	// Messages is the turn transcript at the failed step.
+	Messages []model.Message
+}
+
+func (e *ProviderStepError) Error() string {
+	if e == nil || e.Err == nil {
+		return "core: provider call failed"
+	}
+	return e.Err.Error()
+}
+
+func (e *ProviderStepError) Unwrap() error {
+	if e == nil {
+		return nil
+	}
+	return e.Err
+}
+
+// Transcript returns the turn's messages without the in-flight
+// soft-budget notices, like MaxStepsError.Transcript.
+func (e *ProviderStepError) Transcript() []model.Message {
+	if e == nil {
+		return nil
+	}
+	return stripSoftBudgetNotices(e.Messages)
+}
+
+// PartialSummary renders the findings in hand: the shared
+// extraction (assistant findings, else tool results, Tools-run
+// line, full display redaction, rune caps) PLUS the latest tool
+// result when the shared extraction dropped it. partialSummary
+// prefers assistant texts and omits tool results entirely when a
+// preamble exists — but the latest tool result is the evidence
+// the final answer would have reported (e.g. the browser
+// "Title: ..." line), so it is guaranteed present, redacted and
+// capped the same way, never duplicated.
+func (e *ProviderStepError) PartialSummary() string {
+	if e == nil {
+		return ""
+	}
+	msgs := e.Transcript()
+	summary := partialSummary(msgs)
+	latest := latestToolResult448(msgs)
+	if latest == "" {
+		return summary
+	}
+	evidence := "• " + capRunes(security.RedactDisplayText(latest), 400)
+	if strings.Contains(summary, evidence) {
+		return summary
+	}
+	if summary == "" {
+		return capRunes(evidence, maxPartialSummaryRunes)
+	}
+	return capRunes(summary+"\n\n"+evidence, maxPartialSummaryRunes)
+}
+
+// latestToolResult448 returns the newest non-empty tool result of
+// the CURRENT turn (after the last user message), matching
+// partialSummary's turn scoping so a previous turn's evidence is
+// never re-delivered as this turn's findings.
+func latestToolResult448(msgs []model.Message) string {
+	for i := len(msgs) - 1; i >= 0; i-- {
+		if msgs[i].Role == "user" {
+			msgs = msgs[i+1:]
+			break
+		}
+	}
+	for i := len(msgs) - 1; i >= 0; i-- {
+		if msgs[i].Role == "tool" {
+			if text := strings.TrimSpace(msgs[i].Content); text != "" {
+				return text
+			}
+		}
+	}
+	return ""
+}
+
+// providerStepError448 wraps a terminal provider-step error with
+// the transcript when the turn holds tool evidence; otherwise it
+// returns the bare error unchanged (innocent path).
+func providerStepError448(perr error, messages []model.Message) error {
+	// Strip injected notices first: the tool-free final notice is
+	// a user-role message appended after the tool evidence, and
+	// turn scoping would otherwise cut the evidence away.
+	if latestToolResult448(stripSoftBudgetNotices(messages)) == "" {
+		return perr
+	}
+	return &ProviderStepError{
+		Err:      perr,
+		Messages: append([]model.Message(nil), messages...),
+	}
+}

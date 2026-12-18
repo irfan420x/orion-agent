@@ -441,6 +441,12 @@ func newSubagentExecutor(provider model.Provider, cfg *config.Config, typedSrc *
 					out = "Partial findings (subagent hit max steps):\n" + summary
 				}
 			}
+			var provErr *core.ProviderStepError
+			if errors.As(runErr, &provErr) {
+				if summary := provErr.PartialSummary(); summary != "" {
+					out = "Partial findings (subagent provider failed):\n" + summary
+				}
+			}
 		}
 		return out, subagent.Usage{Tokens: captured}, runErr
 	}

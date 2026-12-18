@@ -35,6 +35,7 @@ func renderCLITurn(reply string, stats *core.TurnStats, err error) string {
 	var ceilErr *core.TurnCeilingError
 	var loopErr *core.FailLoopError
 	var maxErr *core.MaxStepsError
+	var provErr *core.ProviderStepError
 	switch {
 	case errors.As(err, &ceilErr):
 		fmt.Fprintf(&b, "⚠️ Turn stopped at the per-turn token ceiling (%d used, ceiling %d) before further spend. Say 'continue' to resume in a new turn.", ceilErr.Used, ceilErr.Ceiling)
@@ -46,6 +47,11 @@ func renderCLITurn(reply string, stats *core.TurnStats, err error) string {
 	case errors.As(err, &maxErr):
 		b.WriteString("⚠️ Turn stopped at max steps.")
 		if summary := maxErr.PartialSummary(); summary != "" {
+			b.WriteString("\n\nPartial findings:\n" + summary)
+		}
+	case errors.As(err, &provErr):
+		b.WriteString("⚠️ Provider failed on the final step.")
+		if summary := provErr.PartialSummary(); summary != "" {
 			b.WriteString("\n\nPartial findings:\n" + summary)
 		}
 	default:
