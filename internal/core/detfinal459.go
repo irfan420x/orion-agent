@@ -36,8 +36,14 @@ import (
 // chainClickSearchIntent459 covers the click/submit/search
 // verbs the type-intent detectors (427/429) do not: a
 // click-only or bare-search turn is still a chain turn whose
-// homepage title is not the result.
-var chainClickSearchIntent459 = regexp.MustCompile(`(?i)\b(?:click|clicking|press|pressing|submit|submitting|search|searching)\b`)
+// homepage title is not the result. r480 detfinal480 (Vega
+// 9e7b9865 FIX-NEEDED): tap/chap/scroll paraphrases and
+// log-in/sign-in phrases added — they delivered the same
+// false-Verified homepage final. Log/sign-in are phrases
+// only, so bare "verify the login page" innocents stay
+// false; a false positive only withholds the deterministic
+// final, never refuses or synthesizes a leg.
+var chainClickSearchIntent459 = regexp.MustCompile(`(?i)\b(?:click|clicking|press|pressing|submit|submitting|search|searching|tap|tapping|chap|scroll|scrolling|log\s+(?:me\s+)?in|sign\s+(?:me\s+)?in)\b`)
 
 // chainIntent459 reports whether the owner input asks for
 // any type/click/search action, armed or not, extracted or
@@ -47,5 +53,5 @@ func chainIntent459(input string) bool {
 		chainTypeIntent429(input) || chainClickSearchIntent459.MatchString(input) {
 		return true
 	}
-	return strings.Contains(input, "ক্লিক")
+	return strings.Contains(input, "ক্লিক") || strings.Contains(input, "চাপ")
 }
