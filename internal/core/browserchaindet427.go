@@ -443,13 +443,20 @@ var (
 )
 
 // chainFieldStrong514 reports a field/fields mention that is
-// an input field, not a field trip.
+// an input field, not a field trip. r525 (Vega 2ea8ddfe
+// residual 2): sentence punctuation after trip(s) ("field
+// trip." / "field trips," / "field-trip.") escaped the old
+// prefix match; compare the first following word stripped of
+// punctuation instead.
 func chainFieldStrong514(lower string) bool {
 	for _, loc := range chainField514.FindAllStringIndex(lower, -1) {
 		rest := strings.TrimLeft(lower[loc[1]:], " -")
-		if rest == "trip" || strings.HasPrefix(rest, "trip ") ||
-			strings.HasPrefix(rest, "trip,") ||
-			strings.HasPrefix(rest, "trips ") {
+		word := rest
+		if i := strings.IndexAny(word, " \t"); i >= 0 {
+			word = word[:i]
+		}
+		word = strings.Trim(word, `.,;:!?()[]"'`)
+		if word == "trip" || word == "trips" {
 			continue // field trip(s): location, not a field
 		}
 		return true
@@ -481,12 +488,22 @@ func chainObjects514(lower string) (bare, determiner bool) {
 		switch head {
 		case "the", "this", "that", "these", "those", "a", "an",
 			"my", "your", "his", "her", "its", "our", "their",
-			"some", "any":
+			"some", "any",
+			// r525 (Vega 2ea8ddfe residual 1): quantifier-led
+			// objects are physical/system objects too.
+			"each", "every", "all", "another", "one", "two",
+			"no", "both", "either", "neither":
 			determiner = true
 		default:
-			if strings.HasSuffix(token, "'s") ||
-				strings.HasSuffix(token, "’s") {
-				determiner = true // possessive-led object
+			// Possessive check on the raw token: the trim
+			// above strips a trailing apostrophe, which
+			// would hide plural possessives (teachers').
+			raw := strings.Trim(m[2], `"“”.,;:!?()[]`)
+			if strings.HasSuffix(raw, "'s") ||
+				strings.HasSuffix(raw, "’s") ||
+				strings.HasSuffix(raw, "s'") ||
+				strings.HasSuffix(raw, "s’") {
+				determiner = true // possessive-led object (incl. plural)
 			} else {
 				bare = true
 			}
