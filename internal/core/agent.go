@@ -1207,8 +1207,14 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 			// a complex latch (click/type/screenshot) turns
 			// simpleBrowserFlow off, so login-grace turns are
 			// untouched, and armed-undone legs still wait
-			// for their chain.
-			if answer := deterministicChainFinal454(messages); answer != "" {
+			// for their chain. r473 gatedenied473: chainDone
+			// also sets on gate denial — a denied chain gets
+			// the honest denial final, never "Verified".
+			answer := deterministicChainFinal454(messages)
+			if turnState.chainDeniedUndone473() {
+				answer = deterministicDeniedFinal473(messages)
+			}
+			if answer != "" {
 				assistantMsg := model.Message{Role: "assistant", Content: answer}
 				messages = append(messages, assistantMsg)
 				a.recordMessage(assistantMsg)
