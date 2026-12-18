@@ -276,7 +276,12 @@ func browserChainWait383b(ctx context.Context, conn browserSessionConn, preClick
 				R string `json:"r"`
 			}
 			if json.Unmarshal([]byte(raw), &res) != nil || res.U == "" {
-				return false, false // undecodable: snapshot surfaces the real state
+				// r507: undecodable after loading/navigated/
+				// erroring is not settled — keep still-loading
+				// honesty (Vega chainwait492 residual) without
+				// burning more wait. No such prior state:
+				// innocent, snapshot surfaces the real state.
+				return sawLoading || navigated || sawErr, false
 			}
 			lastErr = false
 			lastLoading = res.R == "loading"
