@@ -164,10 +164,13 @@ var (
 
 // browserBinaryCandidates are auto-discovered in PATH order when
 // config names no binary. Chromium-family only: the tool speaks
-// CDP, Firefox does not.
+// CDP, Firefox does not. r565: real Chrome first (CDP-humanize
+// direction); chromium/brave/edge are honest fallbacks, named
+// by browserChannel565, never claimed as Chrome.
 var browserBinaryCandidates = []string{
-	"chromium", "chromium-browser", "google-chrome",
-	"google-chrome-stable", "brave", "brave-browser",
+	"google-chrome", "google-chrome-stable",
+	"chromium", "chromium-browser",
+	"brave", "brave-browser",
 	"microsoft-edge", "microsoft-edge-stable",
 }
 
@@ -250,7 +253,7 @@ func (t *browserTool) Name() string { return "browser" }
 func (t *browserTool) RiskClass() permissions.Class { return permissions.ClassDestructive }
 
 func (t *browserTool) Description() string {
-	return "Browser, DOM-first. Default/extract: public page in one-shot headless Chromium -> title/visible text/links, no login state. Session actions drive operator's Firefox (first tab; browser.session.enabled; full access auto-launches 9222 same-profile retry-once, default never; running-without-port undrivable -> navigate falls back to real browser window). snapshot: Origin line + visible text + interactive elements w/ CSS selectors. click/type/scroll REQUIRE expect_origin copied exactly from Origin; approval card names site (type: exact value); refused if tab moved origin. type fills one editable by selector, never submits (click submits). scroll viewport/element into view, then snapshot. Field values, cookies/storage never returned; credential/password/OTP/payment fields refused; loopback/private failed in-browser default (full: owner's router/localhost OK). Every session action approval-gated; always-allow never covers it. ONE-CALL ACT (prefer): navigate+selector+value+text = navigate->type->click->snapshot in ONE call, origin from url, e.g. action=navigate url=https://duckduckgo.com/ selector=input[name=q] value=<query> text=Search -> results title/text/elements; +selector+value types only, +value without selector types into default textarea[name=q]/input[name=q], +text/+selector clicks only. Separate snapshot->click/type only if selectors unknown/page open. Session navigate public https only (default); full http/https private/loopback OK."
+	return "Browser, DOM-first. extract: public page in headless Chrome/Chromium (persistent profile/cookies, no login state) -> title/visible text/links. Session drives operator's Firefox (first tab; browser.session.enabled; full access auto-launches 9222 same-profile retry-once, default never; running-without-port undrivable -> navigate falls back to real browser window). snapshot: Origin line + visible text + elements w/ CSS selectors. click/type/scroll REQUIRE expect_origin copied exactly from Origin; approval names site (type: exact value); refused if tab moved origin. type fills one editable by selector, never submits. scroll viewport/element into view + snapshot. Field values, cookies/storage never returned; credential/password/OTP/payment fields refused; loopback/private failed in-browser default (full: owner's router/localhost OK). Every session action approval-gated; always-allow never covers it. ONE-CALL ACT (prefer): navigate+selector+value+text = navigate->type->click->snapshot in ONE call, origin from url, e.g. action=navigate url=https://duckduckgo.com/ selector=input[name=q] value=<query> text=Search -> results title/text/elements; +selector+value types only, +value without selector types into default textarea[name=q]/input[name=q], +text/+selector clicks only. Snapshot->click/type if selectors unknown/page open. Session navigate public https only (default); full: http/private/loopback OK."
 }
 
 func (t *browserTool) Definition() model.ToolDefinition {
@@ -340,15 +343,22 @@ func (t *browserTool) executeExtractPage302(ctx context.Context, a browserargs.A
 	if err != nil {
 		return "", nil, &ToolError{Tool: t.Name(), Kind: "execution", Err: err}
 	}
-	profileDir, cleanupProfile, err := makeBrowserProfileDir()
+	// r565: persistent Orion-owned profile (browser_profile565.go).
+	// One shared user-data-dir serializes extracts — Chrome's
+	// singleton lock would hand a concurrent launch off and its
+	// DevTools port would never open.
+	browserExtractMu565.Lock()
+	defer browserExtractMu565.Unlock()
+	profileDir, err := persistentBrowserProfileDir565()
 	if err != nil {
 		return "", nil, &ToolError{Tool: t.Name(), Kind: "execution", Err: err}
 	}
-	defer cleanupProfile()
 
 	proc, err := t.start(runCtx, binary, profileDir, t.deps.NoSandbox)
 	if err != nil {
-		return "", nil, &ToolError{Tool: t.Name(), Kind: "execution", Err: err}
+		// r565: name the actual channel honestly — a chromium
+		// fallback is never reported as Chrome.
+		return "", nil, &ToolError{Tool: t.Name(), Kind: "execution", Err: fmt.Errorf("browser channel %s (%s): %w", browserChannel565(binary), binary, err)}
 	}
 	// Always reaped, whatever happens below.
 	defer proc.close()
@@ -387,35 +397,6 @@ func resolveBrowserBinary(configured string) (string, error) {
 		}
 	}
 	return "", fmt.Errorf("no Chromium-family browser binary found in PATH (looked for %s): install one or set browser.binary", strings.Join(browserBinaryCandidates, ", "))
-}
-
-// makeBrowserProfileDir creates the throwaway profile under the
-// user cache dir (0700). It deliberately avoids os.TempDir: snap
-// Chromium gets a private /tmp, so a profile there is invisible
-// to the daemon and DevToolsActivePort can never be read (proven
-// on the deploy laptop 2026-12-11: /tmp profile → port file
-// missing; home profile → CDP up). The cache dir is inside HOME,
-// which snap and non-snap browsers both see.
-func makeBrowserProfileDir() (string, func(), error) {
-	cache, err := os.UserCacheDir()
-	if err != nil || cache == "" {
-		return "", nil, fmt.Errorf("browser profile dir: no user cache dir: %v", err)
-	}
-	base := filepath.Join(cache, "orion")
-	if err := os.MkdirAll(base, 0o700); err != nil {
-		return "", nil, fmt.Errorf("browser profile dir: %w", err)
-	}
-	dir, err := os.MkdirTemp(base, "browser-profile-")
-	if err != nil {
-		return "", nil, fmt.Errorf("browser profile dir: %w", err)
-	}
-	// statecap28 r277: fd-bound NOFOLLOW chmod — path Chmod
-	// followed a symlink swapped onto the fresh profile dir.
-	if err := chmodPlainDirNoFollow(dir, 0o700); err != nil {
-		os.RemoveAll(dir)
-		return "", nil, fmt.Errorf("browser profile dir: %w", err)
-	}
-	return dir, func() { os.RemoveAll(dir) }, nil
 }
 
 // launchBrowser starts the headless browser and waits for its CDP
