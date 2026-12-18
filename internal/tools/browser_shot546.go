@@ -1,0 +1,71 @@
+package tools
+
+// r546 lane A leg 2 (Atlas 2026-12-18 21:46 order): intercept
+// verdict-delivery failure blanked the owner's live tab.
+// Root cause: handleBiDiEvent recorded EVERY blocked request's
+// context in blockedCtx — including guard-approved public
+// requests — and any poison (continue verdict + fallback fail
+// both undelivered, r328b) made teardown neutralise(blockedCtx),
+// navigating the owner's tab to about:blank even though the only
+// unproven verdict was for an approved PUBLIC request whose late
+// release is harmless. r387 narrowed failedCtx to hostile-only;
+// blockedCtx stayed over-broad — same class, second leg.
+//
+// Fix: unprovenCtx records exactly the contexts whose verdict is
+// unproven for a request NOT proven public (guard refusal, flood,
+// closing fail-fast, unparseable/no-id). Teardown neutralise
+// targets that set; an empty set blanks the chosen tab
+// fail-closed (unknown-context poison, r387 preserved) UNLESS
+// every poison on the client is accounted for by approved-public
+// verdict failures (poison-count equality in close), in which
+// case nothing is blanked. Any other poison source (auth,
+// overflow, unknown) breaks the equality and fail-closed stands.
+
+// neutraliseTargets546 is the exact teardown blank set.
+func neutraliseTargets546(chosen string, unproven map[string]bool, publicOnlyPoison bool) []string {
+	if len(unproven) > 0 {
+		ids := make([]string, 0, len(unproven))
+		for id := range unproven {
+			if id != "" {
+				ids = append(ids, id)
+			}
+		}
+		if len(ids) > 0 {
+			return ids
+		}
+		// Only unknown-context marks: fail closed on chosen.
+		return []string{chosen}
+	}
+	if publicOnlyPoison {
+		return nil
+	}
+	return []string{chosen}
+}
+
+// markUnproven546 records a context whose non-public/unknown
+// verdict is unproven. Empty context records the unknown mark.
+func (c *bidiConn) markUnproven546(contextID string) {
+	c.mu.Lock()
+	if c.unprovenCtx546 == nil {
+		c.unprovenCtx546 = map[string]bool{}
+	}
+	c.unprovenCtx546[contextID] = true
+	c.mu.Unlock()
+}
+
+// markPublicPoison546 accounts one client poison to an
+// approved-public verdict double-failure.
+func (c *bidiConn) markPublicPoison546() {
+	c.mu.Lock()
+	c.publicPoisons546++
+	c.mu.Unlock()
+}
+
+// publicOnlyPoison546 reports whether every poison on the client
+// is accounted for by approved-public verdict failures.
+func (c *bidiConn) publicOnlyPoison546() bool {
+	c.mu.Lock()
+	n := c.publicPoisons546
+	c.mu.Unlock()
+	return n > 0 && c.client.poisonCount546() == n
+}

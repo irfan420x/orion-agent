@@ -56,7 +56,12 @@ func (g *browserGuard) recordContinueFailed328b(fallbackOK bool) {
 		g.contFail328b.record(" Intercept: a public request could not be continued (verdict delivery failed) and was failed closed instead; the page may be missing that resource.")
 		return
 	}
-	g.contFail328b.record(" Intercept: a public request could not be continued and the fallback fail also failed (verdict delivery failed); teardown failed closed, so the tab may have been blanked to stop a late release.")
+	// r546: the request was guard-approved public, so teardown
+	// does not blank the tab for this failure alone
+	// (browser_shot546.go); the request may still be released
+	// late when interception ends, which is harmless for an
+	// approved public request and is stated honestly here.
+	g.contFail328b.record(" Intercept: a public request could not be continued and the fallback fail also failed (verdict delivery failed); the approved public request may be released late at teardown, and the tab was not blanked for this failure.")
 }
 
 func (g *browserGuard) drainContinueFailed328b() string {

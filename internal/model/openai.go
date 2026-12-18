@@ -375,8 +375,10 @@ func (e *openAIAPIError) describe() string {
 // text-only — its text plus the "[ছবি]" placeholder — so a photo is
 // never re-sent (as base64) on every later turn: that would
 // re-charge the image tokens and bloat the context on each step.
-// Tool messages keep their screenshot images (rendered by
-// openAIContent; core eviction bounds them to the last 3).
+// Tool messages stay text-only strings; their screenshot images
+// are delivered after the tool-result run as user-role image_url
+// content (r546, shot546.go; core eviction bounds them to the
+// last 3).
 // Images on assistant messages are dropped the same way as older
 // photos (DeepSeek rejects images in assistant messages with a
 // 400); the placeholder keeps the transcript honest about what
@@ -391,7 +393,26 @@ func toOpenAIMessages(msgs []Message) []openAIMessage {
 		}
 	}
 	out := make([]openAIMessage, 0, len(msgs))
+	// r546: image parts from tool results, flushed as one
+	// user-role image_url message after the contiguous tool run.
+	var pendingToolImages []openAIContentPart
+	flushToolImages := func() {
+		if len(pendingToolImages) > 0 {
+			out = append(out, toolImageMessage546(pendingToolImages, ""))
+			pendingToolImages = nil
+		}
+	}
 	for i, m := range msgs {
+		if m.Role != "tool" && len(pendingToolImages) > 0 {
+			if m.Role == "user" && len(m.Images) == 0 && len(m.ToolCalls) == 0 {
+				// Merge into the following user turn: no
+				// consecutive user turns (r393).
+				out = append(out, toolImageMessage546(pendingToolImages, m.Content))
+				pendingToolImages = nil
+				continue
+			}
+			flushToolImages()
+		}
 		om := openAIMessage{Role: m.Role, Content: m.Content, ToolCallID: m.ToolCallID}
 		for _, tc := range m.ToolCalls {
 			args := tc.Arguments
@@ -410,12 +431,11 @@ func toOpenAIMessages(msgs []Message) []openAIMessage {
 			continue
 		}
 		if m.Role == "tool" {
-			// Tool screenshot images: text plus one image_url
-			// part per usable image (see openAIContent). The
-			// eviction in core keeps at most the last 3
-			// screenshot images in the request, so tool images
-			// stay bounded.
-			om.Content = openAIContent(m)
+			// r546: tool content stays a plain string; usable
+			// images queue for user-role image_url delivery
+			// after the tool run (shot546.go). Core eviction
+			// keeps at most the last 3 screenshot images.
+			pendingToolImages = append(pendingToolImages, toolImageParts546(m)...)
 			out = append(out, om)
 			continue
 		}
@@ -473,6 +493,7 @@ func toOpenAIMessages(msgs []Message) []openAIMessage {
 		}
 		out = append(out, om)
 	}
+	flushToolImages()
 	return out
 }
 

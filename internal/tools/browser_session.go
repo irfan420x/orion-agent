@@ -639,8 +639,14 @@ type bidiConn struct {
 	// page that attempted a private request during the action
 	// must not have an in-flight blocked one released by
 	// removal racing its fail verdict.
-	failedCtx  map[string]bool
-	dialogs319 []string // r319 dialog evidence lines, drained into the action result
+	failedCtx map[string]bool
+	// r546: unprovenCtx546 = contexts with an unproven verdict
+	// for a request NOT proven public; publicPoisons546 counts
+	// poisons accounted to approved-public verdict failures.
+	// Teardown blanks exactly unprovenCtx546 (browser_shot546.go).
+	unprovenCtx546   map[string]bool
+	publicPoisons546 int
+	dialogs319       []string // r319 dialog evidence lines, drained into the action result
 	// logEntries358 counts page-error evidence slots used
 	// (r358 budget: 2 error lines + 1 capped notice).
 	// Restored r360b: the loadfail promotion (1402d514)
@@ -698,6 +704,7 @@ func (c *bidiConn) close() {
 				quiesced = c.client.quiesceEvents(2 * time.Second)
 			}
 		}
+		removalFailed546 := false
 		if (intercepted || c.subscribed) && quiesced {
 			events := c.subscribedEvents
 			if len(events) == 0 {
@@ -721,6 +728,7 @@ func (c *bidiConn) close() {
 			// verdict lost the race to removal): quiesceEvents
 			// reports it, and the neutralise below then blanks
 			// the tab instead of disconnecting silently.
+			removalFailed546 = !removed
 			quiesced = removed && c.client.quiesceEvents(2*time.Second)
 		}
 		if intercepted && !quiesced {
@@ -731,7 +739,16 @@ func (c *bidiConn) close() {
 			// aborts blocked/in-flight requests first. Page
 			// state is sacrificed only in this already-failed
 			// teardown; the browser/tab stay open.
-			c.neutralise(c.blockedCtx)
+			// r546: blank exactly the unproven non-public
+			// contexts; approved-public verdict failure alone
+			// (all poisons accounted, handlers idle, removal
+			// not failed) blanks nothing — the owner's tab
+			// survives (browser_shot546.go).
+			c.mu.Lock()
+			unproven546 := c.unprovenCtx546
+			c.mu.Unlock()
+			publicOnly546 := !removalFailed546 && c.client.idle546() && c.publicOnlyPoison546()
+			c.neutraliseIDs546(neutraliseTargets546(c.contextID, unproven546, publicOnly546))
 		}
 		// End the BiDi session we created. Firefox keeps a session
 		// alive after the socket closes and then refuses every later
@@ -765,6 +782,11 @@ func (c *bidiConn) neutralise(extra map[string]bool) {
 	c.mu.Lock()
 	ids := neutraliseTargets387(c.contextID, extra)
 	c.mu.Unlock()
+	c.neutraliseIDs546(ids)
+}
+
+// neutraliseIDs546 blanks exactly ids (r546: possibly none).
+func (c *bidiConn) neutraliseIDs546(ids []string) {
 	// r336: parallel, per-target 2s bound — a wedged hostile
 	// context must not starve blanking of the others.
 	neutraliseTargets336(ids, 2*time.Second, func(ctx context.Context, id string) error {
@@ -813,7 +835,8 @@ func (c *bidiConn) handleBiDiEvent(method string, params json.RawMessage) {
 				return err
 			})
 		if !ok {
-			c.client.poison() // blocked request we cannot answer
+			c.markUnproven546("") // r546: unknown-context unproven
+			c.client.poison()     // blocked request we cannot answer
 			return
 		}
 		c.recordDialog319(ev)
@@ -885,6 +908,7 @@ func (c *bidiConn) handleBiDiEvent(method string, params json.RawMessage) {
 		} `json:"request"`
 	}
 	if err := json.Unmarshal(params, &p); err != nil {
+		c.markUnproven546("") // r546: unknown-context unproven
 		c.client.poison()
 		return
 	}
@@ -892,7 +916,8 @@ func (c *bidiConn) handleBiDiEvent(method string, params json.RawMessage) {
 		return
 	}
 	if p.Request.Request == "" {
-		c.client.poison() // blocked request we cannot fail by id
+		c.markUnproven546(p.Context) // r546
+		c.client.poison()            // blocked request we cannot fail by id
 		return
 	}
 	if p.Context != "" {
@@ -913,7 +938,9 @@ func (c *bidiConn) handleBiDiEvent(method string, params json.RawMessage) {
 		return true
 	}
 	if c.client.isClosing() {
-		fail() // teardown: verdict must land before removal, no DNS
+		if !fail() { // teardown: verdict must land before removal, no DNS
+			c.markUnproven546(p.Context) // r546: not proven public
+		}
 		return
 	}
 	markFailed := func() {
@@ -929,7 +956,9 @@ func (c *bidiConn) handleBiDiEvent(method string, params json.RawMessage) {
 	}
 	if !c.guard.acquire() {
 		markFailed() // flood: verdict unproven for this context
-		fail()
+		if !fail() {
+			c.markUnproven546(p.Context) // r546
+		}
 		return
 	}
 	defer c.guard.release()
@@ -941,7 +970,9 @@ func (c *bidiConn) handleBiDiEvent(method string, params json.RawMessage) {
 		if hostileRefusal387(err) {
 			markFailed()
 		}
-		fail()
+		if !fail() {
+			c.markUnproven546(p.Context) // r546: refused, not public
+		}
 		return
 	}
 	if _, err := c.client.call(ctx, "network.continueRequest", map[string]any{"request": p.Request.Request}); err != nil {
@@ -952,7 +983,13 @@ func (c *bidiConn) handleBiDiEvent(method string, params json.RawMessage) {
 		// fails, so teardown neutralises instead) and record
 		// evidence. Not markFailed: a successfully failed
 		// request needs no blank-before-removal.
-		c.guard.recordContinueFailed328b(fail())
+		fallbackOK := fail()
+		if !fallbackOK {
+			// r546: approved-public request — account the
+			// poison so teardown does not blank the tab.
+			c.markPublicPoison546()
+		}
+		c.guard.recordContinueFailed328b(fallbackOK)
 	}
 }
 

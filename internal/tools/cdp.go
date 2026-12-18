@@ -385,6 +385,10 @@ type cdpClient struct {
 	// expired proceeded to removal anyway.
 	closing  bool
 	poisoned bool
+	// poisonCount546 counts poison() calls (r546): teardown
+	// honours the approved-public verdict-fail exemption only
+	// when every poison is accounted for by that class.
+	poisons546 int
 	// deadErr is the terminal reader error, set under mu before
 	// pending is drained (r321): a call registering after the
 	// reader died sees it and fails fast instead of hanging to
@@ -619,10 +623,26 @@ func (c *cdpClient) sendOnlySession(sessionID, method string, params any) bool {
 func (c *cdpClient) poison() {
 	c.mu.Lock()
 	c.poisoned = true
+	c.poisons546++
 	if c.cond != nil {
 		c.cond.Broadcast()
 	}
 	c.mu.Unlock()
+}
+
+// poisonCount546 reports how many times poison() fired (r546).
+func (c *cdpClient) poisonCount546() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.poisons546
+}
+
+// idle546 reports whether every dispatched event handler has
+// finished (r546 poison accounting is complete only then).
+func (c *cdpClient) idle546() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.inflight == 0
 }
 
 func (c *cdpClient) isPoisoned() bool {
