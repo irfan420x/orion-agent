@@ -151,18 +151,23 @@ func browserChainLegs416(arguments string) bool {
 // retry with the failure evidence in hand. r456: success marks
 // only the legs this call carried; chainDone requires every
 // extracted leg done (split type-ok / click-undone is not
-// chain-complete).
+// chain-complete). r521: legs are content-checked against
+// the extracted intent, but gate denial stays terminal for
+// any leg-shaped call — a denied wrong-content click must
+// never be re-prompted by synth/reserve either.
 func (s *toolTurnState) recordChainOutcome416(toolName, arguments string, failed, gateDenied bool) {
 	if permissions.NormalizeToolName(toolName) != "browser" {
 		return
 	}
-	typeLeg, clickLeg := chainLegs456(arguments)
-	if !typeLeg && !clickLeg {
+	typeLeg, clickLeg := s.chainLegs456(arguments)
+	if gateDenied {
+		if typeLeg || clickLeg || chainLegShape521(arguments) {
+			s.cf.chainDone = true
+			s.cf.chainDenied = true
+		}
 		return
 	}
-	if gateDenied {
-		s.cf.chainDone = true
-		s.cf.chainDenied = true
+	if !typeLeg && !clickLeg {
 		return
 	}
 	if failed {

@@ -23,36 +23,100 @@ package core
 // (secret/login/unarmed) keep legacy any-leg-success
 // chainDone, so r289 grace and synth terminality there are
 // unchanged. A failed leg marks nothing.
+//
+// r521 lane A legcontent521: Vega armedsplit456 verdict
+// 59e785bf residuals 1-2 — leg identity was content-blind:
+// a wrong-value type + wrong-label click still set
+// chainDone, and an empty type counted as the type leg, so
+// the turn could end chain-complete (Verified final) with
+// the owner's actual legs never done. A leg now counts only
+// when its content matches the extracted owner intent
+// (normalized, containment either way, so cased/spaced/
+// expanded forms still count). Empty content never counts.
+// A selector-only click (no text) still counts — a known
+// selector is a legitimate click whose label is unknowable
+// here; a click carrying a WRONG text does not count even
+// with a selector. No extracted leg on that side keeps
+// legacy non-empty-content counting.
 
 import (
 	"encoding/json"
 	"strings"
 )
 
+// normLeg521 normalizes leg content for comparison:
+// casefolded, whitespace collapsed.
+func normLeg521(s string) string {
+	return strings.Join(strings.Fields(strings.ToLower(s)), " ")
+}
+
+// legContentMatches521 reports whether call content counts
+// as the extracted leg: content must be non-empty, and when
+// a leg was extracted it must contain or be contained by it
+// (normalized), so " Orion  Agent review " counts for
+// extracted "orion agent" but "weather dhaka" never does.
+func legContentMatches521(content, extracted string) bool {
+	c := normLeg521(content)
+	if c == "" {
+		return false
+	}
+	e := normLeg521(extracted)
+	if e == "" {
+		return true
+	}
+	return strings.Contains(c, e) || strings.Contains(e, c)
+}
+
 // chainLegs456 reports which chain legs one browser call
-// carries: a type action is the type leg, a click action the
-// click leg, and a navigate carries the type leg via value
-// and/or the click leg via text (the synth409 chain shape).
-// Malformed arguments carry no legs.
-func chainLegs456(arguments string) (typeLeg, clickLeg bool) {
+// carries, content-checked against the extracted intent
+// (r521): a type action is the type leg only when its value
+// matches cs.value, a click action the click leg only when
+// its text matches cs.label (or it is selector-only), and a
+// navigate carries the type leg via value and/or the click
+// leg via text (the synth409 chain shape). Malformed
+// arguments carry no legs.
+func (s *toolTurnState) chainLegs456(arguments string) (typeLeg, clickLeg bool) {
 	var parsed struct {
-		Action string `json:"action"`
-		Value  string `json:"value"`
-		Text   string `json:"text"`
+		Action   string `json:"action"`
+		Value    string `json:"value"`
+		Text     string `json:"text"`
+		Selector string `json:"selector"`
 	}
 	if err := json.Unmarshal([]byte(arguments), &parsed); err != nil {
 		return false, false
 	}
 	switch strings.ToLower(strings.TrimSpace(parsed.Action)) {
 	case "type":
-		return true, false
+		return legContentMatches521(parsed.Value, s.cs.value), false
 	case "click":
-		return false, true
+		if strings.TrimSpace(parsed.Text) == "" {
+			// Selector-only click: legitimate known-selector
+			// click; an empty click carries no leg.
+			return false, strings.TrimSpace(parsed.Selector) != ""
+		}
+		return false, legContentMatches521(parsed.Text, s.cs.label)
 	case "navigate":
-		return strings.TrimSpace(parsed.Value) != "",
-			strings.TrimSpace(parsed.Text) != ""
+		return legContentMatches521(parsed.Value, s.cs.value),
+			legContentMatches521(parsed.Text, s.cs.label)
 	}
 	return false, false
+}
+
+// chainLegShape521 reports whether a browser call is
+// leg-shaped (type/click/navigate action) regardless of
+// content match — used so gate denial stays terminal (r521).
+func chainLegShape521(arguments string) bool {
+	var parsed struct {
+		Action string `json:"action"`
+	}
+	if err := json.Unmarshal([]byte(arguments), &parsed); err != nil {
+		return false
+	}
+	switch strings.ToLower(strings.TrimSpace(parsed.Action)) {
+	case "type", "click", "navigate":
+		return true
+	}
+	return false
 }
 
 // chainLegsComplete456 reports whether every extracted leg
