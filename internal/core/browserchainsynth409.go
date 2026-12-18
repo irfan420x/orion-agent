@@ -34,6 +34,20 @@ package core
 // verb and Bengali value/label-first phrasings now extract;
 // armed-but-empty logs (no input echo) in agent.go.
 //
+// r416: Atlas deefc590 — navigate + homepage title, type/click
+// NOT done, reserve-final, 24,467 tok; exact prompt/sequence
+// UNVERIFIED, so the whole fall-through class is closed:
+// search/enter/write/খুঁজ arming (chainforce), partial-chain
+// completion (only missing extracted legs added, model fields
+// kept), extract/auto-with-URL rewritten to the navigate chain,
+// synth completion after a prior browser action while legs are
+// undone (repeat plain navigate on a continuation becomes the
+// chain, not a navdedup stub), implied Search click leg for
+// search-verb intent (typing alone never submits), navigate+legs
+// classified complex, and one reserve chain exemption while
+// armed legs are undone (agent.go). Fires once; a gate-denied
+// or succeeded chain is terminal (cf.chainDone).
+//
 // Security: value/label come from the owner's own input only,
 // never page/model text; secret-looking input (password/otp/
 // pin/token/...) is never synthesized; caps mirror browserargs
@@ -44,6 +58,8 @@ import (
 	"encoding/json"
 	"regexp"
 	"strings"
+
+	"github.com/irfan/orion/internal/permissions"
 )
 
 // chainSynth409 is the extracted owner intent for one turn.
@@ -105,21 +121,31 @@ func extractChainSynth409(input string) chainSynth409 {
 	// r412 candidate value rests, most specific first: field-first,
 	// verb-first, bare search verb, Bengali value-first
 	// (<value> টাইপ/লিখে). First candidate that survives the
-	// reject guards wins.
-	var rests []string
+	// reject guards wins. r416: a rest sourced from a search verb
+	// (search/search for/খুঁজ) implies the Search click leg when
+	// no label was extracted — typing alone never submits, so a
+	// value-only chain could never reach the results title.
+	type valueRest416 struct {
+		rest   string
+		search bool
+	}
+	var rests []valueRest416
 	if m := chainSynthFieldFirst412.FindStringSubmatch(input); m != nil {
-		rests = append(rests, m[1])
+		rests = append(rests, valueRest416{rest: m[1]})
 	}
 	if m := chainSynthValueVerb409.FindStringSubmatch(input); m != nil {
-		rests = append(rests, m[1])
+		rests = append(rests, valueRest416{rest: m[1],
+			search: strings.Contains(lower, "search for")})
 	}
 	if rest, ok := searchVerbRest412(input); ok {
-		rests = append(rests, rest)
+		rests = append(rests, valueRest416{rest: rest, search: true})
 	}
-	if rest, ok := bengaliValueRest412(input); ok {
-		rests = append(rests, rest)
+	if rest, search, ok := bengaliValueRest412(input); ok {
+		rests = append(rests, valueRest416{rest: rest, search: search})
 	}
-	for _, rest := range rests {
+	searchValue416 := false
+	for _, cand := range rests {
+		rest := cand.rest
 		v := cutSynth409(rest, chainSynthValueCut409)
 		v = strings.TrimSpace(strings.Trim(v, `"'“”`))
 		v = strings.TrimSuffix(v, " please")
@@ -135,6 +161,7 @@ func extractChainSynth409(input string) chainSynth409 {
 		case hasSynthControl409(v):
 		default:
 			out.value = v
+			searchValue416 = cand.search
 		}
 		if out.value != "" {
 			break
@@ -159,13 +186,19 @@ func extractChainSynth409(input string) chainSynth409 {
 			out.label = l
 		}
 	}
+	if out.label == "" && out.value != "" && searchValue416 {
+		// r416 implied submit leg for search-verb intent; the
+		// approval card shows text=Search exactly as it runs.
+		out.label = "Search"
+	}
 	// A click label alone synthesizes a click-only chain only
 	// when no type verb was present: type intent with an
 	// unextractable value must fall back, never click empty.
 	// A value alone synthesizes a type-only chain.
 	typeVerb := chainSynthValueVerb409.MatchString(input) ||
 		chainSynthFieldFirst412.MatchString(input) ||
-		strings.Contains(input, "টাইপ") || strings.Contains(input, "লিখ")
+		strings.Contains(input, "টাইপ") || strings.Contains(input, "লিখ") ||
+		strings.Contains(input, "খুঁজ")
 	if typeVerb && out.value == "" {
 		return chainSynth409{}
 	}
@@ -197,12 +230,20 @@ func searchVerbRest412(input string) (string, bool) {
 }
 
 // bengaliValueRest412 extracts <value> from Bengali value-first
-// phrasing: "<value> টাইপ করে" / "<value> লিখে". The value is the
-// last clause before the verb (after খুলে/করে/comma), quoted or
-// bare; returned as a rest for cutSynth409.
-func bengaliValueRest412(input string) (string, bool) {
-	for _, verb := range []string{" টাইপ", " লিখে", " লিখুন", " লেখো"} {
-		i := strings.Index(input, verb)
+// phrasing: "<value> টাইপ করে" / "<value> লিখে" / r416
+// "<value> খুঁজে" (search). The value is the last clause before
+// the verb (after খুলে/করে/comma), quoted or bare; returned as
+// a rest for cutSynth409, with search=true for খুঁজ verbs.
+func bengaliValueRest412(input string) (string, bool, bool) {
+	for _, verb := range []struct {
+		text   string
+		search bool
+	}{
+		{" টাইপ", false}, {" লিখে", false}, {" লিখুন", false},
+		{" লেখো", false}, {" খুঁজে", true}, {" খুঁজুন", true},
+		{" খোঁজো", true},
+	} {
+		i := strings.Index(input, verb.text)
 		if i < 0 {
 			continue
 		}
@@ -213,10 +254,10 @@ func bengaliValueRest412(input string) (string, bool) {
 			}
 		}
 		if seg = strings.TrimSpace(seg); seg != "" {
-			return seg, true
+			return seg, verb.search, true
 		}
 	}
-	return "", false
+	return "", false, false
 }
 
 // bengaliLabel412 extracts <label> from "<label> ক্লিক" /
@@ -251,47 +292,90 @@ func hasSynthControl409(s string) bool {
 	return false
 }
 
-// synthesizeChain409 rewrites one plain navigate into the
-// one-call chain when owner intent was extracted. Returns the
-// new arguments, or "" to leave the call untouched. Fires once
-// per turn and never after a browser action already executed.
+// synthesizeChain409 rewrites one navigate-shaped call into
+// the one-call chain when owner intent was extracted. Returns
+// the new arguments, or "" to leave the call untouched. Fires
+// once per turn. r416: plain navigate, partial chain (only
+// missing extracted legs added; model selector/value/text
+// kept), and extract/auto/default-with-URL (wrong-action read
+// on an armed turn) all complete deterministically, including
+// after a prior browser action while legs are still undone —
+// a repeat plain navigate on a reserve continuation becomes
+// the chain instead of a navdedup stub. Never after the chain
+// succeeded or was gate-denied (cf.chainDone). Legs bind to
+// the call's own URL origin; approval stays URL-bound and the
+// downstream credential/editable/readback guards are unchanged.
 func (s *toolTurnState) synthesizeChain409(toolName, arguments string) string {
-	if !s.cf.armed || s.cf.browserActed || s.cs.done {
+	if !s.cf.armed || s.cs.done || s.cf.chainDone {
 		return ""
 	}
 	if s.cs.value == "" && s.cs.label == "" {
 		return ""
 	}
-	if plainNavigateKey400b(toolName, arguments) == "" {
+	if permissions.NormalizeToolName(toolName) != "browser" {
 		return ""
 	}
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(arguments), &fields); err != nil {
 		return ""
 	}
-	var url string
-	if err := json.Unmarshal(fields["url"], &url); err != nil ||
-		strings.TrimSpace(url) == "" || strings.TrimSpace(url) == "about:blank" {
+	field := func(k string) string {
+		var v string
+		if raw, ok := fields[k]; ok && json.Unmarshal(raw, &v) == nil {
+			return v
+		}
+		return ""
+	}
+	url := strings.TrimSpace(field("url"))
+	if url == "" || url == "about:blank" {
 		return "" // chain needs an origin to bind approval to
+	}
+	action := strings.ToLower(strings.TrimSpace(field("action")))
+	switch action {
+	case "navigate":
+	case "extract", "auto", "":
+		// Wrong-action read: a selector/expect_origin here is
+		// extraction/session scoping, not a type target —
+		// ambiguous, leave the call untouched.
+		if strings.TrimSpace(field("selector")) != "" ||
+			strings.TrimSpace(field("expect_origin")) != "" {
+			return ""
+		}
+	default:
+		return ""
+	}
+	addValue := s.cs.value != "" && strings.TrimSpace(field("value")) == ""
+	addText := s.cs.label != "" && strings.TrimSpace(field("text")) == ""
+	if action == "navigate" && !addValue && !addText {
+		return "" // model chain already carries the legs
 	}
 	// Drop empty chain fields the model may have sent; a
 	// present empty selector would fail browserargs and block
 	// the defsel406 default.
 	for _, k := range []string{"selector", "value", "text"} {
-		var v string
-		if raw, ok := fields[k]; ok && json.Unmarshal(raw, &v) == nil &&
-			strings.TrimSpace(v) == "" {
-			delete(fields, k)
+		if raw, ok := fields[k]; ok {
+			var v string
+			if json.Unmarshal(raw, &v) == nil &&
+				strings.TrimSpace(v) == "" {
+				delete(fields, k)
+			}
 		}
 	}
-	if s.cs.value != "" {
+	if action != "navigate" {
+		raw, err := json.Marshal("navigate")
+		if err != nil {
+			return ""
+		}
+		fields["action"] = raw
+	}
+	if addValue {
 		raw, err := json.Marshal(s.cs.value)
 		if err != nil {
 			return ""
 		}
 		fields["value"] = raw
 	}
-	if s.cs.label != "" {
+	if addText {
 		raw, err := json.Marshal(s.cs.label)
 		if err != nil {
 			return ""

@@ -35,6 +35,8 @@ package core
 // stub echoes no URL or argument text; no new exec/network sink.
 
 import (
+	"encoding/json"
+	"regexp"
 	"strings"
 
 	"github.com/irfan/orion/internal/model"
@@ -47,19 +49,35 @@ type chainForceState struct {
 	armed        bool // type/click-intent browser turn
 	stubbed      bool // refusal already given this turn
 	browserActed bool // a browser call already executed this turn
+	// chainDone (r416): type/click legs executed successfully,
+	// or the owner denied the chain at the gate (terminal for
+	// deterministic retry — never re-prompt a denied chain).
+	// While false on an armed turn, synth completion and the
+	// reserve chain exemption stay available.
+	chainDone bool
 }
 
 // chainForceIntent404 reports whether input asks to type/click in
 // a browser (the chain case), as opposed to open/read-only. Narrow:
 // a false positive costs one refusal round-trip with an executing
 // escape hatch; a false negative keeps today's steer/dedup path.
+// chainForceVerb416 matches the extraction-supported verbs the
+// r404 substring list missed (r416 arming gap: Atlas deefc590
+// class — "open duckduckgo.com, search orion agent" was never
+// armed, so no synth/refusal and reserve-final ate type/click).
+// Word-boundary so "research"/"center"/"writer" do not arm.
+var chainForceVerb416 = regexp.MustCompile(`\b(?:search|enter|write)\b`)
+
 func chainForceIntent404(input string) bool {
 	if !browserIntent379(input) {
 		return false
 	}
 	s := strings.ToLower(input)
-	return containsAny379(s, "type", "click", "fill", "submit", "press",
-		"টাইপ", "ক্লিক")
+	if containsAny379(s, "type", "click", "fill", "submit", "press",
+		"টাইপ", "ক্লিক", "খুঁজ") {
+		return true
+	}
+	return chainForceVerb416.MatchString(s)
 }
 
 // checkChainForce404 decides one call in the decision phase,
@@ -82,6 +100,46 @@ func (s *toolTurnState) checkChainForce404(toolName, arguments string) bool {
 func (s *toolTurnState) recordChainForceOutcome404(toolName string) {
 	if permissions.NormalizeToolName(toolName) == "browser" {
 		s.cf.browserActed = true
+	}
+}
+
+// browserChainLegs416 reports whether a browser call carries
+// type/click legs: a click/type action, or a navigate with a
+// non-empty value/text leg. Malformed arguments carry no legs.
+func browserChainLegs416(arguments string) bool {
+	var parsed struct {
+		Action string `json:"action"`
+		Value  string `json:"value"`
+		Text   string `json:"text"`
+	}
+	if err := json.Unmarshal([]byte(arguments), &parsed); err != nil {
+		return false
+	}
+	switch strings.ToLower(strings.TrimSpace(parsed.Action)) {
+	case "click", "type":
+		return true
+	case "navigate":
+		return strings.TrimSpace(parsed.Value) != "" ||
+			strings.TrimSpace(parsed.Text) != ""
+	}
+	return false
+}
+
+// recordChainOutcome416 folds one executed browser call into
+// cf.chainDone (r416): legs done on success, and terminally
+// done on gate denial so deterministic completion never
+// re-prompts a chain the owner refused. An execution failure
+// leaves legs undone — synth/reserve may still help the model
+// retry with the failure evidence in hand.
+func (s *toolTurnState) recordChainOutcome416(toolName, arguments string, failed, gateDenied bool) {
+	if permissions.NormalizeToolName(toolName) != "browser" {
+		return
+	}
+	if !browserChainLegs416(arguments) {
+		return
+	}
+	if gateDenied || !failed {
+		s.cf.chainDone = true
 	}
 }
 

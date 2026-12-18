@@ -604,6 +604,10 @@ func (a *Agent) executeToolWave(ctx context.Context, step int, wave []model.Tool
 		// above stays driven by failed/gateDenied alone.
 		if !p.loopRefused && !p.deduped {
 			state.recordOutcome(p.tc.Name, p.tc.Arguments, p.failed || p.gateDenied || p.loopCounted, p.failed || p.gateDenied, p.result.Text)
+			// r416: fold type/click leg outcome (success or gate
+			// denial = legs done/terminal) for synth completion
+			// and the reserve chain exemption.
+			state.recordChainOutcome416(p.tc.Name, p.tc.Arguments, p.failed, p.gateDenied)
 		}
 		// P1 aggregate budget at the append seam: the text
 		// admitted here is what every later step re-sends.

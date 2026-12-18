@@ -93,14 +93,20 @@ func browserActionOf(arguments string) string {
 // simpleBrowserCall reports whether a call is a read-only browser
 // evidence step: extract/auto/navigate/snapshot/scroll on the
 // folded browser identity (r309: "BROWSER"/" browser " drive the
-// real tool and must classify the same).
+// real tool and must classify the same). r416: a navigate
+// carrying value/text legs is click/type work, not read-only —
+// classifying it simple kept a completed first-call chain inside
+// the 25k reserve, which could strip tools on the next step
+// (Atlas deefc590 class). Selector-only navigate stays simple.
 func simpleBrowserCall(name, arguments string) bool {
 	if permissions.NormalizeToolName(name) != "browser" {
 		return false
 	}
 	switch browserActionOf(arguments) {
-	case "extract", "auto", "navigate", "snapshot", "scroll":
+	case "extract", "auto", "snapshot", "scroll":
 		return true
+	case "navigate":
+		return !browserChainLegs416(arguments)
 	}
 	return false
 }

@@ -999,6 +999,11 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 	// re-granted at the reserve, then reserve-final governs.
 	navDedupRecoveryPending := false
 	navDedupRecoveryUsed := false
+	// r416 chain reserve: exactly one extra continuation while
+	// an armed type/click turn's legs are still undone, so
+	// reserve-final cannot eat the chain after the r396/r400
+	// grants are spent (Atlas deefc590).
+	chainReserveUsed416 := false
 	checkpoint50Sent := false
 	checkpoint75Sent := false
 	// General budget-checkpoint tier already notified (r289,
@@ -1094,7 +1099,24 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 				// prompt (at the live ~4.7k floor the total still
 				// lands under 25k; at an 8.6k floor completing the
 				// click/type beats a forced-final failure).
-				if (simpleBrowserSteps == 1 && !reserveContinuationUsed && saturatingAdd(used, lastPromptTokens) < simpleBrowserBudgetTokens) || (navDedupRecoveryPending && !navDedupRecoveryUsed && simpleBrowserSteps <= 1) {
+				// r416 chain reserve exemption: an armed
+				// type/click turn with legs still undone
+				// (cf.chainDone false — no successful or
+				// gate-denied chain yet) gets exactly one
+				// extra continuation instead of
+				// reserve-final, regardless of step count
+				// or prompt fit, once the r396/r400 grants
+				// above no longer cover it. Bounded once;
+				// overshoot is that prompt + the final
+				// (r400 precedent: completing type/click
+				// beats a forced-final failure). The
+				// already-over-25k stop above is unchanged.
+				reserveGrant416 := (simpleBrowserSteps == 1 && !reserveContinuationUsed && saturatingAdd(used, lastPromptTokens) < simpleBrowserBudgetTokens) || (navDedupRecoveryPending && !navDedupRecoveryUsed && simpleBrowserSteps <= 1)
+				chainGrant416 := turnState.cf.armed && !turnState.cf.chainDone && !chainReserveUsed416
+				if reserveGrant416 || chainGrant416 {
+					if !reserveGrant416 {
+						chainReserveUsed416 = true
+					}
 					if navDedupRecoveryPending {
 						navDedupRecoveryUsed = true
 						navDedupRecoveryPending = false
@@ -1105,7 +1127,7 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 						Role:    "user",
 						Content: simpleBrowserContinuationNotice(used, lastPromptTokens),
 					})
-					a.logf("step %d: simple browser budget reserve continuation: %d used + 2x~%d prompt >= %d after one simple step; granting one chain-continuation tool step", step+1, used, lastPromptTokens, simpleBrowserBudgetTokens)
+					a.logf("step %d: simple browser budget reserve continuation: %d used + 2x~%d prompt >= %d after one simple step; granting one chain-continuation tool step (chain-undone exemption=%v)", step+1, used, lastPromptTokens, simpleBrowserBudgetTokens, !reserveGrant416)
 					break
 				}
 				forceFinalStep = true
@@ -1617,7 +1639,7 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 		// (Atlas b863e479: model plain navigated again).
 		for i := range toolCalls {
 			if synth := turnState.synthesizeChain409(toolCalls[i].Name, toolCalls[i].Arguments); synth != "" {
-				a.logf("step %d: chain-synth rewrote plain navigate of tool %q into navigate+type+click chain from owner intent (no selector; default resolves in-page)", step+1, tools.BoundEchoedName(toolCalls[i].Name))
+				a.logf("step %d: chain-synth completed navigate-shaped call of tool %q into navigate+type+click chain from owner intent (missing legs only; no selector added, default resolves in-page)", step+1, tools.BoundEchoedName(toolCalls[i].Name))
 				toolCalls[i].Arguments = synth
 			}
 		}
