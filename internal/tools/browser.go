@@ -1057,18 +1057,40 @@ const browserCollectSecretsScript = `
     let overflow = document.designMode === "on";
     const secrets = []; let secretBytes = 0, visited = 0;
     const withheld = "[withheld: page has too many editable fields to redact safely]";
+    // r498 (lean385 item3): values that cannot be collected for
+    // body redaction — short (<4), lines past 200, variants past
+    // the byte cap — are still known values, so keep them as
+    // title-only secrets. Search titles echo typed queries, so
+    // dropping them leaked a short secret raw in the title while
+    // the body was withheld. Bounded; past the bound the title
+    // itself is withheld fail-closed.
+    const titleSecrets498 = []; let titleUnsafe498 = false;
+    const addTitleSecret498 = raw => {
+      const t = String(raw || "").trim();
+      if (!t) return;
+      if (titleSecrets498.length >= 10000) { titleUnsafe498 = true; return; }
+      if (!titleSecrets498.includes(t)) titleSecrets498.push(t);
+    };
     const addSecret = raw => {
       const v = String(raw || "").trim();
       if (!v) return;
-      if (v.length < 4) { overflow = true; return; }
+      if (v.length < 4) { overflow = true; addTitleSecret498(v); return; }
       const lines = v.split(/\n/);
-      if (lines.length > 200) overflow = true;
+      if (lines.length > 200) {
+        overflow = true;
+        for (const line of lines.slice(200)) addTitleSecret498(line);
+      }
       const variants = [v, v.replace(/\s+/g, " "), v.replace(/\u00a0/g, " ")];
       for (const line of lines.slice(0, 200)) variants.push(line.trim());
-      for (const t of variants) {
-        if (t.length < 4) continue;
+      for (let i = 0; i < variants.length; i++) {
+        const t = variants[i];
+        if (t.length < 4) { addTitleSecret498(t); continue; }
         secretBytes += t.length;
-        if (secretBytes > 262144) { overflow = true; return; }
+        if (secretBytes > 262144) {
+          overflow = true;
+          for (let j = i; j < variants.length; j++) addTitleSecret498(variants[j]);
+          return;
+        }
         secrets.push(t);
       }
     };
@@ -1112,6 +1134,19 @@ const browserCollectSecretsScript = `
       for (const v of secrets) {
         if (exemptVariants389.includes(v)) continue;
         out = out.split(v).join("[field value redacted]");
+      }
+      // r498: title-only (short/partially-dropped) values redact
+      // token-boundary-wise only, so an innocent word containing
+      // the short value as a substring is not mangled. Unknown
+      // overflow (walk/depth/custom-element/designMode) keeps
+      // the r384 title tradeoff — documented residual.
+      if (titleUnsafe498) return withheld;
+      titleSecrets498.sort((x, y) => y.length - x.length);
+      for (const v of titleSecrets498) {
+        if (exemptVariants389.includes(v)) continue;
+        const esc498 = v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        out = out.replace(new RegExp("(^|[^A-Za-z0-9])" + esc498 + "(?![A-Za-z0-9])", "g"),
+          "$1[field value redacted]");
       }
       return out;
     };
