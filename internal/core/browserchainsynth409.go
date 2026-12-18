@@ -59,6 +59,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/irfan/orion/internal/browserargs"
 	"github.com/irfan/orion/internal/permissions"
 )
 
@@ -384,16 +385,29 @@ func (s *toolTurnState) synthesizeChain409(toolName, arguments string) string {
 	switch action {
 	case "navigate":
 	case "extract", "auto", "":
-		// Wrong-action read: a selector/expect_origin here is
-		// extraction/session scoping, not a type target —
-		// ambiguous, leave the call untouched.
-		if strings.TrimSpace(field("selector")) != "" ||
-			strings.TrimSpace(field("expect_origin")) != "" {
+		// Wrong-action read: a selector here is extraction/
+		// session scoping, not a type target — ambiguous,
+		// leave the call untouched. r436: expect_origin is
+		// handled below (same-origin strips, cross refuses).
+		if strings.TrimSpace(field("selector")) != "" {
 			return ""
 		}
 	default:
 		return ""
 	}
+	// r436 (Atlas 4948eea): stray expect_origin/direction on
+	// a navigate-shaped call used to ride into the synthesized
+	// chain, making it Parse-invalid while cs.done consumed
+	// the once. Same-origin expect_origin strips (origin binds
+	// from url); cross-origin refuses without consuming.
+	if origin := strings.TrimSpace(field("expect_origin")); origin != "" {
+		urlOrigin, err := browserargs.OriginOf(url)
+		if err != nil || urlOrigin != canonicalOrigin436(origin) {
+			return ""
+		}
+		delete(fields, "expect_origin")
+	}
+	delete(fields, "direction")
 	addValue := s.cs.value != "" && strings.TrimSpace(field("value")) == ""
 	addText := s.cs.label != "" && strings.TrimSpace(field("text")) == ""
 	if action == "navigate" && !addValue && !addText {
@@ -434,6 +448,11 @@ func (s *toolTurnState) synthesizeChain409(toolName, arguments string) string {
 	}
 	out, err := json.Marshal(fields)
 	if err != nil {
+		return ""
+	}
+	// r436: never emit a Parse-invalid chain or consume the
+	// once on a shape the tool can never execute.
+	if _, err := browserargs.Parse(out); err != nil {
 		return ""
 	}
 	s.cs.done = true

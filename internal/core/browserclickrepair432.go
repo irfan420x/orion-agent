@@ -130,6 +130,39 @@ func (s *toolTurnState) recordInvalidBrowser432(toolName, arguments, resultText 
 	}
 }
 
+// canonicalOrigin436 (r436) canonicalises a malformed
+// expect_origin the model emitted: path/query form, bare host,
+// or a copied snapshot "Origin: <url> (...)" line. Returns ""
+// when no http(s) origin can be read. The approval card shows
+// the canonical origin and the tool re-checks the tab origin
+// before acting, so canonicalising never widens the binding.
+func canonicalOrigin436(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || raw == "about:blank" {
+		return ""
+	}
+	if origin, err := browserargs.OriginOf(raw); err == nil {
+		return origin
+	}
+	if !strings.Contains(raw, "://") && !strings.ContainsAny(raw, " \t") {
+		if origin, err := browserargs.OriginOf("https://" + raw); err == nil {
+			return origin
+		}
+	}
+	for _, scheme := range []string{"https://", "http://"} {
+		if i := strings.Index(raw, scheme); i >= 0 {
+			tok := raw[i:]
+			if j := strings.IndexAny(tok, " \t)\""); j >= 0 {
+				tok = tok[:j]
+			}
+			if origin, err := browserargs.OriginOf(tok); err == nil {
+				return origin
+			}
+		}
+	}
+	return ""
+}
+
 // repairStandalone432 completes one standalone click/type (or
 // stray value/text) call from extracted owner intent. Returns
 // the new arguments, or "" to leave the call untouched.
@@ -169,6 +202,30 @@ func (s *toolTurnState) repairStandalone432(toolName, arguments string) string {
 	// finish validates the repaired shape against the real
 	// contract; anything still invalid is not a repair.
 	finish := func(markClick, markType bool) string {
+		// r436: fields that cannot ride the approval card for
+		// the repaired action drop here (unknown keys, stray
+		// direction/expect_origin/max_chars); cross-origin
+		// expect_origin is refused by callers before finish.
+		act := strings.ToLower(strings.TrimSpace(field("action")))
+		for k := range fields {
+			switch k {
+			case "action", "url", "selector", "text", "value", "wait_ms":
+			case "direction":
+				if act != "scroll" {
+					delete(fields, k)
+				}
+			case "expect_origin":
+				if act != "click" && act != "type" && act != "scroll" {
+					delete(fields, k)
+				}
+			case "max_chars":
+				if act == "click" || act == "type" || act == "scroll" {
+					delete(fields, k)
+				}
+			default:
+				delete(fields, k)
+			}
+		}
 		out, err := json.Marshal(fields)
 		if err != nil {
 			return ""
@@ -186,14 +243,23 @@ func (s *toolTurnState) repairStandalone432(toolName, arguments string) string {
 	}
 	// fillOrigin binds a standalone leg to the turn's last known
 	// origin when the model omitted expect_origin.
-	fillOrigin := func() bool {
-		if strings.TrimSpace(field("expect_origin")) != "" {
-			return true
+	fillOrigin := func() (ok, changed bool) {
+		if raw := strings.TrimSpace(field("expect_origin")); raw != "" {
+			// r436: malformed non-empty origin canonicalises
+			// instead of dying in Parse (Atlas 4948eea class).
+			canon := canonicalOrigin436(raw)
+			if canon == "" {
+				return false, false
+			}
+			if canon == raw {
+				return true, false
+			}
+			return set("expect_origin", canon), true
 		}
 		if s.lastOrigin432 == "" {
-			return false
+			return false, false
 		}
-		return set("expect_origin", s.lastOrigin432)
+		return set("expect_origin", s.lastOrigin432), true
 	}
 	// dropStrayURL removes a url field riding on a standalone
 	// leg only when it names the bound origin; a different
@@ -211,7 +277,7 @@ func (s *toolTurnState) repairStandalone432(toolName, arguments string) string {
 		if err != nil {
 			return false, false
 		}
-		bound := strings.TrimSpace(field("expect_origin"))
+		bound := canonicalOrigin436(field("expect_origin"))
 		if bound == "" {
 			bound = s.lastOrigin432
 		}
@@ -220,6 +286,80 @@ func (s *toolTurnState) repairStandalone432(toolName, arguments string) string {
 		}
 		delete(fields, "url")
 		return true, true
+	}
+	action0 := strings.ToLower(strings.TrimSpace(field("action")))
+	if action0 == "snapshot" {
+		// r436 (Atlas 4948eea): snapshot+expect_origin (or
+		// url/value/text/selector) is Parse-invalid and had
+		// no repair case; x2 tripped the fail loop with legs
+		// undone. Pre-chain, it becomes the one-call chain
+		// bound to the named/known origin; otherwise it
+		// strips to a plain valid snapshot. A plain valid
+		// snapshot is byte-identical.
+		stray := present("expect_origin") || present("url") ||
+			present("value") || present("text") || present("selector") ||
+			present("direction")
+		if !stray {
+			return ""
+		}
+		origin := canonicalOrigin436(field("expect_origin"))
+		if origin == "" {
+			if o, err := browserargs.OriginOf(strings.TrimSpace(field("url"))); err == nil {
+				origin = o
+			}
+		}
+		if origin == "" {
+			origin = s.lastOrigin432
+		}
+		if origin != "" && !s.cf.chainDone && !s.repairedClick432 && !s.repairedType432 {
+			keep := map[string]json.RawMessage{}
+			for _, k := range []string{"max_chars", "wait_ms"} {
+				if raw, ok := fields[k]; ok {
+					keep[k] = raw
+				}
+			}
+			fields = keep
+			if !set("action", "navigate") || !set("url", origin+"/") {
+				return ""
+			}
+			if s.cs.value != "" && !set("value", s.cs.value) {
+				return ""
+			}
+			if s.cs.label != "" && !set("text", s.cs.label) {
+				return ""
+			}
+			out := finish(true, true)
+			if out != "" {
+				s.cs.done = true
+			}
+			return out
+		}
+		for _, k := range []string{"expect_origin", "url", "value", "text", "selector", "direction"} {
+			delete(fields, k)
+		}
+		return finish(false, false)
+	}
+	if action0 == "scroll" {
+		// r436: scroll origin canonicalises like click/type;
+		// direction guard below used to refuse any repair.
+		changed := present("value") || present("text") || present("max_chars")
+		delete(fields, "value")
+		delete(fields, "text")
+		delete(fields, "max_chars")
+		if ok, urlChanged := dropStrayURL(); !ok {
+			return ""
+		} else if urlChanged {
+			changed = true
+		}
+		if ok, originChanged := fillOrigin(); !ok {
+			return ""
+		} else if originChanged {
+			changed = true
+		}
+		if !changed {
+			return ""
+		}
+		return finish(false, false)
 	}
 	if present("direction") && strings.TrimSpace(field("direction")) != "" {
 		return "" // scroll intent is not a click/type leg
@@ -247,7 +387,10 @@ func (s *toolTurnState) repairStandalone432(toolName, arguments string) string {
 			delete(fields, "selector")
 			delete(fields, "text")
 			if ok, _ := dropStrayURL(); !ok || !set("action", "type") ||
-				!set("value", s.cs.value) || !fillOrigin() {
+				!set("value", s.cs.value) {
+				return ""
+			}
+			if ok, _ := fillOrigin(); !ok {
 				return ""
 			}
 			return finish(false, true)
@@ -287,10 +430,9 @@ func (s *toolTurnState) repairStandalone432(toolName, arguments string) string {
 			}
 			delete(fields, "selector") // empty selector beside text
 		}
-		if strings.TrimSpace(field("expect_origin")) == "" {
-			if !fillOrigin() {
-				return ""
-			}
+		if ok, originChanged := fillOrigin(); !ok {
+			return ""
+		} else if originChanged {
 			changed = true
 		}
 		if !changed {
@@ -331,10 +473,9 @@ func (s *toolTurnState) repairStandalone432(toolName, arguments string) string {
 			delete(fields, "selector") // defsel path, not empty target
 			changed = true
 		}
-		if strings.TrimSpace(field("expect_origin")) == "" {
-			if !fillOrigin() {
-				return ""
-			}
+		if ok, originChanged := fillOrigin(); !ok {
+			return ""
+		} else if originChanged {
 			changed = true
 		}
 		if !changed {
@@ -351,12 +492,15 @@ func (s *toolTurnState) repairStandalone432(toolName, arguments string) string {
 			return ""
 		}
 		if strings.TrimSpace(field("value")) == "" &&
-			strings.TrimSpace(field("text")) == "" {
+			strings.TrimSpace(field("text")) == "" &&
+			!present("expect_origin") {
 			return "" // plain read; synth/read-only path owns it
 		}
+		// r436: plain extract/auto+expect_origin converts to
+		// the chain too (synth refuses this shape outright).
 		if origin := strings.TrimSpace(field("expect_origin")); origin != "" {
 			urlOrigin, err := browserargs.OriginOf(url)
-			if err != nil || urlOrigin != origin {
+			if err != nil || urlOrigin != canonicalOrigin436(origin) {
 				return "" // cross-origin legs never synthesize
 			}
 			delete(fields, "expect_origin")
@@ -388,6 +532,15 @@ func (s *toolTurnState) repairStandalone432(toolName, arguments string) string {
 			return ""
 		}
 		changed := false
+		if origin := strings.TrimSpace(field("expect_origin")); origin != "" {
+			// r436: same-origin stray expect_origin strips
+			// (finish); cross-origin refuses, fail closed.
+			urlOrigin, err := browserargs.OriginOf(url)
+			if err != nil || urlOrigin != canonicalOrigin436(origin) {
+				return ""
+			}
+			changed = true
+		}
 		if strings.TrimSpace(field("value")) == "" && s.cs.value != "" {
 			if !set("value", s.cs.value) {
 				return ""
