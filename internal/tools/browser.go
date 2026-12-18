@@ -688,6 +688,8 @@ func (t *browserTool) drivePage(ctx context.Context, proc *browserProcess, guard
 	var withinDoc370 cdpWithinDoc370
 	var wsHandshakeResp375 cdpWSHandshakeResp375
 	var frameAttach372 cdpFrameAttach372
+	var frameLoad374b cdpFrameLoad374b
+	var dialogClosed375b cdpDialogClosed375b
 	var client *cdpClient
 	client = newCDPClient(ws, func(method string, params json.RawMessage, sessionID string) {
 		switch method {
@@ -780,6 +782,20 @@ func (t *browserTool) drivePage(ctx context.Context, proc *browserProcess, guard
 			// passive, status int only, headers never
 			// decoded, nothing blocked, no verdict owed.
 			wsHandshakeResp375.record(sessionID, params)
+		case "Page.frameStartedLoading":
+			// r374b: still-loading frame evidence, paired
+			// inline via onEventSync below; this async case
+			// is the fallback shape if sync wiring is
+			// dropped (browser_frameload374b.go).
+			frameLoad374b.started(sessionID, params)
+		case "Page.frameStoppedLoading":
+			frameLoad374b.stopped(sessionID, params)
+		case "Page.javascriptDialogClosed":
+			// r375b: dialog close-outcome evidence, counted
+			// inline via onEventSync below; this async case
+			// is the fallback shape if sync wiring is
+			// dropped (browser_dialogclosed375b.go).
+			dialogClosed375b.record(sessionID, params)
 		case "Page.javascriptDialogOpening":
 			// r325: dismiss JS dialogs (never auto-accept) so
 			// they cannot block load/evaluate to timeout.
@@ -834,6 +850,12 @@ func (t *browserTool) drivePage(ctx context.Context, proc *browserProcess, guard
 			// (cdp.go dispatch), async case not re-run.
 			frameNav368.record(sessionID, params)
 			return true
+		case "Page.javascriptDialogClosed":
+			// r375b: cheap count inline (wire order, never
+			// overflow-dropped); result bool only,
+			// userInput never decoded.
+			dialogClosed375b.record(sessionID, params)
+			return true
 		case "Page.navigatedWithinDocument":
 			// r370/r373: cheap count inline (wire order,
 			// never overflow-dropped); frame url/type
@@ -847,6 +869,15 @@ func (t *browserTool) drivePage(ctx context.Context, proc *browserProcess, guard
 			// never decoded, parentFrameId presence
 			// only, never echoed.
 			frameAttach372.record(sessionID, params)
+			return true
+		case "Page.frameStartedLoading":
+			// r374b: cheap pairing inline (wire order, never
+			// overflow-dropped); frameId internal only,
+			// never echoed.
+			frameLoad374b.started(sessionID, params)
+			return true
+		case "Page.frameStoppedLoading":
+			frameLoad374b.stopped(sessionID, params)
 			return true
 		}
 		return false
@@ -974,7 +1005,7 @@ func (t *browserTool) drivePage(ctx context.Context, proc *browserProcess, guard
 		if ev := interstitial359.drain(); ev != "" {
 			interEv = "; " + ev
 		}
-		return nil, false, fmt.Errorf("CDP extraction evaluate: %w%s%s%s%s%s%s", err, crashEv, interEv, dialogs325.drain(), auth327b.drain(), guard.drainContinueFailed328b(), loadFail358b.drain()+cdpLog360.drain()+windowOpen364b.drain()+frameNav368.drain()+withinDoc370.drain()+wsHandshakeResp375.drain()+frameAttach372.drain())
+		return nil, false, fmt.Errorf("CDP extraction evaluate: %w%s%s%s%s%s%s", err, crashEv, interEv, dialogs325.drain(), auth327b.drain(), guard.drainContinueFailed328b(), loadFail358b.drain()+cdpLog360.drain()+windowOpen364b.drain()+frameNav368.drain()+withinDoc370.drain()+wsHandshakeResp375.drain()+frameAttach372.drain()+frameLoad374b.drain()+dialogClosed375b.drain())
 	}
 	var page browserPage
 	if err := json.Unmarshal([]byte(evalValue), &page); err != nil {
@@ -991,7 +1022,7 @@ func (t *browserTool) drivePage(ctx context.Context, proc *browserProcess, guard
 	if err := checkBrowserFinalURL346(ctx, guard, page.URL); err != nil {
 		return nil, false, err
 	}
-	page.Dialogs325 = dialogs325.drain() + guard.drainContinueFailed328b() + loadFail358b.drain() + cdpLog360.drain() + windowOpen364b.drain() + frameNav368.drain() + withinDoc370.drain() + wsHandshakeResp375.drain() + frameAttach372.drain()
+	page.Dialogs325 = dialogs325.drain() + guard.drainContinueFailed328b() + loadFail358b.drain() + cdpLog360.drain() + windowOpen364b.drain() + frameNav368.drain() + withinDoc370.drain() + wsHandshakeResp375.drain() + frameAttach372.drain() + frameLoad374b.drain() + dialogClosed375b.drain()
 	page.Auth327b = auth327b.drain()
 	page.Interstitial359 = interstitial359.drain()
 	return &page, loadTimedOut, nil
