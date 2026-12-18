@@ -246,6 +246,21 @@ func sanitizeLabel429(l string) string {
 	if len(fields) == 0 {
 		return l
 	}
+	// r516 (Vega 1a5710ab residual 4): trailing politeness is
+	// instruction, never the button word — strip please/now
+	// before the clause decision so "Log in to your account
+	// please now" keeps its label instead of reducing to
+	// "now". A sole-token label is never emptied.
+	for len(fields) > 1 {
+		switch strings.ToLower(strings.Trim(
+			fields[len(fields)-1], `"'“”.,;:!?`)) {
+		case "please", "now":
+			fields = fields[:len(fields)-1]
+			continue
+		}
+		break
+	}
+	l = strings.Join(fields, " ")
 	if strings.Contains(l, ".com") || strings.Contains(l, "://") {
 		return strings.Trim(fields[len(fields)-1], `"'“”.,;:!?`)
 	}
@@ -263,4 +278,29 @@ func sanitizeLabel429(l string) string {
 		return l // real multiword label, not a clause
 	}
 	return strings.Trim(fields[len(fields)-1], `"'“”.,;:!?`)
+}
+
+// cutLabelTo516 cuts a purpose clause at " to " ("Search to
+// see the results" -> "Search", "Continue to checkout" ->
+// "Continue") but keeps a real multiword label whose head is
+// an auth phrasal and whose remainder is a determiner-headed
+// noun phrase ("Log in to your account" stays whole). r516,
+// Vega 1a5710ab residual 4.
+func cutLabelTo516(l string) string {
+	fields := strings.Fields(l)
+	for i, f := range fields {
+		if !strings.EqualFold(f, "to") || i == 0 || i == len(fields)-1 {
+			continue
+		}
+		head := strings.ToLower(strings.Join(fields[:i], " "))
+		switch head {
+		case "log in", "sign in", "sign up", "log on", "sign on":
+			switch strings.ToLower(fields[i+1]) {
+			case "your", "my", "the", "a", "an", "this", "that":
+				return l // real label, not a purpose clause
+			}
+		}
+		return strings.Join(fields[:i], " ")
+	}
+	return l
 }

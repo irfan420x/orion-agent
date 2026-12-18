@@ -81,7 +81,9 @@ var (
 	chainSynthSearchVerb412 = regexp.MustCompile(`(?is)\bsearch\b\s+(.+)$`)
 	chainSynthLabelVerb409  = regexp.MustCompile(`(?is)\b(?:click|clicking|press|pressing)\b\s*:?\s*(?:on\s+)?(?:the\s+)?(.+)$`)
 	chainSynthValueCut409   = regexp.MustCompile(`(?i)\s+(?:and|then)\s+(?:click|clicking|press|pressing|submit|tell|report|read)\b|\s*[,;]\s*(?:click|clicking|press|pressing|submit|tell|report|read)\b|\s+(?:in|into|on)\s+(?:the\s+)?(?:search\s+box|search\s+field|box|field)\b|\s+(?:on|in)\s+(?:duckduckgo\.com|duckduckgo|google|youtube)\b|[.!?\n]`)
-	chainSynthLabelCut409   = regexp.MustCompile(`(?i)\s+button\b|\s*[,;.]|\s+(?:and|then)\s+|\s+to\s+|\n`)
+	// r516: " to " is cut purpose-aware in cutLabelTo516, not
+	// here — a blanket cut truncated "Log in to your account".
+	chainSynthLabelCut409 = regexp.MustCompile(`(?i)\s+button\b|\s*[,;.]|\s+(?:and|then)\s+|\n`)
 )
 
 // cutSynth409 takes the text after a verb: a quoted span keeps
@@ -205,7 +207,7 @@ func extractChainSynth409(input string) chainSynth409 {
 	// never submits.
 	labelAuxCleared445 := false
 	if m := chainSynthLabelVerb409.FindStringSubmatch(input); m != nil {
-		l := strings.TrimSpace(cutSynth409(m[1], chainSynthLabelCut409))
+		l := cutLabelTo516(strings.TrimSpace(cutSynth409(m[1], chainSynthLabelCut409)))
 		if l != "" && startsAux427(l) {
 			labelAuxCleared445 = true
 		}
