@@ -1171,6 +1171,25 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 				withholdExpensive = used >= simpleBrowserCheckpoint75
 			}
 		}
+		if forceFinalStep && turnState.cf.chainDone {
+			// r454 detfinal: budget already forces evidence-
+			// only synthesis and the chain legs are done; a
+			// tool-free provider final can 400 on request
+			// shape alone (toolcall-only free models) with
+			// the verified Title already in hand. Deliver
+			// the deterministic evidence answer instead —
+			// no provider call, stable repeat. No title
+			// evidence: fall through to the tool-free final
+			// exactly as before.
+			if answer := deterministicChainFinal454(messages); answer != "" {
+				assistantMsg := model.Message{Role: "assistant", Content: answer}
+				messages = append(messages, assistantMsg)
+				a.recordMessage(assistantMsg)
+				a.logf("step %d: deterministic chain final (r454): verified title evidence delivered, no tool-free provider call", step+1)
+				finishTurn(nil)
+				return answer, nil
+			}
+		}
 		if step > 0 && !forceFinalStep {
 			// Hard budget stop (r384): projected cost (used +
 			// next prompt estimate incl. appended tool results)
