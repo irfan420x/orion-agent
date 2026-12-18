@@ -1276,8 +1276,11 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 			// (<=4,168 wire tok) is dead weight there. Narrow to
 			// tool_search + revealed tools; exact tool_search
 			// reveals any core tool back (one step, only if the
-			// task actually leaves the browser).
-			toolDefs = narrowDefsAfterBrowser420(toolDefs, stableTools)
+			// task actually leaves the browser); r442: the
+			// revealed set rides in so a revealed core tool
+			// survives narrowing while simpleBrowserFlow is
+			// still latched (Vega 99273ec5).
+			toolDefs = narrowDefsAfterBrowser420(toolDefs, stableTools, a.revealedToolNames())
 			stableTools = 0
 		}
 		if withholdExpensive && !forceFinalStep {
