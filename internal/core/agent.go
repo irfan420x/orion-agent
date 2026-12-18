@@ -1075,9 +1075,21 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 		// r418: used is browser work only (main + subagent);
 		// side-channel overhead must not eat this budget
 		// (simpleBrowserUsedSoFar, Atlas a5ba04bd).
-		if step > 0 && (simpleBrowserFlow || turnState.armedUndone434()) && a.simpleBrowserBudgetActive() { // r434: armed legs undone keep 25k even after a failed complex latch
+		if step > 0 && (simpleBrowserFlow || turnState.armedBudgetBinds439()) && a.simpleBrowserBudgetActive() { // r434: armed legs undone keep 25k even after a failed complex latch
 			used := a.simpleBrowserUsedSoFar(usage)
 			switch {
+			case used >= simpleBrowserBudgetTokens && turnState.cf.chainDone:
+				// r439 passcap: legs already done (a synth leg may
+				// legitimately execute past 25k, r434) — deliver
+				// the tool-free final with the evidence in hand
+				// instead of a ceiling error that discards it.
+				// Overshoot is that one final prompt.
+				forceFinalStep = true
+				messages = append(messages, model.Message{
+					Role:    "user",
+					Content: simpleBrowserFinalNotice(used, lastPromptTokens),
+				})
+				a.logf("step %d: simple browser budget: %d used >= %d but chain done; forcing tool-free final answer (r439)", step+1, used, simpleBrowserBudgetTokens)
 			case used >= simpleBrowserBudgetTokens:
 				cerr := &TurnCeilingError{
 					Ceiling:  simpleBrowserBudgetTokens,
@@ -1202,7 +1214,7 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 		// is unreported, and suppressed while the r314
 		// simple-browser 25k budget binds (its own 50%/75%
 		// steering already speaks; no double steering).
-		if step > 0 && !forceFinalStep && !((simpleBrowserFlow || turnState.armedUndone434()) && a.simpleBrowserBudgetActive()) {
+		if step > 0 && !forceFinalStep && !((simpleBrowserFlow || turnState.armedBudgetBinds439()) && a.simpleBrowserBudgetActive()) {
 			if ceiling := a.effectiveTurnCeiling(flowActive); ceiling > 0 {
 				used := a.ceilingUsedSoFar(usage)
 				if tier := budgetCheckpointTier(used, ceiling); tier > budgetCheckpointTierSent {
@@ -1514,7 +1526,7 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 			// is at/over 25,000. A pending click/type/observation
 			// call is complex escalation — the grace ceiling
 			// governs it (login escape preserved).
-			if (simpleBrowserFlow || turnState.armedUndone434()) && a.simpleBrowserBudgetActive() {
+			if (simpleBrowserFlow || turnState.armedBudgetBinds439()) && a.simpleBrowserBudgetActive() {
 				pendingComplex := false
 				for _, tc := range resp.Message.ToolCalls {
 					if validComplexCall432(tc.Name, tc.Arguments) {

@@ -32,3 +32,18 @@ func (s *toolTurnState) armedUndone434() bool {
 	return s.cf.armed && !s.cf.chainDone &&
 		(s.cs.value != "" || s.cs.label != "")
 }
+
+// armedBudgetBinds439 reports whether the armed 25k budget
+// binds this step: type/click intent with extracted owner
+// legs, for the WHOLE turn. r439 passcap: Atlas 2bdd2e3e
+// originrepair436 live PASS title/type/click at 72,671 tok —
+// chainDone released armedUndone434 at the first successful
+// leg and post-chain steps (intercept about:blank recovery)
+// burned under the 131,072 grace ceiling, no force-final.
+// Binding whole-turn keeps reserve-final guaranteeing the
+// tool-free final fits; chain success at low used still
+// allows evidence steps until the projection binds. Secret/
+// login turns extract no legs, so r289 grace is untouched.
+func (s *toolTurnState) armedBudgetBinds439() bool {
+	return s.cf.armed && (s.cs.value != "" || s.cs.label != "")
+}
