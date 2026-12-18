@@ -147,6 +147,17 @@ func extractChainSynth409(input string) chainSynth409 {
 	if rest, search, ok := bengaliValueRest412(input); ok {
 		rests = append(rests, valueRest416{rest: rest, search: search})
 	}
+	// r427: put/input/query verbs, Banglish value-before-verb,
+	// value-before-field (browserchaindet427.go).
+	if rest, ok := putInputRest427(input); ok {
+		rests = append(rests, valueRest416{rest: rest})
+	}
+	if rest, search, ok := banglishValueRest427(input); ok {
+		rests = append(rests, valueRest416{rest: rest, search: search})
+	}
+	if rest, ok := valueBeforeFieldRest427(input); ok {
+		rests = append(rests, valueRest416{rest: rest})
+	}
 	if rest, ok := quotedValueRest423(input); ok {
 		rests = append(rests, valueRest416{rest: rest})
 	}
@@ -155,6 +166,9 @@ func extractChainSynth409(input string) chainSynth409 {
 		rest := cand.rest
 		v := cutSynth409(rest, chainSynthValueCut409)
 		v = strings.TrimSpace(strings.Trim(v, `"'“”`))
+		// r427: truncate field/site/auxiliary suffixes instead
+		// of rejecting the whole capture.
+		v = sanitizeValue427(v)
 		v = strings.TrimSuffix(v, " please")
 		// Reject captures that are really the field, a pronoun
 		// placeholder, or a missed delimiter.
@@ -166,6 +180,7 @@ func extractChainSynth409(input string) chainSynth409 {
 		case strings.Contains(lv, " click") || strings.Contains(lv, " then "):
 			// covers " clicking" too (" click" prefix)
 		case strings.Contains(lv, "ক্লিক") || strings.Contains(lv, "টাইপ"):
+		case startsAux427(v):
 		case hasSynthControl409(v):
 		default:
 			out.value = v
@@ -182,6 +197,7 @@ func extractChainSynth409(input string) chainSynth409 {
 		case l == "" || len(l) > 192:
 		case ll == "it" || ll == "there" || ll == "something" ||
 			ll == "anything" || ll == "button" || ll == "link":
+		case startsAux427(l):
 		case hasSynthControl409(l):
 		default:
 			out.label = l
@@ -190,6 +206,13 @@ func extractChainSynth409(input string) chainSynth409 {
 	if out.label == "" {
 		// r412 Bengali label-first: <label> ক্লিক / <label> বাটনে ক্লিক.
 		if l, ok := bengaliLabel412(input); ok && len(l) <= 192 &&
+			!hasSynthControl409(l) {
+			out.label = l
+		}
+	}
+	if out.label == "" {
+		// r427 Banglish label-first: <label> click kore.
+		if l, ok := banglishLabel427(input); ok &&
 			!hasSynthControl409(l) {
 			out.label = l
 		}
@@ -210,6 +233,7 @@ func extractChainSynth409(input string) chainSynth409 {
 	typeVerb := chainSynthValueVerb409.MatchString(input) ||
 		chainSynthFieldFirst412.MatchString(input) ||
 		chainSynthColon423.MatchString(input) ||
+		chainTypeIntent427(input) ||
 		strings.Contains(input, "টাইপ") || strings.Contains(input, "লিখ") ||
 		strings.Contains(input, "খুঁজ")
 	if typeVerb && out.value == "" {
