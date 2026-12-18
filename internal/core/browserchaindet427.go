@@ -577,7 +577,16 @@ func chainObjectDeterminerNext543(verb, rawToken, rawNext string) (determiner, s
 	}
 	switch head {
 	case "each", "every", "all", "another", "one", "two",
-		"no", "both", "either", "neither":
+		"no", "both", "either", "neither",
+		// r545 (Vega cc9eb7ab chaindet525 residual 1): the
+		// next quantifier/ordinal ring gets the same sole-
+		// value exception ("put three/many/first in the
+		// box" is the typed value, not a physical object).
+		"three", "four", "five", "six", "seven", "eight",
+		"nine", "ten", "eleven", "twelve",
+		"several", "many", "few", "most", "various",
+		"certain", "other", "whole", "enough",
+		"first", "second", "next", "last":
 		next := strings.Trim(rawNext, `"'“”‘’.,;:!?()[]`)
 		switch {
 		case strings.HasSuffix(rawToken, ","),
@@ -620,7 +629,18 @@ func chainObjectDeterminer514(verb, rawToken string) (determiner, skip bool) {
 		// r525 (Vega 2ea8ddfe residual 1): quantifier-led
 		// objects are physical/system objects too.
 		"each", "every", "all", "another", "one", "two",
-		"no", "both", "either", "neither":
+		"no", "both", "either", "neither",
+		// r545 (Vega cc9eb7ab chaindet525 residual 1): the
+		// next ring — number words, quantifiers and
+		// ordinals ("three books", "many databases",
+		// "first book") — is determiner-led too; a sole
+		// token stays the typed value via the r543 check
+		// in chainObjectDeterminerNext543 above.
+		"three", "four", "five", "six", "seven", "eight",
+		"nine", "ten", "eleven", "twelve",
+		"several", "many", "few", "most", "various",
+		"certain", "other", "whole", "enough",
+		"first", "second", "next", "last":
 		return true, false
 	}
 	// Possessive check on the raw token: the trim above
