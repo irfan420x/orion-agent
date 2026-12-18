@@ -106,12 +106,21 @@ func legTokensContiguous527(haystack, needle []string) bool {
 // count; punctuated forms ("orion-agent") do.
 func legContentMatches521(content, extracted string) bool {
 	c := normLeg521(content)
-	if c == "" {
-		return false
-	}
 	e := normLeg521(extracted)
 	if e == "" {
-		return true
+		// r537 legpunct537 (Vega legmatch527 residual 2): a
+		// punctuation-only extracted leg ("!!!") normalizes
+		// to empty but is not a missing leg — conflating the
+		// two let any content complete it. It counts only on
+		// an exact raw match. A truly empty extracted leg
+		// keeps legacy non-empty-content counting.
+		if strings.TrimSpace(extracted) != "" {
+			return strings.TrimSpace(content) == strings.TrimSpace(extracted)
+		}
+		return c != ""
+	}
+	if c == "" {
+		return false
 	}
 	if c == e {
 		return true
