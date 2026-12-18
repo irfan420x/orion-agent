@@ -36,7 +36,7 @@ func (b *browserStubTool289) Execute(_ context.Context, _ json.RawMessage) (stri
 }
 
 func browserStep289(id string, step, tokens int) *model.ChatResponse {
-	r := toolCallResponse(id, "browser", fmt.Sprintf(`{"action":"step","n":%d}`, step))
+	r := toolCallResponse(id, "browser", fmt.Sprintf(`{"action":"click","text":"Step %d","expect_origin":"https://example.com"}`, step)) // r432: valid click shape
 	r.Usage = model.Usage{PromptTokens: tokens, TotalTokens: tokens}
 	return r
 }

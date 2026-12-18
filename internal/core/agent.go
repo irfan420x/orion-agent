@@ -1419,7 +1419,7 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 		{
 			logFlow := flowActive
 			for _, tc := range resp.Message.ToolCalls {
-				if interactiveFlowTool(tc.Name) {
+				if validInteractiveCall432(tc.Name, tc.Arguments) {
 					logFlow = true
 					break
 				}
@@ -1488,7 +1488,7 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 		if len(resp.Message.ToolCalls) > 0 {
 			pendingFlow := flowActive
 			for _, tc := range resp.Message.ToolCalls {
-				if interactiveFlowTool(tc.Name) {
+				if validInteractiveCall432(tc.Name, tc.Arguments) {
 					pendingFlow = true
 					break
 				}
@@ -1501,7 +1501,7 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 			if simpleBrowserFlow && a.simpleBrowserBudgetActive() {
 				pendingComplex := false
 				for _, tc := range resp.Message.ToolCalls {
-					if complexInteractiveCall(tc.Name, tc.Arguments) {
+					if validComplexCall432(tc.Name, tc.Arguments) {
 						pendingComplex = true
 						break
 					}
@@ -1658,6 +1658,12 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 			if synth := turnState.synthesizeChain409(toolCalls[i].Name, toolCalls[i].Arguments); synth != "" {
 				a.logf("step %d: chain-synth completed navigate-shaped call of tool %q into navigate+type+click chain from owner intent (missing legs only; no selector added, default resolves in-page)", step+1, tools.BoundEchoedName(toolCalls[i].Name))
 				toolCalls[i].Arguments = synth
+			} else if repaired := turnState.repairStandalone432(toolCalls[i].Name, toolCalls[i].Arguments); repaired != "" {
+				// r432: standalone click/type completed from
+				// owner intent pre-gate (Atlas 911f0ee3 loop);
+				// card shows exactly the repaired call.
+				a.logf("step %d: clickrepair completed standalone call of tool %q from owner intent (validity-checked repair, origin-bound)", step+1, tools.BoundEchoedName(toolCalls[i].Name))
+				toolCalls[i].Arguments = repaired
 			}
 		}
 		assistantMsg := model.Message{
@@ -1675,7 +1681,7 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 		})
 		flowActive = false
 		for _, tc := range toolCalls {
-			if interactiveFlowTool(tc.Name) {
+			if validInteractiveCall432(tc.Name, tc.Arguments) {
 				flowActive = true
 				break
 			}
@@ -1687,7 +1693,7 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 		batchComplex := false
 		batchSimple := false
 		for _, tc := range toolCalls {
-			if complexInteractiveCall(tc.Name, tc.Arguments) {
+			if validComplexCall432(tc.Name, tc.Arguments) {
 				batchComplex = true
 			}
 			if simpleBrowserCall(tc.Name, tc.Arguments) {

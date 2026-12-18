@@ -20,7 +20,20 @@ import (
 )
 
 func simpleBrowserStep314(id, action string, n, tokens int) *model.ChatResponse {
-	args := fmt.Sprintf(`{"action":%q,"url":"https://example.com/%d"}`, action, n)
+	// r432: fixtures must be Parse-valid browser calls — the
+	// old url-only click/type/snapshot shapes are refused by
+	// the real tool and no longer latch complex/grace.
+	var args string
+	switch action {
+	case "click":
+		args = fmt.Sprintf(`{"action":"click","text":"Step %d","expect_origin":"https://example.com"}`, n)
+	case "type":
+		args = fmt.Sprintf(`{"action":"type","selector":"#q-%d","value":"x","expect_origin":"https://example.com"}`, n)
+	case "snapshot":
+		args = `{"action":"snapshot"}`
+	default:
+		args = fmt.Sprintf(`{"action":%q,"url":"https://example.com/%d"}`, action, n)
+	}
 	r := toolCallResponse(id, "browser", args)
 	r.Usage = model.Usage{PromptTokens: tokens, TotalTokens: tokens}
 	return r
@@ -182,7 +195,13 @@ func TestBrowserClickEscalatesOutOfSimpleBudget314(t *testing.T) {
 			return simpleBrowserStep314("esc-1", "navigate", 1, 8000), nil
 		}
 		if call <= 5 {
-			return simpleBrowserStep314(fmt.Sprintf("esc-%d", call), "click", call, 8000), nil
+			// r432: a real valid click (text + expect_origin);
+			// the old url-only click shape is refused by the
+			// tool and no longer latches complex.
+			r := toolCallResponse(fmt.Sprintf("esc-%d", call), "browser",
+				fmt.Sprintf(`{"action":"click","text":"Step %d","expect_origin":"https://example.com"}`, call))
+			r.Usage = model.Usage{PromptTokens: 8000, TotalTokens: 8000}
+			return r, nil
 		}
 		r := textResponse("clicked through")
 		r.Usage = model.Usage{PromptTokens: 8000, TotalTokens: 8000}

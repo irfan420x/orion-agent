@@ -28,7 +28,7 @@ func TestParseTypeScroll(t *testing.T) {
 func TestParseTypeScrollRejects(t *testing.T) {
 	for _, raw := range []string{
 		`{"action":"type","selector":"#q","value":"x"}`,                                      // no expect_origin
-		`{"action":"type","value":"x","expect_origin":"https://example.com"}`,                // no selector
+		`{"action":"type","value":"","expect_origin":"https://example.com"}`,                 // r432: clear needs selector (defsel value accepted)
 		`{"action":"type","selector":"#q","expect_origin":"https://example.com"}`,            // no value
 		`{"action":"type","selector":"","value":"x","expect_origin":"https://example.com"}`,  // empty selector
 		`{"action":"type","selector":"#q","text":"x","expect_origin":"https://example.com"}`, // text is click's field

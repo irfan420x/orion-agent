@@ -80,10 +80,11 @@ type Args struct {
 	// tool re-checks the tab still is that origin immediately
 	// before clicking (N-01).
 	ExpectOrigin string
-	// DefaultSelector406 marks a navigate chain whose value
-	// arrived without a selector (r406, Atlas 1ea7aa92): the
-	// type leg resolves textarea[name=q] else input[name=q]
-	// in-page (exactly one visible match) after landing.
+	// DefaultSelector406 marks a type leg whose value arrived
+	// without a selector (r406 navigate chain, Atlas 1ea7aa92;
+	// r432 standalone type, Atlas 911f0ee3): the executor
+	// resolves textarea[name=q] else input[name=q] in-page
+	// (exactly one visible match) on the approved origin.
 	// Selector stays empty; the card names the fallback.
 	DefaultSelector406 bool
 	MaxChars           int
@@ -109,8 +110,8 @@ func (a Args) NavigateChain379b() bool {
 
 // ChainType379b reports the chained type leg: selector+value,
 // or value alone with the r406 default-selector fallback.
-// Standalone type never sets DefaultSelector406, so it stays
-// false there.
+// Standalone defsel type (r432) also reports true; callers that
+// mean the navigate chain gate on NavigateChain379b first.
 func (a Args) ChainType379b() bool {
 	return a.Value != "" && (a.Selector != "" || a.DefaultSelector406)
 }
@@ -287,11 +288,24 @@ func Parse(raw []byte) (Args, error) {
 		}
 		a.ExpectOrigin = origin
 	case "type":
-		if a.Selector == "" {
-			return Args{}, fmt.Errorf("type needs selector (from snapshot)")
-		}
 		if !seen["value"] {
 			return Args{}, fmt.Errorf("type needs value (empty string clears the field)")
+		}
+		if seen["selector"] && a.Selector == "" {
+			return Args{}, fmt.Errorf("type selector must not be empty (omit selector for the default search box)")
+		}
+		if a.Selector == "" {
+			// r432: standalone type value-without-selector takes
+			// the defsel406 path (Atlas 911f0ee3 standalone
+			// click/type loop): executor resolves exactly one
+			// visible textarea/input[name=q] on the approved
+			// origin, then the existing type guards run.
+			// Clearing (empty value) via a guessed field is
+			// ambiguous and still needs an explicit selector.
+			if a.Value == "" {
+				return Args{}, fmt.Errorf("type needs selector (from snapshot) to clear a field")
+			}
+			a.DefaultSelector406 = true
 		}
 		if len(a.Selector) > MaxSelectorByte {
 			return Args{}, fmt.Errorf("selector target is over the %d-byte cap", MaxSelectorByte)

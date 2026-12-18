@@ -125,6 +125,14 @@ type toolTurnState struct {
 	// cs is the r409 deterministic chain-synthesis intent
 	// extracted from owner input (browserchainsynth409.go).
 	cs chainSynth409
+	// r432 clickrepair state (browserclickrepair432.go): last
+	// successful browser origin for expect_origin fill, invalid
+	// browser call count for the terminal trip, and once-per-leg
+	// repair marks.
+	lastOrigin432     string
+	invalidBrowser432 int
+	repairedClick432  bool
+	repairedType432   bool
 }
 
 // FailLoopError stops a turn whose model kept retrying an
@@ -564,8 +572,10 @@ func (s *toolTurnState) recordOutcome(toolName, arguments string, countAsFailure
 	// on every outcome (failure arms a leg, success clears it).
 	s.recordDesktopOutcome(toolName, countAsFailure, resultText)
 	key := failKey(toolName, arguments)
-	s.recordChainForceOutcome404(toolName)
+	s.recordChainForceOutcome404(toolName, arguments)
 	if countAsFailure {
+		// r432: second invalid browser call trips terminally.
+		s.recordInvalidBrowser432(toolName, arguments, resultText)
 		// Round 310: a failure is a different outcome; the
 		// fail-loop/same-error guards own it, so disarm the
 		// same-verdict arm rather than let it go stale.
@@ -580,6 +590,9 @@ func (s *toolTurnState) recordOutcome(toolName, arguments string, countAsFailure
 	}
 	delete(s.failures, key)
 	delete(s.lastFail, key)
+	// r432: remember the successful browser origin for
+	// standalone expect_origin repair fill.
+	s.recordOrigin432(toolName, arguments)
 	// Round 290: fold the success into the observation-loop guard
 	// (observation success may arm it; any other success is progress
 	// and resets it).

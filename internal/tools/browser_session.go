@@ -396,7 +396,14 @@ func (t *browserTool) executeSession(ctx context.Context, a browserargs.Args) (T
 			conn.engine(), sanitizeSessionField(res.Tag, 32), label, selector, trustedNote312,
 			browserClickChecked309(res.Checked), landed+browserDialogEvidence319(conn))}, nil
 	case "type":
-		raw, err := conn.evaluate(runCtx, browserTypeScriptBound297(t.deps.AccessMode, a.Selector, a.Value, a.ExpectOrigin, boundIdentity297))
+		// r432: value-without-selector resolves the default
+		// search box first (exactly-one-visible, origin-bound);
+		// explicit selector is byte-identical (no resolve).
+		typeSelector432, err := t.resolveDefselType432(runCtx, conn, a)
+		if err != nil {
+			return ToolResult{}, err
+		}
+		raw, err := conn.evaluate(runCtx, browserTypeScriptBound297(t.deps.AccessMode, typeSelector432, a.Value, a.ExpectOrigin, boundIdentity297))
 		if err != nil {
 			return ToolResult{}, t.sessionError("execution", "type via %s: %v", conn.engine(), err)
 		}

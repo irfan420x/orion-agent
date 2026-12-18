@@ -52,7 +52,7 @@ func TestFoldedBrowserLoginFlowSurvivesCeiling309(t *testing.T) {
 			}
 		}
 		if call <= 6 {
-			r := toolCallResponse(fmt.Sprintf("login-%d", call), " BROWSER ", fmt.Sprintf(`{"action":"step","n":%d}`, call))
+			r := toolCallResponse(fmt.Sprintf("login-%d", call), " BROWSER ", fmt.Sprintf(`{"action":"click","text":"Step %d","expect_origin":"https://example.com"}`, call)) // r432 valid shape
 			r.Usage = model.Usage{PromptTokens: 15000, TotalTokens: 15000}
 			return r, nil
 		}

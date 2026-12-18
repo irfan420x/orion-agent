@@ -151,7 +151,7 @@ func TestBudgetCheckpointFollowsEffectiveCeiling317(t *testing.T) {
 		noticesAt = append(noticesAt, seen)
 		if call <= 6 {
 			r := toolCallResponse(fmt.Sprintf("click-%d", call), "browser",
-				fmt.Sprintf(`{"action":"click","selector":"#submit-%d"}`, call))
+				fmt.Sprintf(`{"action":"click","selector":"#submit-%d","expect_origin":"https://example.com"}`, call))
 			r.Usage = model.Usage{PromptTokens: 15000, TotalTokens: 15000}
 			return r, nil
 		}

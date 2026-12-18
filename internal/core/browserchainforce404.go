@@ -55,6 +55,11 @@ type chainForceState struct {
 	// While false on an armed turn, synth completion and the
 	// reserve chain exemption stay available.
 	chainDone bool
+	// chainDenied (r432): the gate-denied half of chainDone,
+	// split out so standalone repair never re-prompts a denied
+	// leg while a successful split type still allows its click
+	// leg to repair (browserclickrepair432.go).
+	chainDenied bool
 }
 
 // chainForceIntent404 reports whether input asks to type/click in
@@ -95,10 +100,12 @@ func (s *toolTurnState) checkChainForce404(toolName, arguments string) bool {
 }
 
 // recordChainForceOutcome404 folds one executed call outcome: any
-// browser execution (success or failure) means the page state is
-// real and later plain navigates are the model's informed choice.
-func (s *toolTurnState) recordChainForceOutcome404(toolName string) {
-	if permissions.NormalizeToolName(toolName) == "browser" {
+// valid browser execution (success or failure) means the page
+// state is real and later plain navigates are the model's
+// informed choice. An invalid call never executed (r432), so it
+// must not disarm the first-plain-navigate refusal.
+func (s *toolTurnState) recordChainForceOutcome404(toolName, arguments string) {
+	if validBrowserCall432(toolName, arguments) {
 		s.cf.browserActed = true
 	}
 }
@@ -140,6 +147,9 @@ func (s *toolTurnState) recordChainOutcome416(toolName, arguments string, failed
 	}
 	if gateDenied || !failed {
 		s.cf.chainDone = true
+	}
+	if gateDenied {
+		s.cf.chainDenied = true
 	}
 }
 

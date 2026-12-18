@@ -1023,8 +1023,15 @@ func browserSummary(argsJSON string) string {
 		// Origin first, then selector, then the exact value
 		// being typed, quoted (same anti-spoof order as click).
 		detail += " on " + a.ExpectOrigin + " (current Firefox tab; refused if the tab has moved to another origin);"
-		detail += fmt.Sprintf(" selector=%q value=%q",
-			security.RedactSecrets(clean(a.Selector)), security.RedactSecrets(cleanTypeValue325b(a.Value)))
+		if a.DefaultSelector406 {
+			// r432 standalone defsel: card names the exact
+			// fallback the executor will resolve (r406 wording).
+			detail += fmt.Sprintf(" type into default selector (textarea[name=q] else input[name=q], exactly one visible match) value=%q",
+				security.RedactSecrets(cleanTypeValue325b(a.Value)))
+		} else {
+			detail += fmt.Sprintf(" selector=%q value=%q",
+				security.RedactSecrets(clean(a.Selector)), security.RedactSecrets(cleanTypeValue325b(a.Value)))
+		}
 	case "scroll":
 		detail += " on " + a.ExpectOrigin + " (current Firefox tab; refused if the tab has moved to another origin);"
 		if a.Selector != "" {

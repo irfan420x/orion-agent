@@ -49,8 +49,10 @@ func TestParseNavigateChainDefsel406Refused(t *testing.T) {
 		`{"action":"navigate","url":"about:blank","value":"x"}`,
 		// Explicit empty selector still refused, not defaulted.
 		`{"action":"navigate","url":"https://example.com/","selector":"","value":"x"}`,
-		// Standalone type unchanged: selector still required.
-		`{"action":"type","value":"x","expect_origin":"https://example.com"}`,
+		// r432: standalone defsel type accepted (see
+		// browserargs_clickrepair432_test.go); clearing via
+		// default selector still refused.
+		`{"action":"type","value":"","expect_origin":"https://example.com"}`,
 	} {
 		if _, err := Parse([]byte(raw)); err == nil {
 			t.Errorf("Parse(%s) accepted, want refusal", raw)
