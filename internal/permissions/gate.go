@@ -1040,7 +1040,12 @@ func browserSummary(argsJSON string) string {
 		// site above (the bound origin), then type selector +
 		// exact value, then click target — same quoting and
 		// redaction as standalone click/type cards.
-		if a.ChainType379b() {
+		if a.ChainType379b() && a.DefaultSelector406 {
+			// r406: no selector was given; the card names the
+			// exact fallback the executor will resolve.
+			detail += fmt.Sprintf("; then type into default selector (textarea[name=q] else input[name=q], exactly one visible match) value=%q",
+				security.RedactSecrets(cleanTypeValue325b(a.Value)))
+		} else if a.ChainType379b() {
 			detail += fmt.Sprintf("; then type into selector=%q value=%q",
 				security.RedactSecrets(clean(a.Selector)), security.RedactSecrets(cleanTypeValue325b(a.Value)))
 		}

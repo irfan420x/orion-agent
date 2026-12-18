@@ -80,7 +80,37 @@ func (t *browserTool) browserNavigateChain379b(ctx context.Context, conn browser
 
 	verdict := ""
 	if a.ChainType379b() {
-		raw, err := conn.evaluate(ctx, browserTypeScriptBound297(t.deps.AccessMode, a.Selector, a.Value, origin, nil))
+		typeSelector := a.Selector
+		if a.DefaultSelector406 {
+			// r406: resolve the default search box first
+			// (exactly one visible textarea[name=q], else
+			// input[name=q]); refusal is the honest partial
+			// verdict below, click not attempted.
+			raw, err := conn.evaluate(ctx, browserDefsel406ResolveScriptForMode(t.deps.AccessMode, origin))
+			if err != nil {
+				return "", t.sessionError("execution",
+					"navigate landed on %s; default selector resolve via %s: %v; type/click not attempted; snapshot before retrying", origin, conn.engine(), err)
+			}
+			var res struct {
+				OK       bool   `json:"ok"`
+				Error    string `json:"error"`
+				Selector string `json:"selector"`
+			}
+			if err := json.Unmarshal([]byte(raw), &res); err != nil {
+				return "", t.sessionError("execution",
+					"navigate landed on %s; default selector resolve: undecodable page reply; type/click not attempted; snapshot before retrying", origin)
+			}
+			if !res.OK {
+				return withSnapshot(fmt.Sprintf(
+					"; type NOT performed: %s; click not attempted.", sanitizeSessionField(res.Error, 300)))
+			}
+			if res.Selector != browserDefsel406Candidates[0] && res.Selector != browserDefsel406Candidates[1] {
+				return "", t.sessionError("execution",
+					"navigate landed on %s; default selector resolve returned an unexpected selector; type/click not attempted; snapshot before retrying", origin)
+			}
+			typeSelector = res.Selector
+		}
+		raw, err := conn.evaluate(ctx, browserTypeScriptBound297(t.deps.AccessMode, typeSelector, a.Value, origin, nil))
 		if err != nil {
 			return "", t.sessionError("execution",
 				"navigate landed on %s; type via %s: %v; click not attempted; snapshot before retrying", origin, conn.engine(), err)
@@ -105,6 +135,9 @@ func (t *browserTool) browserNavigateChain379b(ctx context.Context, conn browser
 		verdict += fmt.Sprintf("; typed into <%s> %s.%s",
 			sanitizeSessionField(res.Tag, 32), sanitizeSessionField(res.Selector, 512),
 			browserTypeVerdict309(res.Verified, res.Held, res.Expected))
+		if a.DefaultSelector406 {
+			verdict += fmt.Sprintf(" (default selector %s)", typeSelector)
+		}
 		if err := settle(); err != nil {
 			return "", t.sessionError("execution", "%v", err)
 		}

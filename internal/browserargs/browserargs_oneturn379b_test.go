@@ -30,8 +30,8 @@ func TestParseNavigateChain379bAccepted(t *testing.T) {
 
 func TestParseNavigateChain379bRefused(t *testing.T) {
 	for _, raw := range []string{
-		// value without selector: nothing to type into.
-		`{"action":"navigate","url":"https://example.com/","value":"x"}`,
+		// value without selector: r406 default-selector leg,
+		// accepted (browserargs_defsel406_test.go).
 		// empty value: clearing after navigate is meaningless and
 		// indistinguishable from absent downstream.
 		`{"action":"navigate","url":"https://example.com/","selector":"#q","value":""}`,

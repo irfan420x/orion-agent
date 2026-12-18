@@ -80,8 +80,14 @@ type Args struct {
 	// tool re-checks the tab still is that origin immediately
 	// before clicking (N-01).
 	ExpectOrigin string
-	MaxChars     int
-	WaitMs       int
+	// DefaultSelector406 marks a navigate chain whose value
+	// arrived without a selector (r406, Atlas 1ea7aa92): the
+	// type leg resolves textarea[name=q] else input[name=q]
+	// in-page (exactly one visible match) after landing.
+	// Selector stays empty; the card names the fallback.
+	DefaultSelector406 bool
+	MaxChars           int
+	WaitMs             int
 }
 
 // IsSession reports whether the call drives the operator's
@@ -94,11 +100,16 @@ func (a Args) IsSession() bool { return a.Action != "extract" }
 // value = type leg, text = click-by-label leg, selector alone =
 // click-by-selector leg.
 func (a Args) NavigateChain379b() bool {
-	return a.Action == "navigate" && (a.Selector != "" || a.Text != "")
+	return a.Action == "navigate" && (a.Selector != "" || a.Text != "" || a.Value != "")
 }
 
-// ChainType379b reports the chained type leg (selector+value).
-func (a Args) ChainType379b() bool { return a.Selector != "" && a.Value != "" }
+// ChainType379b reports the chained type leg: selector+value,
+// or value alone with the r406 default-selector fallback.
+// Standalone type never sets DefaultSelector406, so it stays
+// false there.
+func (a Args) ChainType379b() bool {
+	return a.Value != "" && (a.Selector != "" || a.DefaultSelector406)
+}
 
 // ChainClick379b reports the chained click leg and its target:
 // text when present, else the selector when no type leg uses it.
@@ -247,6 +258,9 @@ func Parse(raw []byte) (Args, error) {
 			if err := validateNavigateChain379b(a, seen); err != nil {
 				return Args{}, err
 			}
+			if a.Value != "" && a.Selector == "" {
+				a.DefaultSelector406 = true
+			}
 		}
 	case "click":
 		if (seen["selector"] && a.Selector == "") || (seen["text"] && a.Text == "") {
@@ -333,9 +347,10 @@ func validateNavigateChain379b(a Args, seen map[string]bool) error {
 	if seen["value"] && a.Value == "" {
 		return fmt.Errorf("navigate chain value must not be empty (use action type with expect_origin to clear a field)")
 	}
-	if a.Value != "" && a.Selector == "" {
-		return fmt.Errorf("navigate chain value needs selector (the editable element to type into)")
-	}
+	// r406: value without selector is the default-selector
+	// type leg (Parse flags DefaultSelector406), not an error:
+	// Atlas 1ea7aa92 live chain died invalid_args here with
+	// type/click/title not done.
 	if a.Selector != "" && a.Text != "" && a.Value == "" {
 		return fmt.Errorf("navigate chain click needs exactly one of selector or text (selector+value+text types first, then clicks by text)")
 	}
