@@ -2954,13 +2954,16 @@ func (c *Config) ShouldRefreshPrices() bool {
 
 // ResolveRoute resolves a /model route to a (provider, model) pair:
 // an exact alias first, then the `auto` route (M-F1: server-side
-// model selection — the or-free aggregator cascade when or-free is
-// the default provider or in the fallback chain, else OpenRouter's
-// openrouter/auto model when openrouter has an API key; a user alias named
-// "auto" still wins, since aliases resolve first), then a
-// "provider/model" route ("openrouter/auto" and "or-free/auto" are
-// the explicit auto forms; any other provider refuses `auto`
-// rather than guessing a model), then a bare provider name (whose
+// model selection — a configured custom aggregator (explicit
+// base_url + model auto, hcnauto515), the or-free aggregator
+// cascade when or-free is the default provider or in the fallback
+// chain, else OpenRouter's openrouter/auto model when openrouter
+// has an API key; a user alias named "auto" still wins, since
+// aliases resolve first), then a "provider/model" route
+// ("openrouter/auto", "or-free/auto" and "custom/auto" with an
+// explicit base_url are the explicit auto forms; any other
+// provider refuses `auto` rather than guessing a model), then a
+// bare provider name (whose
 // model is the entry's model, else the global model). The provider
 // is returned as its canonical lowercase key.
 // Resolution is exact-match only — deliberately no fuzzy

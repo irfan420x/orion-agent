@@ -936,12 +936,24 @@ func autoRouteNote(route string) string {
 	// ends in "/auto" (a user alias target, another provider)
 	// does no server-side selection, and claiming it does would
 	// be false.
+	// hcnauto523: name the form actually switched to — one
+	// generic text was imprecise (bare auto may resolve to a
+	// custom-fallback aggregator; an explicit form is not
+	// served by the other aggregators).
+	var who string
 	switch strings.ToLower(strings.TrimSpace(route)) {
-	case "auto", "openrouter/auto", "or-free/auto", "custom/auto":
+	case "custom/auto":
+		who = "the custom aggregator picks it server-side per call"
+	case "or-free/auto":
+		who = "the or-free aggregator cascade picks it server-side per call"
+	case "openrouter/auto":
+		who = "openrouter/auto picks it server-side per call"
+	case "auto":
+		who = "it is picked server-side per call (custom aggregator, or-free aggregator cascade, or openrouter/auto, whichever this config resolves auto to)"
 	default:
 		return ""
 	}
-	return "\nAuto: the model is picked server-side per call (custom aggregator when custom/auto, or-free aggregator cascade when or-free is the default/fallback, else openrouter/auto) — the turn log names the model that actually served each turn."
+	return "\nAuto: " + who + " — the turn log names the model that actually served each turn."
 }
 
 // DefaultRegistry returns a registry with the 29 registered commands

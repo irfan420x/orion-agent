@@ -37,12 +37,14 @@ import (
 type TurnFunc func(ctx context.Context, chatID int64, text string, images []model.ImageContent, emit func(core.ProgressEvent)) (reply string, stats *core.TurnStats, err error)
 
 // FormatFooter renders the one-line runtime footer appended to a
-// final reply: ONLY tokens + cache hit are user-facing, e.g.
+// final reply: tokens + cache hit are user-facing, e.g.
 // "— 1,240 tokens" or, when the provider reported a cache hit,
-// "— 10,534 tokens (prompt 10,530, 10,527 cached)". Model,
-// pre-turn estimate, steps, duration, sandbox and redaction are
-// deliberately NOT shown here — they stay in the daemon turn log
-// (logTurnUsage), where they are auditable without cluttering
+// "— 10,534 tokens (prompt 10,530, 10,527 cached)"; a custom
+// aggregator turn also names its routed serving model(s)
+// (hcnauto515/523 below). Pre-turn estimate, steps, duration,
+// sandbox and redaction are deliberately NOT shown here — they
+// stay in the daemon turn log (logTurnUsage), where they are
+// auditable without cluttering
 // every reply. An estimated count is marked "(est.)" and
 // subagent tokens are broken out ("incl. 300 subagent"): both
 // are part of the token number itself, so the footer total stays
@@ -64,24 +66,33 @@ func FormatFooter(stats *core.TurnStats) string {
 	if stats.CacheReported && stats.CacheHitTokens > 0 {
 		tokens += fmt.Sprintf(" (prompt %s, %s cached)", formatThousands(stats.PromptTokens), formatThousands(stats.CacheHitTokens))
 	}
-	// hcnauto515: a custom aggregator turn names the routed
+	// hcnauto515/523: a custom aggregator turn names the routed
 	// model (provider/model, consistent with the /model card) —
 	// with server-side selection the concrete model is the one
-	// fact the operator cannot see from config alone. The
-	// serving model wins when reported; otherwise the
-	// configured form (custom/auto) is shown, never a guess.
-	// Normal providers keep the tokens+cache-only footer.
+	// fact the operator cannot see from config alone. Every
+	// distinct serving model is named (deduped, first-served
+	// order, "+"-joined) so a multi-model turn hides none;
+	// otherwise the configured form (custom/auto) is shown,
+	// and with neither reported only bare "custom" — never a
+	// guessed auto for a possibly pinned entry. Normal
+	// providers keep the tokens+cache-only footer.
 	if strings.EqualFold(strings.TrimSpace(stats.Provider), "custom") {
-		routed := strings.TrimSpace(stats.Model)
-		if n := len(stats.ServingModels); n > 0 {
-			if last := strings.TrimSpace(stats.ServingModels[n-1]); last != "" {
-				routed = last
+		seen := map[string]bool{}
+		var serving []string
+		for _, m := range stats.ServingModels {
+			if m = strings.TrimSpace(m); m != "" && !seen[m] {
+				seen[m] = true
+				serving = append(serving, m)
 			}
 		}
-		if routed == "" {
-			routed = "auto"
+		switch {
+		case len(serving) > 0:
+			tokens += " · custom/" + strings.Join(serving, "+")
+		case strings.TrimSpace(stats.Model) != "":
+			tokens += " · custom/" + strings.TrimSpace(stats.Model)
+		default:
+			tokens += " · custom"
 		}
-		tokens += " · custom/" + routed
 	}
 	return "— " + tokens
 }
