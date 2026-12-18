@@ -219,6 +219,15 @@ func extractChainSynth409(input string) chainSynth409 {
 		case lv == "the" || lv == "it" || lv == "something" || lv == "anything":
 		case strings.Contains(lv, " click") || strings.Contains(lv, " then "):
 			// covers " clicking" too (" click" prefix)
+		case !quoted518 && (strings.Contains(lv, " likhe") ||
+			strings.Contains(lv, " likho") ||
+			strings.Contains(lv, " lekho") ||
+			strings.Contains(lv, " likhun")):
+			// r557 (Vega 9a603c58 residual 5): a capture
+			// containing the Banglish write verb is the
+			// instruction clause ("e hello likhe search
+			// press" field-first rest), never the value;
+			// the likhe-clause rest carries the real value.
 		case strings.Contains(lv, "ক্লিক") || strings.Contains(lv, "টাইপ"):
 		case !quoted518 && startsAux427(v):
 		case startsReport429(v):
@@ -248,21 +257,6 @@ func extractChainSynth409(input string) chainSynth409 {
 			strings.HasPrefix(raw, "'") ||
 			strings.HasPrefix(raw, "“")
 		l := cutLabelTo516(strings.TrimSpace(cutSynth409(m[1], chainSynthLabelCut409)))
-		if !labelQuoted518 {
-			// r556 (Vega 9a603c58 residual 2): press/click
-			// capture "<label> বাটনে click করো" is the
-			// pre-marker label, never marker+click+aux
-			// garbage.
-			fields := strings.Fields(l)
-			for i := 1; i+1 < len(fields); i++ {
-				switch fields[i] {
-				case "বাটনে", "বাটন", "বক্সে", "বক্স", "ফিল্ডে", "ফিল্ড":
-					if fields[i+1] == "click" || fields[i+1] == "ক্লিক" {
-						l = strings.Join(fields[:i], " ")
-					}
-				}
-			}
-		}
 		if l != "" && !labelQuoted518 && startsAux427(l) {
 			labelAuxCleared445 = true
 		}
@@ -354,11 +348,6 @@ func extractChainSynth409(input string) chainSynth409 {
 	for _, noun := range []string{
 		"click টাইপ", "press টাইপ", "ক্লিক টাইপ",
 		"টাইপ বাটনে", "টাইপ বাটন",
-		// r556 (Vega 9a603c58 residuals 2+6): টাইপ/সার্চ
-		// before a box/field marker is noun use too.
-		"টাইপ বক্সে", "টাইপ বক্স", "টাইপ ফিল্ডে", "টাইপ ফিল্ড",
-		"সার্চ বাটনে", "সার্চ বাটন", "সার্চ বক্সে", "সার্চ বক্স",
-		"সার্চ ফিল্ডে", "সার্চ ফিল্ড",
 	} {
 		typeNoun531 = strings.ReplaceAll(typeNoun531, noun, " ")
 	}
@@ -366,7 +355,7 @@ func extractChainSynth409(input string) chainSynth409 {
 		chainSynthFieldFirst412.MatchString(input) ||
 		chainSynthColon423.MatchString(input) ||
 		chainTypeIntent427(input) ||
-		chainTypeIntent429(typeNoun531) ||
+		chainTypeIntent429(input) ||
 		strings.Contains(typeNoun531, "টাইপ") ||
 		strings.Contains(input, "লিখ") ||
 		strings.Contains(input, "খুঁজ")
@@ -388,8 +377,14 @@ func searchVerbRest412(input string) (string, bool) {
 	for _, loc := range chainSynthSearchVerb412.FindAllStringSubmatchIndex(input, -1) {
 		rest := input[loc[2]:loc[3]]
 		first := strings.ToLower(strings.Fields(rest + " ")[0])
+		// r557 (Vega 9a603c58 residual 5): search before
+		// click/press/ক্লিক is the label noun ("...likhe
+		// search click kore"), never a search verb — its
+		// rest sanitized to the invented value "click" and
+		// preceded the correct Banglish likhe rest.
 		if first == "box" || first == "field" || first == "button" ||
-			first == "for" {
+			first == "for" || first == "click" || first == "press" ||
+			first == "ক্লিক" {
 			continue
 		}
 		before := strings.ToLower(strings.TrimSpace(input[:loc[0]]))
@@ -427,19 +422,8 @@ func bengaliValueRest412(input string) (string, bool, bool) {
 		// invented value "browser e example".
 		if verb.text == " সার্চ" || verb.text == " টাইপ" {
 			rest := input[i+len(verb.text):]
-			// r556 (Vega 9a603c58 residual 6): box/field
-			// markers are noun use too ("সার্চ বক্সে").
-			noun := false
-			for _, marker := range []string{
-				" বাটনে", " বাটন", " বক্সে", " বক্স",
-				" ফিল্ডে", " ফিল্ড",
-			} {
-				if strings.HasPrefix(rest, marker) {
-					noun = true
-					break
-				}
-			}
-			if noun {
+			if strings.HasPrefix(rest, " বাটনে") ||
+				strings.HasPrefix(rest, " বাটন") {
 				continue
 			}
 		}
@@ -518,29 +502,14 @@ func bengaliLabel412(input string) (string, bool) {
 	// auxiliary after ক্লিক ("সার্চ বাটনে ক্লিক করো")
 	// falls through to label-before recovery.
 	if rest := strings.TrimSpace(input[i+len(" ক্লিক"):]); rest != "" {
-		// r556 (Vega 9a603c58 residual 3): label after
-		// ক্লিক is multiword ("ক্লিক Sign in with
-		// Google"), bounded by aux/title/button/comma.
-		var kept []string
-		for _, f := range strings.Fields(rest) {
-			cand := strings.Trim(f, `"'“”.,;:!?।`)
-			if cand == "" || startsAux427(cand) {
-				break
-			}
+		cand := strings.Trim(strings.Fields(rest)[0], `"'“”.,;:!?।`)
+		if cand != "" && !startsAux427(cand) {
 			switch strings.ToLower(cand) {
 			case "title", "টাইটেল", "button", "বাটনে", "বাটন",
 				"and", "then", "আর", "এবং":
-				goto collected
+			default:
+				return cand, true
 			}
-			kept = append(kept, cand)
-			if strings.HasSuffix(f, ",") || strings.HasSuffix(f, "।") ||
-				len(kept) >= 5 {
-				break
-			}
-		}
-	collected:
-		if len(kept) > 0 {
-			return cutLabelTo516(strings.Join(kept, " ")), true
 		}
 	}
 	seg := input[:i]
