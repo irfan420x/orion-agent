@@ -213,8 +213,15 @@ func putInputRest427(input string) (string, bool, bool) {
 			!strings.Contains(lower, " box") {
 			continue
 		}
-		object := strings.ToLower(strings.Fields(rest + " ")[0])
-		determiner, skip := chainObjectDeterminer514(verb, object)
+		fields := strings.Fields(strings.ToLower(rest))
+		object, next := "", ""
+		if len(fields) > 0 {
+			object = fields[0]
+		}
+		if len(fields) > 1 {
+			next = fields[1]
+		}
+		determiner, skip := chainObjectDeterminerNext543(verb, object, next)
 		if first == "" {
 			first = rest
 			firstBare = !determiner && !skip
@@ -500,7 +507,7 @@ func putInputQueryIntent441(input string) bool {
 var (
 	chainStrongWord514 = regexp.MustCompile(`\b(?:search(?:ing|ed|es)?|browsers?|duckduckgo|google|youtube)\b`)
 	chainField514      = regexp.MustCompile(`\bfields?\b`)
-	chainObject514     = regexp.MustCompile(`\b(put|query|input)\s+(\S+)`)
+	chainObject514     = regexp.MustCompile(`\b(put|query|input)\s+(\S+)(?:\s+(\S+))?`)
 )
 
 // chainFieldStrong514 reports a field/fields mention that is
@@ -533,7 +540,7 @@ func chainFieldStrong514(lower string) bool {
 // mirroring putInputQueryIntent441.
 func chainObjects514(lower string) (bare, determiner bool) {
 	for _, m := range chainObject514.FindAllStringSubmatch(lower, -1) {
-		det, skip := chainObjectDeterminer514(m[1], m[2])
+		det, skip := chainObjectDeterminerNext543(m[1], m[2], m[3])
 		switch {
 		case skip:
 		case det:
@@ -543,6 +550,39 @@ func chainObjects514(lower string) (bare, determiner bool) {
 		}
 	}
 	return bare, determiner
+}
+
+// chainObjectDeterminerNext543 is chainObjectDeterminer514
+// with the following token: r543 (Vega cc9eb7ab chaindet525
+// residual 3) a sole quantifier is the typed value itself
+// ("put one/all/each in the box", "input one, tell me..."),
+// not a determiner-led physical object — r525 classified the
+// first token alone and under-armed it. Quantifier+noun
+// ("put one book...", "query all databases...") stays
+// determiner-led; a quantifier-led multi-word value is
+// indistinguishable from that innocent and stays unarmed.
+func chainObjectDeterminerNext543(verb, rawToken, rawNext string) (determiner, skip bool) {
+	token := strings.Trim(rawToken, `"'“”‘’.,;:!?()[]`)
+	head := token
+	if i := strings.Index(head, "-"); i >= 0 {
+		head = head[:i]
+	}
+	switch head {
+	case "each", "every", "all", "another", "one", "two",
+		"no", "both", "either", "neither":
+		next := strings.Trim(rawNext, `"'“”‘’.,;:!?()[]`)
+		switch {
+		case strings.HasSuffix(rawToken, ","),
+			strings.HasSuffix(rawToken, ";"):
+			return false, false // clause end: sole value
+		}
+		switch next {
+		case "", "in", "into", "on", "at", "inside",
+			"and", "then", "tell", "title", "bolo":
+			return false, false // field prep / report: sole value
+		}
+	}
+	return chainObjectDeterminer514(verb, rawToken)
 }
 
 // chainObjectDeterminer514 classifies one put/query/input
