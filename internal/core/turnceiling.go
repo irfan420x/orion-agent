@@ -175,9 +175,12 @@ func (a *Agent) ceilingUsedSoFar(usage model.Usage) int {
 // findings; no extra model call is made after crossing. A
 // disabled ceiling never stops; an unreported prompt with an
 // empty estimate stays inert and the post-response check remains
-// the backstop. The estimate is only computed near the ceiling
-// (used+lastPrompt at least half of it, or no reported prompt),
-// so the innocent under-budget path is unchanged.
+// the backstop. The estimate is computed on every step (round
+// 483, Vega lean385 FIX-NEEDED a31a03d6): the original half-gate
+// (estimate only when used+lastPrompt reached half the ceiling)
+// let a huge result appended since the last prompt escape the
+// projection entirely below half the ceiling — explicit small
+// ceilings worst — and the next call was spent past the ceiling.
 func (a *Agent) ceilingHardStop(usage model.Usage, messages []model.Message, lastPromptTokens int, flowActive bool) (stop bool, used, ceiling, nextEst int) {
 	ceiling = a.effectiveTurnCeiling(flowActive)
 	if ceiling <= 0 {
@@ -188,14 +191,12 @@ func (a *Agent) ceilingHardStop(usage model.Usage, messages []model.Message, las
 	if used >= ceiling {
 		return true, used, ceiling, nextEst
 	}
-	if lastPromptTokens <= 0 || saturatingAdd(used, lastPromptTokens) >= ceiling/2 {
-		trimmed := messages
-		if t, _ := trimHistoryToBudget(messages, a.maxHistoryTokens()); t != nil {
-			trimmed = t
-		}
-		if est := estimateTurnPlan(trimmed, a.toolDefinitions(), 0, 0).EstPromptTokens; est > nextEst {
-			nextEst = est
-		}
+	trimmed := messages
+	if t, _ := trimHistoryToBudget(messages, a.maxHistoryTokens()); t != nil {
+		trimmed = t
+	}
+	if est := estimateTurnPlan(trimmed, a.toolDefinitions(), 0, 0).EstPromptTokens; est > nextEst {
+		nextEst = est
 	}
 	if nextEst <= 0 {
 		return false, used, ceiling, nextEst
