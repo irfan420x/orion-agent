@@ -1148,7 +1148,16 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 				// the deterministic Title final below.
 				titleInHand456 := navDedupRecoveryPending && detfinalSimpleOK459 && !turnState.armedUndone434() && deterministicChainFinal454(messages) != ""
 				reserveGrant416 := ((simpleBrowserSteps == 1 && !reserveContinuationUsed && saturatingAdd(used, lastPromptTokens) < simpleBrowserBudgetTokens) || (navDedupRecoveryPending && !navDedupRecoveryUsed && simpleBrowserSteps <= 1)) && !titleInHand456
-				chainGrant416 := turnState.cf.armed && !turnState.cf.chainDone && !chainReserveUsed416 && !titleInHand456
+				// r487 chaingrant487: chainIntent459 is wider
+				// than arming (detfinal459/480/484 tap/scroll/
+				// log-in/results-page/login-koro) — those turns
+				// withhold the deterministic homepage final yet
+				// got no chain grant, so reserve-final delivered
+				// the homepage title with the action undone
+				// (Atlas 1b4a1e93). Grant on intent too; still
+				// bounded once, titleInHand456 guard intact, no
+				// arming/synth/refusal widening.
+				chainGrant416 := (turnState.cf.armed || !detfinalSimpleOK459) && !turnState.cf.chainDone && !chainReserveUsed416 && !titleInHand456
 				if reserveGrant416 || chainGrant416 {
 					if !reserveGrant416 {
 						chainReserveUsed416 = true
