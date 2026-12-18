@@ -13,10 +13,10 @@ import (
 	"github.com/irfan/orion/internal/model"
 )
 
-// First plain navigate on a type/click task is refused before
-// execution; the model then chains in ONE call and only the chain
-// executes. Before the fix the plain navigate executes and its
-// snapshot rides every later prompt.
+// r409 supersedes refusal when owner intent is extractable:
+// the first plain navigate is synthesized into the chain and
+// executes once, no refusal stub (Atlas b863e479 plain-again).
+// Refusal remains the fallback (see chainsynth409 tests).
 func TestChainForce404FirstPlainNavigateRefused(t *testing.T) {
 	tool := &browserStubTool289{}
 	stubSeen := ""
@@ -49,19 +49,20 @@ func TestChainForce404FirstPlainNavigateRefused(t *testing.T) {
 	a, _, _ := budgetTestAgent(t, prov, tool)
 	a.RestoreRevealedTools([]string{"browser"})
 	out, err := a.Run(context.Background(), "open duckduckgo.com in the browser, type orion and click Search, then tell me the results title")
-	if err != nil || out != "results title read" {
-		t.Fatalf("chainforce task = %q, %v; want chain executed then title", out, err)
+	if err != nil || out != "plain navigate executed, no chain forced" {
+		t.Fatalf("chainforce task = %q, %v; want synthesized chain executed then answer", out, err)
 	}
 	if tool.calls.Load() != 1 {
-		t.Errorf("executions = %d, want 1 (only the chain; plain navigate refused pre-exec)", tool.calls.Load())
+		t.Errorf("executions = %d, want 1 (only the synthesized chain)", tool.calls.Load())
 	}
-	if !strings.Contains(stubSeen, "selector") || !strings.Contains(stubSeen, "ONE") {
-		t.Errorf("stub = %q, want it to demand the ONE-call chain with selector", stubSeen)
+	if stubSeen != "" {
+		t.Errorf("stub = %q, want no refusal stub when synthesis fires", stubSeen)
 	}
 }
 
-// Escape hatch: a second plain navigate executes — refusal is once,
-// never a loop trip or dead end (unknown selectors stay possible).
+// Escape hatch (r409: only when intent is unextractable, so
+// synthesis cannot fire): a second plain navigate executes —
+// refusal is once, never a loop trip or dead end.
 func TestChainForce404SecondPlainNavigateExecutes(t *testing.T) {
 	tool := &browserStubTool289{}
 	prov := &fakeProvider{chatFn: func(call int, req model.ChatRequest) (*model.ChatResponse, error) {
@@ -76,7 +77,7 @@ func TestChainForce404SecondPlainNavigateExecutes(t *testing.T) {
 	}}
 	a, _, _ := budgetTestAgent(t, prov, tool)
 	a.RestoreRevealedTools([]string{"browser"})
-	out, err := a.Run(context.Background(), "open duckduckgo.com in the browser, type orion and click Search")
+	out, err := a.Run(context.Background(), "open duckduckgo.com in the browser, type in the search box and click Search")
 	if err != nil || out != "page open" {
 		t.Fatalf("escape task = %q, %v; want second plain navigate executed", out, err)
 	}

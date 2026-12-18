@@ -909,6 +909,12 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 	// first-action steer, so step 1 is the browser action, not
 	// tool_search/detours (see stepwaste379.go).
 	turnState.cf.armed = chainForceIntent404(input)
+	if turnState.cf.armed {
+		// r409: extract type value + click label from the
+		// owner's own input for deterministic chain synthesis
+		// (browserchainsynth409.go).
+		turnState.cs = extractChainSynth409(input)
+	}
 	if a.preRevealBrowser379(input) {
 		messages = append(messages, model.Message{Role: "system", Content: browserFirstActionSteer379})
 	}
@@ -1598,6 +1604,17 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 		// (see above).
 		for _, tc := range toolCalls {
 			deferred = removeDeferred(deferred, tc)
+		}
+		// r409 chainsynth: a plain navigate on an armed
+		// type/click turn is rewritten to the one-call chain
+		// from owner intent BEFORE recording/gate, so history,
+		// approval card and execution show the same call
+		// (Atlas b863e479: model plain navigated again).
+		for i := range toolCalls {
+			if synth := turnState.synthesizeChain409(toolCalls[i].Name, toolCalls[i].Arguments); synth != "" {
+				a.logf("step %d: chain-synth rewrote plain navigate of tool %q into navigate+type+click chain from owner intent (no selector; default resolves in-page)", step+1, tools.BoundEchoedName(toolCalls[i].Name))
+				toolCalls[i].Arguments = synth
+			}
 		}
 		assistantMsg := model.Message{
 			Role:      "assistant",

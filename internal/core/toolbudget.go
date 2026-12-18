@@ -122,6 +122,9 @@ type toolTurnState struct {
 	// cf is the r404 first-plain-navigate chain-force state
 	// (browserchainforce404.go).
 	cf chainForceState
+	// cs is the r409 deterministic chain-synthesis intent
+	// extracted from owner input (browserchainsynth409.go).
+	cs chainSynth409
 }
 
 // FailLoopError stops a turn whose model kept retrying an
