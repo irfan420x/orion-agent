@@ -806,9 +806,10 @@ func locationSummary(tool string, raw map[string]json.RawMessage) string {
 // <=267 (https:// + 253-byte host + :port) + quoted selector
 // <=578 + quoted value <=1538 (512 bytes, %q escaping a 2-byte
 // non-printable rune to \uXXXX is the widest expansion) —
-// total <=2503, under the 2560 budget, so truncation never
-// cuts the origin, selector, value or closing delimiter.
-const maxBrowserSummaryRunes = 2560
+// total <=2503, plus the r647 grant notice (<=132 runes) =
+// <=2635, under the 2720 budget, so truncation never cuts the
+// origin, selector, value, closing delimiter or grant notice.
+const maxBrowserSummaryRunes = 2720
 
 // browserSessionAction reports whether a browser call drives the
 // operator's logged-in existing session (vs one-shot headless
@@ -1097,6 +1098,13 @@ func browserSummary(argsJSON string) string {
 	if a.Action == "auto" {
 		detail += " (tries headless, then the Firefox session, then a real browser window)"
 	}
+	// r647: announce the task-scoped grant on the card that
+	// creates it, so approval is informed. Wording is
+	// conditional: the summary does not know the access mode,
+	// and default mode never grants.
+	if _, mutating := browserMutatingOrigin647("browser", argsJSON); mutating {
+		detail += "; in full-access mode approving also allows further click/type on this origin in this chat for 10 minutes without another card"
+	}
 	return detail
 }
 
@@ -1241,6 +1249,10 @@ type Gate struct {
 	// detected egress forms to the bound identity (D6).
 	// Guarded by mu.
 	identityResolver IdentityResolver
+	// browserGrants647 holds task-scoped same-origin browser
+	// approval grants (r647, gate_browsergrant647.go). Guarded
+	// by mu; in-memory only, never persisted.
+	browserGrants647 map[browserGrant647Key]*browserGrant647
 }
 
 // DecisionRecord is one permission-gate decision (M-G5): the tool,
@@ -1778,6 +1790,18 @@ func (g *Gate) check(ctx context.Context, tool, args string) (bool, string, stri
 	if !unattended && g.accessMode.Full() && ordinaryBrowser561(tool, args) {
 		return true, "", "full-access-browser", nil
 	}
+	// r647: a live task-scoped grant (owner already approved a
+	// mutating call on this origin in this chat, full access)
+	// covers repeat click/type/chained-navigate on that origin,
+	// so a multi-step task is one card per origin, not per step.
+	// After the rules lookup (deny still denies) and never in
+	// unattended turns; see gate_browsergrant647.go.
+	if !unattended && g.accessMode.Full() {
+		if origin, mutating := browserMutatingOrigin647(tool, args); mutating &&
+			g.browserGrant647Covers(chatID, origin) {
+			return true, "", "browser-grant647", nil
+		}
+	}
 	if g.classify(tool) == ClassSafe {
 		return true, "", "", nil
 	}
@@ -1826,6 +1850,15 @@ func (g *Gate) check(ctx context.Context, tool, args string) (bool, string, stri
 	// same identity the card showed).
 	finish := func(res pendingResult) (bool, string, string, *EgressIdentity) {
 		approved, reason, source := g.applyResult(tool, args, req.ChatID, res)
+		// r647: an explicit owner answer on a mutating browser
+		// call installs (approve) or revokes (decline) the
+		// same-origin grant the card announced. Full access
+		// only; chatless turns never grant (F-25).
+		if g.accessMode.Full() {
+			if origin, mutating := browserMutatingOrigin647(tool, args); mutating {
+				g.browserGrant647Record(req.ChatID, origin, approved)
+			}
+		}
 		if approved {
 			return true, "", source, identity
 		}
