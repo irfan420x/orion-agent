@@ -877,6 +877,11 @@ func estimateUsage(req ChatRequest, msg Message, reported Usage) Usage {
 	if reported.TotalTokens == 0 || (promptFilled && reported.TotalTokens <= reportedCompletion) {
 		reported.TotalTokens = reported.PromptTokens + reported.CompletionTokens
 	}
+	// totalfloor612: a positive reported total below the split is
+	// malformed — floor it so the budget meter never charges less
+	// than prompt+completion. A total above the split stays
+	// verbatim for cost remainder pricing.
+	reported = floorTotal612(reported)
 	if reported.CacheReported {
 		if reported.PromptCacheHitTokens > reported.PromptTokens {
 			reported.PromptCacheHitTokens = reported.PromptTokens
