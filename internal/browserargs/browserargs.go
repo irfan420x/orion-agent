@@ -93,6 +93,9 @@ type Args struct {
 	// request for more page text.
 	MaxCharsExplicit bool
 	WaitMs           int
+	// Steps652 is the validated multi-leg chain (r652,
+	// action chain only; multileg652.go).
+	Steps652 []ChainStep652
 }
 
 // IsSession reports whether the call drives the operator's
@@ -153,12 +156,16 @@ var allowed = map[string]map[string]bool{
 	// verify (r650): deterministic state assertion. Expected
 	// state text + bound origin only; read-only.
 	"verify": {"action": true, "text": true, "expect_origin": true, "max_chars": true, "wait_ms": true},
+	// chain (r652): sequential click/navigate legs on ONE
+	// approved origin; steps strictly decoded in
+	// multileg652.go, every leg shown on the card.
+	"chain": {"action": true, "expect_origin": true, "steps": true, "max_chars": true, "wait_ms": true},
 }
 
 var knownKeys = map[string]bool{
 	"action": true, "url": true, "selector": true,
 	"text": true, "value": true, "direction": true,
-	"expect_origin": true, "max_chars": true, "wait_ms": true,
+	"expect_origin": true, "max_chars": true, "wait_ms": true, "steps": true,
 }
 
 // Parse strictly decodes and validates one browser call. Errors
@@ -176,6 +183,7 @@ func Parse(raw []byte) (Args, error) {
 		return Args{}, fmt.Errorf("browser args must be a JSON object")
 	}
 	strs := map[string]string{}
+	var rawSteps652 json.RawMessage
 	ints := map[string]int{}
 	seen := map[string]bool{}
 	for dec.More() {
@@ -185,7 +193,7 @@ func Parse(raw []byte) (Args, error) {
 		}
 		key, ok := ktok.(string)
 		if !ok || !knownKeys[key] {
-			return Args{}, fmt.Errorf("unknown browser arg field (use exact lowercase field names: action, url, selector, text, value, direction, expect_origin, max_chars, wait_ms)")
+			return Args{}, fmt.Errorf("unknown browser arg field (use exact lowercase field names: action, url, selector, text, value, direction, expect_origin, steps, max_chars, wait_ms)")
 		}
 		if seen[key] {
 			return Args{}, fmt.Errorf("duplicate browser arg field %q", key)
@@ -197,6 +205,10 @@ func Parse(raw []byte) (Args, error) {
 		}
 		if string(val) == "null" {
 			return Args{}, fmt.Errorf("browser arg %q must not be null", key)
+		}
+		if key == "steps" {
+			rawSteps652 = val // strictly decoded per-action below
+			continue
 		}
 		if key == "max_chars" || key == "wait_ms" {
 			n, err := strconv.ParseInt(string(val), 10, 64)
@@ -236,7 +248,7 @@ func Parse(raw []byte) (Args, error) {
 	}
 	fields, ok := allowed[a.Action]
 	if !ok {
-		return Args{}, fmt.Errorf("unknown action %q: use extract, auto, navigate, snapshot, click, type, scroll, accept_dialog, enter_code or verify (there is no session-screenshot or arbitrary-JavaScript action)", a.Action)
+		return Args{}, fmt.Errorf("unknown action %q: use extract, auto, navigate, snapshot, click, type, scroll, accept_dialog, enter_code, verify or chain (there is no session-screenshot or arbitrary-JavaScript action)", a.Action)
 	}
 	for key := range seen {
 		if !fields[key] {
@@ -251,7 +263,7 @@ func Parse(raw []byte) (Args, error) {
 		a.MaxCharsExplicit = true
 	}
 	switch a.Action {
-	case "extract", "auto", "navigate", "click", "type", "scroll", "enter_code":
+	case "extract", "auto", "navigate", "click", "type", "scroll", "enter_code", "chain":
 		a.WaitMs = DefaultWaitMs
 	}
 	if n, ok := ints["wait_ms"]; ok {
@@ -418,6 +430,25 @@ func Parse(raw []byte) (Args, error) {
 			return Args{}, fmt.Errorf("verify needs a real site origin, not about:blank")
 		}
 		a.ExpectOrigin = origin
+	case "chain":
+		// r652: origin first (legs bind to it), real site only,
+		// then strict steps decode against that origin.
+		origin, err := parseExpectOrigin(strs["expect_origin"])
+		if err != nil {
+			return Args{}, err
+		}
+		if origin == "about:blank" {
+			return Args{}, fmt.Errorf("chain needs a real site origin, not about:blank")
+		}
+		a.ExpectOrigin = origin
+		if rawSteps652 == nil {
+			return Args{}, fmt.Errorf("chain needs steps: 2-6 legs, each exactly one of click_text, click_selector, navigate_url")
+		}
+		steps, err := parseChainSteps652(rawSteps652, origin)
+		if err != nil {
+			return Args{}, err
+		}
+		a.Steps652 = steps
 	}
 	return a, nil
 }

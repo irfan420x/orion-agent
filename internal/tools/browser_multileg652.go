@@ -1,0 +1,125 @@
+package tools
+
+// r652 browser gap #3: multi-leg account navigation in ONE
+// call (benchmark 4df03ca7). Sequential click/navigate legs on
+// the one approved origin (browserargs chain action), origin
+// re-checked before EVERY leg, ONE final snapshot, compact
+// per-leg verdict — no snapshot dump per leg, no model step
+// per leg. Click legs run the full browserClick312 guard
+// stack; navigate legs the session navigate guard; the r647
+// grant rides/creates as one use for the whole chain (gate),
+// and an armed accept_dialog is consumed at connect like a
+// click, so a confirm-gated final leg works in-chain.
+//
+// Stop semantics: origin move or in-page click refusal stops
+// the chain with legs done / NOT performed stated. Snapshot
+// only when the tab is still on the approved origin — a moved
+// tab is never read or named (leak boundary, N-01). Execution
+// errors (terminal-unknown click/navigate) return raw like
+// r379b, preserving do-not-repeat semantics.
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/irfan/orion/internal/browserargs"
+)
+
+func (t *browserTool) browserChain652(ctx context.Context, conn browserSessionConn, a browserargs.Args, settle func() error) (string, error) {
+	head := fmt.Sprintf("Browser session (%s): chain on %s", conn.engine(), a.ExpectOrigin)
+	var verdict strings.Builder
+	done := 0
+	finish := func(stop string) (string, error) {
+		text := fmt.Sprintf("%s: %d/%d legs done.%s%s%s",
+			head, done, len(a.Steps652), verdict.String(), stop, browserDialogEvidence319(conn))
+		// Final snapshot only on the approved origin.
+		loc, err := conn.currentURL(ctx)
+		if err != nil {
+			return text + " Final page could not be read; snapshot again.", nil
+		}
+		if origin, oerr := browserargs.OriginOf(loc); oerr != nil || origin != a.ExpectOrigin {
+			return text + " Tab is no longer on the approved origin; snapshot and approve the new origin to continue.", nil
+		}
+		if err := t.checkReadablePage(ctx, loc); err != nil {
+			return text + " Final page is not a readable public page; snapshot again after navigating to a public page.", nil
+		}
+		textChars, elementCap := chainSnapshotCaps420(a)
+		snap, serr := t.sessionSnapshotCapped420(ctx, conn, textChars, "", elementCap)
+		if serr != nil {
+			return text + fmt.Sprintf(" Snapshot failed: %v", serr), nil
+		}
+		return text + "\n" + snap, nil
+	}
+
+	for i, leg := range a.Steps652 {
+		// Origin re-check before every leg (generic refusal,
+		// approved origin only — never the moved-to page).
+		loc, err := conn.currentURL(ctx)
+		if err != nil {
+			return "", t.sessionError("execution",
+				"chain leg %d/%d: current page URL could not be read via %s; leg NOT performed; snapshot again", i+1, len(a.Steps652), conn.engine())
+		}
+		if origin, oerr := browserargs.OriginOf(loc); oerr != nil || origin != a.ExpectOrigin {
+			return finish(fmt.Sprintf(" Leg %d/%d and later NOT performed: tab moved off the approved origin %s.", i+1, len(a.Steps652), a.ExpectOrigin))
+		}
+		if err := t.checkReadablePage(ctx, loc); err != nil {
+			return finish(fmt.Sprintf(" Leg %d/%d and later NOT performed: page on %s is not a readable public page.", i+1, len(a.Steps652), a.ExpectOrigin))
+		}
+		switch leg.Kind {
+		case "click_text", "click_selector":
+			click := browserargs.Args{Action: "click", ExpectOrigin: a.ExpectOrigin}
+			if leg.Kind == "click_text" {
+				click.Text = leg.Target
+			} else {
+				click.Selector = leg.Target
+			}
+			res, trusted, err := t.browserClick312(ctx, conn, click, nil)
+			if err != nil {
+				var te *ToolError
+				if errors.As(err, &te) && te.Kind == "denied" {
+					return finish(fmt.Sprintf(" Leg %d/%d click NOT performed: %v; later legs not attempted.", i+1, len(a.Steps652), te.Err))
+				}
+				return "", err
+			}
+			if err := settle(); err != nil {
+				return "", t.sessionError("execution", "%v", err)
+			}
+			stillLoading, _ := browserChainWait383b(ctx, conn, loc)
+			label := sanitizeSessionField(res.Text, 80)
+			if label == "" {
+				label = sanitizeSessionField(res.Selector, 80)
+			}
+			trustedNote := ""
+			if trusted {
+				trustedNote = " via trusted input"
+			}
+			fmt.Fprintf(&verdict, " leg %d/%d clicked <%s> %s%s.", i+1, len(a.Steps652),
+				sanitizeSessionField(res.Tag, 32), label, trustedNote)
+			if stillLoading {
+				verdict.WriteString(" (still loading)")
+			}
+		case "navigate_url":
+			if err := t.checkSessionNavigateURL(ctx, leg.Target); err != nil {
+				return finish(fmt.Sprintf(" Leg %d/%d navigate NOT performed: %v; later legs not attempted.", i+1, len(a.Steps652), err))
+			}
+			if err := conn.navigate(ctx, leg.Target); err != nil {
+				if browserNavigateMayHaveLanded(err) {
+					return "", browserNavigateMayHaveLandedError(conn.engine(), leg.Target, err)
+				}
+				return "", t.sessionError("execution", "chain leg %d/%d navigate via %s: %v", i+1, len(a.Steps652), conn.engine(), err)
+			}
+			if err := settle(); err != nil {
+				return "", t.sessionError("execution", "%v", err)
+			}
+			stillLoading, _ := browserChainWait383b(ctx, conn, loc)
+			fmt.Fprintf(&verdict, " leg %d/%d navigated %s.", i+1, len(a.Steps652), stripURLSecrets(leg.Target))
+			if stillLoading {
+				verdict.WriteString(" (still loading)")
+			}
+		}
+		done++
+	}
+	return finish("")
+}

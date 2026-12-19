@@ -1012,7 +1012,7 @@ func browserSummary(argsJSON string) string {
 	}
 	clean := cleanSummaryText
 	detail := "browser " + a.Action
-	if a.Action == "navigate" || a.Action == "snapshot" || a.Action == "click" || a.Action == "type" || a.Action == "scroll" || a.Action == "accept_dialog" || a.Action == "enter_code" || a.Action == "verify" {
+	if a.Action == "navigate" || a.Action == "snapshot" || a.Action == "click" || a.Action == "type" || a.Action == "scroll" || a.Action == "accept_dialog" || a.Action == "enter_code" || a.Action == "verify" || a.Action == "chain" {
 		detail += " via firefox"
 	}
 	switch a.Action {
@@ -1081,6 +1081,30 @@ func browserSummary(argsJSON string) string {
 		detail += " on " + a.ExpectOrigin + " (current Firefox tab);"
 		detail += fmt.Sprintf(" accept the next confirm dialog showing %q once within 2 minutes when the approved click re-runs; any other dialog is dismissed",
 			security.RedactSecrets(clean(a.Text)))
+	case "chain":
+		// r652: origin first, then every leg quoted in order
+		// (caps guarantee the whole chain fits the card);
+		// navigate legs show path only, query hidden like
+		// navigate. Stops at first refusal/origin move.
+		detail += " on " + a.ExpectOrigin + " (current Firefox tab; refused if the tab has moved to another origin);"
+		for i, leg := range a.Steps652 {
+			switch leg.Kind {
+			case "click_text":
+				detail += fmt.Sprintf(" leg %d click text=%q;", i+1, security.RedactSecrets(clean(leg.Target)))
+			case "click_selector":
+				detail += fmt.Sprintf(" leg %d click selector=%q;", i+1, security.RedactSecrets(clean(leg.Target)))
+			case "navigate_url":
+				path := "/"
+				if u, err := url.Parse(leg.Target); err == nil && u.Path != "" {
+					path = u.Path
+					if r := []rune(path); len(r) > 120 {
+						path = string(r[:120]) + "…"
+					}
+				}
+				detail += fmt.Sprintf(" leg %d navigate %s;", i+1, security.RedactSecrets(clean(path)))
+			}
+		}
+		detail += " origin re-checked before every leg, stops on refusal"
 	case "enter_code":
 		// r649: origin first, selector quoted after it. The
 		// card is the owner's consent to be asked for the

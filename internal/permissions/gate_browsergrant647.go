@@ -61,7 +61,7 @@ func browserMutatingOrigin647(tool, argsJSON string) (string, bool) {
 	}
 	var origin string
 	switch {
-	case a.Action == "click" || a.Action == "type":
+	case a.Action == "click" || a.Action == "type" || a.Action == "chain":
 		origin = a.ExpectOrigin
 	case a.NavigateChain379b():
 		o, oerr := browserargs.OriginOf(strings.TrimSpace(a.URL))

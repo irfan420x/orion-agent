@@ -317,7 +317,7 @@ func (t *browserTool) executeSession(ctx context.Context, a browserargs.Args) (T
 	// in-page originGuard re-checks again immediately before
 	// the click itself, for the race between this probe and
 	// the click script.
-	if a.Action == "click" || a.Action == "type" || a.Action == "scroll" || a.Action == "verify" {
+	if a.Action == "click" || a.Action == "type" || a.Action == "scroll" || a.Action == "verify" || a.Action == "chain" {
 		loc, err := conn.currentURL(runCtx)
 		if err != nil {
 			return ToolResult{}, t.sessionError("execution", "read current page URL via %s failed; snapshot again", conn.engine())
@@ -413,6 +413,11 @@ func (t *browserTool) executeSession(ctx context.Context, a browserargs.Args) (T
 		verdict, _ := verifyState650(a.Text, a.ExpectOrigin, snap)
 		return ToolResult{Text: fmt.Sprintf("Browser session (%s): %s%s\n%s",
 			conn.engine(), verdict, browserDialogEvidence319(conn), snap)}, nil
+	case "chain":
+		// r652: sequential legs, origin re-checked per leg,
+		// one final snapshot (browser_multileg652.go).
+		text, err := t.browserChain652(runCtx, conn, a, settle)
+		return ToolResult{Text: text}, err
 	case "click":
 		// r312: trusted BiDi pointer press when the conn supports
 		// it (probe-then-act, browser_trusted312.go); legacy DOM

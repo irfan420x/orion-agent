@@ -33,7 +33,7 @@ package tools
 
 func browserInterceptAction345b(action string) bool {
 	switch action {
-	case "navigate", "click", "type", "scroll":
+	case "navigate", "click", "type", "scroll", "chain":
 		return true
 	}
 	return false

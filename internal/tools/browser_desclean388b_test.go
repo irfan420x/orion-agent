@@ -36,7 +36,7 @@ func TestBrowserDefinitionLean388b(t *testing.T) {
 	wantTypes := map[string]string{
 		"action": "string", "url": "string", "selector": "string",
 		"text": "string", "value": "string", "direction": "string",
-		"expect_origin": "string", "max_chars": "integer", "wait_ms": "integer",
+		"expect_origin": "string", "steps": "array", "max_chars": "integer", "wait_ms": "integer",
 	}
 	if len(props) != len(wantTypes) {
 		t.Errorf("properties = %d, want %d", len(props), len(wantTypes))

@@ -118,7 +118,7 @@ func (t *browserTool) consumeDialogAccept648(chatID int64, origin string, now ti
 // confirm: snapshot/type/scroll/plain navigate never consume).
 func dialogAcceptOrigin648(a browserargs.Args) string {
 	switch {
-	case a.Action == "click":
+	case a.Action == "click" || a.Action == "chain":
 		return a.ExpectOrigin
 	case a.NavigateChain379b():
 		if _, _, ok := a.ChainClick379b(); ok {
