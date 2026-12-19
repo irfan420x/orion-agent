@@ -1762,7 +1762,10 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 			// gets an empty reply with a nil error. The empty
 			// message is not stored, so the next turn starts from
 			// clean history. (Audit 3, Workstream 1.)
-			if strings.TrimSpace(resp.Message.Content) == "" {
+			// filterfinish602: an empty safety-filtered answer
+			// is not a provider fault — it falls through and
+			// delivers the filter notice alone (below).
+			if strings.TrimSpace(resp.Message.Content) == "" && !isFilteredFinish602(resp.FinishReason) {
 				nerr := fmt.Errorf("core: provider returned an empty response at step %d", step+1)
 				finishTurn(nerr)
 				return "", nerr
@@ -1770,7 +1773,9 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 			// lengthfinish599: a final answer the provider cut
 			// off at its output limit (finish_reason "length")
 			// must not be delivered or recorded as complete.
-			finalText := finalAnswerText599(resp.Message.Content, resp.FinishReason)
+			// filterfinish602: same for a safety-filtered or
+			// refused finish ("content_filter"/"refusal").
+			finalText := finalAnswerText602(finalAnswerText599(resp.Message.Content, resp.FinishReason), resp.FinishReason)
 			assistantMsg := model.Message{Role: "assistant", Content: finalText}
 			messages = append(messages, assistantMsg)
 			a.recordMessage(assistantMsg)
