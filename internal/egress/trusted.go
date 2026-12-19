@@ -24,6 +24,24 @@ var (
 	thisNetNets   = mustNets("0.0.0.0/8", "::/128")
 	linkLocalNets = mustNets("169.254.0.0/16", "fe80::/10")
 	multicastNets = mustNets("224.0.0.0/4", "ff00::/8")
+	// egressembed623 rule (h): ranges tools.isPublicIP refuses in
+	// every mode as never a real destination, yet rules (a)-(g)
+	// let an operator trust — and trusted is checked BEFORE every
+	// refusal, so trusting one re-opens it. The IPv6 forms embed
+	// an IPv4 (2002:7f00:1:: = 127.0.0.1, 2002:a9fe:a9fe:: =
+	// metadata), so trusting the prefix would silently un-block
+	// exactly the loopback/metadata targets (b)/(c) keep
+	// un-trustable. Private/ULA/CGNAT/benchmarking/documentation
+	// stay trustable: that LAN/egress exception is the knob.
+	reservedEmbedNets = mustNets(
+		"240.0.0.0/4",    // reserved, incl. 255.255.255.255
+		"192.0.0.0/24",   // IETF protocol assignments
+		"64:ff9b::/96",   // NAT64 well-known: embeds IPv4
+		"64:ff9b:1::/48", // NAT64 local-use: embeds IPv4
+		"fec0::/10",      // site-local (deprecated)
+		"2002::/16",      // 6to4: embeds IPv4
+		"2001::/32",      // Teredo: embeds IPv4
+	)
 )
 
 func mustNets(cidrs ...string) []*net.IPNet {
@@ -46,8 +64,12 @@ func mustNets(cidrs ...string) []*net.IPNet {
 // Rules (D4): reject a CIDR that (a) is /0 in either family,
 // (b) intersects loopback, (c) intersects a cloud-metadata address,
 // (d) is broader than /8 (v4) or /16 (v6), (e) intersects
-// 0.0.0.0/8 or ::/128, (f) intersects link-local, or (g) intersects
-// multicast. IPv4-mapped entries (::ffff:a.b.c.d/n) with n >= 96 are
+// 0.0.0.0/8 or ::/128, (f) intersects link-local, (g) intersects
+// multicast, or (h) intersects a reserved/embedding never-public
+// range (240/4, 192.0.0/24, NAT64, site-local, 6to4, Teredo — the
+// embedding forms carry an IPv4, so trusting the prefix would
+// re-open embedded loopback/metadata). IPv4-mapped entries
+// (::ffff:a.b.c.d/n) with n >= 96 are
 // normalised to a.b.c.d/(n-96) before the v4 rules, so a mapped
 // spelling of a legitimate LAN range both validates and matches the
 // 4-byte addresses the SSRF guard checks; n < 96 spans non-mapped
@@ -109,6 +131,9 @@ func parseTrustedCIDR(entry string) (*net.IPNet, error) {
 	}
 	if intersectsAny(n, multicastNets) {
 		violated = append(violated, "(g) intersects multicast")
+	}
+	if intersectsAny(n, reservedEmbedNets) {
+		violated = append(violated, "(h) intersects a reserved/embedding never-public range (240/4, 192.0.0/24, NAT64, site-local, 6to4, Teredo)")
 	}
 	if len(violated) > 0 {
 		return nil, fmt.Errorf("trusted egress CIDR %q rejected by rule %s", trimmed, strings.Join(violated, ", "))

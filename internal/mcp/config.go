@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"unicode"
 )
 
 // Config is the parsed <DataDir>/mcp.json. The only search path is
@@ -123,11 +124,14 @@ func LoadConfig(dataDir string) (*Config, error) {
 
 // Validate checks every configured server: the name must match
 // namePattern, the command must be non-empty (and, when it carries
-// a path separator, absolute), and env keys must be non-empty with
-// no '=' or NUL (exec would reject them later with a confusing
-// error; fail here with the server named). PATH resolution of bare
-// names happens at Start, not here, so a server installed after
-// config load still starts.
+// a path separator, absolute), and no string handed to exec —
+// command, args, env keys or values — may carry a NUL, nor may an
+// env key carry '=' or whitespace/control (exec would reject the
+// NULs later with a confusing unnamed error, and a padded env key
+// is accepted by execve but unreadable as a normal variable, so
+// the entry would silently do nothing; fail here with the server
+// named). PATH resolution of bare names happens at Start, not
+// here, so a server installed after config load still starts.
 func (c *Config) Validate() error {
 	if c == nil {
 		return errors.New("mcp: config is nil")
@@ -148,15 +152,31 @@ func (s ServerConfig) Validate() error {
 	if strings.TrimSpace(s.Command) == "" {
 		return errors.New("command must not be empty")
 	}
+	if strings.ContainsRune(s.Command, '\x00') {
+		return errors.New("command contains NUL")
+	}
 	if strings.ContainsRune(s.Command, os.PathSeparator) && !filepath.IsAbs(s.Command) {
 		return fmt.Errorf("command %q is a relative path; use an absolute path or a bare command name", s.Command)
 	}
-	for k := range s.Env {
+	for i, arg := range s.Args {
+		if strings.ContainsRune(arg, '\x00') {
+			return fmt.Errorf("arg %d contains NUL", i)
+		}
+	}
+	for k, v := range s.Env {
 		if strings.TrimSpace(k) == "" {
 			return errors.New("env key must not be empty")
 		}
 		if strings.ContainsAny(k, "=\x00") {
 			return fmt.Errorf("env key %q contains '=' or NUL", k)
+		}
+		for _, r := range k {
+			if unicode.IsSpace(r) || unicode.IsControl(r) {
+				return fmt.Errorf("env key %q contains whitespace or control characters", k)
+			}
+		}
+		if strings.ContainsRune(v, '\x00') {
+			return fmt.Errorf("env value for key %q contains NUL", k)
 		}
 	}
 	return nil
