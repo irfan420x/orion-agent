@@ -198,6 +198,12 @@ func (t *browserTool) acquireSessionLease(chatID int64) error {
 // canonical, per-action fields and caps already enforced, so
 // nothing here re-decodes or re-validates differently.
 func (t *browserTool) executeSession(ctx context.Context, a browserargs.Args) (ToolResult, error) {
+	// r649: enter_code runs its own bounded context (owner
+	// code wait exceeds the 30s session timeout) and its own
+	// lease/connect/origin checks in browser_codehandoff649.go.
+	if a.Action == "enter_code" {
+		return t.executeEnterCode649(ctx, a)
+	}
 	if !t.deps.SessionEnabled {
 		return ToolResult{}, t.sessionError("execution",
 			"browser session control is not enabled: set \"browser\": {\"session\": {\"enabled\": true}} in ~/.orion/config.json and start Firefox with --remote-debugging-port 9222 (BiDi); the headless extract action needs only the browser section")

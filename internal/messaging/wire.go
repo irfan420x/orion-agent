@@ -195,6 +195,9 @@ func WireTelegram(reg *tools.Registry, gw *TelegramGateway, gate *permissions.Ga
 		if qi, ok := t.(tools.QuestionAskerInstaller); ok {
 			qi.InstallQuestionAsker(asker.Ask)
 		}
+		if si, ok := t.(tools.SecretQuestionAskerInstaller); ok {
+			si.InstallSecretQuestionAsker(asker.AskSecret)
+		}
 		// Reply discovery (F-A20-1): every tool that implements
 		// tools.ReplyInterceptor is added to the reply chain.
 		// AddReplyInterceptor cannot fail (it appends; a nil

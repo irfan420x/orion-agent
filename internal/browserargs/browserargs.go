@@ -142,6 +142,10 @@ var allowed = map[string]map[string]bool{
 	"click":    {"action": true, "selector": true, "text": true, "expect_origin": true, "wait_ms": true},
 	"type":     {"action": true, "selector": true, "value": true, "expect_origin": true, "wait_ms": true},
 	"scroll":   {"action": true, "selector": true, "direction": true, "expect_origin": true, "wait_ms": true},
+	// enter_code (r649): owner code handoff. Selector +
+	// bound origin only — deliberately NO value field, so
+	// the model can never carry the code in args/card/history.
+	"enter_code": {"action": true, "selector": true, "expect_origin": true, "max_chars": true, "wait_ms": true},
 }
 
 var knownKeys = map[string]bool{
@@ -225,7 +229,7 @@ func Parse(raw []byte) (Args, error) {
 	}
 	fields, ok := allowed[a.Action]
 	if !ok {
-		return Args{}, fmt.Errorf("unknown action %q: use extract, auto, navigate, snapshot, click, type or scroll (there is no session-screenshot or arbitrary-JavaScript action)", a.Action)
+		return Args{}, fmt.Errorf("unknown action %q: use extract, auto, navigate, snapshot, click, type, scroll or enter_code (there is no session-screenshot or arbitrary-JavaScript action)", a.Action)
 	}
 	for key := range seen {
 		if !fields[key] {
@@ -240,7 +244,7 @@ func Parse(raw []byte) (Args, error) {
 		a.MaxCharsExplicit = true
 	}
 	switch a.Action {
-	case "extract", "auto", "navigate", "click", "type", "scroll":
+	case "extract", "auto", "navigate", "click", "type", "scroll", "enter_code":
 		a.WaitMs = DefaultWaitMs
 	}
 	if n, ok := ints["wait_ms"]; ok {
@@ -343,6 +347,27 @@ func Parse(raw []byte) (Args, error) {
 		origin, err := parseExpectOrigin(strs["expect_origin"])
 		if err != nil {
 			return Args{}, err
+		}
+		a.ExpectOrigin = origin
+	case "enter_code":
+		// r649: selector rules mirror click; origin must be a
+		// real site (about:blank has nothing to bind the
+		// owner-code handoff to).
+		if a.Selector == "" {
+			return Args{}, fmt.Errorf("enter_code needs selector (from snapshot) for the code field")
+		}
+		if len(a.Selector) > MaxSelectorByte {
+			return Args{}, fmt.Errorf("selector target is over the %d-byte cap", MaxSelectorByte)
+		}
+		if hasControl(a.Selector) || hasAmbiguousFormat(a.Selector) {
+			return Args{}, fmt.Errorf("selector contains control/format characters the approval card cannot show unambiguously")
+		}
+		origin, err := parseExpectOrigin(strs["expect_origin"])
+		if err != nil {
+			return Args{}, err
+		}
+		if origin == "about:blank" {
+			return Args{}, fmt.Errorf("enter_code needs a real site origin, not about:blank")
 		}
 		a.ExpectOrigin = origin
 	}

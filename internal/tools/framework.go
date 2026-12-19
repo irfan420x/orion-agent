@@ -334,6 +334,15 @@ type QuestionAskerInstaller interface {
 	InstallQuestionAsker(fn QuestionAskFunc)
 }
 
+// SecretQuestionAskerInstaller — the tool needs the secret
+// question transport (r649 enter_code): answers (one-time
+// codes) must never be echoed in the answered-edit or anywhere
+// else. Separate from QuestionAskerInstaller so the plain,
+// echoing transport can never be substituted for it.
+type SecretQuestionAskerInstaller interface {
+	InstallSecretQuestionAsker(fn SecretQuestionAskFunc)
+}
+
 // InlineButton is one button in an inline keyboard, in the
 // tools-side shape. The Telegram gateway converts it to its own
 // markup when sending (see the CallbackGateway adapters in

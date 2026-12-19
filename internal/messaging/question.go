@@ -74,6 +74,9 @@ type pendingQuestion struct {
 	senderID int64
 	question string
 	options  []string
+	// secret (r649): the answer is a one-time code — never
+	// echoed in the answered-edit, toast or logs.
+	secret bool
 	// msgID is the sent question message (0 until the send
 	// returns), for the expiry edit.
 	msgID int64
@@ -514,6 +517,18 @@ func formatQuestionTimeout(d time.Duration) string {
 // timeout it returns an error wrapping context.DeadlineExceeded;
 // on cancellation it returns ctx.Err().
 func (a *TelegramQuestionAsker) Ask(ctx context.Context, chatID, senderID int64, question string, options []string, timeout time.Duration) (answer, source string, optionIndex int, err error) {
+	return a.ask(ctx, chatID, senderID, question, options, timeout, false)
+}
+
+// AskSecret is Ask for secret answers (r649 enter_code
+// one-time codes): identical transport, but the answered-edit
+// and toast never echo the answer. Free-text only in practice;
+// options are accepted but their taps stay hidden too.
+func (a *TelegramQuestionAsker) AskSecret(ctx context.Context, chatID, senderID int64, question string, options []string, timeout time.Duration) (answer, source string, optionIndex int, err error) {
+	return a.ask(ctx, chatID, senderID, question, options, timeout, true)
+}
+
+func (a *TelegramQuestionAsker) ask(ctx context.Context, chatID, senderID int64, question string, options []string, timeout time.Duration, secret bool) (answer, source string, optionIndex int, err error) {
 	if a == nil || a.gw == nil || a.questions == nil {
 		return "", "", -1, fmt.Errorf("messaging: ask_user_question: no Telegram question transport is configured")
 	}
@@ -527,6 +542,7 @@ func (a *TelegramQuestionAsker) Ask(ctx context.Context, chatID, senderID int64,
 		senderID: senderID,
 		question: question,
 		options:  append([]string(nil), options...),
+		secret:   secret,
 		ch:       make(chan questionResult, 1),
 	}
 	p.expiresAt = time.Now().Add(timeout)
@@ -647,6 +663,16 @@ func (a *TelegramQuestionAsker) expireEdit(p *pendingQuestion) {
 // approval outcome text: the asker is gone, so the answer was
 // recorded only and the request must be sent again (review fix
 // round 1, M-F9 P3). answer must already be HTML-escaped.
+// questionAnsweredEditText649 renders the answered-edit,
+// hiding secret answers (r649) and keeping the normal echo
+// byte-identical otherwise.
+func questionAnsweredEditText649(answer string, restored, secret bool) string {
+	if secret {
+		return "❓ Question: ✅ answered (hidden)"
+	}
+	return questionAnswerEditText(answer, restored)
+}
+
 func questionAnswerEditText(answer string, restored bool) string {
 	if restored {
 		return "❓ Question: ✅ " + answer + " — recorded. The bot restarted since this was asked, so the answer was not delivered; send the request again."
@@ -720,13 +746,15 @@ func HandleQuestionCallback(ctx context.Context, gw tools.CallbackGateway, quest
 	// the markup (the same reason the approval outcome edit
 	// never echoes the request summary).
 	if q.HasMessage() {
-		text := questionAnswerEditText(escapeHTML(answer), p.restored)
+		text := questionAnsweredEditText649(escapeHTML(answer), p.restored, p.secret)
 		if err := gw.EditTextRemoveKeyboard(ctx, q.MessageChatID(), q.MessageID(), text); err != nil {
 			fmt.Fprintf(stderr, "%s: question tap: question %s outcome edit failed: %v\n", logPrefix, id, err)
 		}
 	}
 	toast := truncateRunes(answer, 200)
-	if p.restored {
+	if p.secret {
+		toast = "Answered (hidden)."
+	} else if p.restored {
 		toast = truncateRunes(answer+" — recorded (bot restarted; not delivered, send the request again)", 200)
 	}
 	return gw.AnswerCallback(ctx, q.CallbackID(), toast)
@@ -835,7 +863,7 @@ func (in *questionReplyInterceptor) TryAnswer(upd tools.ReplyUpdate) bool {
 	if msgID != 0 {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		text := questionAnswerEditText(escapeHTML(truncateRunes(text, 200)), p.restored)
+		text := questionAnsweredEditText649(escapeHTML(truncateRunes(text, 200)), p.restored, p.secret)
 		if err := in.gw.EditTextRemoveKeyboard(ctx, p.chatID, msgID, text); err != nil {
 			fmt.Fprintf(os.Stderr, "question: chat %d question %s answered-edit failed: %v\n", p.chatID, p.id, err)
 		}

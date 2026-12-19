@@ -1012,7 +1012,7 @@ func browserSummary(argsJSON string) string {
 	}
 	clean := cleanSummaryText
 	detail := "browser " + a.Action
-	if a.Action == "navigate" || a.Action == "snapshot" || a.Action == "click" || a.Action == "type" || a.Action == "scroll" {
+	if a.Action == "navigate" || a.Action == "snapshot" || a.Action == "click" || a.Action == "type" || a.Action == "scroll" || a.Action == "enter_code" {
 		detail += " via firefox"
 	}
 	switch a.Action {
@@ -1067,6 +1067,14 @@ func browserSummary(argsJSON string) string {
 		}
 	case "snapshot":
 		detail += " of current Firefox tab"
+	case "enter_code":
+		// r649: origin first, selector quoted after it. The
+		// card is the owner's consent to be asked for the
+		// one-time code and have it typed once into that
+		// field; the code itself is never in args/card/result.
+		detail += " on " + a.ExpectOrigin + " (current Firefox tab; refused if the tab has moved to another origin);"
+		detail += fmt.Sprintf(" ask you for the one-time code in chat and type it once into selector=%q; the code stays hidden from the model and history, expires in 3 minutes, and declining types nothing",
+			security.RedactSecrets(clean(a.Selector)))
 	}
 	if a.Action == "navigate" && a.NavigateChain379b() {
 		// r379b chained legs: the card names the whole chain —
