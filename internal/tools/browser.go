@@ -218,6 +218,11 @@ type browserTool struct {
 	// now is the lease clock. A field so tests inject time and
 	// never sleep; production is time.Now.
 	now func() time.Time
+	// dialogAccept648 is the pending owner-armed one-shot
+	// confirm accept (r648, browser_dialogaccept648.go) on
+	// this shared tool instance, bound to chat+origin+text.
+	dialogAccept648Mu sync.Mutex
+	dialogAccept648   *dialogAcceptArm648
 	// secretAsk649 is the secret-question transport for
 	// enter_code (r649, browser_codehandoff649.go), installed
 	// by wire; nil fails enter_code closed.
@@ -257,7 +262,7 @@ func (t *browserTool) Name() string { return "browser" }
 func (t *browserTool) RiskClass() permissions.Class { return permissions.ClassDestructive }
 
 func (t *browserTool) Description() string {
-	return "Browser, DOM-first. extract: public page in headless Chrome/Chromium (persistent profile/cookies, no login state) -> title/visible text/links. Session drives operator's Firefox (first tab; browser.session.enabled; full access auto-launches 9222, default never; no port -> real browser window). snapshot: Origin line + visible text + elements w/ CSS selectors. click/type/scroll/enter_code REQUIRE expect_origin from Origin; approval names site; refused if tab moved. type fills one editable by selector, never submits. scroll viewport/element into view + snapshot. Field values, cookies/storage never returned; credential/password/OTP/payment fields refused by type; code page: enter_code selector+expect_origin asks owner for one-time code, types once, hidden; loopback/private failed in-browser default (full: owner's router/localhost OK). Every session action approval-gated; always-allow never covers it. ONE-CALL ACT (prefer): navigate+selector+value+text = navigate->type->click->snapshot, e.g. action=navigate url=https://duckduckgo.com/ selector=input[name=q] value=<query> text=Search; +selector+value types only, +value without selector types into default textarea[name=q]/input[name=q], +text/+selector clicks only. Snapshot->click/type if selectors unknown/page open. Session navigate public https only (default); full: http/private/loopback OK."
+	return "Browser, DOM-first. extract: public page, headless Chrome/Chromium (no login state) -> title/text/links. Session: operator Firefox first tab (browser.session.enabled; full auto-launches 9222, default never; no port -> real browser window). snapshot: Origin + text + elements w/ selectors. click/type/scroll/enter_code/accept_dialog/verify REQUIRE expect_origin from Origin; approval names site; refused if tab moved. type fills one editable, never submits. scroll into view + snapshot. Field values, cookies/storage never returned; credential/password/OTP/payment refused by type; enter_code asks owner for one-time code, types once, hidden; loopback/private failed in-browser default (full: router/localhost OK). Session actions approval-gated; always-allow never covers it. ONE-CALL ACT (prefer): navigate+selector+value+text = navigate->type->click->snapshot, e.g. url=https://duckduckgo.com/ selector=input[name=q] value=<query> text=Search; +selector+value types only, +value alone types into textarea[name=q]/input[name=q], +text/+selector clicks only. JS dialogs dismiss; accept_dialog text=exact dismissed message arms one confirm accept, re-click in 2m. verify text=expected state (e.g. Spotify Free) -> deterministic VERIFY PASS/FAIL; end mutating tasks with it, never claim success on FAIL. Session navigate public https only (default); full: http/private/loopback OK."
 }
 
 func (t *browserTool) Definition() model.ToolDefinition {
@@ -268,13 +273,13 @@ func (t *browserTool) Definition() model.ToolDefinition {
 		Parameters: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
-				"action":        str("extract (default)|auto|navigate|snapshot|click|type|scroll|enter_code (session; enter_code=owner one-time code, hidden)."),
+				"action":        str("extract (default)|auto|navigate|snapshot|click|type|scroll|accept_dialog|enter_code|verify (session)."),
 				"url":           str("navigate public https; extract public http/https (data:text/html extract only)."),
 				"selector":      str("click (exactly one of selector/text), type, or scroll-into-view target (one of selector/direction); navigate: type if value else click target."),
 				"text":          str("click visible text/label (one of selector/text); navigate: clicked after typing."),
 				"value":         str("type (required)/navigate exact fill, max 512 bytes, no control chars, empty clears (type only); approval shows whole; never password/OTP/payment."),
 				"direction":     str("scroll: up|down viewport (one of direction/selector)."),
-				"expect_origin": str("click/type/scroll/enter_code required: snapshot Origin copied exactly; approval names site; refused if tab moved."),
+				"expect_origin": str("click/type/scroll/enter_code/accept_dialog/verify required: snapshot Origin exactly; refused if tab moved."),
 				"max_chars": map[string]any{
 					"type":        "integer",
 					"description": "page text chars (default 8000, max 32000).",

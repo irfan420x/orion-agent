@@ -239,6 +239,21 @@ func (t *browserTool) executeSession(ctx context.Context, a browserargs.Args) (T
 		return ToolResult{}, err
 	}
 
+	// r648: accept_dialog only arms the one-shot confirm
+	// accept (browser_dialogaccept648.go) — no dial, no page
+	// action; the re-click consumes it. Lease first, so a
+	// chat that does not hold the session cannot arm.
+	if a.Action == "accept_dialog" {
+		nowFn := t.now
+		if nowFn == nil {
+			nowFn = time.Now
+		}
+		t.armDialogAccept648(chatIDFromContext(ctx), a.ExpectOrigin, a.Text, nowFn())
+		return ToolResult{Text: fmt.Sprintf(
+			"Browser session: dialog accept armed for %s — re-run the same click within 2 minutes; only a confirm showing %q will be accepted, once, every other dialog dismisses.",
+			a.ExpectOrigin, sanitizeSessionField(a.Text, 200))}, nil
+	}
+
 	// Request interception guards the actions that can cause
 	// requests (navigate/click/type/scroll — r345b: scroll
 	// triggers lazy-load/scroll-handler requests, see
@@ -258,6 +273,20 @@ func (t *browserTool) executeSession(ctx context.Context, a browserargs.Args) (T
 		return ToolResult{Text: fallback}, nil
 	}
 	defer conn.close()
+	// r648: a click-bearing action consumes a matching armed
+	// dialog accept into its conn (chat+origin bound); other
+	// actions never consume. Consumed at connect, so a later
+	// refusal spends it — fail closed.
+	if origin648 := dialogAcceptOrigin648(a); origin648 != "" {
+		if bc, ok := conn.(*bidiConn); ok {
+			nowFn := t.now
+			if nowFn == nil {
+				nowFn = time.Now
+			}
+			bc.dialogAccept648 = t.consumeDialogAccept648(
+				chatIDFromContext(ctx), origin648, nowFn())
+		}
+	}
 	// Reading a loopback/private/internal page is refused (the
 	// daemon's own services must stay unreadable through the
 	// session). Navigate is exempt: leaving such a page for a
@@ -288,7 +317,7 @@ func (t *browserTool) executeSession(ctx context.Context, a browserargs.Args) (T
 	// in-page originGuard re-checks again immediately before
 	// the click itself, for the race between this probe and
 	// the click script.
-	if a.Action == "click" || a.Action == "type" || a.Action == "scroll" {
+	if a.Action == "click" || a.Action == "type" || a.Action == "scroll" || a.Action == "verify" {
 		loc, err := conn.currentURL(runCtx)
 		if err != nil {
 			return ToolResult{}, t.sessionError("execution", "read current page URL via %s failed; snapshot again", conn.engine())
@@ -369,6 +398,21 @@ func (t *browserTool) executeSession(ctx context.Context, a browserargs.Args) (T
 			return ToolResult{}, err
 		}
 		return ToolResult{Text: fmt.Sprintf("Browser session (%s) snapshot:%s\n%s", conn.engine(), browserDialogEvidence319(conn), snap)}, nil
+	case "verify":
+		// r650: read-only state assertion — snapshot evidence
+		// through the pure verifyState650 core; verdict line
+		// first, evidence below. Origin already re-checked
+		// above (generic mismatch refusal, leak order kept).
+		if err := settle(); err != nil {
+			return ToolResult{}, t.sessionError("execution", "%v", err)
+		}
+		snap, err := t.sessionSnapshot(runCtx, conn, maxChars)
+		if err != nil {
+			return ToolResult{}, err
+		}
+		verdict, _ := verifyState650(a.Text, a.ExpectOrigin, snap)
+		return ToolResult{Text: fmt.Sprintf("Browser session (%s): %s%s\n%s",
+			conn.engine(), verdict, browserDialogEvidence319(conn), snap)}, nil
 	case "click":
 		// r312: trusted BiDi pointer press when the conn supports
 		// it (probe-then-act, browser_trusted312.go); legacy DOM
@@ -645,6 +689,9 @@ type bidiConn struct {
 	unprovenCtx546   map[string]bool
 	publicPoisons546 int
 	dialogs319       []string // r319 dialog evidence lines, drained into the action result
+	// dialogAccept648 is the consumed owner-armed one-shot
+	// confirm accept for this action (r648), nil = dismiss all.
+	dialogAccept648 *dialogAcceptArm648
 	// logEntries358 counts page-error evidence slots used
 	// (r358 budget: 2 error lines + 1 capped notice).
 	// Restored r360b: the loadfail promotion (1402d514)
@@ -800,18 +847,20 @@ func (c *bidiConn) neutraliseIDs546(ids []string) {
 // browser (redirects/form posts/subresources included).
 func (c *bidiConn) handleBiDiEvent(method string, params json.RawMessage) {
 	if method == "browsingContext.userPromptOpened" {
-		// r319: dismiss JS dialogs (never auto-accept) so they
-		// cannot hang evaluate to timeout without evidence.
+		// r319: dismiss JS dialogs so they cannot hang
+		// evaluate to timeout without evidence; r648: the sole
+		// accept path is an owner-armed one-shot confirm
+		// (c.dialogAccept648, nil on almost every action).
 		hctx := c.handlerCtx
 		if hctx == nil {
 			hctx = context.Background()
 		}
-		c.recordDialog319(handleUserPrompt319(
+		c.recordDialog319(handleUserPrompt648(
 			context.WithoutCancel(hctx), c.contextID, params,
 			func(ctx context.Context, m string, prm map[string]any) error {
 				_, err := c.client.call(ctx, m, prm)
 				return err
-			}))
+			}, c.dialogAccept648, time.Now()))
 		return
 	}
 	if method == bidiAuthEvent329 {

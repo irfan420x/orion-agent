@@ -142,10 +142,17 @@ var allowed = map[string]map[string]bool{
 	"click":    {"action": true, "selector": true, "text": true, "expect_origin": true, "wait_ms": true},
 	"type":     {"action": true, "selector": true, "value": true, "expect_origin": true, "wait_ms": true},
 	"scroll":   {"action": true, "selector": true, "direction": true, "expect_origin": true, "wait_ms": true},
+	// accept_dialog (r648): arm one owner-approved confirm
+	// accept. Only the bound origin and the exact dialog text
+	// the card shows; no selector/url/value can ride along.
+	"accept_dialog": {"action": true, "text": true, "expect_origin": true},
 	// enter_code (r649): owner code handoff. Selector +
 	// bound origin only — deliberately NO value field, so
 	// the model can never carry the code in args/card/history.
 	"enter_code": {"action": true, "selector": true, "expect_origin": true, "max_chars": true, "wait_ms": true},
+	// verify (r650): deterministic state assertion. Expected
+	// state text + bound origin only; read-only.
+	"verify": {"action": true, "text": true, "expect_origin": true, "max_chars": true, "wait_ms": true},
 }
 
 var knownKeys = map[string]bool{
@@ -229,7 +236,7 @@ func Parse(raw []byte) (Args, error) {
 	}
 	fields, ok := allowed[a.Action]
 	if !ok {
-		return Args{}, fmt.Errorf("unknown action %q: use extract, auto, navigate, snapshot, click, type, scroll or enter_code (there is no session-screenshot or arbitrary-JavaScript action)", a.Action)
+		return Args{}, fmt.Errorf("unknown action %q: use extract, auto, navigate, snapshot, click, type, scroll, accept_dialog, enter_code or verify (there is no session-screenshot or arbitrary-JavaScript action)", a.Action)
 	}
 	for key := range seen {
 		if !fields[key] {
@@ -349,6 +356,27 @@ func Parse(raw []byte) (Args, error) {
 			return Args{}, err
 		}
 		a.ExpectOrigin = origin
+	case "accept_dialog":
+		// r648: text is the dialog message learned from the
+		// dismissed-dialog evidence; the card shows it whole,
+		// so the same caps/control rules as click text apply.
+		if a.Text == "" {
+			return Args{}, fmt.Errorf("accept_dialog needs text: the exact dialog message from the dismissed-dialog evidence line")
+		}
+		if len(a.Text) > MaxTextBytes {
+			return Args{}, fmt.Errorf("dialog text is over the %d-byte cap", MaxTextBytes)
+		}
+		if hasControl(a.Text) || hasAmbiguousFormat(a.Text) {
+			return Args{}, fmt.Errorf("dialog text contains control/format characters the approval card cannot show unambiguously")
+		}
+		origin, err := parseExpectOrigin(strs["expect_origin"])
+		if err != nil {
+			return Args{}, err
+		}
+		if origin == "about:blank" {
+			return Args{}, fmt.Errorf("accept_dialog needs a real site origin, not about:blank")
+		}
+		a.ExpectOrigin = origin
 	case "enter_code":
 		// r649: selector rules mirror click; origin must be a
 		// real site (about:blank has nothing to bind the
@@ -368,6 +396,26 @@ func Parse(raw []byte) (Args, error) {
 		}
 		if origin == "about:blank" {
 			return Args{}, fmt.Errorf("enter_code needs a real site origin, not about:blank")
+		}
+		a.ExpectOrigin = origin
+	case "verify":
+		// r650: text is the expected state phrase; same caps/
+		// control rules as dialog text (card shows it whole).
+		if a.Text == "" {
+			return Args{}, fmt.Errorf("verify needs text: the expected state phrase the page must show (e.g. Spotify Free)")
+		}
+		if len(a.Text) > MaxTextBytes {
+			return Args{}, fmt.Errorf("verify text is over the %d-byte cap", MaxTextBytes)
+		}
+		if hasControl(a.Text) || hasAmbiguousFormat(a.Text) {
+			return Args{}, fmt.Errorf("verify text contains control/format characters the approval card cannot show unambiguously")
+		}
+		origin, err := parseExpectOrigin(strs["expect_origin"])
+		if err != nil {
+			return Args{}, err
+		}
+		if origin == "about:blank" {
+			return Args{}, fmt.Errorf("verify needs a real site origin, not about:blank")
 		}
 		a.ExpectOrigin = origin
 	}

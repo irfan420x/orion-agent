@@ -846,7 +846,7 @@ func ordinaryBrowser561(tool, argsJSON string) bool {
 		return false
 	}
 	switch a.Action {
-	case "extract", "auto", "snapshot", "scroll":
+	case "extract", "auto", "snapshot", "scroll", "verify":
 		return true
 	case "navigate":
 		return a.Selector == "" && a.Text == "" && a.Value == ""
@@ -1012,7 +1012,7 @@ func browserSummary(argsJSON string) string {
 	}
 	clean := cleanSummaryText
 	detail := "browser " + a.Action
-	if a.Action == "navigate" || a.Action == "snapshot" || a.Action == "click" || a.Action == "type" || a.Action == "scroll" || a.Action == "enter_code" {
+	if a.Action == "navigate" || a.Action == "snapshot" || a.Action == "click" || a.Action == "type" || a.Action == "scroll" || a.Action == "accept_dialog" || a.Action == "enter_code" || a.Action == "verify" {
 		detail += " via firefox"
 	}
 	switch a.Action {
@@ -1067,6 +1067,20 @@ func browserSummary(argsJSON string) string {
 		}
 	case "snapshot":
 		detail += " of current Firefox tab"
+	case "verify":
+		// r650: read-only state assertion; origin first,
+		// expected phrase quoted after it.
+		detail += " on " + a.ExpectOrigin + " (current Firefox tab; refused if the tab has moved to another origin);"
+		detail += fmt.Sprintf(" read the page and check it shows %q (no changes made)",
+			security.RedactSecrets(clean(a.Text)))
+	case "accept_dialog":
+		// r648: origin first, exact dialog text quoted after
+		// it (same anti-spoof order as click); the bound is
+		// one matching confirm, once, within 2 minutes — every
+		// other dialog still dismisses.
+		detail += " on " + a.ExpectOrigin + " (current Firefox tab);"
+		detail += fmt.Sprintf(" accept the next confirm dialog showing %q once within 2 minutes when the approved click re-runs; any other dialog is dismissed",
+			security.RedactSecrets(clean(a.Text)))
 	case "enter_code":
 		// r649: origin first, selector quoted after it. The
 		// card is the owner's consent to be asked for the
