@@ -925,8 +925,18 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 			a.logf("chain-synth armed but no owner value/label extracted (input %d bytes); plain navigate will fall back to chain-force refusal+escape", len(input))
 		}
 	}
+	// r580 mediaplay580: media-play turns (gan chalao / play a
+	// song) pre-reveal browser+input/ground/launch + media
+	// first-action steer, so step 1 is the YouTube play action,
+	// not tool_search/skill/shell detours (see mediaplay580.go).
+	// The media steer replaces the browser/computer steers on
+	// that turn; the screenshot steer below is unchanged.
+	mediaSteer580 := a.preRevealMediaPlay580(input)
+	if mediaSteer580 {
+		messages = append(messages, model.Message{Role: "system", Content: mediaPlayFirstActionSteer580})
+	}
 	browserSteer561 := a.preRevealBrowser379(input)
-	if browserSteer561 {
+	if browserSteer561 && !mediaSteer580 {
 		messages = append(messages, model.Message{Role: "system", Content: browserFirstActionSteer379})
 	}
 	// r549 shot549: screenshot-intent turns pre-reveal screenshot
@@ -943,7 +953,7 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 	// pivot 4b193ee7; see computeruse561.go). The bundle reveals
 	// even on browser/screenshot turns (fallback path); the steer
 	// rides only when neither steer above already does.
-	if a.preRevealComputerUse561(input) && !browserSteer561 && !turnState.shot549.armed {
+	if a.preRevealComputerUse561(input) && !browserSteer561 && !mediaSteer580 && !turnState.shot549.armed {
 		messages = append(messages, model.Message{Role: "system", Content: computerUseFirstActionSteer561})
 	}
 	userMsg := model.Message{Role: "user", Content: input, Images: images}
