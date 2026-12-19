@@ -289,11 +289,15 @@ func retryDelay(resp *http.Response, attempt int) time.Duration {
 	if resp != nil {
 		if v := strings.TrimSpace(resp.Header.Get("Retry-After")); v != "" {
 			if secs, err := strconv.Atoi(v); err == nil && secs >= 0 {
-				d := time.Duration(secs) * time.Second
-				if d > maxRetryAfter {
-					d = maxRetryAfter
+				// Clamp BEFORE converting: secs*time.Second
+				// overflows int64 nanoseconds for secs > ~9.22e9
+				// and wraps negative, which would slip past the
+				// cap and retry instantly against a provider
+				// that just said wait.
+				if secs > int(maxRetryAfter/time.Second) {
+					return maxRetryAfter
 				}
-				return d
+				return time.Duration(secs) * time.Second
 			}
 			if t, err := http.ParseTime(v); err == nil {
 				d := time.Until(t)
