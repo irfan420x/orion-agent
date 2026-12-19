@@ -9,11 +9,53 @@ import (
 	"github.com/irfan/orion/internal/permissions"
 )
 
+// defercap635 bounds for the pending deferred-call list. A
+// provider response's tool-call count is provider-controlled:
+// execution is capped per step (maxToolCallsPerStep), but every
+// excess call used to be deferred with its raw name and arguments
+// retained, deduped in O(n^2), and later joined by raw name into
+// the reminder message and the log. One response (body cap 4MiB)
+// could defer tens of thousands of calls or a megabyte-scale
+// name. Deferred calls are never executed from this list — the
+// reminder lists names only and the model re-derives arguments —
+// so bounding what is stored loses no execution state. 32 is
+// four steps' worth of executed calls, far beyond any real plan.
+const (
+	maxDeferredToolCalls   = 32
+	maxDeferredNameBytes   = 64
+	maxDeferredArgsBytes   = 256
+	deferredTruncatedMark  = "…"
+	deferredArgsLengthMark = "…[%d bytes]"
+)
+
+// boundDeferredCall returns c with name and arguments bounded for
+// storage in the deferred list. The arguments bound keeps a
+// prefix plus the original length, so distinct long-argument
+// calls of different lengths still dedupe/removal-match
+// distinctly. Applied identically on append and remove, so
+// matching behaviour for ordinary calls is unchanged.
+func boundDeferredCall(c model.ToolCall) model.ToolCall {
+	if len(c.Name) > maxDeferredNameBytes {
+		c.Name = strings.ToValidUTF8(c.Name[:maxDeferredNameBytes], "") + deferredTruncatedMark
+	}
+	if len(c.Arguments) > maxDeferredArgsBytes {
+		c.Arguments = strings.ToValidUTF8(c.Arguments[:maxDeferredArgsBytes], "") +
+			fmt.Sprintf(deferredArgsLengthMark, len(c.Arguments))
+	}
+	return c
+}
+
 // appendDeferred adds calls to the pending list, skipping any call
 // already pending with the same name and arguments (the model
-// re-issuing the same plan on a later turn).
+// re-issuing the same plan on a later turn). The list is capped
+// at maxDeferredToolCalls; calls beyond the cap are dropped (the
+// reminder is a nudge, not a queue — see defercap635 above).
 func appendDeferred(deferred []model.ToolCall, calls ...model.ToolCall) []model.ToolCall {
-	for _, c := range calls {
+	for _, raw := range calls {
+		if len(deferred) >= maxDeferredToolCalls {
+			break
+		}
+		c := boundDeferredCall(raw)
 		dup := false
 		for _, d := range deferred {
 			// Folded comparison: the registry folds names, so a
@@ -33,6 +75,7 @@ func appendDeferred(deferred []model.ToolCall, calls ...model.ToolCall) []model.
 // removeDeferred drops the pending call the model just executed
 // (matched by name and arguments), if it was pending.
 func removeDeferred(deferred []model.ToolCall, executed model.ToolCall) []model.ToolCall {
+	executed = boundDeferredCall(executed)
 	for i, d := range deferred {
 		if permissions.NormalizeToolName(d.Name) == permissions.NormalizeToolName(executed.Name) && d.Arguments == executed.Arguments {
 			return append(deferred[:i], deferred[i+1:]...)
