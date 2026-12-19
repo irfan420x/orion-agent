@@ -549,21 +549,35 @@ func failKey(toolName, arguments string) string {
 	return permissions.NormalizeToolName(toolName) + "\x00" + CanonicalToolArguments(arguments)
 }
 
-// dedupableTools are the read-only bulk tools whose identical
-// repeat in one turn carries no new information (round 221:
-// Atlas CLI proof, file_list x5 to the 68,801-token ceiling with
-// no launch). The set mirrors the capped bulk producers in
+// dedupableTools are the read-only tools whose identical repeat
+// in one turn carries no new information (round 221: Atlas CLI
+// proof, file_list x5 to the 68,801-token ceiling with no
+// launch). The set mirrors the capped bulk producers in
 // tools/caps.go minus shell_exec/code_exec/browser (side effects
 // or live state) and process_list/datetime/calculator (polling
 // and cheap compute legitimately repeat). Fail-closed: a tool
 // not listed here is never deduped.
+//
+// r606 searchdedup606 adds tool_search: the registry search is
+// stateless and the reveal is monotonic (a revealed tool stays
+// offered for the session), so an identical re-search can only
+// return what the model already has — yet as a non-dedupable
+// success it reset every consecutive-failure breaker and cleared
+// this dedup set, so a discovery loop re-searching one keyword
+// burned a full prompt resend per step with no guard able to
+// trip. Any non-dedupable success (using a revealed tool, ending
+// a skill that withheld a match) clears the set, so a legitimate
+// re-search after a state change still executes. skill stays
+// excluded: an identical load after skill-end must re-activate,
+// and the dedup key cannot see activation state.
 var dedupableTools = map[string]bool{
-	"file_list":  true,
-	"file_read":  true,
-	"glob":       true,
-	"grep":       true,
-	"web_search": true,
-	"web_fetch":  true,
+	"file_list":   true,
+	"file_read":   true,
+	"glob":        true,
+	"grep":        true,
+	"tool_search": true,
+	"web_search":  true,
+	"web_fetch":   true,
 }
 
 func dedupableTool(name string) bool {
