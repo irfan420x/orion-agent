@@ -415,7 +415,7 @@ func Parse(raw []byte) (Args, error) {
 	case "verify":
 		// r650: text is the expected state phrase; same caps/
 		// control rules as dialog text (card shows it whole).
-		if a.Text == "" {
+		if strings.TrimSpace(a.Text) == "" {
 			return Args{}, fmt.Errorf("verify needs text: the expected state phrase the page must show (e.g. Spotify Free)")
 		}
 		if len(a.Text) > MaxTextBytes {

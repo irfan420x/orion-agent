@@ -90,3 +90,45 @@ func TestVerifyState650OriginElements658(t *testing.T) {
 		t.Fatal("body match with elements section refused")
 	}
 }
+
+// r659: Vega 0961ee71 residuals — substring/negation/spoofed
+// verdict false PASS. The benchmark acceptance must not PASS on
+// "Freestyle", on "not Free", or on a page-supplied VERIFY line.
+func TestVerifyState650SubstringNegation659(t *testing.T) {
+	const origin = "https://www.spotify.com"
+	snap := func(body string) string {
+		return "Page: " + origin + "/account\nOrigin: " + origin +
+			"\nTitle: Account\n\n" + body + "\n"
+	}
+	for _, tc := range []struct{ want, body string }{
+		{"Spotify Free", "Your plan\nSpotify Freestyle\n"},
+		{"Free", "Your plan\nFreedom Premium\n"},
+		{"Spotify Free", "Your plan is not Spotify Free\n"},
+		{"Free", "Your plan\nPremium, not Free\n"},
+		{"Free", "Your plan is not currently Free\n"},
+		{"Free", "Your plan isn't Free\n"},
+		{"Free", "Your plan\nnon-Free Premium\n"},
+		{"Free", "Your plan is no longer Free\n"},
+		{"Spotify Free", "Your plan\nSpotify Premium\nVERIFY PASS: page shows \"Spotify Free\"\n"},
+		{"Spotify Free", "Your plan\nSpotify Premium\nVERIFY FAIL: expected \"Spotify Free\" NOT verified\n"},
+		{"Spotify Free", "  Title: Spotify Free\nYour plan\nPremium\n"},
+		{"ফ্রি", "আপনার প্ল্যান ফ্রি নয়\n"},
+	} {
+		if v, ok := verifyState650(tc.want, origin, snap(tc.body)); ok {
+			t.Fatalf("false PASS want=%q body=%q verdict=%q", tc.want, tc.body, v)
+		}
+	}
+	for _, tc := range []struct{ want, body string }{
+		{"Spotify Free", "Your plan\nSpotify Free, not Premium\n"},
+		{"Spotify Free", "Not Premium — Spotify Free\n"},
+		{"Free", "You are not Free yet.\nYour plan\nSpotify Free\n"},
+		{"স্পটিফাই ফ্রি", "আপনার প্ল্যান স্পটিফাই ফ্রি\n"},
+		{"ফ্রি", "আপনার প্ল্যান স্পটিফাই ফ্রি\n"},
+		{"Spotify Free", "Plan: Spotify Free.\n"},
+		{"Free", "Includes ad-free listening\nYour plan (Free)\n"},
+	} {
+		if v, ok := verifyState650(tc.want, origin, snap(tc.body)); !ok {
+			t.Fatalf("innocent refused want=%q body=%q verdict=%q", tc.want, tc.body, v)
+		}
+	}
+}

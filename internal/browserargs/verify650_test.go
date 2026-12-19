@@ -18,6 +18,8 @@ func TestVerify650Parse(t *testing.T) {
 		`{"action":"verify","text":"Free"}`,
 		`{"action":"verify","expect_origin":"about:blank","text":"Free"}`,
 		`{"action":"verify","expect_origin":"https://www.spotify.com","text":""}`,
+		`{"action":"verify","expect_origin":"https://www.spotify.com","text":"   "}`,
+		`{"action":"verify","expect_origin":"https://www.spotify.com","text":"\u00a0"}`,
 		`{"action":"verify","expect_origin":"https://www.spotify.com","text":"Free","selector":"#x"}`,
 		`{"action":"verify","expect_origin":"https://www.spotify.com","text":"Free","value":"x"}`,
 	} {
