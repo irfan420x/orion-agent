@@ -549,8 +549,15 @@ func postWarning(h *Hook, res hookResult) string {
 		return fmt.Sprintf("hook %q failed (%s)", h.Name, res.reason())
 	case res.code == 2:
 		return fmt.Sprintf("hook %q exited 2 (block) after the tool already ran; nothing to block", h.Name)
+	case res.decision == "block":
+		// postblock645: the protocol honours a JSON block decision
+		// even on exit 0 (PreToolUse blocks, Stop warns); the
+		// PostToolUse leg must warn too, not swallow it silently.
+		// Stop intercepts decision=block before postWarning, so
+		// this only fires for PostToolUse.
+		return fmt.Sprintf("hook %q asked to block (JSON decision) after the tool already ran; nothing to block", h.Name)
 	case res.code == 0:
-		if res.decision != "" && res.decision != "continue" && res.decision != "block" {
+		if res.decision != "" && res.decision != "continue" {
 			return fmt.Sprintf("hook %q exited 0 with unknown decision %q", h.Name, res.decision)
 		}
 		return ""
