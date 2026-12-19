@@ -374,6 +374,12 @@ type cronSchedule struct {
 // learns the supported syntax instead of silently scheduling
 // something else. Numbers must be in range; a step must be >= 1.
 func parseCronExpression(expr string) (*cronSchedule, error) {
+	// Bound the stored/re-parsed size first (cronexprcap616):
+	// this is the single choke point, so creation rejects,
+	// load quarantines, and fire paths error on the same cap.
+	if err := cronExpressionCapError(expr); err != nil {
+		return nil, err
+	}
 	fields := strings.Fields(expr)
 	if len(fields) != 5 {
 		return nil, fmt.Errorf("cron expression %q must have exactly 5 fields (minute hour day-of-month month day-of-week), got %d", expr, len(fields))
