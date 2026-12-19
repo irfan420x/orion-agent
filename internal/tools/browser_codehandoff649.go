@@ -29,10 +29,15 @@ package tools
 // injected seams) is platform-independent (Windows-ready);
 // wiring below is the thin session/transport layer. Residuals:
 // the owner's own typed Telegram message remains in chat
-// (one-time short-lived code); multi-box code inputs are not
-// distributed (single field only); DOM-setter fill, not trusted
+// (one-time short-lived code); DOM-setter fill, not trusted
 // key events; type only, never submits — the model clicks the
 // verify button next and snapshots to verify logged-in state.
+//
+// r657: split OTP inputs (maxlength=1 sibling boxes) are
+// distributed one char per box, all validated before any fill,
+// exact box/code count or nothing typed; decline phrases
+// (EN + Bengali roman/script, code-shaped ones like "batil")
+// abort in validateOwnerCode649, never type.
 
 import (
 	"context"
@@ -93,13 +98,67 @@ func (h *codeHandoff649) answer649(chatID int64, origin, raw string, now time.Ti
 	return validateOwnerCode649(raw)
 }
 
+// declineStrong657 are words that alone mean "do not type"
+// (EN + Bengali roman/script). Several are code-shaped
+// ("batil", "nope", "abort" pass 4-12 alnum), so the decline
+// check must run before the shape check (r657).
+var declineStrong657 = map[string]bool{
+	"no": true, "nope": true, "nah": true, "never": true,
+	"cancel": true, "cancelled": true, "canceled": true,
+	"abort": true, "quit": true, "stop": true, "decline": true,
+	"declined": true, "deny": true, "denied": true, "reject": true,
+	"rejected": true, "skip": true, "dont": true, "don't": true,
+	"na": true, "batil": true, "forget": true, "not": true, "bondho": true, "korona": true,
+	"thak": true, "thanks": true, "bad": true, "👎": true, "❌": true,
+	"না": true, "বাতিল": true, "বাদ": true, "বন্ধ": true, "থাক": true,
+}
+
+// declineFiller657 may accompany a strong word ("please cancel
+// it", "batil koro", "করো না") but never declines alone.
+var declineFiller657 = map[string]bool{
+	"please": true, "it": true, "now": true, "thanks": true,
+	"thank": true, "you": true, "do": true, "leave": true, "koro": true, "karo": true,
+	"chai": true, "lagbe": true, "hobe": true,
+	"dao": true, "dau": true,
+	"করো": true, "চাই": true, "লাগবে": true, "হবে": true, "দাও": true,
+}
+
+// isDecline657 reports whether the owner's reply is a decline
+// phrase: every token strong-or-filler with at least one
+// strong, punctuation-insensitive. A code merely starting with
+// a decline word ("no1234", "cancel1") is one token, not in
+// the set, and still passes.
+func isDecline657(raw string) bool {
+	norm := strings.Map(func(r rune) rune {
+		switch r {
+		case '.', ',', '!', '?', ';', ':', '।', '"', '(', ')':
+			return ' '
+		}
+		return r
+	}, strings.ToLower(strings.TrimSpace(raw)))
+	tokens := strings.Fields(norm)
+	if len(tokens) == 0 {
+		return false
+	}
+	strong := false
+	for _, tok := range tokens {
+		switch {
+		case declineStrong657[tok]:
+			strong = true
+		case declineFiller657[tok]:
+		default:
+			return false
+		}
+	}
+	return strong
+}
+
 // validateOwnerCode649 normalizes an owner-typed one-time code:
-// spaces/hyphens stripped, 4-12 alphanumerics. Explicit decline
-// words refuse before the shape check ("cancel" is code-shaped).
+// spaces/hyphens stripped, 4-12 alphanumerics. Decline phrases
+// refuse before the shape check ("cancel"/"batil" code-shaped).
 func validateOwnerCode649(raw string) (string, error) {
 	trimmed := strings.TrimSpace(raw)
-	switch strings.ToLower(trimmed) {
-	case "cancel", "no", "stop", "decline", "skip":
+	if isDecline657(trimmed) {
 		return "", errors.New("owner declined the code entry; nothing typed")
 	}
 	var b strings.Builder
@@ -155,6 +214,13 @@ func runCodeHandoff649(ctx context.Context, h *codeHandoff649,
 // containing a password/payment field. Origin is re-checked
 // in-page immediately before the fill. Returns tag/held-length
 // only — never the value.
+//
+// r657 multi-box: a selector matching N inputs, or one
+// maxlength=1 input with maxlength=1 siblings in its
+// container/form, is a split OTP group. Box count must equal
+// code length exactly and every box passes the guards before
+// any char is filled (mismatch = nothing typed, counts only
+// in the error); chars distribute one per box in DOM order.
 func enterCodeScript649(selector, origin, code string) string {
 	sel, _ := json.Marshal(selector)
 	org, _ := json.Marshal(origin)
@@ -162,30 +228,76 @@ func enterCodeScript649(selector, origin, code string) string {
 	return `/*orion-enter-code649*/ (() => {
   const selector = ` + string(sel) + `, expectOrigin = ` + string(org) + `, value = ` + string(val) + `;
   if (location.origin !== expectOrigin) return JSON.stringify({ok:false,error:"tab origin moved"});
-  const els = document.querySelectorAll(selector);
-  if (els.length !== 1) return JSON.stringify({ok:false,error:"selector matched " + els.length + " elements, want exactly 1"});
+  const els = [...document.querySelectorAll(selector)];
+  if (!els.length) return JSON.stringify({ok:false,error:"selector matched 0 elements"});
+  const hintOf = el => [el.getAttribute("autocomplete")||"", el.getAttribute("name")||"", el.getAttribute("id")||"",
+    el.getAttribute("aria-label")||"", el.getAttribute("placeholder")||"", el.getAttribute("inputmode")||""].join(" ").toLowerCase();
+  const badHint = /password|passwd|passcode|card|cc-|credit|cvv|cvc|e-?mail|username|user-name|ssn|secret|token/;
+  const codeHint = /one[- ]?time|otp|verification|auth[- ]?code|login[- ]?code|security[- ]?code|\bcode\b/;
+  const evidence = el => /(^|\s)one-time-code(\s|$)/.test(el.getAttribute("autocomplete")||"") || codeHint.test(hintOf(el));
+  const typeOf = el => (el.getAttribute("type") || "text").toLowerCase();
+  const singleChar = el => el.maxLength === 1 || el.getAttribute("maxlength") === "1";
+  const usableBox = el => (el.tagName||"").toLowerCase() === "input" &&
+    ["text","tel","number",""].includes(typeOf(el)) && singleChar(el) && !el.disabled && !el.readOnly;
+  const formGuard = el => {
+    const form = el.form || (el.closest && el.closest("form"));
+    return !(form && form.querySelector('input[type="password" i], input[autocomplete="cc-number" i], input[autocomplete="current-password" i], input[autocomplete="new-password" i]'));
+  };
+  const setValue = (el, v) => {
+    const proto = (el.tagName||"").toLowerCase() === "textarea" ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+    const setter = Object.getOwnPropertyDescriptor(proto, "value");
+    if (setter && setter.set) setter.set.call(el, v); else el.value = v;
+    el.dispatchEvent(new Event("input", {bubbles:true}));
+    el.dispatchEvent(new Event("change", {bubbles:true}));
+  };
+  let boxes = null;
+  if (els.length > 1) boxes = els;
+  else if (usableBox(els[0])) {
+    let scope = els[0].parentElement;
+    for (let d = 0; scope && d < 5; d++, scope = scope.parentElement) {
+      const cand = [...scope.querySelectorAll("input")].filter(usableBox);
+      if (cand.includes(els[0]) && cand.length >= 2) {
+        boxes = cand;
+        if (cand.length >= value.length) break;
+      }
+      if ((scope.tagName||"").toLowerCase() === "form") break;
+    }
+    if (!boxes) boxes = els;
+  }
+  if (boxes) {
+    if (boxes.length !== value.length)
+      return JSON.stringify({ok:false,error:"code boxes " + boxes.length + ", code length " + value.length + "; nothing typed"});
+    for (const box of boxes) {
+      if (!usableBox(box)) return JSON.stringify({ok:false,error:"code box is not a single-char input, refused"});
+      if (badHint.test(hintOf(box)))
+        return JSON.stringify({ok:false,error:"code box looks like a credential/payment field, refused"});
+      if (!formGuard(box))
+        return JSON.stringify({ok:false,error:"form contains a password/payment field, refused"});
+    }
+    let containerEvidence = false;
+    for (let n = boxes[0].parentElement, d = 0; n && d < 3; d++, n = n.parentElement) {
+      if (codeHint.test([n.id||"", n.className||"", n.getAttribute && n.getAttribute("aria-label")||""].join(" ").toLowerCase())) containerEvidence = true;
+    }
+    if (!boxes.some(evidence) && !containerEvidence)
+      return JSON.stringify({ok:false,error:"code boxes have no one-time-code evidence, refused"});
+    boxes[0].focus();
+    let held = 0;
+    boxes.forEach((box, i) => { setValue(box, value[i]); held += (box.value||"").length; });
+    return JSON.stringify({ok:true, tag:"input", held:held, boxes:boxes.length});
+  }
   const el = els[0];
   const tag = (el.tagName || "").toLowerCase();
   if (tag !== "input" && tag !== "textarea") return JSON.stringify({ok:false,error:"target is not an input"});
-  const type = (el.getAttribute("type") || "text").toLowerCase();
+  const type = typeOf(el);
   if (type === "password" || type === "email" || type === "hidden" || type === "file") return JSON.stringify({ok:false,error:"target field type refused"});
-  const hint = [el.getAttribute("autocomplete")||"", el.getAttribute("name")||"", el.getAttribute("id")||"",
-    el.getAttribute("aria-label")||"", el.getAttribute("placeholder")||"", el.getAttribute("inputmode")||""].join(" ").toLowerCase();
-  if (/password|passwd|passcode|card|cc-|credit|cvv|cvc|e-?mail|username|user-name|ssn|secret|token/.test(hint))
+  if (badHint.test(hintOf(el)))
     return JSON.stringify({ok:false,error:"target looks like a credential/payment field, refused"});
-  const codeEvidence = /(^|\s)one-time-code(\s|$)/.test(el.getAttribute("autocomplete")||"") ||
-    /one[- ]?time|otp|verification|auth[- ]?code|login[- ]?code|security[- ]?code|\bcode\b/.test(hint);
-  if (!codeEvidence) return JSON.stringify({ok:false,error:"target has no one-time-code evidence, refused"});
-  const form = el.form || (el.closest && el.closest("form"));
-  if (form && form.querySelector('input[type="password" i], input[autocomplete="cc-number" i], input[autocomplete="current-password" i], input[autocomplete="new-password" i]'))
+  if (!evidence(el)) return JSON.stringify({ok:false,error:"target has no one-time-code evidence, refused"});
+  if (!formGuard(el))
     return JSON.stringify({ok:false,error:"form contains a password/payment field, refused"});
   el.focus();
-  const proto = tag === "textarea" ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
-  const setter = Object.getOwnPropertyDescriptor(proto, "value");
-  if (setter && setter.set) setter.set.call(el, value); else el.value = value;
-  el.dispatchEvent(new Event("input", {bubbles:true}));
-  el.dispatchEvent(new Event("change", {bubbles:true}));
-  return JSON.stringify({ok:true, tag:tag, held:(el.value||"").length});
+  setValue(el, value);
+  return JSON.stringify({ok:true, tag:tag, held:(el.value||"").length, boxes:1});
 })()`
 }
 
@@ -275,7 +387,7 @@ func (t *browserTool) executeEnterCode649(ctx context.Context, a browserargs.Arg
 		return nil
 	}
 	ask := func(actx context.Context) (string, error) {
-		question := fmt.Sprintf("🔐 %s is asking for a one-time login code. Reply with the code from your email/SMS and I will type it into the page once — it stays hidden from the model and history. Reply \"cancel\" to decline.", a.ExpectOrigin)
+		question := fmt.Sprintf("🔐 %s is asking for a one-time login code. Reply with the code from your email/SMS and I will type it into the page once — it stays hidden from the model and history. Reply \"cancel\" / \"বাতিল\" to decline.", a.ExpectOrigin)
 		answer, _, _, err := t.secretAsk649(actx, chatID, senderID, question, nil, codeHandoffTTL649)
 		if err != nil {
 			if errors.Is(err, context.DeadlineExceeded) {
@@ -285,6 +397,7 @@ func (t *browserTool) executeEnterCode649(ctx context.Context, a browserargs.Arg
 		}
 		return answer, nil
 	}
+	boxesFilled := 1
 	typeCode := func(tctx context.Context, code string) (string, error) {
 		raw, err := conn.evaluate(tctx, enterCodeScript649(a.Selector, a.ExpectOrigin, code))
 		if err != nil {
@@ -295,6 +408,7 @@ func (t *browserTool) executeEnterCode649(ctx context.Context, a browserargs.Arg
 			Error string `json:"error"`
 			Tag   string `json:"tag"`
 			Held  int    `json:"held"`
+			Boxes int    `json:"boxes"`
 		}
 		if err := json.Unmarshal([]byte(raw), &res); err != nil {
 			return "", t.sessionError("execution", "enter_code: undecodable page reply; snapshot again")
@@ -304,7 +418,10 @@ func (t *browserTool) executeEnterCode649(ctx context.Context, a browserargs.Arg
 		}
 		if res.Held != len(code) {
 			return "", t.sessionError("execution",
-				"enter_code: field held %d chars, want %d; snapshot again (multi-box code inputs are not supported)", res.Held, len(code))
+				"enter_code: field held %d chars, want %d; snapshot again", res.Held, len(code))
+		}
+		if res.Boxes > 1 {
+			boxesFilled = res.Boxes
 		}
 		return res.Tag, nil
 	}
@@ -318,6 +435,10 @@ func (t *browserTool) executeEnterCode649(ctx context.Context, a browserargs.Arg
 		case <-runCtx.Done():
 		}
 	}
+	boxesNote := ""
+	if boxesFilled > 1 {
+		boxesNote = fmt.Sprintf(" across %d code boxes", boxesFilled)
+	}
 	landed, lerr := t.browserPostActionLanding301(runCtx, conn, "enter_code")
 	if lerr != nil {
 		return ToolResult{}, lerr
@@ -327,9 +448,9 @@ func (t *browserTool) executeEnterCode649(ctx context.Context, a browserargs.Arg
 		// The code WAS typed; a snapshot failure must not read
 		// as "nothing happened" (the owner would re-approve and
 		// burn a second code).
-		return ToolResult{Text: fmt.Sprintf("Browser session (%s): owner code typed into <%s> %s on %s (code hidden).%s Snapshot failed (%v) — snapshot again to verify the logged-in state; do not re-enter the code.",
-			conn.engine(), sanitizeSessionField(tag, 32), sanitizeSessionField(a.Selector, 512), a.ExpectOrigin, landed, serr)}, nil
+		return ToolResult{Text: fmt.Sprintf("Browser session (%s): owner code typed into <%s> %s%s on %s (code hidden).%s Snapshot failed (%v) — snapshot again to verify the logged-in state; do not re-enter the code.",
+			conn.engine(), sanitizeSessionField(tag, 32), sanitizeSessionField(a.Selector, 512), boxesNote, a.ExpectOrigin, landed, serr)}, nil
 	}
-	return ToolResult{Text: fmt.Sprintf("Browser session (%s): owner code typed into <%s> %s on %s (code hidden).%s Click the verify/continue button if the page did not advance, then snapshot to verify the logged-in state.\n%s",
-		conn.engine(), sanitizeSessionField(tag, 32), sanitizeSessionField(a.Selector, 512), a.ExpectOrigin, landed+browserDialogEvidence319(conn), snap)}, nil
+	return ToolResult{Text: fmt.Sprintf("Browser session (%s): owner code typed into <%s> %s%s on %s (code hidden).%s Click the verify/continue button if the page did not advance, then snapshot to verify the logged-in state.\n%s",
+		conn.engine(), sanitizeSessionField(tag, 32), sanitizeSessionField(a.Selector, 512), boxesNote, a.ExpectOrigin, landed+browserDialogEvidence319(conn), snap)}, nil
 }
