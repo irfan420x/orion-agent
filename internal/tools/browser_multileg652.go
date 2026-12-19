@@ -32,8 +32,15 @@ func (t *browserTool) browserChain652(ctx context.Context, conn browserSessionCo
 	var verdict strings.Builder
 	done := 0
 	finish := func(stop string) (string, error) {
-		text := fmt.Sprintf("%s: %d/%d legs done.%s%s%s",
-			head, done, len(a.Steps652), verdict.String(), stop, browserDialogEvidence319(conn))
+		// r662: a stopped chain carries the resume steer
+		// (remaining legs only, never repeat done legs);
+		// success (stop == "") stays byte-identical.
+		steer := ""
+		if stop != "" {
+			steer = chainResumeSteer662(a.Steps652, done)
+		}
+		text := fmt.Sprintf("%s: %d/%d legs done.%s%s%s%s",
+			head, done, len(a.Steps652), verdict.String(), stop, steer, browserDialogEvidence319(conn))
 		// Final snapshot only on the approved origin.
 		loc, err := conn.currentURL(ctx)
 		if err != nil {
