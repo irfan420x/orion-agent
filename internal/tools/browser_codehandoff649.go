@@ -119,38 +119,36 @@ var declineFiller657 = map[string]bool{
 	"please": true, "it": true, "now": true, "thanks": true,
 	"thank": true, "you": true, "do": true, "leave": true, "koro": true, "karo": true,
 	"chai": true, "lagbe": true, "hobe": true,
-	"dao": true, "dau": true,
+	"dao": true, "dau": true, "code": true, "otp": true,
+	"pin": true, "this": true, "ami": true,
 	"করো": true, "চাই": true, "লাগবে": true, "হবে": true, "দাও": true,
 }
 
 // isDecline657 reports whether the owner's reply is a decline
-// phrase: every token strong-or-filler with at least one
-// strong, punctuation-insensitive. A code merely starting with
-// a decline word ("no1234", "cancel1") is one token, not in
-// the set, and still passes.
+// phrase, punctuation-insensitive ("-" is a separator too,
+// r664 Vega 72413c82: "no-thanks" was typed). Any strong or
+// filler token anywhere declines — filler-only ("thank you",
+// "please", "koro"), extra-token ("cancel this", "ami batil
+// chai") and decline+digits ("no 123456", "code 123456") all
+// refuse; safety over convenience, the owner is re-asked and
+// nothing is typed. A single code token merely starting with
+// a decline word ("no1234", "cancel1", "batil123") is not in
+// the set and still passes, as do split codes ("123 456",
+// "12-34-56": digit tokens only).
 func isDecline657(raw string) bool {
 	norm := strings.Map(func(r rune) rune {
 		switch r {
-		case '.', ',', '!', '?', ';', ':', '।', '"', '(', ')':
+		case '.', ',', '!', '?', ';', ':', '।', '"', '(', ')', '-':
 			return ' '
 		}
 		return r
 	}, strings.ToLower(strings.TrimSpace(raw)))
-	tokens := strings.Fields(norm)
-	if len(tokens) == 0 {
-		return false
-	}
-	strong := false
-	for _, tok := range tokens {
-		switch {
-		case declineStrong657[tok]:
-			strong = true
-		case declineFiller657[tok]:
-		default:
-			return false
+	for _, tok := range strings.Fields(norm) {
+		if declineStrong657[tok] || declineFiller657[tok] {
+			return true
 		}
 	}
-	return strong
+	return false
 }
 
 // validateOwnerCode649 normalizes an owner-typed one-time code:
@@ -257,8 +255,11 @@ func enterCodeScript649(selector, origin, code string) string {
     for (let d = 0; scope && d < 5; d++, scope = scope.parentElement) {
       const cand = [...scope.querySelectorAll("input")].filter(usableBox);
       if (cand.includes(els[0]) && cand.length >= 2) {
+        // r664: stop at the FIRST multi-box scope — climbing
+        // on while cand < code length filled across sibling
+        // groups; a count mismatch refuses, nothing typed.
         boxes = cand;
-        if (cand.length >= value.length) break;
+        break;
       }
       if ((scope.tagName||"").toLowerCase() === "form") break;
     }
@@ -281,8 +282,10 @@ func enterCodeScript649(selector, origin, code string) string {
     if (!boxes.some(evidence) && !containerEvidence)
       return JSON.stringify({ok:false,error:"code boxes have no one-time-code evidence, refused"});
     boxes[0].focus();
-    let held = 0;
-    boxes.forEach((box, i) => { setValue(box, value[i]); held += (box.value||"").length; });
+    boxes.forEach((box, i) => { setValue(box, value[i]); });
+    // r664: recount after ALL fills — a page handler clearing
+    // earlier boxes on the last input must not read held==len.
+    const held = boxes.reduce((n, box) => n + (box.value||"").length, 0);
     return JSON.stringify({ok:true, tag:"input", held:held, boxes:boxes.length});
   }
   const el = els[0];

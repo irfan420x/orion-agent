@@ -84,3 +84,44 @@ func TestMultiBoxScript657(t *testing.T) {
 		t.Errorf("count guard (%d) must precede fill (%d)", guard, setter)
 	}
 }
+
+// r664: Vega 72413c82 — decline escapes typed, cross-group
+// fill, held false-ok.
+func TestCodeHandoffVega664(t *testing.T) {
+	for _, raw := range []string{
+		"no-thanks", "batil-koro", "cancel-please",
+		"thank you", "please", "leave", "koro", "chai",
+		"lagbe", "hobe", "karo",
+		"cancel this", "ami batil chai",
+		"no 123456", "cancel 1234", "123456 no", "code 123456",
+	} {
+		if code, err := validateOwnerCode649(raw); err == nil || code != "" {
+			t.Errorf("decline escape %q = %q,%v want refusal, nothing typed", raw, code, err)
+		}
+	}
+	for raw, want := range map[string]string{
+		"no1234": "no1234", "cancel1": "cancel1", "batil123": "batil123",
+		"123 456": "123456", "12-34-56": "123456",
+		"AB12CD": "AB12CD", "AB-12": "AB12",
+	} {
+		if code, err := validateOwnerCode649(raw); err != nil || code != want {
+			t.Errorf("code %q = %q,%v want %q", raw, code, err, want)
+		}
+	}
+	s := enterCodeScript649("#otp1", "https://example.com", "654321")
+	// Cross-group: discovery must stop at the first >=2-box
+	// scope, never climb on while cand < code length.
+	if strings.Contains(s, "cand.length >= value.length") {
+		t.Error("script still climbs past first multi-box scope (cross-group fill)")
+	}
+	// Held must be recounted after all fills, not summed
+	// during fill (handler clearing earlier boxes = false-ok).
+	setter := strings.Index(s, "setValue(box, value[i])")
+	recount := strings.Index(s, "boxes.reduce")
+	if setter < 0 || recount < 0 || recount < setter {
+		t.Errorf("held recount (%d) must follow fill (%d)", recount, setter)
+	}
+	if strings.Contains(s, "held +=") {
+		t.Error("script still sums held during fill")
+	}
+}
