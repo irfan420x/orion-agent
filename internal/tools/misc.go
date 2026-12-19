@@ -183,9 +183,22 @@ func tokenizeExpr(input string) ([]calcToken, error) {
 	return toks, nil
 }
 
+// calcdepth646 bounds: the expression is model-supplied and the
+// tool is ClassSafe, so nothing upstream limits nesting — a 4 MiB
+// provider response can carry ~2M opening parens, and unbounded
+// recursive descent grows the goroutine stack toward Go's fatal,
+// unrecoverable stack-exhaustion crash. The length cap bounds the
+// token slice for flat expressions; the depth cap bounds recursion
+// for nested ones. Both are far above any hand-written expression.
+const (
+	maxCalcExprBytes = 8192
+	maxCalcDepth     = 100
+)
+
 type calcParser struct {
-	toks []calcToken
-	pos  int
+	toks  []calcToken
+	pos   int
+	depth int
 }
 
 // peek returns the current token, or the EOF token once the input is
@@ -216,6 +229,9 @@ func (p *calcParser) expect(k calcTokenKind) (calcToken, error) {
 }
 
 func evalExpression(input string) (float64, error) {
+	if len(input) > maxCalcExprBytes {
+		return 0, fmt.Errorf("expression is %d bytes, over the %d byte limit: split it into smaller calculations", len(input), maxCalcExprBytes)
+	}
 	toks, err := tokenizeExpr(input)
 	if err != nil {
 		return 0, err
@@ -291,7 +307,20 @@ func (p *calcParser) parseTerm() (float64, error) {
 // parseFactor handles the unary sign. It recurses into itself (not
 // straight to a primary), so the sign applies to the whole power
 // expression below it: -2^2 = -(2^2).
+//
+// calcdepth646: every recursion cycle in the grammar passes
+// through parseFactor exactly once per nesting level — parens and
+// function calls (parsePrimary -> parseExpr -> parseTerm ->
+// parseFactor), unary signs (parseFactor -> parseFactor), and
+// right-associative powers (parsePower -> parseFactor) — so the
+// depth guard lives here and covers the whole class. Sequential
+// terms decrement on return and never accumulate depth.
 func (p *calcParser) parseFactor() (float64, error) {
+	p.depth++
+	defer func() { p.depth-- }()
+	if p.depth > maxCalcDepth {
+		return 0, fmt.Errorf("expression nested too deeply (over %d levels): simplify it", maxCalcDepth)
+	}
 	if t := p.peek(); t.kind == tokOp && t.text == "-" {
 		p.next()
 		v, err := p.parseFactor()
