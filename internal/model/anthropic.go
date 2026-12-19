@@ -768,6 +768,9 @@ func (p *anthropicProvider) Stream(ctx context.Context, req ChatRequest, fn func
 		}
 		var blocks []*streamBlock
 		blockAt := func(index int) *streamBlock {
+			if !validStreamIndex639(index) {
+				return nil // idxcap639: drop out-of-range block events
+			}
 			for len(blocks) <= index {
 				blocks = append(blocks, &streamBlock{})
 			}
@@ -843,6 +846,9 @@ func (p *anthropicProvider) Stream(ctx context.Context, req ChatRequest, fn func
 					continue
 				}
 				b := blockAt(ev.Index)
+				if b == nil {
+					continue
+				}
 				b.typ = ev.ContentBlock.Type
 				b.id = ev.ContentBlock.ID
 				b.name = ev.ContentBlock.Name
@@ -862,6 +868,9 @@ func (p *anthropicProvider) Stream(ctx context.Context, req ChatRequest, fn func
 					continue
 				}
 				b := blockAt(ev.Index)
+				if b == nil {
+					continue
+				}
 				switch ev.Delta.Type {
 				case "text_delta":
 					// A text delta for a block that never saw a

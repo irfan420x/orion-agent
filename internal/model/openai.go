@@ -947,6 +947,9 @@ func mergeStreamToolCalls(dst *[]openAIToolCall, deltas []openAIToolCall) {
 		if idx < 0 {
 			idx = 0
 		}
+		if !validStreamIndex639(idx) {
+			continue // idxcap639: server-controlled index, no unbounded padding
+		}
 		for len(*dst) <= idx {
 			*dst = append(*dst, openAIToolCall{Type: "function"})
 		}
