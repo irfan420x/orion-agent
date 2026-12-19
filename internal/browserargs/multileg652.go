@@ -12,6 +12,11 @@ package browserargs
 // navigate legs must stay on it (cross-origin refused at parse,
 // so card, grant and executor can never disagree), click targets
 // capped so the card shows every leg whole.
+//
+// r682 chainverify682: an assert_text leg may END the chain (last
+// position only, exactly one) — the deterministic verify650
+// verdict rides the chain result instead of costing a separate
+// verify call + snapshot step after the mutating legs.
 
 import (
 	"bytes"
@@ -30,7 +35,7 @@ const (
 
 // ChainStep652 is one validated leg: exactly one kind.
 type ChainStep652 struct {
-	Kind   string // click_text|click_selector|navigate_url
+	Kind   string // click_text|click_selector|navigate_url|assert_text
 	Target string
 }
 
@@ -65,6 +70,13 @@ func parseChainSteps652(raw json.RawMessage, expectOrigin string) ([]ChainStep65
 	if len(steps) < MinChainLegs652 {
 		return nil, fmt.Errorf("chain steps must have %d-%d legs (one leg is a plain click/navigate)", MinChainLegs652, MaxChainLegs652)
 	}
+	// r682: assert_text only as the final leg (a mid-chain or
+	// repeated verify would assert a state later legs change).
+	for i, leg := range steps {
+		if leg.Kind == "assert_text" && i != len(steps)-1 {
+			return nil, fmt.Errorf("chain assert_text must be the last leg (it asserts the end state)")
+		}
+	}
 	return steps, nil
 }
 
@@ -81,8 +93,8 @@ func parseChainLeg652(dec *json.Decoder, expectOrigin string) (ChainStep652, err
 			return ChainStep652{}, fmt.Errorf("chain step does not parse")
 		}
 		key, ok := ktok.(string)
-		if !ok || (key != "click_text" && key != "click_selector" && key != "navigate_url") {
-			return ChainStep652{}, fmt.Errorf("unknown chain step field (use exactly one of click_text, click_selector, navigate_url)")
+		if !ok || (key != "click_text" && key != "click_selector" && key != "navigate_url" && key != "assert_text") {
+			return ChainStep652{}, fmt.Errorf("unknown chain step field (use exactly one of click_text, click_selector, navigate_url, assert_text)")
 		}
 		if seen[key] {
 			return ChainStep652{}, fmt.Errorf("duplicate chain step field %q", key)
@@ -105,7 +117,7 @@ func parseChainLeg652(dec *json.Decoder, expectOrigin string) (ChainStep652, err
 		return ChainStep652{}, fmt.Errorf("chain step does not parse")
 	}
 	if len(seen) != 1 {
-		return ChainStep652{}, fmt.Errorf("each chain step needs exactly one of click_text, click_selector, navigate_url")
+		return ChainStep652{}, fmt.Errorf("each chain step needs exactly one of click_text, click_selector, navigate_url, assert_text")
 	}
 	if leg.Kind == "navigate_url" {
 		leg.Target = strings.TrimSpace(leg.Target)
@@ -120,6 +132,9 @@ func parseChainLeg652(dec *json.Decoder, expectOrigin string) (ChainStep652, err
 			return ChainStep652{}, fmt.Errorf("chain navigate_url must stay on the approved origin %s (cross-origin legs need their own approval)", expectOrigin)
 		}
 		return leg, nil
+	}
+	if leg.Kind == "assert_text" {
+		leg.Target = strings.TrimSpace(leg.Target)
 	}
 	if leg.Target == "" || len(leg.Target) > MaxChainTarget652 {
 		return ChainStep652{}, fmt.Errorf("chain %s target must be 1-%d bytes", leg.Kind, MaxChainTarget652)

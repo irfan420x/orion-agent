@@ -44,7 +44,11 @@ func chainResumeSteer662(steps []browserargs.ChainStep652, done int) string {
 		fmt.Fprintf(&b, " Recovery: do NOT repeat leg(s) 1-%d already done (a repeated click can re-trigger a state change). Fix the stop cause first (snapshot; if the tab moved, approve the new origin), then resume with ONLY the remaining leg(s):", done)
 	}
 	b.WriteString(chainLegList668(steps, done))
-	if len(steps)-done == 1 {
+	if len(steps)-done == 1 && steps[done].Kind == "assert_text" {
+		// r682: the remaining leg is the read-only assertion —
+		// a single verify call, never a click/navigate.
+		b.WriteString(" One leg remains: run it as a single verify with that text on the approved origin; do not claim success without its VERIFY PASS.")
+	} else if len(steps)-done == 1 {
 		b.WriteString(" One leg remains: run it as a single click/navigate (a chain needs at least 2 legs), then verify the final state.")
 	} else {
 		b.WriteString(" Run them as one new chain on the approved origin, then verify the final state.")

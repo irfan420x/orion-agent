@@ -1093,6 +1093,10 @@ func browserSummary(argsJSON string) string {
 				detail += fmt.Sprintf(" leg %d click text=%q;", i+1, security.RedactSecrets(clean(leg.Target)))
 			case "click_selector":
 				detail += fmt.Sprintf(" leg %d click selector=%q;", i+1, security.RedactSecrets(clean(leg.Target)))
+			case "assert_text":
+				// r682: read-only end-state assertion, quoted
+				// like the standalone verify card.
+				detail += fmt.Sprintf(" leg %d verify page shows %q (no changes made);", i+1, security.RedactSecrets(clean(leg.Target)))
 			case "navigate_url":
 				path := "/"
 				if u, err := url.Parse(leg.Target); err == nil && u.Path != "" {

@@ -11,6 +11,14 @@ package tools
 // and an armed accept_dialog is consumed at connect like a
 // click, so a confirm-gated final leg works in-chain.
 //
+// r682 chainverify682: a final assert_text leg asserts the end
+// state in finish() over FULL snapshot evidence (verifyState650
+// + fullEvidence653, same core as the standalone verify action):
+// PASS returns the verdict with NO snapshot dump, FAIL keeps the
+// capped snapshot for diagnosis, a stopped chain never claims
+// verify. That folds the separate verify call (provider step +
+// lean snapshot) into the mutating chain call.
+//
 // Stop semantics: origin move or in-page click refusal stops
 // the chain with legs done / NOT performed stated. Snapshot
 // only when the tab is still on the approved origin — a moved
@@ -33,6 +41,13 @@ func (t *browserTool) browserChain652(ctx context.Context, conn browserSessionCo
 	head := fmt.Sprintf("Browser session (%s): chain on %s", conn.engine(), a.ExpectOrigin)
 	var verdict strings.Builder
 	done := 0
+	// r682: the verify leg is performed in finish() over the
+	// final snapshot evidence, so the loop never counts it done;
+	// finish counts it only when the verdict actually ran.
+	verifyTarget682 := ""
+	if n := len(a.Steps652); n > 0 && a.Steps652[n-1].Kind == "assert_text" {
+		verifyTarget682 = a.Steps652[n-1].Target
+	}
 	finish := func(stop string) (string, error) {
 		// r662: a stopped chain carries the resume steer
 		// (remaining legs only, never repeat done legs);
@@ -45,23 +60,48 @@ func (t *browserTool) browserChain652(ctx context.Context, conn browserSessionCo
 		// verbatim; scrub URL secrets like chainWrap668 does.
 		text := fmt.Sprintf("%s: %d/%d legs done.%s%s%s%s",
 			head, done, len(a.Steps652), verdict.String(), scrubErrURLs674(stop), steer, browserDialogEvidence319(conn))
+		// r682: a verify leg that never ran must say so — the
+		// page text below is not a verdict.
+		verifyPending682 := ""
+		if verifyTarget682 != "" && stop != "" {
+			verifyPending682 = " Verify leg NOT performed; do not claim success."
+		}
 		// Final snapshot only on the approved origin.
 		loc, err := conn.currentURL(ctx)
 		if err != nil {
-			return text + " Final page could not be read; snapshot again.", nil
+			return text + verifyPending682 + " Final page could not be read; snapshot again.", nil
 		}
 		if origin, oerr := browserargs.OriginOf(loc); oerr != nil || origin != a.ExpectOrigin {
-			return text + " Tab is no longer on the approved origin; snapshot and approve the new origin to continue.", nil
+			return text + verifyPending682 + " Tab is no longer on the approved origin; snapshot and approve the new origin to continue.", nil
 		}
 		if err := t.checkReadablePage(ctx, loc); err != nil {
-			return text + " Final page is not a readable public page; snapshot again after navigating to a public page.", nil
+			return text + verifyPending682 + " Final page is not a readable public page; snapshot again after navigating to a public page.", nil
 		}
 		textChars, elementCap := chainSnapshotCaps420(a)
-		snap, serr := t.sessionSnapshotCapped420(ctx, conn, textChars, "", elementCap)
+		snap, parsed, serr := t.sessionSnapshotCore653(ctx, conn, textChars, "", elementCap)
 		if serr != nil {
-			return text + fmt.Sprintf(" Snapshot failed: %s", scrubErrURLs674(serr.Error())), nil
+			pending := verifyPending682
+			if verifyTarget682 != "" && stop == "" {
+				// Mutating legs landed but evidence failed:
+				// verify alone remains, resume steer says how.
+				pending = " Verify leg NOT performed; do not claim success." + chainResumeSteer662(a.Steps652, done)
+			}
+			return text + pending + fmt.Sprintf(" Snapshot failed: %s", scrubErrURLs674(serr.Error())), nil
 		}
-		return text + "\n" + snap, nil
+		if verifyTarget682 != "" && stop == "" {
+			// r682: verdict over FULL evidence (phrase past the
+			// snapshot cap still counts); PASS omits the dump,
+			// FAIL keeps it for diagnosis. Leg count includes
+			// the performed verify leg either way.
+			v, pass := verifyState650(verifyTarget682, a.ExpectOrigin, fullEvidence653(parsed))
+			text = fmt.Sprintf("%s: %d/%d legs done.%s%s %s",
+				head, done+1, len(a.Steps652), verdict.String(), browserDialogEvidence319(conn), v)
+			if pass {
+				return text, nil
+			}
+			return text + "\n" + snap, nil
+		}
+		return text + verifyPending682 + "\n" + snap, nil
 	}
 
 	for i, leg := range a.Steps652 {
@@ -135,6 +175,12 @@ func (t *browserTool) browserChain652(ctx context.Context, conn browserSessionCo
 			if stillLoading {
 				verdict.WriteString(" (still loading)")
 			}
+		case "assert_text":
+			// r682: read-only assertion; performed in finish()
+			// over the final evidence (origin/readable re-checks
+			// above already ran for this leg). Not counted done
+			// here — finish counts it only if the verdict ran.
+			continue
 		}
 		done++
 	}

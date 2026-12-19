@@ -444,7 +444,7 @@ func Parse(raw []byte) (Args, error) {
 		}
 		a.ExpectOrigin = origin
 		if rawSteps652 == nil {
-			return Args{}, fmt.Errorf("chain needs steps: 2-6 legs, each exactly one of click_text, click_selector, navigate_url")
+			return Args{}, fmt.Errorf("chain needs steps: 2-6 legs, each exactly one of click_text, click_selector, navigate_url, assert_text (last leg only)")
 		}
 		steps, err := parseChainSteps652(rawSteps652, origin)
 		if err != nil {
