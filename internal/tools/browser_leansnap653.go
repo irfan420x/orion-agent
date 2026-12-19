@@ -19,7 +19,6 @@ package tools
 
 import (
 	"context"
-	"strings"
 
 	"github.com/irfan/orion/internal/browserargs"
 )
@@ -44,23 +43,17 @@ func leanSnapshotCaps653(a browserargs.Args) (textChars, elements int) {
 }
 
 // fullEvidence653 is the complete verify evidence from a parsed
-// snapshot: all visible text plus every element label. Header
-// lines and title are excluded by construction (verify650
-// header rule); selectors/hrefs are not state evidence.
+// snapshot: canonical Origin header (r658: verifyState650 binds
+// it exactly to expect_origin; no derivable origin => no header
+// => verdict fails closed) plus all visible text. Element
+// labels/selectors/hrefs are affordances, not state evidence
+// (Vega 0961ee71), and title is excluded by construction.
 func fullEvidence653(snap sessionSnapshot) string {
-	var b strings.Builder
-	b.WriteString(snap.Text)
-	for _, el := range snap.Elements {
-		label := el.Text
-		if label == "" {
-			label = el.Label
-		}
-		if label != "" {
-			b.WriteString("\n")
-			b.WriteString(label)
-		}
+	origin, err := browserargs.OriginOf(snap.URL)
+	if err != nil {
+		return snap.Text
 	}
-	return b.String()
+	return "Origin: " + origin + "\n\n" + snap.Text
 }
 
 // leanSessionSnapshot653 is the snapshot call for navigate/

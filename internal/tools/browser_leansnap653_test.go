@@ -139,3 +139,35 @@ func TestLeanVerifyFullEvidence653(t *testing.T) {
 		t.Error("title-only match passed")
 	}
 }
+
+// r658: production verify evidence must carry the snapshot
+// Origin header (core binds it) and must not merge element
+// labels into body evidence (affordance != state).
+func TestLeanVerifyEvidenceOriginElements658(t *testing.T) {
+	swapResolver(t, publicResolver())
+	tool := sessionTool(1)
+	reply := `{"title":"Account","url":"https://example.com/account",` +
+		`"text":"Your plan Spotify Premium","elements":[` +
+		`{"tag":"button","text":"Switch to Spotify Free","selector":"#s"}]}`
+	conn := &stubChainConn379b{
+		loc:     "https://example.com/account",
+		replies: []string{reply},
+	}
+	_, evidence, err := tool.leanSessionSnapshot653(context.Background(), conn,
+		browserargs.Args{Action: "verify", MaxChars: 8000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(evidence, "Origin: https://example.com\n") {
+		t.Errorf("evidence missing origin header: %q", evidence)
+	}
+	if strings.Contains(evidence, "Switch to Spotify Free") {
+		t.Errorf("element label merged into evidence: %q", evidence)
+	}
+	if _, ok := verifyState650("Spotify Free", "https://example.com", evidence); ok {
+		t.Error("premium page with switch affordance passed verify")
+	}
+	if _, ok := verifyState650("Spotify Premium", "https://example.com", evidence); !ok {
+		t.Error("body state on bound origin refused")
+	}
+}
