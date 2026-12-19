@@ -220,11 +220,13 @@ func (p *ollamaProvider) Chat(ctx context.Context, req ChatRequest) (*ChatRespon
 	if len(msg.ToolCalls) > 0 {
 		finish = "tool_calls"
 	}
-	if msg.Content == "" && len(msg.ToolCalls) == 0 && !isLengthFinish610(resp.DoneReason) {
+	if msg.Content == "" && len(msg.ToolCalls) == 0 && !isLengthFinish610(resp.DoneReason) && !isFilteredFinish611(resp.DoneReason) {
 		// An empty reply with no tool calls is not an answer:
 		// returning it as success hands the agent loop a blank
-		// turn (Audit 3 stress). A null content with tool calls
-		// is legitimate and unaffected.
+		// turn (Audit 3 stress). Length (610) and filtered/refusal
+		// (611, wired here r621 ollamafilter621) finishes are
+		// delivered stopped answers, not faults. A null content
+		// with tool calls is legitimate and unaffected.
 		return nil, fmt.Errorf("ollama: response contained no content or tool calls")
 	}
 	// DoneReason describes how the turn ended; it must not overwrite
@@ -381,7 +383,7 @@ func (p *ollamaProvider) Stream(ctx context.Context, req ChatRequest, fn func(ch
 			}
 			return nil, fmt.Errorf("ollama: reading stream: %w", scanErr)
 		}
-		if emitted == 0 && len(toolCalls) == 0 && !isLengthFinish610(doneReason) {
+		if emitted == 0 && len(toolCalls) == 0 && !isLengthFinish610(doneReason) && !isFilteredFinish611(doneReason) {
 			// Nothing usable was streamed. Fall back to a plain Chat so
 			// the caller still gets an answer instead of an empty reply.
 			return p.streamFallback(ctx, req, fn)
