@@ -403,6 +403,13 @@ func parseCronExpression(expr string) (*cronSchedule, error) {
 		s.dow |= 1 << 0
 		s.dow &^= 1 << 7
 	}
+	// Full-week dow spellings via the Sunday alias ("0-6",
+	// "1-7") are unrestricted too (dowstar615): their masks
+	// miss bit 7 / bit 0, so the 0-7 coverage check in
+	// parseCronField left dowStar false.
+	if cronDowUnrestricted(s.dow) {
+		s.dowStar = true
+	}
 	return s, nil
 }
 
