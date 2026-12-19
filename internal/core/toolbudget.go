@@ -139,6 +139,9 @@ type toolTurnState struct {
 	invalidBrowser432 int
 	repairedClick432  bool
 	repairedType432   bool
+	// invalidCalls592 is the r592 consecutive invalid-argument
+	// call count (invalidcall592.go); any success resets it.
+	invalidCalls592 int
 }
 
 // FailLoopError stops a turn whose model kept retrying an
@@ -185,6 +188,12 @@ type FailLoopError struct {
 	// again after the own-capture block stub. Attempts is how
 	// many own-capture attempts were refused.
 	ShotCapture549 bool
+	// InvalidCall592 marks the r592 stop: consecutive tool
+	// calls whose arguments were not a JSON object (never
+	// executed) reached the threshold with varying payloads
+	// evading the identical-call/same-error guards. Attempts
+	// is how many consecutive invalid calls preceded the stop.
+	InvalidCall592 bool
 }
 
 func (e *FailLoopError) Error() string {
@@ -207,6 +216,10 @@ func (e *FailLoopError) Error() string {
 	if e.ObservationLoop {
 		return fmt.Sprintf("core: stopped an observation loop: %d consecutive screenshot/ground captures returned unchanged evidence with no intervening action and observation was requested again after a no-progress warning (last tool %q) — act on the evidence already gathered, change the approach, or ask the owner how to proceed",
 			e.Attempts, e.Tool)
+	}
+	if e.InvalidCall592 {
+		return fmt.Sprintf("core: stopped an invalid-call loop: %d consecutive tool calls had arguments that are not a JSON object and never executed (last from tool %q); last failure: %s — send arguments as one JSON object, change the approach, or ask the owner how to proceed",
+			e.Attempts, e.Tool, e.LastError)
 	}
 	if e.SameError {
 		return fmt.Sprintf("core: stopped a fail loop: the identical tool error occurred %d times this turn (last from tool %q); last failure: %s — change the approach or ask the owner how to proceed",
@@ -591,6 +604,9 @@ func (s *toolTurnState) recordOutcome(toolName, arguments string, countAsFailure
 	if countAsFailure {
 		// r432: second invalid browser call trips terminally.
 		s.recordInvalidBrowser432(toolName, arguments, resultText)
+		// r592: third consecutive invalid-argument call (any
+		// tool, varying payload) trips terminally.
+		s.recordInvalidCall592(toolName, arguments, resultText)
 		// Round 310: a failure is a different outcome; the
 		// fail-loop/same-error guards own it, so disarm the
 		// same-verdict arm rather than let it go stale.
@@ -605,6 +621,9 @@ func (s *toolTurnState) recordOutcome(toolName, arguments string, countAsFailure
 	}
 	delete(s.failures, key)
 	delete(s.lastFail, key)
+	// r592: a success is correction/progress proof; the
+	// consecutive invalid-argument count resets.
+	s.invalidCalls592 = 0
 	// r432: remember the successful browser origin for
 	// standalone expect_origin repair fill.
 	s.recordOrigin432(toolName, arguments)
