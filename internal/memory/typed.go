@@ -36,6 +36,7 @@ package memory
 import (
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"sort"
@@ -215,7 +216,10 @@ func (m TypedMemory) Validate() error {
 	if strings.TrimSpace(m.Body) == "" {
 		return ErrEmptyMemoryBody
 	}
-	if m.Confidence < 0 || m.Confidence > 1 {
+	// NaN fails both range comparisons, so it needs its own leg:
+	// without it a NaN confidence validates clean and is then
+	// silently dropped by MarshalTypedMemory (NaN > 0 is false).
+	if math.IsNaN(m.Confidence) || m.Confidence < 0 || m.Confidence > 1 {
 		return fmt.Errorf("memory: confidence %v out of range [0,1]", m.Confidence)
 	}
 	if m.Type == TypeFeedback {
@@ -693,7 +697,10 @@ func ParseTypedMemory(data []byte) (TypedMemory, error) {
 	}
 	if v, ok := fields["confidence"]; ok {
 		c, err := strconv.ParseFloat(strings.TrimSpace(v), 64)
-		if err != nil || c < 0 || c > 1 {
+		// ParseFloat accepts "NaN" with no error and NaN fails
+		// both range comparisons — reject it explicitly, as
+		// origin does for coordinates.
+		if err != nil || math.IsNaN(c) || c < 0 || c > 1 {
 			return TypedMemory{}, fmt.Errorf("memory: frontmatter confidence value %q is not a number in [0,1]", v)
 		}
 		m.Confidence = c
