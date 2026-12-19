@@ -12,7 +12,7 @@ package messaging
 // Safety shape — every failure degrades to today's behaviour:
 //   - The final content is exactly what the whole-message path
 //     sends (reply + usage footer + delivery report, split at
-//     4096 runes by splitMessage): chunk 1 lands as the final edit
+//     4096 UTF-16 units by splitMessage): chunk 1 lands as the final edit
 //     of the streamed message, later chunks as new messages.
 //   - A short/fast reply never creates a streamed message: the
 //     first flush waits for streamFirstFlushRunes of text or
@@ -32,7 +32,7 @@ package messaging
 //     answer) is replaced by the next step's text instead of
 //     being concatenated into the reply. The last non-empty step
 //     text is kept as the partial for error finalisation.
-//   - Intermediate display is capped at MaxMessageLength runes
+//   - Intermediate display is capped at MaxMessageLength UTF-16 units
 //     (first chunk, with a trailing ellipsis line when truncated)
 //     so an edit can never fail for length; the final split is
 //     the whole-path split, identical chunks.
@@ -168,16 +168,17 @@ func (s *replyStreamer) startTickerLocked() {
 }
 
 // displayLocked renders the intermediate text: the current step's
-// buffer capped at MaxMessageLength runes, with an ellipsis line
-// when truncated. "" means nothing worth showing yet.
+// buffer capped at MaxMessageLength UTF-16 code units (Telegram's
+// limit unit, utf16split638), with an ellipsis line when
+// truncated. "" means nothing worth showing yet.
 func (s *replyStreamer) displayLocked() string {
 	text := s.buf.String()
 	if strings.TrimSpace(text) == "" {
 		return ""
 	}
 	runes := []rune(text)
-	if len(runes) > MaxMessageLength {
-		return string(runes[:MaxMessageLength-2]) + "\n…"
+	if telegramUTF16Units(runes) > MaxMessageLength {
+		return string(runes[:telegramPrefixRunes(runes, MaxMessageLength-2)]) + "\n…"
 	}
 	return text
 }

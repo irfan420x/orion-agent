@@ -127,32 +127,72 @@ func (g *TelegramGateway) SetMyCommands(ctx context.Context, cmds []BotCommand) 
 	return err
 }
 
+// telegramUTF16Units counts s in UTF-16 code units, the unit
+// Telegram's MaxMessageLength limit is measured in (Bot API
+// entity offsets/lengths are UTF-16): BMP runes (ASCII, Bengali)
+// count 1, astral-plane runes (most emoji) count 2. Capping by
+// rune count alone lets an emoji-heavy reply pass locally and be
+// rejected MESSAGE_TOO_LONG by Telegram (utf16split638). Pure
+// rune logic, no OS dependency.
+func telegramUTF16Units(runes []rune) int {
+	n := 0
+	for _, r := range runes {
+		if r > 0xFFFF {
+			n += 2
+		} else {
+			n++
+		}
+	}
+	return n
+}
+
+// telegramPrefixRunes returns how many leading runes fit in
+// maxUnits UTF-16 code units (never splitting a surrogate pair:
+// an astral rune that would straddle the budget is left out).
+func telegramPrefixRunes(runes []rune, maxUnits int) int {
+	units := 0
+	for i, r := range runes {
+		w := 1
+		if r > 0xFFFF {
+			w = 2
+		}
+		if units+w > maxUnits {
+			return i
+		}
+		units += w
+	}
+	return len(runes)
+}
+
 // splitMessage splits text into chunks of at most MaxMessageLength
-// runes, so multi-byte characters are never split mid-rune. A
+// UTF-16 code units (Telegram's limit unit; see
+// telegramUTF16Units), so multi-byte characters are never split
+// mid-rune and astral runes never push a chunk over the limit. A
 // chunk break lands on a paragraph break when one sits in the
-// last splitBoundaryWindow runes before the cap, else on a word
+// last splitBoundaryWindow units before the cap, else on a word
 // boundary there, else hard at the cap (one huge token) — a long
 // reply reads as ordered paragraphs, not mid-word fragments
 // (M-J5). Chunks reassemble byte-for-byte: the boundary character
 // stays at the end of its chunk. The whole-message and streamed
 // paths share this splitter, so both deliver the same chunks in
-// the same order.
+// the same order. BMP-only text chunks exactly as the old rune
+// cap did (1 unit per rune).
 const splitBoundaryWindow = 512
 
 func splitMessage(text string) []string {
 	runes := []rune(text)
-	if len(runes) <= MaxMessageLength {
+	if telegramUTF16Units(runes) <= MaxMessageLength {
 		return []string{text}
 	}
 	chunks := make([]string, 0, len(runes)/MaxMessageLength+1)
-	for len(runes) > MaxMessageLength {
-		cut := MaxMessageLength
-		windowStart := MaxMessageLength - splitBoundaryWindow
+	for telegramUTF16Units(runes) > MaxMessageLength {
+		cut := telegramPrefixRunes(runes, MaxMessageLength)
+		windowStart := telegramPrefixRunes(runes, MaxMessageLength-splitBoundaryWindow)
 		// Prefer the last paragraph break in the window, then
 		// the last space; the cut is just after the boundary.
 		for _, boundary := range []rune{'\n', ' '} {
 			found := -1
-			for i := MaxMessageLength - 1; i >= windowStart; i-- {
+			for i := cut - 1; i >= windowStart; i-- {
 				if runes[i] == boundary {
 					found = i
 					break
