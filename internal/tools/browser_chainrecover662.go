@@ -58,6 +58,42 @@ func chainLegList668(steps []browserargs.ChainStep652, from int) string {
 	return b.String()
 }
 
+// scrubErrURLs674 strips secrets from http(s) URLs embedded
+// in free error text (r674, Vega chain668 residual 4):
+// engine navigate/click/settle errors embed the full URL,
+// and in an email-code login that URL carries the one-time
+// code in query/fragment/userinfo. Pure strings core
+// (Windows-ready). Text with no secret-bearing URL is
+// returned byte-identical.
+func scrubErrURLs674(s string) string {
+	var b strings.Builder
+	for {
+		i := strings.Index(s, "http://")
+		if j := strings.Index(s, "https://"); j >= 0 && (i < 0 || j < i) {
+			i = j
+		}
+		if i < 0 {
+			b.WriteString(s)
+			return b.String()
+		}
+		b.WriteString(s[:i])
+		rest := s[i:]
+		end := strings.IndexFunc(rest, func(r rune) bool {
+			return r == ' ' || r == '\t' || r == '\n' || r == '\r' ||
+				r == '"' || r == '\'' || r == '<' || r == '>' || r == '`'
+		})
+		if end < 0 {
+			end = len(rest)
+		}
+		token := rest[:end]
+		// Trailing sentence punctuation is not part of the URL.
+		trimmed := strings.TrimRight(token, ".,;:!?)]}")
+		b.WriteString(stripURLSecrets(trimmed))
+		b.WriteString(token[len(trimmed):])
+		s = rest[end:]
+	}
+}
+
 // chainWrap668 appends steer to err, preserving ToolError
 // kind/tool and the errors.Is chain (sentinels stay terminal).
 func chainWrap668(err error, steer string) error {
@@ -66,8 +102,31 @@ func chainWrap668(err error, steer string) error {
 	}
 	var te *ToolError
 	if errors.As(err, &te) {
+		if te.Err == nil {
+			// r674 residual 2: was %!w(<nil>).
+			return &ToolError{Tool: te.Tool, Kind: te.Kind,
+				Err: fmt.Errorf("chain stopped.%s", steer)}
+		}
+		if scrubbed := scrubErrURLs674(te.Err.Error()); scrubbed != te.Err.Error() {
+			// Rebuild from scrubbed text: wrapping the raw
+			// error would re-embed the secret. Keep the
+			// may-have-landed sentinel terminal.
+			inner := fmt.Errorf("%s.%s", scrubbed, steer)
+			if errors.Is(err, errBrowserNavigateMayHaveLanded) {
+				inner = fmt.Errorf("%s.%s (%w)", scrubbed, steer,
+					errBrowserNavigateMayHaveLanded)
+			}
+			return &ToolError{Tool: te.Tool, Kind: te.Kind, Err: inner}
+		}
 		return &ToolError{Tool: te.Tool, Kind: te.Kind,
 			Err: fmt.Errorf("%w.%s", te.Err, steer)}
+	}
+	if scrubbed := scrubErrURLs674(err.Error()); scrubbed != err.Error() {
+		if errors.Is(err, errBrowserNavigateMayHaveLanded) {
+			return fmt.Errorf("%s.%s (%w)", scrubbed, steer,
+				errBrowserNavigateMayHaveLanded)
+		}
+		return fmt.Errorf("%s.%s", scrubbed, steer)
 	}
 	return fmt.Errorf("%w.%s", err, steer)
 }
