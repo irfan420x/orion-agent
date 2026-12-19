@@ -199,9 +199,18 @@ func verifyBoundary659(body string, i, end int) bool {
 // n't negator suffix still fires); "_" separates here even
 // though the boundary check treats it as joining.
 // verifyDash686 reports dash runes that form compounds:
-// hyphen, en dash, em dash (r686).
+// hyphen, en dash, em dash (r686); r688 widens to the other
+// Unicode dashes pages actually emit — hyphen U+2010,
+// non-breaking hyphen U+2011, figure dash U+2012, horizontal
+// bar U+2015, minus U+2212, fullwidth hyphen-minus U+FF0D,
+// soft hyphen U+00AD — which previously let "ad<U+2010>Free"
+// count as the clean state word (false PASS).
 func verifyDash686(r rune) bool {
-	return r == '-' || r == '–' || r == '—'
+	switch r {
+	case '-', '–', '—', '‐', '‑', '‒', '―', '−', '－', '­':
+		return true
+	}
+	return false
 }
 
 // verifyDashCompoundBefore686: body[:i] ends word+dash,
@@ -298,7 +307,9 @@ func verifyNegated659(body string, i, end int) bool {
 	// adda0b03): colon dropped from the reset set — "Not:
 	// Spotify Free" must not discard its negator.
 	start := 0
-	for _, b := range []string{".", "!", "?", ";", ",", "—", "–", " - "} {
+	// r688: every Unicode dash in verifyDash686 resets too.
+	for _, b := range []string{".", "!", "?", ";", ",", "—", "–",
+		"‐", "‑", "‒", "―", "−", "－", "­", " - "} {
 		if j := strings.LastIndex(body[:i], b); j >= start {
 			start = j + len(b)
 		}
@@ -337,7 +348,7 @@ func verifyNegated659(body string, i, end int) bool {
 			break
 		}
 		toks = append(toks, verifyTokens659(f)...)
-		if strings.ContainsAny(f, ",.!?;:—–") || len(toks) >= 32 {
+		if strings.ContainsAny(f, ",.!?;:—–‐‑‒―−－­") || len(toks) >= 32 {
 			break
 		}
 	}
