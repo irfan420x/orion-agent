@@ -751,6 +751,7 @@ func (p *openAIProvider) Stream(ctx context.Context, req ChatRequest, fn func(ch
 		var streamUsage *openAIUsage
 		servingModel := ""
 		finishReason := ""
+		sawDone := false // streamcut608: [DONE] terminal marker
 		emitted := 0
 		scanner := bufio.NewScanner(resp.Body)
 		scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
@@ -764,6 +765,7 @@ func (p *openAIProvider) Stream(ctx context.Context, req ChatRequest, fn func(ch
 			}
 			data := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
 			if data == "[DONE]" {
+				sawDone = true
 				break
 			}
 			var chunk openAIStreamChunk
@@ -897,7 +899,12 @@ func (p *openAIProvider) Stream(ctx context.Context, req ChatRequest, fn func(ch
 			return p.streamFallback(ctx, req, fn)
 		}
 		if finishReason == "" {
-			if len(msg.ToolCalls) > 0 {
+			// streamcut608: no finish_reason chunk and no [DONE]
+			// means the stream was cut mid-flight, not a clean
+			// stop — report it so core marks the answer cut.
+			if !sawDone {
+				finishReason = finishStreamTruncated608
+			} else if len(msg.ToolCalls) > 0 {
 				finishReason = "tool_calls"
 			} else {
 				finishReason = "stop"

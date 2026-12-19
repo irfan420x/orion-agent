@@ -286,6 +286,7 @@ func (p *ollamaProvider) Stream(ctx context.Context, req ChatRequest, fn func(ch
 		role := ""
 		servingModel := ""
 		doneReason := ""
+		sawDone := false // streamcut608: done:true terminal marker
 		promptEval, evalCount := 0, 0
 		emitted := 0
 		scanner := bufio.NewScanner(resp.Body)
@@ -356,6 +357,7 @@ func (p *ollamaProvider) Stream(ctx context.Context, req ChatRequest, fn func(ch
 			// content: a done:true chunk with empty content must still
 			// end the loop, or it waits for EOF / the context deadline.
 			if chunk.Done {
+				sawDone = true
 				break
 			}
 		}
@@ -394,7 +396,11 @@ func (p *ollamaProvider) Stream(ctx context.Context, req ChatRequest, fn func(ch
 			role = "assistant"
 		}
 		finish := "stop"
-		if len(toolCalls) > 0 {
+		if !sawDone {
+			// streamcut608: EOF with no done:true chunk means
+			// the stream was cut mid-flight, not a clean stop.
+			finish = finishStreamTruncated608
+		} else if len(toolCalls) > 0 {
 			finish = "tool_calls"
 		} else if doneReason != "" {
 			// DoneReason describes how the turn ended; it must not

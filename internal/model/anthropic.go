@@ -979,9 +979,16 @@ func (p *anthropicProvider) Stream(ctx context.Context, req ChatRequest, fn func
 			PromptCacheHitTokens: cacheHit,
 			CacheReported:        cacheHitOK,
 		})
+		// streamcut608: no message_delta stop_reason means the
+		// stream was cut mid-flight; mapAnthropicStopReason("")
+		// would call it a clean "stop".
+		finishReason := mapAnthropicStopReason(stopReason)
+		if stopReason == "" {
+			finishReason = finishStreamTruncated608
+		}
 		return &ChatResponse{
 			Message:      msg,
-			FinishReason: mapAnthropicStopReason(stopReason),
+			FinishReason: finishReason,
 			Usage:        usage,
 			ServingModel: servingModel,
 		}, nil

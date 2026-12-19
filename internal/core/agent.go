@@ -1775,7 +1775,9 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 			// must not be delivered or recorded as complete.
 			// filterfinish602: same for a safety-filtered or
 			// refused finish ("content_filter"/"refusal").
-			finalText := finalAnswerText602(finalAnswerText599(resp.Message.Content, resp.FinishReason), resp.FinishReason)
+			// streamcut608: same for a stream cut with no
+			// terminal marker ("stream_truncated").
+			finalText := finalAnswerText608(finalAnswerText602(finalAnswerText599(resp.Message.Content, resp.FinishReason), resp.FinishReason), resp.FinishReason)
 			assistantMsg := model.Message{Role: "assistant", Content: finalText}
 			messages = append(messages, assistantMsg)
 			a.recordMessage(assistantMsg)
