@@ -644,6 +644,10 @@ func (a *Agent) executeToolWave(ctx context.Context, step int, wave []model.Tool
 			// denial = legs done/terminal) for synth completion
 			// and the reserve chain exemption.
 			state.recordChainOutcome416(p.tc.Name, p.tc.Arguments, p.failed, p.gateDenied)
+			// r623 mediafinal623: fold the media chain verdict into
+			// the deterministic final agent.go delivers before any
+			// further provider call (no repeat navigate/final 400).
+			state.recordMediaOutcome623(p.tc.Name, p.tc.Arguments, p.failed, p.gateDenied, p.result.Text)
 			// r549: fold capture outcome (executed ends forcing;
 			// gate denial ends forcing, own-capture block stays).
 			state.recordShotOutcome549(p.tc.Name, p.failed, p.gateDenied)

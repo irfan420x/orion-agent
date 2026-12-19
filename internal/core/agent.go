@@ -1109,6 +1109,21 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 			finishTurn(rerr)
 			return "", rerr
 		}
+		// r623 mediafinal623: the deterministic media chain leg
+		// already produced its verdict (opened / NOT opened /
+		// denied / failed). Deliver it now, before steer drain
+		// (a queued steer stays pending for the caller, no-loss)
+		// and before any provider call — no repeat navigate, no
+		// tool-free final for a toolcall-only model to 400 on.
+		if turnState.mc583.final != "" {
+			answer := turnState.mc583.final
+			assistantMsg := model.Message{Role: "assistant", Content: answer}
+			messages = append(messages, assistantMsg)
+			a.recordMessage(assistantMsg)
+			a.logf("step %d: deterministic media final (r623): chain verdict delivered, no provider final call", step+1)
+			finishTurn(nil)
+			return answer, nil
+		}
 
 		// Steered messages join the run at the step boundary:
 		// anything queued since the last step becomes a user

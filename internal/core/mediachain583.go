@@ -37,7 +37,8 @@ import (
 type mediaChainState583 struct {
 	query    string // owner-derived search query; "" = not armed
 	rewrites int
-	done     bool // watch page reached; chain no longer rewrites
+	done     bool   // watch page reached; chain no longer rewrites
+	final    string // r623 deterministic final from the chain verdict
 }
 
 // mediaStop583 are latin filler/verb/noun/platform tokens removed
@@ -94,7 +95,10 @@ func (s *toolTurnState) armMediaChain583(input string) {
 // "" to leave the call untouched. The model's own results query
 // wins over the extracted query (it may know the exact title).
 func (s *toolTurnState) rewriteMediaChain583(toolName, arguments string) string {
-	if s.mc583.query == "" || s.mc583.done || s.mc583.rewrites >= 2 {
+	// r623 mediafinal623: rewrite ONCE. A second rewrite is the
+	// repeat-navigate loop Atlas saw live; the recorded verdict
+	// ends the turn deterministically instead.
+	if s.mc583.query == "" || s.mc583.done || s.mc583.rewrites >= 1 {
 		return ""
 	}
 	if permissions.NormalizeToolName(toolName) != "browser" {
