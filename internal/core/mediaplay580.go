@@ -55,11 +55,16 @@ var (
 // Multi-leg now guards control too (same dropped-leg class).
 // Weather-song collocation is stripped before the multi
 // check so "play the weather song" arms (672 residual).
+// r685 media685: Vega 4eb0d19d FIX1-3 — >5-word negation spans
+// and korish/korisna, colloquial kemne/কেমনে/কী করে, when-will
+// and translate/said/quoted mention, then/tarpor/তারপর second
+// legs and BN আর…বলো leg (whitespace-আর so আরেকটা still arms).
+// Span widens to 12 words; a comma still breaks it.
 var (
-	mediaNegPlay672     = regexp.MustCompile(`\b(?:don't|do not|dont|never)\s+(?:\w+\s+){0,5}?(?:play|chalao|bajao|lagao|shunao)\b|\bno\s+(?:song|songs|music|gan)\b|\b(?:chalio|bajio|lagio|shunio)\s+na\b|\b(?:play|chalao|bajao|lagao|shunao)\s+(?:koro|koris|korio)\s+na\b|\b(?:shunte|play|chalate|bajate)\s+(?:korte\s+)?chai\s+na\b`)
-	mediaNegControl672  = regexp.MustCompile(`\b(?:don't|do not|dont|never)\s+(?:\w+\s+){0,5}?(?:pause|stop|mute|resume|bondho|thamau|thamao)\b|\b(?:bondho|pause|stop|thamau|thamao|mute|resume)\s+(?:koro|koris|korio)\s+na\b|\b(?:thamau|thamao|bondho)\s+na\b`)
-	mediaHow672         = regexp.MustCompile(`\bhow\s+(?:to|do|does|can|should|would|could|shall)\b|\b(?:kivabe|kibhabe|ki\s+vabe|ki\s+bhabe|kemon\s+kore|kemon\s+vabe)\b|\bwhat\s+does\b.*\bmean\b|\bmeaning\s+of\b|\b(?:did|have)\s+you\b|\bwhy\s+did\s+you\b`)
-	mediaMulti672       = regexp.MustCompile(`\b(?:reminder|remind|alarm|weather|download|timer|message|khobor|news|email)\b|\btell\s+me\b|\b(?:and|ar)\s+(?:set|send|tell|show|call|text|search|open|write|read|check|bolo|dao|deo|pathao|likho|dekhao|janio|janau)\b|এবং[^,]*?(?:দাও|বলো|পাঠাও|জানাও|করো)`)
+	mediaNegPlay672     = regexp.MustCompile(`\b(?:don't|do not|dont|never)\s+(?:\w+\s+){0,12}?(?:play|chalao|bajao|lagao|shunao)\b|\bno\s+(?:song|songs|music|gan)\b|\b(?:chalio|bajio|lagio|shunio)\s+na\b|\b(?:play|chalao|bajao|lagao|shunao)\s+(?:koro|koris|korish|korio)\s+na\b|\b(?:play|chalao|bajao|lagao|shunao)\s+(?:korisna|korishna)\b|\b(?:shunte|play|chalate|bajate)\s+(?:korte\s+)?chai\s+na\b`)
+	mediaNegControl672  = regexp.MustCompile(`\b(?:don't|do not|dont|never)\s+(?:\w+\s+){0,12}?(?:pause|stop|mute|resume|bondho|thamau|thamao)\b|\b(?:bondho|pause|stop|thamau|thamao|mute|resume)\s+(?:koro|koris|korish|korio)\s+na\b|\b(?:bondho|pause|stop|thamau|thamao|mute|resume)\s+(?:korisna|korishna)\b|\b(?:thamau|thamao|bondho)\s+na\b`)
+	mediaHow672         = regexp.MustCompile(`\bhow\s+(?:to|do|does|can|should|would|could|shall)\b|\b(?:kivabe|kibhabe|ki\s+vabe|ki\s+bhabe|kemon\s+kore|kemon\s+vabe|kemne|kemone|ki\s+kore)\b|\bwhat\s+does\b.*\bmean\b|\bmeaning\s+of\b|\b(?:did|have)\s+you\b|\bwhy\s+did\s+you\b|\bwhen\s+(?:will|would|can|could|do|does|did)\s+you\b|\btranslate\b|\b(?:he|she|they)\s+said\b|["“][^"”]*(?:play|chalao|bajao)[^"”]*["”]`)
+	mediaMulti672       = regexp.MustCompile(`\b(?:reminder|remind|alarm|weather|download|timer|message|khobor|news|email)\b|\btell\s+me\b|\b(?:and|ar)\s+(?:set|send|tell|show|call|text|search|open|write|read|check|bolo|dao|deo|pathao|likho|dekhao|janio|janau)\b|\b(?:then|tarpor|tar\s+pore|erpor|er\s+pore)\b|এবং[^,]*?(?:দাও|বলো|পাঠাও|জানাও|করো)|(?:^|\s)আর\s[^,]*?(?:দাও|বলো|পাঠাও|জানাও|করো|দেখাও)`)
 	mediaWeatherSong678 = regexp.MustCompile(`\bweather\s+(?:song|songs|music|video|gan)\b`)
 )
 
@@ -71,6 +76,7 @@ func mediaDisarm672(s string, play bool) bool {
 	sMulti = strings.ReplaceAll(sMulti, "আবহাওয়ার গান", "")
 	if mediaHow672.MatchString(s) || mediaMulti672.MatchString(sMulti) ||
 		containsAny379(sMulti, "কীভাবে", "কিভাবে", "কেমন করে", "কেমনভাবে",
+			"কেমনে", "কী করে", "কি করে", "অনুবাদ", "তারপর",
 			"মানে কি", "রিমাইন্ডার", "অ্যালার্ম", "টাইমার", "খবর", "মেসেজ",
 			"মনে করিয়ে", "mone koriye", "mone korie", "আবহাওয়া",
 			"abhawa", "ডাউনলোড") {
