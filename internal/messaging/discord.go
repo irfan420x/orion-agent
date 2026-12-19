@@ -368,7 +368,7 @@ func (g *DiscordGateway) runSession(ctx context.Context, handler TurnFunc) (read
 	if err := json.Unmarshal(raw, &hello); err != nil || hello.Op != 10 || hello.D.HeartbeatInterval <= 0 {
 		return false, false, fmt.Errorf("discord: expected gateway Hello, got op %d", hello.Op)
 	}
-	interval := time.Duration(hello.D.HeartbeatInterval) * time.Millisecond
+	interval := clampDiscordHeartbeatInterval(hello.D.HeartbeatInterval)
 
 	// Identify fresh or Resume the stored session.
 	g.mu.Lock()
@@ -521,6 +521,30 @@ func (g *DiscordGateway) gatewayEndpoint(ctx context.Context) (string, error) {
 		return base, nil
 	}
 	return base + "?v=10&encoding=json", nil
+}
+
+// Discord heartbeat interval bounds (discordhb634). The Hello
+// heartbeat_interval is server-controlled (~41.25s in practice);
+// clamp it in milliseconds BEFORE converting to a Duration so a
+// huge value cannot overflow int64 nanoseconds and wrap negative
+// (timer fires immediately, the ACK check closes the gateway, and
+// the reconnect loop churns), a tiny value cannot hammer
+// heartbeats, and a huge in-range value cannot disable zombie
+// detection. Pure and platform-independent; the caller still
+// rejects a non-positive interval as a malformed Hello.
+const (
+	minDiscordHeartbeatIntervalMs = 1000
+	maxDiscordHeartbeatIntervalMs = 120000
+)
+
+func clampDiscordHeartbeatInterval(ms int) time.Duration {
+	if ms < minDiscordHeartbeatIntervalMs {
+		ms = minDiscordHeartbeatIntervalMs
+	}
+	if ms > maxDiscordHeartbeatIntervalMs {
+		ms = maxDiscordHeartbeatIntervalMs
+	}
+	return time.Duration(ms) * time.Millisecond
 }
 
 func (g *DiscordGateway) heartbeatLoop(ws *discordWSConn, interval time.Duration, done chan struct{}, ackPending *atomic.Bool) {
