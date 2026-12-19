@@ -41,6 +41,14 @@ import (
 // cannot make the daemon buffer unbounded data.
 const maxDiscordMessageBytes = 1 << 20
 
+// maxDiscordMessageFrames caps frames (data + control) consumed
+// by one readMessage (fragcap637). The byte cap alone never
+// triggers on endless empty continuations or a ping flood, and
+// the pre-Hello read has no heartbeat or read deadline to break
+// the loop. A legit gateway message is one frame; 1024 still
+// allows a full-cap message in 1KiB fragments.
+const maxDiscordMessageFrames = 1024
+
 // discordCloseError is a gateway close frame: the code decides
 // fatal vs resumable in the reconnect loop.
 type discordCloseError struct {
@@ -207,7 +215,12 @@ func (c *discordWSConn) writeText(payload []byte) error {
 // *discordCloseError with the server's code.
 func (c *discordWSConn) readMessage() ([]byte, error) {
 	var msg []byte
+	frames := 0
 	for {
+		frames++
+		if frames > maxDiscordMessageFrames {
+			return nil, fmt.Errorf("discord: gateway message over %d frame cap", maxDiscordMessageFrames)
+		}
 		fin, opcode, payload, err := c.readFrame()
 		if err != nil {
 			return nil, err
