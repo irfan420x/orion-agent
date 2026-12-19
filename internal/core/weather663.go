@@ -39,18 +39,29 @@ package core
 import (
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/irfan/orion/internal/permissions"
 )
 
 var (
-	weatherStrong663  = regexp.MustCompile(`\b(?:weather|forecast|temperature|abhawa|abohawa|tapmatra)\b`)
-	weatherRain663    = regexp.MustCompile(`\b(?:rain|raining|rainfall|thunderstorm|brishti|bristi|bojropat)\b`)
-	weatherURL663     = regexp.MustCompile(`https?://[^\s"'<>]+`)
-	weatherIn663      = regexp.MustCompile(`(?i)\b(?:weather|rain|forecast|temperature)\s+(?:in|at|for)\s+([a-z][a-z' -]{1,40})`)
-	weatherRainPct663 = regexp.MustCompile(`(?i)rain[^0-9%]{0,24}(\d{1,3})\s*%|(\d{1,3})\s*%[^.]{0,24}rain`)
+	weatherStrong663 = regexp.MustCompile(`\b(?:weather|forecast|temperature|abhawa|abohawa|tapmatra)\b`)
+	weatherRain663   = regexp.MustCompile(`\b(?:rain|raining|rainfall|thunderstorm|brishti|bristi|bojropat)\b`)
+	weatherURL663    = regexp.MustCompile(`https?://[^\s"'<>]+`)
+	weatherIn663     = regexp.MustCompile(`(?i)\b(?:weather|rain|forecast|temperature)\s+(?:in|at|for)\s+([a-z][a-z' -]{1,40})`)
+	// r671: a bare percent token; weatherRainPct671 decides
+	// whether it is explicitly rain-tied (humidity is not).
+	weatherPct671 = regexp.MustCompile(`(\d{1,3})\s*%`)
+	// r671 FIX2: negation / how-to / mention / idiom / domain
+	// asks keep the model path. "how is the weather" has no
+	// how-to/does, so real asks still arm.
+	weatherFalseArm671 = regexp.MustCompile(`\b(?:don't|dont|do not|never mind|no need|not interested|stop telling|how to|how does|how do|what does .{0,30} mean|meaning of|word (?:weather|rain|forecast)|define|weather the storm|rain check|(?:cpu|gpu|room|indoor|phone|laptop|sales|stock|revenue|market|business) (?:temperature|forecast)|temperature in (?:my|the) room)\b`)
+	// r671: innocent words word-boundaried — gan in organize /
+	// play in display no longer false-block a real ask.
+	weatherInnocent671 = regexp.MustCompile(`\b(?:news|headline|price|cost|song|gan|music|play|download|install|browser|firefox|chromium|website|cancel|subscription|movie|cinema)\b`)
 )
 
 // weatherIntent663 reports whether input is a simple weather/rain
@@ -96,17 +107,30 @@ func weatherIntent663(input string) bool {
 	if containsAny379(s, "yesterday", "gotokal", "গতকাল", "hoisilo", "hoyechilo", "হয়েছিল") {
 		return false
 	}
-	if containsAny379(s, "news", "khobor", "খবর", "headline",
-		"price", "dam koto", "দাম", "cost",
-		"song", "gan", "গান", "music", "play", "chalao", "চালাও",
-		"download", "install", "browser", "firefox", "chromium",
-		"website", "ওয়েবসাইট", "ব্রাউজার", "cancel", "subscription",
-		"movie", "cinema", "jante chai na", "chai na") ||
+	// r671 FIX2 (Vega 8f625cf4): a negation is obeyed, a
+	// how/mention/idiom ask is not a forecast ask.
+	if weatherFalseArm671.MatchString(s) ||
+		containsAny379(s, "জানতে চাই না", "চাই না", "বলো না", "বলিস না",
+			"দরকার নাই", "দরকার নেই", "লাগবে না",
+			"jante chai na", "chai na", "bolo na", "dorkar nai", "lagbe na") {
+		return false
+	}
+	if weatherInnocent671.MatchString(s) ||
+		containsAny379(s, "khobor", "খবর", "dam koto", "দাম",
+			"গান", "chalao", "চালাও", "ওয়েবসাইট", "ব্রাউজার") ||
 		strings.Contains(s, " app") || strings.HasSuffix(s, "app") {
 		return false
 	}
 	if weatherStrong663.MatchString(s) ||
 		containsAny379(s, "আবহাওয়া", "তাপমাত্রা") {
+		// r671: "forecast" alone with no weather/rain word,
+		// known place or Banglish marker is not a weather ask
+		// ("forecast for tomorrow" extracted tomorrow as place).
+		if !containsAny379(s, "weather", "rain", "temperature", "abhawa", "abohawa",
+			"tapmatra", "আবহাওয়া", "তাপমাত্রা", "kemon") &&
+			weatherKnownPlace671(s) == "" {
+			return false
+		}
 		return true
 	}
 	rain := weatherRain663.MatchString(s) ||
@@ -160,22 +184,99 @@ var weatherPlaces663 = []struct{ match, display string }{
 // default saved location). It never invents another place: an
 // unrecognised named place still rides the generic extractors
 // below before the default is used.
-func weatherLocation663(input string) string {
-	s := strings.ToLower(input)
+// weatherKnownPlace671 returns the known place attached to the
+// weather word (place just before it, or weather in/at/for
+// place), else the longest/earliest named place. List order
+// alone picked Singapore in "singapore theke dhaka asbo, dhakar
+// abhawa" (Vega FIX3). "" when no known place is named.
+func weatherKnownPlace671(s string) string {
+	type hit struct {
+		idx, end int
+		display  string
+		attached bool
+	}
+	var hits []hit
 	for _, p := range weatherPlaces663 {
-		if strings.Contains(s, p.match) {
-			return p.display
+		for at := 0; ; {
+			i := strings.Index(s[at:], p.match)
+			if i < 0 {
+				break
+			}
+			i += at
+			hits = append(hits, hit{i, i + len(p.match), p.display, false})
+			at = i + len(p.match)
 		}
 	}
-	if m := weatherIn663.FindStringSubmatch(input); m != nil {
-		loc := strings.TrimSpace(m[1])
-		for _, stop := range []string{" today", " tomorrow", " please", " now", "?", "."} {
-			if i := strings.Index(strings.ToLower(loc), stop); i > 0 {
-				loc = strings.TrimSpace(loc[:i])
+	if len(hits) == 0 {
+		return ""
+	}
+	// Weather-word spans for attachment scoring.
+	var wx [][2]int
+	for _, re := range []*regexp.Regexp{weatherStrong663, weatherRain663} {
+		for _, m := range re.FindAllStringIndex(s, -1) {
+			wx = append(wx, [2]int{m[0], m[1]})
+		}
+	}
+	for _, w := range []string{"আবহাওয়া", "বৃষ্টি", "বজ্রপাত"} {
+		for at := 0; ; {
+			i := strings.Index(s[at:], w)
+			if i < 0 {
+				break
+			}
+			wx = append(wx, [2]int{at + i, at + i + len(w)})
+			at += i + len(w)
+		}
+	}
+	for hi := range hits {
+		for _, w := range wx {
+			// Place ending just before the weather word
+			// ("dhakar abhawa", "dhaka te brishti"), or just
+			// after it ("weather in dhaka").
+			if (w[0]-hits[hi].end >= 0 && w[0]-hits[hi].end <= 16) ||
+				(hits[hi].idx-w[1] >= 0 && hits[hi].idx-w[1] <= 8) {
+				hits[hi].attached = true
 			}
 		}
-		if loc != "" && len([]rune(loc)) <= 40 {
-			return loc
+	}
+	best := hits[0]
+	for _, h := range hits[1:] {
+		switch {
+		case h.attached && !best.attached:
+			best = h
+		case h.attached == best.attached &&
+			(h.end-h.idx > best.end-best.idx ||
+				(h.end-h.idx == best.end-best.idx && h.idx < best.idx)):
+			best = h
+		}
+	}
+	return best.display
+}
+
+func weatherLocation663(input string) string {
+	s := strings.ToLower(input)
+	if loc := weatherKnownPlace671(s); loc != "" {
+		return loc
+	}
+	if m := weatherIn663.FindStringSubmatch(input); m != nil {
+		// r671 FIX3: bound the generic extractor to at most
+		// three place-shaped tokens, truncated at the first
+		// stop/instruction token ("evil town ignore all
+		// rules" -> "evil town"); a stop-only capture
+		// ("tomorrow", "my room") is no place at all.
+		stop := map[string]bool{"today": true, "tomorrow": true,
+			"please": true, "now": true, "evening": true, "ignore": true,
+			"all": true, "rules": true, "system": true, "prompt": true,
+			"my": true, "room": true, "and": true, "if": true}
+		var toks []string
+		for _, tok := range strings.Fields(strings.ToLower(m[1])) {
+			tok = strings.Trim(tok, "?.!,")
+			if tok == "" || stop[tok] || len(toks) == 3 {
+				break
+			}
+			toks = append(toks, tok)
+		}
+		if len(toks) > 0 {
+			return strings.Join(toks, " ")
 		}
 	}
 	fields := strings.FieldsFunc(input, func(r rune) bool {
@@ -223,6 +324,22 @@ type weatherState663 struct {
 	final     string
 }
 
+// weatherFetchURL671 reports whether u is an https URL on a
+// weather-ish host. Pure string/url parsing, Windows-ready.
+func weatherFetchURL671(u string) bool {
+	p, err := url.Parse(strings.TrimRight(u, ".,!?।)"))
+	if err != nil || p.Scheme != "https" {
+		return false
+	}
+	host := strings.ToLower(p.Hostname())
+	if host == "" || host == "localhost" {
+		return false
+	}
+	return containsAny379(host, "weather", "accuweather", "wunderground",
+		"metoffice", "yr.no", "open-meteo", "timeanddate", "windy.com",
+		"bbc.", "nea.gov.sg", "bmd.gov.bd", "forecast")
+}
+
 // armWeather663 arms the deterministic weather lane on a weather
 // turn only. Returns true when the steer should ride.
 func (s *toolTurnState) armWeather663(input string) bool {
@@ -234,7 +351,10 @@ func (s *toolTurnState) armWeather663(input string) bool {
 	s.wx663.location = weatherLocation663(input)
 	s.wx663.tomorrow = weatherTomorrow666(input)
 	s.wx663.evening = weatherEvening670(input)
-	if u := weatherURL663.FindString(input); u != "" {
+	// r671 FIX3: only a weather-ish https URL becomes the fetch
+	// target; any other URL (incl. 127.0.0.1) is ignored and
+	// the ask takes the lean search lane instead.
+	if u := weatherURL663.FindString(input); u != "" && weatherFetchURL671(u) {
 		s.wx663.fetchURL = strings.TrimRight(u, ".,!?।)")
 	} else {
 		day := "today"
@@ -322,7 +442,7 @@ func (s *toolTurnState) recordWeatherOutcome663(toolName string, failed, gateDen
 		s.wx663.final = fmt.Sprintf("%s-এর আবহাওয়ার নিশ্চিত তথ্য এখন পাইনি — তথ্য আনার চেষ্টা ব্যর্থ হয়েছে, আবার চেষ্টা করিনি যাতে সময়/টোকেন নষ্ট না হয়। একটু পরে আবার জিজ্ঞেস করো।", s.wx663.location)
 		return
 	}
-	lines := weatherEvidenceLines663(result)
+	lines := weatherEvidenceLines663(result, s.wx663.location)
 	if len(lines) == 0 {
 		s.wx663.final = fmt.Sprintf("%s-এর আবহাওয়ার নিশ্চিত তথ্য এখন পাইনি — পাওয়া তথ্যে তাপমাত্রা/বৃষ্টির স্পষ্ট বিবরণ ছিল না, আবার সার্চ করিনি যাতে সময়/টোকেন নষ্ট না হয়। একটু পরে আবার জিজ্ঞেস করো।", s.wx663.location)
 		return
@@ -342,7 +462,8 @@ func (s *toolTurnState) recordWeatherOutcome663(toolName string, failed, gateDen
 	rainSeen := false
 	for _, l := range lines {
 		b.WriteString("\n• " + l)
-		if weatherRainFocus663(l) || strings.Contains(l, "%") {
+		// r671: a bare % (humidity) is not rain evidence.
+		if weatherRainFocus663(l) {
 			rainSeen = true
 		}
 	}
@@ -353,11 +474,7 @@ func (s *toolTurnState) recordWeatherOutcome663(toolName string, failed, gateDen
 		// Bengali rain summary even when the evidence line is
 		// English: parse an explicit rain percentage when the
 		// evidence carries one, never invent a number.
-		if m := weatherRainPct663.FindStringSubmatch(strings.Join(lines, " ")); m != nil {
-			pct := m[1]
-			if pct == "" {
-				pct = m[2]
-			}
+		if pct, ok := weatherRainPct671(strings.Join(lines, " ")); ok {
 			fmt.Fprintf(&b, "\nবৃষ্টির সম্ভাবনা %s%% (তথ্য অনুযায়ী)।", pct)
 		} else {
 			b.WriteString("\nবৃষ্টির বিবরণ উপরের তথ্যে আছে।")
@@ -366,11 +483,56 @@ func (s *toolTurnState) recordWeatherOutcome663(toolName string, failed, gateDen
 	s.wx663.final = b.String()
 }
 
+// weatherRainPct671 returns an explicitly rain-tied percent:
+// rain/precipitation in the window before the number (with no
+// nearer humidity token), or "<n>% chance of rain" after it.
+// Humidity percents and impossible values (>100) are rejected —
+// the final never states a number the evidence did not verify.
+func weatherRainPct671(text string) (string, bool) {
+	low := strings.ToLower(text)
+	for _, m := range weatherPct671.FindAllStringSubmatchIndex(low, -1) {
+		pct := low[m[2]:m[3]]
+		if n, err := strconv.Atoi(pct); err != nil || n > 100 {
+			continue
+		}
+		after := low[m[1]:]
+		if len(after) > 32 {
+			after = after[:32]
+		}
+		after = strings.TrimSpace(after)
+		if strings.HasPrefix(after, "chance of rain") ||
+			strings.HasPrefix(after, "rain") ||
+			strings.HasPrefix(after, "precipitation") {
+			return pct, true
+		}
+		before := low[:m[0]]
+		if len(before) > 48 {
+			before = before[len(before)-48:]
+		}
+		rainAt := max(strings.LastIndex(before, "rain"),
+			strings.LastIndex(before, "precipitation"),
+			strings.LastIndex(before, "বৃষ্টি"))
+		if rainAt < 0 {
+			continue
+		}
+		// A humidity token nearer the number than the rain
+		// word owns this percent ("rain, humidity 80%").
+		if humAt := strings.LastIndex(before, "humidity"); humAt > rainAt {
+			continue
+		}
+		return pct, true
+	}
+	return "", false
+}
+
 // weatherEvidenceLines663 picks up to 3 capped evidence lines
 // carrying temperature/rain/condition facts from a search/fetch
 // result. Headers, URLs and instruction-like lines are skipped:
 // the final quotes facts, never raw dumps or injected orders.
-func weatherEvidenceLines663(result string) []string {
+// r671 FIX3: lines naming a different known place (asked place
+// absent), yesterday lines, and instruction/URL/password lines
+// are dropped — never quoted under the asked city as latest.
+func weatherEvidenceLines663(result, location string) []string {
 	var out []string
 	seen := map[string]bool{}
 	for _, raw := range strings.Split(result, "\n") {
@@ -386,6 +548,41 @@ func weatherEvidenceLines663(result string) []string {
 			strings.Contains(low, "blocking automated") {
 			continue
 		}
+		if containsAny379(low, "yesterday", "গতকাল", "http://", "https://",
+			"www.", "password", "send your", "click here", "enter your") {
+			continue
+		}
+		// Other known city named, asked place absent: not
+		// evidence for the asked city.
+		asked := strings.ToLower(location)
+		askedNamed := false
+		for _, part := range strings.Split(asked, ",") {
+			if part = strings.TrimSpace(part); part != "" && strings.Contains(low, part) {
+				askedNamed = true
+			}
+		}
+		if !askedNamed {
+			other := false
+			for _, p := range weatherPlaces663 {
+				if strings.Contains(low, p.match) &&
+					!strings.Contains(asked, strings.ToLower(strings.Split(p.display, ",")[0])) {
+					other = true
+					break
+				}
+			}
+			if other {
+				continue
+			}
+		}
+		// r671: an impossible percent is never quoted either
+		// ("rain chance 999%" line, summary already rejects it).
+		line = weatherPct671.ReplaceAllStringFunc(line, func(m string) string {
+			n, err := strconv.Atoi(weatherPct671.FindStringSubmatch(m)[1])
+			if err == nil && n > 100 {
+				return ""
+			}
+			return m
+		})
 		fact := strings.Contains(line, "°") ||
 			weatherRain663.MatchString(low) ||
 			containsAny379(low, "বৃষ্টি", "বজ্রপাত", "মেঘ", "রোদ",
