@@ -391,7 +391,7 @@ func validateNavigateChain379b(a Args, seen map[string]bool) error {
 
 func hasControl(s string) bool {
 	for _, r := range s {
-		if r < 0x20 || r == 0x7f {
+		if r < 0x20 || (r >= 0x7f && r <= 0x9f) { // fmtcap641 C1 parity with launchargs
 			return true
 		}
 	}
@@ -405,7 +405,7 @@ func hasValueControl325b(s string) bool {
 		if r == '\n' || r == '\t' {
 			continue
 		}
-		if r < 0x20 || r == 0x7f {
+		if r < 0x20 || (r >= 0x7f && r <= 0x9f) { // fmtcap641 C1 parity with launchargs
 			return true
 		}
 	}
@@ -626,7 +626,14 @@ func hasAmbiguousFormat(s string) bool {
 		switch {
 		case r >= 0x202a && r <= 0x202e, r >= 0x2066 && r <= 0x2069,
 			r == 0x200e, r == 0x200f, r == 0x061c, r == 0x2028,
-			r == 0x2029, r == 0xfeff, r == 0x00ad:
+			r == 0x2029, r == 0xfeff, r == 0x00ad,
+			// fmtcap641: remaining invisible format runes
+			// (Vega launchfmt625 residual), identical set in
+			// launchargs.hasControl.
+			r == 0x200b, r == 0x2060, r >= 0x206a && r <= 0x206f,
+			r == 0x180e, r >= 0xe0000 && r <= 0xe007f,
+			r >= 0xfff9 && r <= 0xfffb, r == 0x034f,
+			r == 0x115f, r == 0x1160, r == 0x17b4, r == 0x17b5:
 			return true
 		}
 	}
