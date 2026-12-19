@@ -33,8 +33,22 @@ package core
 // the state — but deterministicVerifyFinal655 lets the
 // force-final/over-budget paths deliver the honest FAIL
 // verdict instead of a Title final or a ceiling error.
+//
+// r660 verifyauth660 (Vega e227f2fc residuals 2+3): the
+// verdict must also be AUTHENTICATED and UNSUPERSEDED.
+// Both finals consider only the newest tool result of the
+// turn — any later tool result invalidates an older
+// verdict, so force-final can never claim a stale
+// verification after the model acted on. And that result's
+// ToolCallID must bind to assistant tool call(s) in the
+// same turn that are all browser action=verify: a
+// verdict-shaped first line from another tool, a
+// non-verify action, or an unbound result is spoof, never
+// evidence. Unbound/legacy results fail closed to the
+// provider final path.
 
 import (
+	"encoding/json"
 	"strings"
 
 	"github.com/irfan/orion/internal/model"
@@ -73,25 +87,70 @@ func anchoredVerifyVerdict655(content string) (verdict string, pass, ok bool) {
 	return "", false, false
 }
 
-// turnToolResults655 returns this turn's tool results,
-// newest last. Soft-budget notices (user-role, appended
-// after tool evidence) are stripped first so turn scoping
-// does not cut the evidence away (providerfinal448).
-func turnToolResults655(msgs []model.Message) []string {
+// turnMessages660 returns this turn's messages (after the
+// last user message). Soft-budget notices (user-role,
+// appended after tool evidence) are stripped first so turn
+// scoping does not cut the evidence away
+// (providerfinal448).
+func turnMessages660(msgs []model.Message) []model.Message {
 	msgs = stripSoftBudgetNotices(msgs)
 	for i := len(msgs) - 1; i >= 0; i-- {
 		if msgs[i].Role == "user" {
-			msgs = msgs[i+1:]
-			break
+			return msgs[i+1:]
 		}
 	}
-	var out []string
-	for _, m := range msgs {
+	return msgs
+}
+
+// isVerifyAction660 reports whether browser tool-call
+// arguments request the verify action. Unparseable or
+// action-less arguments are not a verify call.
+func isVerifyAction660(arguments string) bool {
+	var args struct {
+		Action string `json:"action"`
+	}
+	return json.Unmarshal([]byte(arguments), &args) == nil && args.Action == "verify"
+}
+
+// authenticatedLatestVerdict660 extracts the verdict only
+// when the newest tool result of the turn is an anchored
+// VERIFY verdict produced by the browser verify executor:
+// its ToolCallID must match assistant tool call(s) earlier
+// in the same turn, and every match must be browser
+// action=verify. A superseded verdict (any later tool
+// result), an unbound result, or a verdict-shaped line
+// from another source returns ok=false.
+func authenticatedLatestVerdict660(msgs []model.Message) (verdict string, pass, ok bool) {
+	turn := turnMessages660(msgs)
+	last := -1
+	for i, m := range turn {
 		if m.Role == "tool" {
-			out = append(out, m.Content)
+			last = i
 		}
 	}
-	return out
+	if last < 0 || turn[last].ToolCallID == "" {
+		return "", false, false
+	}
+	verdict, pass, ok = anchoredVerifyVerdict655(turn[last].Content)
+	if !ok {
+		return "", false, false
+	}
+	matches := 0
+	for _, m := range turn[:last] {
+		for _, tc := range m.ToolCalls {
+			if tc.ID != turn[last].ToolCallID {
+				continue
+			}
+			matches++
+			if tc.Name != "browser" || !isVerifyAction660(tc.Arguments) {
+				return "", false, false
+			}
+		}
+	}
+	if matches == 0 {
+		return "", false, false
+	}
+	return verdict, pass, true
 }
 
 func verifyFinalText655(verdict string, pass bool) string {
@@ -103,15 +162,12 @@ func verifyFinalText655(verdict string, pass bool) string {
 }
 
 // latestVerifyPassFinal655 is the terminal PASS final: only
-// when the newest tool result this turn is an anchored
+// when the newest tool result this turn is an authenticated
 // VERIFY PASS. A superseded PASS (later tool result), a
-// FAIL, or a stale previous-turn PASS returns "".
+// FAIL, an unauthenticated source, or a stale previous-turn
+// PASS returns "".
 func latestVerifyPassFinal655(msgs []model.Message) string {
-	results := turnToolResults655(msgs)
-	if len(results) == 0 {
-		return ""
-	}
-	verdict, pass, ok := anchoredVerifyVerdict655(results[len(results)-1])
+	verdict, pass, ok := authenticatedLatestVerdict660(msgs)
 	if !ok || !pass {
 		return ""
 	}
@@ -119,14 +175,15 @@ func latestVerifyPassFinal655(msgs []model.Message) string {
 }
 
 // deterministicVerifyFinal655 is the force-final delivery:
-// the newest anchored verdict this turn (PASS or FAIL),
-// honest either way. "" when no verdict is in hand.
+// the authenticated verdict only when it is still the
+// newest tool result this turn (PASS or FAIL), honest
+// either way. A superseded or unauthenticated verdict
+// returns "" — force-final never claims a stale or spoofed
+// verification.
 func deterministicVerifyFinal655(msgs []model.Message) string {
-	results := turnToolResults655(msgs)
-	for i := len(results) - 1; i >= 0; i-- {
-		if verdict, pass, ok := anchoredVerifyVerdict655(results[i]); ok {
-			return verifyFinalText655(verdict, pass)
-		}
+	verdict, pass, ok := authenticatedLatestVerdict660(msgs)
+	if !ok {
+		return ""
 	}
-	return ""
+	return verifyFinalText655(verdict, pass)
 }

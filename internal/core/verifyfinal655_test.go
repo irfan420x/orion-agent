@@ -21,8 +21,8 @@ import (
 func verifyMsgs655(toolText string) []model.Message {
 	return []model.Message{
 		{Role: "user", Content: "cancel my spotify premium"},
-		{Role: "assistant", Content: "", ToolCalls: []model.ToolCall{{ID: "c1", Name: "browser"}}},
-		{Role: "tool", Content: toolText},
+		{Role: "assistant", Content: "", ToolCalls: []model.ToolCall{{ID: "c1", Name: "browser", Arguments: `{"action":"verify","expect_origin":"https://www.spotify.com","text":"Free"}`}}},
+		{Role: "tool", Content: toolText, ToolCallID: "c1"},
 	}
 }
 
