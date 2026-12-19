@@ -149,6 +149,10 @@ type toolTurnState struct {
 	// call count (invalidargs594.go); any non-failed outcome
 	// resets it.
 	invalidArgs594 int
+	// deniedCalls596 is the r596 consecutive denied call
+	// count (deniedcall596.go); any non-failed outcome
+	// resets it.
+	deniedCalls596 int
 }
 
 // FailLoopError stops a turn whose model kept retrying an
@@ -214,6 +218,13 @@ type FailLoopError struct {
 	// identical-call/same-error guards. Attempts is how many
 	// consecutive invalid-args calls preceded the stop.
 	InvalidArgs594 bool
+	// DeniedCall596 marks the r596 stop: consecutive tool
+	// calls refused by the security denylist / policy
+	// (typed ToolError kind "denied", never executed)
+	// reached the threshold with varying denied payloads
+	// evading the identical-call/same-error guards. Attempts
+	// is how many consecutive denied calls preceded the stop.
+	DeniedCall596 bool
 }
 
 func (e *FailLoopError) Error() string {
@@ -247,6 +258,10 @@ func (e *FailLoopError) Error() string {
 	}
 	if e.InvalidArgs594 {
 		return fmt.Sprintf("core: stopped an invalid-args loop: %d consecutive tool calls failed argument validation and never executed (last from tool %q); last failure: %s — fix the argument values to match the tool schema, change the approach, or ask the owner how to proceed",
+			e.Attempts, e.Tool, e.LastError)
+	}
+	if e.DeniedCall596 {
+		return fmt.Sprintf("core: stopped a denied-call loop: %d consecutive tool calls were refused by policy and never executed (last from tool %q); last failure: %s — do not retry denied actions with varied payloads, change the approach, or ask the owner how to proceed",
 			e.Attempts, e.Tool, e.LastError)
 	}
 	if e.SameError {

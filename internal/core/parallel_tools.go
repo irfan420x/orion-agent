@@ -637,6 +637,9 @@ func (a *Agent) executeToolWave(ctx context.Context, step int, wave []model.Tool
 			// r594: fold schema-invalid outcome (typed flag,
 			// never text-sniffed) into the invalid-args breaker.
 			state.recordInvalidArgs594(p.tc.Name, p.invalidArgs594, p.failed, p.result.Text)
+			// r596: fold denied outcome (typed flag, never
+			// text-sniffed) into the denied-call breaker.
+			state.recordDeniedCall596(p.tc.Name, p.denied596, p.failed, p.result.Text)
 			// r416: fold type/click leg outcome (success or gate
 			// denial = legs done/terminal) for synth completion
 			// and the reserve chain exemption.

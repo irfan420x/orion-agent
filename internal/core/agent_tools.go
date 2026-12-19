@@ -137,8 +137,14 @@ type preparedToolCall struct {
 	// sniffing) for the r594 invalid-args breaker fold at
 	// finalisation. Non-JSON-object arguments stay r592's.
 	invalidArgs594 bool
-	done           bool
-	executed       bool
+	// denied596 marks a never-executed policy-denied failure
+	// (typed ToolError kind "denied" at execution, never
+	// result-text sniffing) for the r596 denied-call breaker
+	// fold at finalisation. Owner gate denial (gateDenied)
+	// is a separate prepare-phase path and never sets this.
+	denied596 bool
+	done      bool
+	executed  bool
 	// approvedCtx is the ctx Gate.Check returned (D6): ctx plus
 	// the bound egress identity for an approved detected form.
 	// Prepare-phase hooks/journal run under it directly; the
@@ -394,6 +400,9 @@ func (a *Agent) executePreparedToolCall(ctx context.Context, p *preparedToolCall
 			p.invalidArgs594 = true
 		}
 		if errors.As(err, &toolErr) && toolErr.Kind == "denied" {
+			// r596: typed never-executed denied signal for
+			// the denied-call breaker (deniedcall596.go).
+			p.denied596 = true
 			a.logf("tool %q denied: %v", tc.Name, err)
 		} else {
 			a.logf("tool %q failed: %v", tc.Name, err)
