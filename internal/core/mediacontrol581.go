@@ -46,7 +46,7 @@ var (
 // the steer; a false negative keeps today's tool_search path.
 func mediaControlIntent581(input string) bool {
 	s := strings.ToLower(input)
-	if containsAny379(s, "lyrics", "লিরিক") {
+	if containsAny379(s, "lyrics", "লিরিক") || mediaDisarm672(s, false) {
 		return false
 	}
 	verb := mediaControlVerb581.MatchString(s) ||

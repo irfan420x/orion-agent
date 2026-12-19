@@ -35,6 +35,41 @@ var (
 	mediaVerb580 = regexp.MustCompile(`\b(?:chalao|chalaw|bajao|bajaw|lagao|shunao|shonaw|play)\b`)
 )
 
+// r672 media672: negation/how/mention/multi-intent guard.
+// Root cause: mediaPlayIntent580 armed the deterministic chain
+// (armMediaChain583 -> mediafinal623 final ends the turn) on
+// any play-verb+media-noun, so "don't play a song", "how to
+// play a song on youtube" and "play a song and set a reminder"
+// hijacked the turn / dropped the second leg — the false-arm
+// class Vega 8f625cf4 FIX2 caught in weather663. Pure core.
+// Verb-specific negation: "gan chalao, bondho korio na" still
+// plays; Banglish urging "chalao na" is pleading, not negation
+// (negation is chalio/korio na), so bare "na" never disarms.
+var (
+	mediaNegPlay672    = regexp.MustCompile(`\b(?:don't|do not|dont|never)\s+(?:\w+\s+){0,2}?(?:play|chalao|bajao|lagao|shunao)\b|\bno\s+(?:song|songs|music|gan)\b|\b(?:chalio|bajio|lagio|shunio)\s+na\b|\bplay\s+korio\s+na\b|\bshunte\s+chai\s+na\b`)
+	mediaNegControl672 = regexp.MustCompile(`\b(?:don't|do not|dont|never)\s+(?:\w+\s+){0,2}?(?:pause|stop|mute|resume|bondho|thamau)\b|\b(?:bondho|pause|stop|thamau)\s+korio\s+na\b`)
+	mediaHow672        = regexp.MustCompile(`\bhow\s+(?:to|do|does|can)\b|\b(?:kivabe|kibhabe)\b|\bwhat\s+does\b.*\bmean\b|\bmeaning\s+of\b|^\s*(?:did|have)\s+you\b|\bwhy\s+did\s+you\b`)
+	mediaMulti672      = regexp.MustCompile(`\b(?:reminder|remind|alarm|weather|download)\b`)
+)
+
+// mediaDisarm672 reports whether a media-shaped ask must keep
+// the model path instead of the deterministic chain/steer.
+func mediaDisarm672(s string, play bool) bool {
+	if mediaHow672.MatchString(s) ||
+		containsAny379(s, "কীভাবে", "কিভাবে", "মানে কি", "রিমাইন্ডার",
+			"মনে করিয়ে", "mone koriye", "mone korie", "আবহাওয়া",
+			"abhawa", "ডাউনলোড") {
+		return true
+	}
+	if play {
+		return mediaNegPlay672.MatchString(s) || mediaMulti672.MatchString(s) ||
+			containsAny379(s, "চালিও না", "বাজিও না", "চালাতে হবে না",
+				"বাজাতে হবে না", "শুনতে চাই না", "গান চাই না")
+	}
+	return mediaNegControl672.MatchString(s) ||
+		containsAny379(s, "বন্ধ করো না", "থামিও না", "বন্ধ কোরো না")
+}
+
 // mediaPlayIntent580 reports whether input asks to play media
 // (a song/music/video, typically on YouTube), as opposed to
 // asking about, writing, or downloading it. Narrow on purpose:
@@ -42,7 +77,7 @@ var (
 // a false negative keeps today's tool_search path.
 func mediaPlayIntent580(input string) bool {
 	s := strings.ToLower(input)
-	if containsAny379(s, "lyrics", "লিরিক") {
+	if containsAny379(s, "lyrics", "লিরিক") || mediaDisarm672(s, true) {
 		return false
 	}
 	verb := mediaVerb580.MatchString(s) ||
