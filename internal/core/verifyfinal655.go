@@ -112,6 +112,96 @@ func isVerifyAction660(arguments string) bool {
 	return json.Unmarshal([]byte(arguments), &args) == nil && args.Action == "verify"
 }
 
+// chainAssert683 extracts expect_origin + the final
+// assert_text target from browser chain arguments
+// (chainverify682: assert_text last leg only). Anything
+// else — no assert leg, assert not last, unparseable —
+// is not a chain-verify call.
+func chainAssert683(arguments string) (origin, target string, ok bool) {
+	var args struct {
+		Action       string                       `json:"action"`
+		ExpectOrigin string                       `json:"expect_origin"`
+		Steps        []map[string]json.RawMessage `json:"steps"`
+	}
+	if json.Unmarshal([]byte(arguments), &args) != nil ||
+		args.Action != "chain" || args.ExpectOrigin == "" || len(args.Steps) == 0 {
+		return "", "", false
+	}
+	for i, step := range args.Steps {
+		raw, isAssert := step["assert_text"]
+		if !isAssert {
+			continue
+		}
+		if i != len(args.Steps)-1 || len(step) != 1 ||
+			json.Unmarshal(raw, &target) != nil {
+			return "", "", false
+		}
+	}
+	target = strings.TrimSpace(target)
+	if target == "" {
+		return "", "", false
+	}
+	return args.ExpectOrigin, target, true
+}
+
+// anchoredChainVerdict683 extracts the verdict from a
+// chain result's first line (chainverify682 finish shape):
+// "Browser session (<engine>): chain on <origin>: N/N legs
+// done. ... <verdict>" with the exact verifyState650
+// template for origin+target as the line SUFFIX. Suffix
+// anchoring is the spoof defence: page-supplied click
+// labels and dialog text ride earlier in the line and can
+// carry verdict-shaped strings, but only the executor's
+// verdict ends the line; a stopped chain appends
+// stop/steer/pending text instead, and incomplete legs
+// (N<M) never count. A target the executor sanitised
+// differently fails the exact suffix and fails closed to
+// the provider final.
+func anchoredChainVerdict683(content, origin, target string) (verdict string, pass, ok bool) {
+	line, afterBegin, _ := strings.Cut(content, "\n")
+	line = strings.TrimSpace(line)
+	if line == externalBegin655 {
+		line, _, _ = strings.Cut(afterBegin, "\n")
+		line = strings.TrimSpace(line)
+	}
+	if !strings.HasPrefix(line, "Browser session (") {
+		return "", false, false
+	}
+	rest := line[len("Browser session ("):]
+	engine, tail, found := strings.Cut(rest, "): ")
+	if !found || engine == "" || strings.ContainsAny(engine, " \t") {
+		return "", false, false
+	}
+	head := "chain on " + origin + ": "
+	if !strings.HasPrefix(tail, head) {
+		return "", false, false
+	}
+	legs, _, found := strings.Cut(tail[len(head):], " legs done.")
+	if !found {
+		return "", false, false
+	}
+	done, total, found := strings.Cut(legs, "/")
+	if !found || done == "" || done != total {
+		return "", false, false
+	}
+	for _, c := range done {
+		if c < '0' || c > '9' {
+			return "", false, false
+		}
+	}
+	passSuffix := "VERIFY PASS: page on " + origin + " shows \"" + target +
+		"\" (deterministic evidence match, not a model claim)."
+	failSuffix := "VERIFY FAIL: expected state \"" + target + "\" NOT verified on " + origin +
+		" — page evidence does not show it; do not claim success, snapshot and check what state the page is actually in."
+	switch {
+	case strings.HasSuffix(line, " "+passSuffix):
+		return passSuffix, true, true
+	case strings.HasSuffix(line, " "+failSuffix):
+		return failSuffix, false, true
+	}
+	return "", false, false
+}
+
 // authenticatedLatestVerdict660 extracts the verdict only
 // when the newest tool result of the turn is an anchored
 // VERIFY verdict produced by the browser verify executor:
@@ -120,6 +210,16 @@ func isVerifyAction660(arguments string) bool {
 // action=verify. A superseded verdict (any later tool
 // result), an unbound result, or a verdict-shaped line
 // from another source returns ok=false.
+//
+// r683 chainfinal683: the chain assert leg
+// (chainverify682) is the second authenticated source —
+// every bound match must be browser action=chain ending
+// in assert_text with one agreed expect_origin+target,
+// and the result must carry that exact verdict as its
+// first-line suffix (anchoredChainVerdict683). Mixing
+// verify and chain matches, or any other source, fails
+// closed. PASS terminal / FAIL recoverable semantics are
+// unchanged for both sources.
 func authenticatedLatestVerdict660(msgs []model.Message) (verdict string, pass, ok bool) {
 	turn := turnMessages660(msgs)
 	last := -1
@@ -131,26 +231,38 @@ func authenticatedLatestVerdict660(msgs []model.Message) (verdict string, pass, 
 	if last < 0 || turn[last].ToolCallID == "" {
 		return "", false, false
 	}
-	verdict, pass, ok = anchoredVerifyVerdict655(turn[last].Content)
-	if !ok {
-		return "", false, false
-	}
-	matches := 0
+	matches, verifyMatches := 0, 0
+	origin, target := "", ""
 	for _, m := range turn[:last] {
 		for _, tc := range m.ToolCalls {
 			if tc.ID != turn[last].ToolCallID {
 				continue
 			}
 			matches++
-			if tc.Name != "browser" || !isVerifyAction660(tc.Arguments) {
+			if tc.Name != "browser" {
 				return "", false, false
 			}
+			if isVerifyAction660(tc.Arguments) {
+				verifyMatches++
+				continue
+			}
+			o, tg, cok := chainAssert683(tc.Arguments)
+			if !cok || (origin != "" && (o != origin || tg != target)) {
+				return "", false, false
+			}
+			origin, target = o, tg
 		}
 	}
 	if matches == 0 {
 		return "", false, false
 	}
-	return verdict, pass, true
+	if verifyMatches == matches {
+		return anchoredVerifyVerdict655(turn[last].Content)
+	}
+	if verifyMatches != 0 {
+		return "", false, false
+	}
+	return anchoredChainVerdict683(turn[last].Content, origin, target)
 }
 
 func verifyFinalText655(verdict string, pass bool) string {
