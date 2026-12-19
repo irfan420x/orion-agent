@@ -65,8 +65,8 @@ func (t *browserTool) browserChain652(ctx context.Context, conn browserSessionCo
 		// approved origin only — never the moved-to page).
 		loc, err := conn.currentURL(ctx)
 		if err != nil {
-			return "", t.sessionError("execution",
-				"chain leg %d/%d: current page URL could not be read via %s; leg NOT performed; snapshot again", i+1, len(a.Steps652), conn.engine())
+			return "", chainFail668(t.sessionError("execution",
+				"chain leg %d/%d: current page URL could not be read via %s; leg NOT performed; snapshot again", i+1, len(a.Steps652), conn.engine()), a.Steps652, done)
 		}
 		if origin, oerr := browserargs.OriginOf(loc); oerr != nil || origin != a.ExpectOrigin {
 			return finish(fmt.Sprintf(" Leg %d/%d and later NOT performed: tab moved off the approved origin %s.", i+1, len(a.Steps652), a.ExpectOrigin))
@@ -88,10 +88,10 @@ func (t *browserTool) browserChain652(ctx context.Context, conn browserSessionCo
 				if errors.As(err, &te) && te.Kind == "denied" {
 					return finish(fmt.Sprintf(" Leg %d/%d click NOT performed: %v; later legs not attempted.", i+1, len(a.Steps652), te.Err))
 				}
-				return "", err
+				return "", chainUnknown668(err, a.Steps652, done, i)
 			}
 			if err := settle(); err != nil {
-				return "", t.sessionError("execution", "%v", err)
+				return "", chainUnknown668(t.sessionError("execution", "%v", err), a.Steps652, done, i)
 			}
 			stillLoading, _ := browserChainWait383b(ctx, conn, loc)
 			label := sanitizeSessionField(res.Text, 80)
@@ -113,12 +113,12 @@ func (t *browserTool) browserChain652(ctx context.Context, conn browserSessionCo
 			}
 			if err := conn.navigate(ctx, leg.Target); err != nil {
 				if browserNavigateMayHaveLanded(err) {
-					return "", browserNavigateMayHaveLandedError(conn.engine(), leg.Target, err)
+					return "", chainUnknown668(browserNavigateMayHaveLandedError(conn.engine(), leg.Target, err), a.Steps652, done, i)
 				}
-				return "", t.sessionError("execution", "chain leg %d/%d navigate via %s: %v", i+1, len(a.Steps652), conn.engine(), err)
+				return "", chainFail668(t.sessionError("execution", "chain leg %d/%d navigate via %s: %v", i+1, len(a.Steps652), conn.engine(), err), a.Steps652, done)
 			}
 			if err := settle(); err != nil {
-				return "", t.sessionError("execution", "%v", err)
+				return "", chainUnknown668(t.sessionError("execution", "%v", err), a.Steps652, done, i)
 			}
 			stillLoading, _ := browserChainWait383b(ctx, conn, loc)
 			fmt.Fprintf(&verdict, " leg %d/%d navigated %s.", i+1, len(a.Steps652), stripURLSecrets(leg.Target))

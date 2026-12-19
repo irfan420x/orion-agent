@@ -11,6 +11,7 @@ package tools
 // moved-to origin; navigate targets are secret-stripped.
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
@@ -27,8 +28,25 @@ func chainResumeSteer662(steps []browserargs.ChainStep652, done int) string {
 		return ""
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, " Recovery: do NOT repeat leg(s) 1-%d already done (a repeated click can re-trigger a state change). Fix the stop cause first (snapshot; if the tab moved, approve the new origin), then resume with ONLY the remaining leg(s):", done)
-	for i := done; i < len(steps); i++ {
+	if done == 0 {
+		// r668: "leg(s) 1-0" was a nonsense range.
+		b.WriteString(" Recovery: No leg is done yet. Fix the stop cause first (snapshot; if the tab moved, approve the new origin), then resume with ONLY the remaining leg(s):")
+	} else {
+		fmt.Fprintf(&b, " Recovery: do NOT repeat leg(s) 1-%d already done (a repeated click can re-trigger a state change). Fix the stop cause first (snapshot; if the tab moved, approve the new origin), then resume with ONLY the remaining leg(s):", done)
+	}
+	b.WriteString(chainLegList668(steps, done))
+	if len(steps)-done == 1 {
+		b.WriteString(" One leg remains: run it as a single click/navigate (a chain needs at least 2 legs), then verify the final state.")
+	} else {
+		b.WriteString(" Run them as one new chain on the approved origin, then verify the final state.")
+	}
+	return b.String()
+}
+
+// chainLegList668 lists legs from index `from`, secret-stripped.
+func chainLegList668(steps []browserargs.ChainStep652, from int) string {
+	var b strings.Builder
+	for i := from; i < len(steps); i++ {
 		leg := steps[i]
 		target := sanitizeSessionField(leg.Target, 128)
 		if leg.Kind == "navigate_url" {
@@ -36,10 +54,43 @@ func chainResumeSteer662(steps []browserargs.ChainStep652, done int) string {
 		}
 		fmt.Fprintf(&b, " leg %d/%d %s %q;", i+1, len(steps), leg.Kind, target)
 	}
-	if len(steps)-done == 1 {
-		b.WriteString(" One leg remains: run it as a single click/navigate (a chain needs at least 2 legs), then verify the final state.")
-	} else {
-		b.WriteString(" Run them as one new chain on the approved origin, then verify the final state.")
-	}
 	return b.String()
+}
+
+// chainWrap668 appends steer to err, preserving ToolError
+// kind/tool and the errors.Is chain (sentinels stay terminal).
+func chainWrap668(err error, steer string) error {
+	if err == nil || steer == "" {
+		return err
+	}
+	var te *ToolError
+	if errors.As(err, &te) {
+		return &ToolError{Tool: te.Tool, Kind: te.Kind,
+			Err: fmt.Errorf("%w.%s", te.Err, steer)}
+	}
+	return fmt.Errorf("%w.%s", err, steer)
+}
+
+// chainFail668 wraps a known-not-performed leg failure with the
+// resume inventory (r668: execution-error returns bypassed the
+// r662 finish()-only steer, inviting whole-chain repeats).
+func chainFail668(err error, steps []browserargs.ChainStep652, done int) error {
+	return chainWrap668(err, chainResumeSteer662(steps, done))
+}
+
+// chainUnknown668 wraps a terminal-unknown leg failure: leg i
+// may have landed, so neither it nor done legs may be repeated
+// before snapshot verification decides the resume point.
+func chainUnknown668(err error, steps []browserargs.ChainStep652, done, i int) error {
+	if i < 0 || i >= len(steps) {
+		return chainFail668(err, steps, done)
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, " Recovery: leg %d/%d outcome UNKNOWN (it may have landed); snapshot and verify the page state first. do NOT repeat", i+1, len(steps))
+	if done > 0 {
+		fmt.Fprintf(&b, " leg(s) 1-%d already done nor", done)
+	}
+	fmt.Fprintf(&b, " leg %d/%d until verified. If it did not land, resume from leg %d/%d; if it landed, resume after it. Remaining leg(s):%s",
+		i+1, len(steps), i+1, len(steps), chainLegList668(steps, i))
+	return chainWrap668(err, b.String())
 }
