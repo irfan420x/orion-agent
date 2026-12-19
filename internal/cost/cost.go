@@ -322,6 +322,12 @@ func (t *Table) Estimate(provider, modelName string, u model.Usage, subagentToke
 	if remainder := u.TotalTokens - u.PromptTokens - u.CompletionTokens - subagentTokens; remainder > 0 {
 		usd += float64(remainder) * pr.OutputPerMillion / perMillion
 	}
+	// Defence in depth (pricecap627): finite rates can still
+	// overflow to +Inf when multiplied by a huge count. A
+	// non-finite estimate is unknown, never $+Inf with ok=true.
+	if math.IsNaN(usd) || math.IsInf(usd, 0) {
+		return 0, false
+	}
 	return usd, true
 }
 
@@ -352,6 +358,12 @@ func (t *Table) EstimateTotalsWithTotal(provider, modelName string, prompt, comp
 // append " (est.)" themselves where the surrounding text does not
 // already say the figure is estimated.
 func FormatUSD(v float64) string {
+	// Non-finite is unknown (pricecap627): NaN slips past both
+	// comparisons below and would render "$NaN", +Inf "$+Inf",
+	// -Inf a false "$0.0000" — unknown is never $0.
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		return "unknown"
+	}
 	if v < 0 {
 		v = 0
 	}

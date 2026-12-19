@@ -244,10 +244,18 @@ func FetchOpenRouterTable(ctx context.Context, client HTTPDoer, url string, now 
 	return t, nil
 }
 
+// maxCatalogPerMillion caps a catalog rate at $100,000 per million
+// tokens (pricecap627): over 1000x the dearest dated rate ($75/M),
+// generous for any future frontier model, while a finite-but-absurd
+// catalog value ("1e290") or a conversion overflow to +Inf
+// ("1e300") is malformed data — unknown, never a known price that
+// floods /usage with hundreds of digits.
+const maxCatalogPerMillion = 100_000
+
 // parsePerToken converts a per-token decimal string to USD per
 // million tokens. Empty, unparseable, negative (the
-// dynamic-pricing sentinel) and non-finite values report
-// ok=false.
+// dynamic-pricing sentinel), non-finite and absurdly large
+// (over maxCatalogPerMillion) values report ok=false.
 func parsePerToken(s string) (float64, bool) {
 	s = strings.TrimSpace(s)
 	if s == "" {
@@ -262,7 +270,11 @@ func parsePerToken(s string) (float64, bool) {
 	}
 	// Rounded to micro-dollar precision so 0.0000001/token is
 	// exactly $0.10/M, not float dust.
-	return math.Round(v*1e12) / 1e6, true
+	perMillion := math.Round(v*1e12) / 1e6
+	if math.IsNaN(perMillion) || math.IsInf(perMillion, 0) || perMillion > maxCatalogPerMillion {
+		return 0, false
+	}
+	return perMillion, true
 }
 
 // Merged returns a new table: t's entries overlaid with other's
