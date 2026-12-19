@@ -1100,6 +1100,11 @@ func validateCronJobs(raw []*CronJob, chatID int64) *cronJobsDoc {
 		switch {
 		case j == nil || j.ID == "":
 			reason = "missing job id"
+		case cronStoredIDCapError(j.ID) != nil:
+			// cronidcap617: over the cancel/enable argument
+			// bound, so the job could never be cancelled —
+			// quarantine before the duplicate check echoes it.
+			reason = cronStoredIDCapError(j.ID).Error()
 		case seen[j.ID]:
 			reason = fmt.Sprintf("duplicate job id %q", j.ID)
 		default:
