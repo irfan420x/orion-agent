@@ -1774,13 +1774,32 @@ func overflowVerdict(method string, params json.RawMessage) (string, any, bool) 
 }
 
 // redactBrowserURL renders a URL for error messages without any
-// embedded credentials or a long data: payload.
+// embedded credentials or a long data: payload. r677: u.Redacted()
+// masks only the userinfo password — query/fragment passed through
+// verbatim, so navigation-failure / session-refusal / browser-auto
+// errors echoed an email-code login link's ?code=/#token to the
+// model (r674 scrubbed only chainWrap668 base errors). Pure
+// strings/net-url core (Windows-ready): http/https with a host
+// keeps scheme/host/path (stripURLSecrets policy) and drops
+// userinfo/query/fragment; about:blank is verbatim; every other
+// scheme is scheme-only, its payload is the secret.
 func redactBrowserURL(raw string) string {
 	if strings.HasPrefix(strings.ToLower(raw), "data:") {
 		return "data:text/html (inline)"
 	}
-	if u, err := url.Parse(raw); err == nil {
-		return u.Redacted()
+	if raw == "about:blank" {
+		return raw
 	}
-	return "(unparseable URL)"
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme == "" {
+		return "(unparseable URL)"
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if (scheme != "http" && scheme != "https") || u.Host == "" {
+		return scheme + ": (redacted)"
+	}
+	u.Scheme = scheme
+	u.User, u.RawQuery, u.ForceQuery, u.Fragment = nil, "", false, ""
+	u.RawFragment = ""
+	return u.String()
 }
