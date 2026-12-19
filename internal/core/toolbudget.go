@@ -128,6 +128,9 @@ type toolTurnState struct {
 	// shot549 is the r549 screenshot-intent forcing state
 	// (shot549.go).
 	shot549 shotForceState549
+	// mc583 is the r583 deterministic media chain state
+	// (mediachain583.go).
+	mc583 mediaChainState583
 	// r432 clickrepair state (browserclickrepair432.go): last
 	// successful browser origin for expect_origin fill, invalid
 	// browser call count for the terminal trip, and once-per-leg

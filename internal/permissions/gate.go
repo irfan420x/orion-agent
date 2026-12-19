@@ -1081,7 +1081,11 @@ func browserSummary(argsJSON string) string {
 			detail += fmt.Sprintf("; then type into selector=%q value=%q",
 				security.RedactSecrets(clean(a.Selector)), security.RedactSecrets(cleanTypeValue325b(a.Value)))
 		}
-		if sel, text, ok := a.ChainClick379b(); ok {
+		if a.MediaChain583() {
+			// r583: the sentinel selector is not a click — the
+			// executor opens the first video result itself.
+			detail += "; then open the first video result and verify its title (no snapshot)"
+		} else if sel, text, ok := a.ChainClick379b(); ok {
 			if sel != "" {
 				detail += fmt.Sprintf("; then click selector=%q", security.RedactSecrets(clean(sel)))
 			} else {

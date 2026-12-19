@@ -85,6 +85,13 @@ func (t *browserTool) browserNavigateChain379b(ctx context.Context, conn browser
 			"; type/click NOT performed: the landed page on %s is not a readable public page.", origin))
 	}
 
+	// r583 mediachain583: deterministic media leg — extract first
+	// video href, navigate watch, verify title, compact verdict,
+	// no snapshot/click (browser_mediachain583.go).
+	if a.MediaChain583() {
+		return t.browserMediaChain583(ctx, conn, a, settle, head)
+	}
+
 	verdict := ""
 	if a.ChainType379b() {
 		typeSelector := a.Selector

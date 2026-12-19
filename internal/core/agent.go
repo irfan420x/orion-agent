@@ -932,6 +932,10 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 	// The media steer replaces the browser/computer steers on
 	// that turn; the screenshot steer below is unchanged.
 	mediaSteer580 := a.preRevealMediaPlay580(input)
+	// r583 mediachain583: arm the deterministic media chain so
+	// the first browser navigate/snapshot/click becomes the
+	// results→first-video→watch chain (mediachain583.go).
+	turnState.armMediaChain583(input)
 	if mediaSteer580 {
 		messages = append(messages, model.Message{Role: "system", Content: mediaPlayFirstActionSteer580})
 	}
@@ -1541,7 +1545,10 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 		// History, approval card and execution still show the
 		// same repaired call (toolCalls copies these args).
 		for i := range resp.Message.ToolCalls {
-			if synth := turnState.synthesizeChain409(resp.Message.ToolCalls[i].Name, resp.Message.ToolCalls[i].Arguments); synth != "" {
+			if media := turnState.rewriteMediaChain583(resp.Message.ToolCalls[i].Name, resp.Message.ToolCalls[i].Arguments); media != "" {
+				a.logf("step %d: mediachain583 rewrote browser call of tool %q into deterministic YouTube results→first-video→watch chain (no snapshot, no click)", step+1, tools.BoundEchoedName(resp.Message.ToolCalls[i].Name))
+				resp.Message.ToolCalls[i].Arguments = media
+			} else if synth := turnState.synthesizeChain409(resp.Message.ToolCalls[i].Name, resp.Message.ToolCalls[i].Arguments); synth != "" {
 				a.logf("step %d: chain-synth completed navigate-shaped call of tool %q into navigate+type+click chain from owner intent (missing legs only; no selector added, default resolves in-page)", step+1, tools.BoundEchoedName(resp.Message.ToolCalls[i].Name))
 				resp.Message.ToolCalls[i].Arguments = synth
 			} else if repaired := turnState.repairStandalone432(resp.Message.ToolCalls[i].Name, resp.Message.ToolCalls[i].Arguments); repaired != "" {

@@ -64,7 +64,7 @@ func mediaPlayIntent580(input string) bool {
 // YouTube search, then play the first matching result) and the
 // detours that burned the real song task's steps, with the
 // desktop bundle as the fallback path.
-const mediaPlayFirstActionSteer580 = "Media task: the browser, launch, ground and input tools are already available — do not tool_search for them, do not invoke a skill for this, and do not probe or start programs with shell_exec or search with web_search first. Make your first tool call the browser action itself: navigate to a YouTube search for the requested song and play the first matching result. If the browser path is unavailable, launch the browser/app, ground to see its elements, then input snapshot click/type on what ground showed. Verify playback (video page playing) before answering."
+const mediaPlayFirstActionSteer580 = "Media task: the browser, launch, ground and input tools are already available — do not tool_search for them, do not invoke a skill for this, and do not probe or start programs with shell_exec or search with web_search first. Make your first tool call ONE browser navigate to the YouTube results URL for the requested song (https://www.youtube.com/results?search_query=<song>): the system deterministically opens the first video result and verifies its title — do not snapshot, do not click a result yourself. Answer from the compact verdict it returns. If the browser path is unavailable, launch the browser/app, ground to see its elements, then input snapshot click/type on what ground showed."
 
 // preRevealMediaPlay580 reveals browser+input+ground+launch for
 // this session when the turn is a media-play task and the tools
