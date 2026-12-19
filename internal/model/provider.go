@@ -802,6 +802,9 @@ func estimateToolDefinitionTokens(tools []ToolDefinition) int {
 // an estimated prompt with no cache data stays unreported, so a
 // fabricated estimate is never displayed as a measured 0 hits.
 func estimateUsage(req ChatRequest, msg Message, reported Usage) Usage {
+	// negusage609: negative reported counts are malformed, not
+	// a measurement — clamp to unreported before zero-fill.
+	reported = clampNegativeUsage609(reported)
 	// Source + reconciliation (M-F10): the heuristic total is
 	// always computed and kept on EstimatedTokens, but it only
 	// FILLS counts the provider left at zero — provider-reported
