@@ -322,7 +322,7 @@ func (t *browserTool) executeEnterCode649(ctx context.Context, a browserargs.Arg
 	if lerr != nil {
 		return ToolResult{}, lerr
 	}
-	snap, serr := t.sessionSnapshot(runCtx, conn, a.MaxChars)
+	snap, _, serr := t.leanSessionSnapshot653(runCtx, conn, a)
 	if serr != nil {
 		// The code WAS typed; a snapshot failure must not read
 		// as "nothing happened" (the owner would re-approve and

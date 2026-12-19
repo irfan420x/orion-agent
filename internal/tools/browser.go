@@ -283,7 +283,7 @@ func (t *browserTool) Definition() model.ToolDefinition {
 				"steps":         map[string]any{"type": "array", "items": map[string]any{"type": "object"}, "description": "chain 2-6 legs [{click_text}|{click_selector}|{navigate_url}], same origin."},
 				"max_chars": map[string]any{
 					"type":        "integer",
-					"description": "page chars (8000, max 32000).",
+					"description": "page chars (lean 2000 default snapshot, max 32000; set for full).",
 				},
 				"wait_ms": map[string]any{
 					"type":        "integer",

@@ -208,7 +208,7 @@ func (t *browserTool) executeSession(ctx context.Context, a browserargs.Args) (T
 		return ToolResult{}, t.sessionError("execution",
 			"browser session control is not enabled: set \"browser\": {\"session\": {\"enabled\": true}} in ~/.orion/config.json and start Firefox with --remote-debugging-port 9222 (BiDi); the headless extract action needs only the browser section")
 	}
-	maxChars, waitMs := a.MaxChars, a.WaitMs
+	waitMs := a.WaitMs
 	bidiPort := t.deps.BiDiPort
 	if bidiPort == 0 {
 		bidiPort = defaultBiDiPort
@@ -383,7 +383,7 @@ func (t *browserTool) executeSession(ctx context.Context, a browserargs.Args) (T
 			text, err := t.browserNavigateChain379b(runCtx, conn, a, settle)
 			return ToolResult{Text: text}, err
 		}
-		snap, err := t.sessionSnapshot(runCtx, conn, maxChars)
+		snap, _, err := t.leanSessionSnapshot653(runCtx, conn, a)
 		if err != nil {
 			return ToolResult{}, err
 		}
@@ -393,7 +393,7 @@ func (t *browserTool) executeSession(ctx context.Context, a browserargs.Args) (T
 		if err := settle(); err != nil {
 			return ToolResult{}, t.sessionError("execution", "%v", err)
 		}
-		snap, err := t.sessionSnapshot(runCtx, conn, maxChars)
+		snap, _, err := t.leanSessionSnapshot653(runCtx, conn, a)
 		if err != nil {
 			return ToolResult{}, err
 		}
@@ -406,11 +406,13 @@ func (t *browserTool) executeSession(ctx context.Context, a browserargs.Args) (T
 		if err := settle(); err != nil {
 			return ToolResult{}, t.sessionError("execution", "%v", err)
 		}
-		snap, err := t.sessionSnapshot(runCtx, conn, maxChars)
+		snap, evidence, err := t.leanSessionSnapshot653(runCtx, conn, a)
 		if err != nil {
 			return ToolResult{}, err
 		}
-		verdict, _ := verifyState650(a.Text, a.ExpectOrigin, snap)
+		// r653: verdict over the FULL page evidence; only the
+		// returned snapshot below is lean-capped.
+		verdict, _ := verifyState650(a.Text, a.ExpectOrigin, evidence)
 		return ToolResult{Text: fmt.Sprintf("Browser session (%s): %s%s\n%s",
 			conn.engine(), verdict, browserDialogEvidence319(conn), snap)}, nil
 	case "chain":
@@ -1303,41 +1305,41 @@ type sessionSnapshot struct {
 	} `json:"elements"`
 }
 
-func (t *browserTool) sessionSnapshot(ctx context.Context, conn browserSessionConn, maxChars int) (string, error) {
-	return t.sessionSnapshotTitleExempt389(ctx, conn, maxChars, "")
-}
-
-// sessionSnapshotTitleExempt389 is sessionSnapshot with one
-// title-redaction exemption (r389): the chain-typed value.
-// Empty exemption is byte-identical to sessionSnapshot.
-func (t *browserTool) sessionSnapshotTitleExempt389(ctx context.Context, conn browserSessionConn, maxChars int, titleExempt string) (string, error) {
-	return t.sessionSnapshotCapped420(ctx, conn, maxChars, titleExempt, maxSnapshotElements)
-}
-
-// sessionSnapshotCapped420 is sessionSnapshotTitleExempt389 with
-// an interactive-element cap (r420 chain cost trim). The stale-297
-// registry binds only the elements actually shown.
+// sessionSnapshotCapped420 is the capped snapshot (r420 chain
+// cost trim; r389 titleExempt is the chain-typed value exempt
+// from title redaction, empty = none). The stale-297 registry
+// binds only the elements actually shown. Plain navigate/
+// snapshot/verify/enter_code go through leanSessionSnapshot653
+// (r653); chain/multileg keep their 420 caps.
 func (t *browserTool) sessionSnapshotCapped420(ctx context.Context, conn browserSessionConn, maxChars int, titleExempt string, elementCap int) (string, error) {
+	formatted, _, err := t.sessionSnapshotCore653(ctx, conn, maxChars, titleExempt, elementCap)
+	return formatted, err
+}
+
+// sessionSnapshotCore653 is sessionSnapshotCapped420 also
+// returning the parsed snapshot (r653: verify verdict over full
+// evidence while the formatted return stays lean-capped).
+func (t *browserTool) sessionSnapshotCore653(ctx context.Context, conn browserSessionConn, maxChars int, titleExempt string, elementCap int) (string, sessionSnapshot, error) {
 	raw, err := conn.evaluate(ctx, browserSnapshotScriptTitleExempt389(t.deps.AccessMode, titleExempt))
 	if err != nil {
-		return "", t.sessionError("execution", "snapshot via %s: %v", conn.engine(), err)
+		return "", sessionSnapshot{}, t.sessionError("execution", "snapshot via %s: %v", conn.engine(), err)
 	}
 	var snap sessionSnapshot
 	if err := json.Unmarshal([]byte(raw), &snap); err != nil {
-		return "", t.sessionError("execution", "snapshot via %s: undecodable page reply", conn.engine())
+		return "", sessionSnapshot{}, t.sessionError("execution", "snapshot via %s: undecodable page reply", conn.engine())
 	}
 	if snap.Blocked {
-		return "", t.sessionError("denied", "refusing to read non-public page %s in the existing session", stripURLSecrets(snap.URL))
+		return "", sessionSnapshot{}, t.sessionError("denied", "refusing to read non-public page %s in the existing session", stripURLSecrets(snap.URL))
 	}
 	if err := t.checkReadablePage(ctx, snap.URL); err != nil {
-		return "", t.sessionError("denied", "%v", err)
+		return "", sessionSnapshot{}, t.sessionError("denied", "%v", err)
 	}
 	origin, err := browserargs.OriginOf(snap.URL)
 	if err != nil {
 		// No origin, no click binding: refuse rather than
 		// return a snapshot whose clicks cannot be approved
 		// for a named site.
-		return "", t.sessionError("denied", "refusing to read page with no derivable origin in the existing session")
+		return "", sessionSnapshot{}, t.sessionError("denied", "refusing to read page with no derivable origin in the existing session")
 	}
 	// r287: this verified, readable tab URL (snapshot, or
 	// navigate's landed page) is the known active tab — record
@@ -1392,10 +1394,10 @@ func (t *browserTool) sessionSnapshotCapped420(ctx context.Context, conn browser
 			b.WriteString("\n")
 		}
 		if elementCap < maxSnapshotElements && len(snap.Elements) > elementCap {
-			fmt.Fprintf(&b, "[elements truncated: showing %d of %d; snapshot again for the full list]\n", elementCap, len(snap.Elements))
+			fmt.Fprintf(&b, "[elements truncated: showing %d of %d; raise max_chars for the full list]\n", elementCap, len(snap.Elements))
 		}
 	}
-	return strings.TrimRight(b.String(), "\n"), nil
+	return strings.TrimRight(b.String(), "\n"), snap, nil
 }
 
 // ---- fixed in-page scripts -------------------------------------------
