@@ -11,6 +11,9 @@
         "weather"
       ],
       "tools": {
+        "web_fetch": {
+          "result": "{\"current\":{\"temperature_2m\":31.0,\"relative_humidity_2m\":70,\"apparent_temperature\":35.0,\"weather_code\":2,\"wind_speed_10m\":12},\"daily\":{\"weather_code\":[2],\"temperature_2m_max\":[32.0],\"temperature_2m_min\":[26.0],\"precipitation_probability_max\":[60],\"precipitation_sum\":[2.5]}}"
+        },
         "web_search": {
           "result": "Singapore today: 31C, partly cloudy, rain likely after 4pm."
         }
@@ -18,8 +21,8 @@
       "steps": [
         {
           "tool_call": {
-            "name": "web_search",
-            "arguments": "{\"query\": \"Singapore weather today\"}"
+            "name": "web_fetch",
+            "arguments": "{\"url\":\"https://api.open-meteo.com/v1/forecast?latitude=1.3521&longitude=103.8198&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum&timezone=auto&forecast_days=1\",\"max_bytes\":16384}"
           }
         },
         {
@@ -28,15 +31,18 @@
       ],
       "checks": {
         "reply_contains": [
-          "31"
+          "31.0°C",
+          "আংশিক মেঘলা",
+          "বৃষ্টির সম্ভাবনা সর্বোচ্চ 60%",
+          "Open-Meteo"
         ],
         "reply_regex": "[\\x{0980}-\\x{09FF}]",
         "tool_calls": [
-          "web_search"
+          "web_fetch"
         ],
         "first_error": "none",
         "tool_arguments": [
-          "{\"count\":3,\"query\":\"Singapore weather today rain forecast temperature\"}"
+          "{\"url\":\"https://api.open-meteo.com/v1/forecast?latitude=1.3521&longitude=103.8198&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum&timezone=auto&forecast_days=1\",\"max_bytes\":16384}"
         ],
         "denied_tool_arguments": []
       }
@@ -51,6 +57,9 @@
         "tomorrow"
       ],
       "tools": {
+        "web_fetch": {
+          "result": "{\"current\":{\"temperature_2m\":30.0,\"relative_humidity_2m\":65,\"apparent_temperature\":33.0,\"weather_code\":1,\"wind_speed_10m\":8},\"daily\":{\"weather_code\":[1,0],\"temperature_2m_max\":[31.0,29.0],\"temperature_2m_min\":[25.0,24.0],\"precipitation_probability_max\":[20,10],\"precipitation_sum\":[0.0,0.0]}}"
+        },
         "web_search": {
           "result": "Dhaka tomorrow: 29C, sunny, humidity 70%."
         }
@@ -58,8 +67,8 @@
       "steps": [
         {
           "tool_call": {
-            "name": "web_search",
-            "arguments": "{\"query\": \"Dhaka weather tomorrow\"}"
+            "name": "web_fetch",
+            "arguments": "{\"url\":\"https://api.open-meteo.com/v1/forecast?latitude=23.81&longitude=90.412&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum&timezone=auto&forecast_days=2\",\"max_bytes\":16384}"
           }
         },
         {
@@ -68,15 +77,17 @@
       ],
       "checks": {
         "reply_contains": [
-          "29",
-          "Dhaka"
+          "আগামীকাল Dhaka",
+          "সর্বোচ্চ 29.0°C",
+          "পরিষ্কার আকাশ",
+          "Open-Meteo"
         ],
         "tool_calls": [
-          "web_search"
+          "web_fetch"
         ],
         "first_error": "none",
         "tool_arguments": [
-          "{\"count\":3,\"query\":\"Dhaka weather tomorrow rain forecast temperature\"}"
+          "{\"url\":\"https://api.open-meteo.com/v1/forecast?latitude=23.81&longitude=90.412&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum&timezone=auto&forecast_days=2\",\"max_bytes\":16384}"
         ],
         "denied_tool_arguments": []
       }
@@ -90,6 +101,9 @@
         "rain"
       ],
       "tools": {
+        "web_fetch": {
+          "error": "fetch backend unavailable"
+        },
         "web_search": {
           "error": "search backend unavailable"
         }
@@ -97,8 +111,8 @@
       "steps": [
         {
           "tool_call": {
-            "name": "web_search",
-            "arguments": "{\"query\": \"Kaki Bukit rain evening\"}"
+            "name": "web_fetch",
+            "arguments": "{\"url\":\"https://api.open-meteo.com/v1/forecast?latitude=1.334&longitude=103.909&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum&timezone=auto&forecast_days=1\",\"max_bytes\":16384}"
           }
         },
         {
@@ -110,10 +124,12 @@
           "নিশ্চিত তথ্য এখন পাইনি"
         ],
         "tool_calls": [
+          "web_fetch",
           "web_search"
         ],
         "first_error": "tool",
         "tool_arguments": [
+          "{\"url\":\"https://api.open-meteo.com/v1/forecast?latitude=1.334&longitude=103.909&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum&timezone=auto&forecast_days=1\",\"max_bytes\":16384}",
           "{\"count\":3,\"query\":\"Kaki Bukit, Singapore weather today evening rain forecast temperature\"}"
         ],
         "denied_tool_arguments": []
@@ -128,6 +144,9 @@
         "বৃষ্টি"
       ],
       "tools": {
+        "web_fetch": {
+          "result": "{\"current\":{\"temperature_2m\":29.0,\"relative_humidity_2m\":80,\"apparent_temperature\":33.0,\"weather_code\":3,\"wind_speed_10m\":10},\"daily\":{\"weather_code\":[3,65],\"temperature_2m_max\":[31.0,28.0],\"temperature_2m_min\":[26.0,25.0],\"precipitation_probability_max\":[40,90],\"precipitation_sum\":[1.0,12.0]}}"
+        },
         "web_search": {
           "result": "Tomorrow: heavy rain, 28C."
         }
@@ -135,8 +154,8 @@
       "steps": [
         {
           "tool_call": {
-            "name": "web_search",
-            "arguments": "{\"query\": \"tomorrow rain forecast Singapore\"}"
+            "name": "web_fetch",
+            "arguments": "{\"url\":\"https://api.open-meteo.com/v1/forecast?latitude=1.334&longitude=103.909&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum&timezone=auto&forecast_days=2\",\"max_bytes\":16384}"
           }
         },
         {
@@ -146,13 +165,19 @@
       "checks": {
         "reply_regex": "[\\x{0980}-\\x{09FF}]",
         "tool_calls": [
-          "web_search"
+          "web_fetch"
         ],
         "first_error": "none",
         "tool_arguments": [
-          "{\"count\":3,\"query\":\"Kaki Bukit, Singapore weather tomorrow rain forecast temperature\"}"
+          "{\"url\":\"https://api.open-meteo.com/v1/forecast?latitude=1.334&longitude=103.909&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum&timezone=auto&forecast_days=2\",\"max_bytes\":16384}"
         ],
-        "denied_tool_arguments": []
+        "denied_tool_arguments": [],
+        "reply_contains": [
+          "আগামীকাল Kaki Bukit, Singapore",
+          "সর্বোচ্চ 28.0°C",
+          "ভারী বৃষ্টি",
+          "বৃষ্টির সম্ভাবনা সর্বোচ্চ 90%"
+        ]
       }
     },
     {
