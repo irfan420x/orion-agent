@@ -939,6 +939,16 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 	if browserSteer561 && !mediaSteer580 {
 		messages = append(messages, model.Message{Role: "system", Content: browserFirstActionSteer379})
 	}
+	// r582 applaunch582: named-app launch turns (calculator /
+	// terminal kholo) pre-reveal launch+ground+input + launch
+	// first-action steer, so step 1 is the launch itself, not
+	// tool_search/skill/shell detours (see applaunch582.go).
+	// The steer rides only when neither steer above already
+	// does; the bundle still reveals as the fallback path.
+	appLaunchSteer582 := a.preRevealAppLaunch582(input)
+	if appLaunchSteer582 && !mediaSteer580 && !browserSteer561 {
+		messages = append(messages, model.Message{Role: "system", Content: appLaunchFirstActionSteer582})
+	}
 	// r549 shot549: screenshot-intent turns pre-reveal screenshot
 	// + first-action steer and arm the decision-phase guard, so
 	// step 1 is the capture, not tool_search/shell detours
@@ -953,7 +963,7 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 	// pivot 4b193ee7; see computeruse561.go). The bundle reveals
 	// even on browser/screenshot turns (fallback path); the steer
 	// rides only when neither steer above already does.
-	if a.preRevealComputerUse561(input) && !browserSteer561 && !mediaSteer580 && !turnState.shot549.armed {
+	if a.preRevealComputerUse561(input) && !browserSteer561 && !mediaSteer580 && !appLaunchSteer582 && !turnState.shot549.armed {
 		messages = append(messages, model.Message{Role: "system", Content: computerUseFirstActionSteer561})
 	}
 	userMsg := model.Message{Role: "user", Content: input, Images: images}
