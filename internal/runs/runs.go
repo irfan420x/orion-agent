@@ -19,6 +19,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -119,8 +120,8 @@ func (r *Registry) Begin(chatID int64, kind Kind, role string) Run {
 	run := &Run{
 		ID:             id,
 		ChatID:         chatID,
-		Kind:           kind,
-		Role:           role,
+		Kind:           Kind(boundRunLabel(string(kind))),
+		Role:           boundRunLabel(role),
 		Status:         StatusRunning,
 		StartedAt:      now,
 		LastActivityAt: now,
@@ -146,7 +147,7 @@ func (r *Registry) Update(id string, step int, tool string) {
 	if step > 0 {
 		run.Step = step
 	}
-	run.Tool = tool
+	run.Tool = boundRunLabel(tool)
 	run.LastActivityAt = r.nowFn()
 }
 
@@ -301,6 +302,49 @@ func runElapsed(d time.Duration) string {
 		return fmt.Sprintf("%dm%02ds", int(d.Minutes()), int(d.Seconds())%60)
 	}
 	return fmt.Sprintf("%ds", int(d.Seconds()))
+}
+
+// maxRunLabelBytes bounds a Kind/Role/Tool label stored in the
+// registry, mirroring tools.MaxEchoedNameBytes: real labels are
+// short, and the tool name is model-supplied pre-validation text
+// (the started event fires with raw tc.Name before any registry or
+// gate check), so unbounded it bloats /status by itself.
+const maxRunLabelBytes = 64
+
+// boundRunLabel makes a label safe to store and render in /status
+// (runlabel643): non-printable and invisible-format runes replaced
+// with '_' (a newline in the name injected fake run lines;
+// ZWSP/word-joiner/bidi controls are the fmtcap641 class), and
+// truncated to maxRunLabelBytes on a rune boundary, ellipsis
+// included in the bound. Pure stdlib on purpose: this package must
+// stay Windows-buildable, so secret redaction stays at the caller
+// seam — app/chats.go passes tools.BoundEchoedName(ev.ToolName),
+// the same bound messaging/render.go applies to the same value.
+// The registry was the one seam storing the raw name. Innocent
+// labels pass through byte-identical, and "" stays "" (the
+// between-tools clear).
+func boundRunLabel(s string) string {
+	if s == "" {
+		return ""
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	for _, r := range s {
+		if strconv.IsPrint(r) {
+			b.WriteRune(r)
+		} else {
+			b.WriteByte('_')
+		}
+	}
+	s = b.String()
+	if len(s) <= maxRunLabelBytes {
+		return s
+	}
+	cut := maxRunLabelBytes - len("...")
+	for cut > 0 && s[cut]&0xC0 == 0x80 {
+		cut--
+	}
+	return s[:cut] + "..."
 }
 
 func runTokens(n int) string {

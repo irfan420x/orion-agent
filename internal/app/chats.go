@@ -780,7 +780,11 @@ func (a *App) runChatTurnWithImages(ctx context.Context, chatID int64, input str
 			case core.EventStepStarted:
 				a.Runs.Update(runID, ev.Step, "")
 			case core.EventToolCallStarted:
-				a.Runs.Update(runID, ev.Step, ev.ToolName)
+				// Bound at ingestion like the card does
+				// (messaging/render.go): ev.ToolName is
+				// model-supplied pre-validation text, and
+				// /status renders the stored label raw.
+				a.Runs.Update(runID, ev.Step, tools.BoundEchoedName(ev.ToolName))
 			case core.EventToolCallFinished:
 				a.Runs.Update(runID, ev.Step, "")
 			case core.EventTurnFinished:
