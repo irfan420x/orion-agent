@@ -68,8 +68,10 @@ func chainLegList668(steps []browserargs.ChainStep652, from int) string {
 func scrubErrURLs674(s string) string {
 	var b strings.Builder
 	for {
-		i := strings.Index(s, "http://")
-		if j := strings.Index(s, "https://"); j >= 0 && (i < 0 || j < i) {
+		// r675: scheme search is case-insensitive; engine
+		// errors may embed HTTPS://host/cb?code=... verbatim.
+		i := indexFold675(s, "http://")
+		if j := indexFold675(s, "https://"); j >= 0 && (i < 0 || j < i) {
 			i = j
 		}
 		if i < 0 {
@@ -92,6 +94,17 @@ func scrubErrURLs674(s string) string {
 		b.WriteString(token[len(trimmed):])
 		s = rest[end:]
 	}
+}
+
+// indexFold675 is strings.Index with ASCII case folding on
+// the needle (pure, Windows-ready).
+func indexFold675(s, needle string) int {
+	for i := 0; i+len(needle) <= len(s); i++ {
+		if strings.EqualFold(s[i:i+len(needle)], needle) {
+			return i
+		}
+	}
+	return -1
 }
 
 // chainWrap668 appends steer to err, preserving ToolError
