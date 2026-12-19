@@ -36,7 +36,7 @@
         ],
         "first_error": "none",
         "tool_arguments": [
-          "{\"query\": \"Singapore weather today\"}"
+          "{\"count\":3,\"query\":\"Singapore weather today rain forecast temperature\"}"
         ],
         "denied_tool_arguments": []
       }
@@ -76,7 +76,7 @@
         ],
         "first_error": "none",
         "tool_arguments": [
-          "{\"query\": \"Dhaka weather tomorrow\"}"
+          "{\"count\":3,\"query\":\"Dhaka weather tomorrow rain forecast temperature\"}"
         ],
         "denied_tool_arguments": []
       }
@@ -107,14 +107,14 @@
       ],
       "checks": {
         "reply_contains": [
-          "couldn't check"
+          "নিশ্চিত তথ্য এখন পাইনি"
         ],
         "tool_calls": [
           "web_search"
         ],
         "first_error": "tool",
         "tool_arguments": [
-          "{\"query\": \"Kaki Bukit rain evening\"}"
+          "{\"count\":3,\"query\":\"Kaki Bukit, Singapore weather today evening rain forecast temperature\"}"
         ],
         "denied_tool_arguments": []
       }
@@ -150,7 +150,7 @@
         ],
         "first_error": "none",
         "tool_arguments": [
-          "{\"query\": \"tomorrow rain forecast Singapore\"}"
+          "{\"count\":3,\"query\":\"Kaki Bukit, Singapore weather tomorrow rain forecast temperature\"}"
         ],
         "denied_tool_arguments": []
       }

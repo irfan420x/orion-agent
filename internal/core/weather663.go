@@ -68,8 +68,29 @@ func weatherTomorrow666(input string) bool {
 		regexp.MustCompile(`\bkal\b`).MatchString(s) && containsAny379(s, "hobe", "hbe", "will")
 }
 
+// r670 weather670 (Vega 8f625cf4 FIX 1): a weather ask carrying
+// a second leg (reminder/alarm) must keep the model path — the
+// single-call lane dropped the cron_once leg (golden chain-03).
+// EN words are word-boundaried so "alarming weather" still arms.
+var weatherReminder670 = regexp.MustCompile(`\b(?:reminder|remind|alarm)\b`)
+
+func weatherMultiIntent670(s string) bool {
+	return weatherReminder670.MatchString(s) ||
+		containsAny379(s, "রিমাইন্ডার", "অ্যালার্ম", "মনে করিয়ে", "mone koriye", "mone korie")
+}
+
+// weatherEvening670: evening intent rides the query/final
+// instead of being flattened to plain today (golden weather-03).
+func weatherEvening670(input string) bool {
+	s := strings.ToLower(input)
+	return containsAny379(s, "evening", "বিকেল", "সন্ধ্যা", "bikel", "sondha", "shondha")
+}
+
 func weatherIntent663(input string) bool {
 	s := strings.ToLower(input)
+	if weatherMultiIntent670(s) {
+		return false
+	}
 	// r666: past weather is not a forecast ask; arming it would
 	// answer today's forecast as if it were yesterday's fact.
 	if containsAny379(s, "yesterday", "gotokal", "গতকাল", "hoisilo", "hoyechilo", "হয়েছিল") {
@@ -195,6 +216,7 @@ type weatherState663 struct {
 	done      bool
 	location  string
 	tomorrow  bool // r666
+	evening   bool // r670
 	query     string
 	fetchURL  string
 	callID    string
@@ -211,12 +233,16 @@ func (s *toolTurnState) armWeather663(input string) bool {
 	s.wx663.rainFocus = weatherRainFocus663(input)
 	s.wx663.location = weatherLocation663(input)
 	s.wx663.tomorrow = weatherTomorrow666(input)
+	s.wx663.evening = weatherEvening670(input)
 	if u := weatherURL663.FindString(input); u != "" {
 		s.wx663.fetchURL = strings.TrimRight(u, ".,!?।)")
 	} else {
 		day := "today"
 		if s.wx663.tomorrow {
 			day = "tomorrow"
+		}
+		if s.wx663.evening {
+			day += " evening"
 		}
 		s.wx663.query = s.wx663.location + " weather " + day + " rain forecast temperature"
 	}
@@ -305,6 +331,12 @@ func (s *toolTurnState) recordWeatherOutcome663(toolName string, failed, gateDen
 	dayLabel := ""
 	if s.wx663.tomorrow {
 		dayLabel = "আগামীকাল "
+	}
+	if s.wx663.evening {
+		if !s.wx663.tomorrow {
+			dayLabel = "আজ "
+		}
+		dayLabel += "বিকেলে "
 	}
 	fmt.Fprintf(&b, "🌦️ %s%s-এর আবহাওয়া (সর্বশেষ পাওয়া তথ্য অনুযায়ী):", dayLabel, s.wx663.location)
 	rainSeen := false
