@@ -52,7 +52,8 @@ func chainLegList668(steps []browserargs.ChainStep652, from int) string {
 		if leg.Kind == "navigate_url" {
 			target = sanitizeSessionField(stripURLSecrets(leg.Target), 256)
 		}
-		fmt.Fprintf(&b, " leg %d/%d %s %q;", i+1, len(steps), leg.Kind, target)
+		fmt.Fprintf(&b, " leg %d/%d %s %q;", i+1, len(steps),
+			sanitizeSessionField(leg.Kind, 32), target)
 	}
 	return b.String()
 }
@@ -89,6 +90,17 @@ func chainUnknown668(err error, steps []browserargs.ChainStep652, done, i int) e
 	fmt.Fprintf(&b, " Recovery: leg %d/%d outcome UNKNOWN (it may have landed); snapshot and verify the page state first. do NOT repeat", i+1, len(steps))
 	if done > 0 {
 		fmt.Fprintf(&b, " leg(s) 1-%d already done nor", done)
+	}
+	if i == len(steps)-1 {
+		// r673: last leg — "resume after it" + listing it as
+		// remaining invited repeating the final state-changing
+		// leg (benchmark cancel/verify). Terminal wording:
+		// landed means complete, verify only; not landed
+		// means that one leg alone, never a new chain.
+		fmt.Fprintf(&b, " leg %d/%d until verified. It is the last leg (%s): if it landed, the chain is complete and nothing remains — do NOT run another chain or click, only verify the final state. If it did not land, run ONLY that leg as a single click/navigate (a chain needs at least 2 legs), then verify the final state.",
+			i+1, len(steps),
+			strings.TrimSuffix(strings.TrimSpace(chainLegList668(steps, i)), ";"))
+		return chainWrap668(err, b.String())
 	}
 	fmt.Fprintf(&b, " leg %d/%d until verified. If it did not land, resume from leg %d/%d; if it landed, resume after it. Remaining leg(s):%s",
 		i+1, len(steps), i+1, len(steps), chainLegList668(steps, i))

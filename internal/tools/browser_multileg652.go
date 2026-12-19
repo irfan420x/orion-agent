@@ -15,8 +15,10 @@ package tools
 // the chain with legs done / NOT performed stated. Snapshot
 // only when the tab is still on the approved origin — a moved
 // tab is never read or named (leak boundary, N-01). Execution
-// errors (terminal-unknown click/navigate) return raw like
-// r379b, preserving do-not-repeat semantics.
+// errors carry the r662/r668 recovery steer (known-not-
+// performed resumes remaining legs only; terminal-unknown
+// legs, incl. the r673 last-leg terminal wording, must be
+// snapshot-verified before any repeat).
 
 import (
 	"context"
