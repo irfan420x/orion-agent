@@ -681,6 +681,14 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 	// the identical-failure guard, threaded through every
 	// tool batch this turn (see toolbudget.go).
 	turnState := a.newToolTurnState()
+	// r681 weather681 (Atlas c0dcbd0c, side=17,003 twice): a
+	// deterministic weather turn needs no side calls — its one
+	// evidence call is rewritten and its final is built in
+	// code. Evaluate intent BEFORE the side-call legs below
+	// (auto-compaction, typed-recall selector) so they can be
+	// skipped/deferred; armWeather663 re-derives the same
+	// intent at the steer site. See weather681.go.
+	weatherTurn681 := weatherIntent663(input)
 	// plan is the M-H7 pre-turn cost plan, computed once the
 	// first request's messages exist (below) and carried on
 	// TurnFinished. A turn that fails before then reports the
@@ -831,7 +839,7 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 		a.logf("memory RecentMessages failed (continuing without history): %v", err)
 	} else {
 		allHistory = r
-		if a.maybeAutoCompact(ctx, allHistory) {
+		if !weatherTurn681 && a.maybeAutoCompact(ctx, allHistory) {
 			// History changed under us: re-read the recent
 			// window from the compacted store. A re-read
 			// failure keeps the pre-compaction window — the
@@ -883,7 +891,15 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 	// on a recalled fact, so recall outranks old history. The
 	// sections are appended only when non-empty, so the request is
 	// byte-identical when nothing is relevant.
-	if items := a.recallFor(input, recent); len(items) > 0 {
+	// r681: recall sections are skipped on deterministic
+	// weather turns — typed recall's selector is the every-turn
+	// side call (side=17,003), and neither section can change
+	// the rewritten evidence call or the deterministic final.
+	var recallItems681 []string
+	if !weatherTurn681 {
+		recallItems681 = a.recallFor(input, recent)
+	}
+	if items := recallItems681; len(items) > 0 {
 		recallItems += len(items)
 		messages = append(messages, model.Message{Role: "system", Content: formatRecallSection(items)})
 	}
@@ -891,7 +907,11 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 	// items, under their own section header (at most 5, drift
 	// checked, never failing the run). Their count is the turn's
 	// MemoriesUsed, carried on TurnFinished for TurnStats.
-	if typed := a.recallTypedFor(ctx, input, recent); len(typed) > 0 {
+	var typed681 []TypedMemory
+	if !weatherTurn681 {
+		typed681 = a.recallTypedFor(ctx, input, recent)
+	}
+	if typed := typed681; len(typed) > 0 {
 		memoriesUsed = len(typed)
 		recallItems += len(typed)
 		messages = append(messages, model.Message{Role: "system", Content: formatTypedMemorySection(typed)})
@@ -1050,7 +1070,14 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 	// (deferred: it launches a background goroutine and never
 	// blocks the turn). The transcript snapshot is taken when the
 	// deferred call runs, i.e. after the turn's messages are final.
-	defer func() { a.noteTurnCompleted(ctx, messages) }()
+	// r681: weather turns do not count toward extraction —
+	// the background side call it can launch would fold into
+	// the next turn; deterministic Q&A carries nothing durable.
+	defer func() {
+		if !weatherTurn681 {
+			a.noteTurnCompleted(ctx, messages)
+		}
+	}()
 
 	// deferred holds tool calls beyond the per-step cap
 	// (maxToolCallsPerStep, see below). If the model then
@@ -1142,6 +1169,39 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 			a.logf("step %d: deterministic media final (r623): chain verdict delivered, no provider final call", step+1)
 			finishTurn(nil)
 			return answer, nil
+		}
+
+		// r681 weather681: the Open-Meteo fetch failed or was
+		// unusable — execute exactly one deterministic search
+		// fallback through the normal tool batch (permission
+		// gate included, no extra provider call), then loop
+		// delivers the deterministic final it records.
+		if turnState.wx663.fallbackPending681 {
+			turnState.wx663.fallbackPending681 = false
+			turnState.wx663.callID = "weather681-fallback"
+			args681 := turnState.weatherFallbackArgs681()
+			call681 := model.ToolCall{ID: turnState.wx663.callID, Name: "web_search", Arguments: args681}
+			assistantMsg681 := model.Message{Role: "assistant", ToolCalls: []model.ToolCall{call681}}
+			messages = append(messages, assistantMsg681)
+			a.recordMessage(assistantMsg681)
+			batchStats681 := toolBatchStats{}
+			batchErr681 := a.executeToolBatch(ctx, step+1, []model.ToolCall{call681}, usage, &fetchCount, &searchedUsable, turnState, &batchStats681, func(toolMsg model.Message) {
+				messages = append(messages, toolMsg)
+				a.recordMessage(toolMsg)
+			})
+			turnToolCalls += batchStats681.calls
+			turnGateDeniedCalls += batchStats681.gateDenied
+			turnToolErrors += batchStats681.toolErrors
+			turnToolResultBytes += batchStats681.resultBytes
+			if batchStats681.resultMaxBytes > turnToolResultMaxBytes {
+				turnToolResultMaxBytes = batchStats681.resultMaxBytes
+			}
+			turnToolCapHits += batchStats681.capHits
+			a.logf("step %d: weather681 Open-Meteo fallback search executed (no provider re-ask)", step+1)
+			if batchErr681 != nil {
+				finishTurn(batchErr681)
+				return "", batchErr681
+			}
 		}
 
 		// r663 weather663: the single evidence call already

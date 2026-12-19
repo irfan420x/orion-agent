@@ -430,8 +430,13 @@ type weatherState663 struct {
 	dayLabel  string // r679: Bengali label for dayQuery
 	query     string
 	fetchURL  string
-	callID    string
-	final     string
+	apiURL    string // r681: Open-Meteo forecast URL (known place)
+	// r681: API fetch failed/unusable — one deterministic
+	// search fallback is pending at the step boundary.
+	fallbackPending681 bool
+	apiTried681        bool
+	callID             string
+	final              string
 }
 
 // weatherFetchURL671 reports whether u is an https URL on a
@@ -478,20 +483,25 @@ func (s *toolTurnState) armWeather663(input string) bool {
 	// r671 FIX3: only a weather-ish https URL becomes the fetch
 	// target; any other URL (incl. 127.0.0.1) is ignored and
 	// the ask takes the lean search lane instead.
+	// r681: the lean search query is always built — it is the
+	// unknown-place lane and the API-failure fallback.
+	day := "today"
+	if s.wx663.tomorrow {
+		day = "tomorrow"
+	}
+	if s.wx663.dayQuery != "" {
+		day = s.wx663.dayQuery
+	}
+	if s.wx663.evening {
+		day += " evening"
+	}
+	s.wx663.query = s.wx663.location + " weather " + day + " rain forecast temperature"
 	if u := weatherURL663.FindString(input); u != "" && weatherFetchURL671(u) {
 		s.wx663.fetchURL = strings.TrimRight(u, ".,!?।)")
 	} else {
-		day := "today"
-		if s.wx663.tomorrow {
-			day = "tomorrow"
-		}
-		if s.wx663.dayQuery != "" {
-			day = s.wx663.dayQuery
-		}
-		if s.wx663.evening {
-			day += " evening"
-		}
-		s.wx663.query = s.wx663.location + " weather " + day + " rain forecast temperature"
+		// r681: known place -> Open-Meteo real numbers;
+		// unknown place -> "" and the search lane stands.
+		s.wx663.apiURL = s.weatherAPIURL681()
 	}
 	return true
 }
@@ -500,6 +510,9 @@ func (s *toolTurnState) armWeather663(input string) bool {
 // the exact single call so step 1 is the evidence call, not a
 // tool_search/browser/shell detour, and forbids any repeat.
 func (s *toolTurnState) weatherSteer663() string {
+	if s.wx663.apiURL != "" {
+		return fmt.Sprintf("Weather task (%s): web_search and web_fetch are already available — do not tool_search for them, and do not use browser or shell_exec. Make exactly one tool call: web_fetch {\"url\":%q} (Open-Meteo). Do not call any other tool and do not repeat the fetch; the system answers deterministically from that evidence.", s.wx663.location, s.wx663.apiURL)
+	}
 	if s.wx663.fetchURL != "" {
 		return fmt.Sprintf("Weather task (%s): web_search and web_fetch are already available — do not tool_search for them. Make exactly one tool call: web_fetch {\"url\":%q}. Do not call any other tool and do not repeat the fetch; the system answers deterministically from that evidence.", s.wx663.location, s.wx663.fetchURL)
 	}
@@ -538,6 +551,13 @@ func (s *toolTurnState) rewriteWeather663(callID string) (string, string, bool) 
 		return "", "", false
 	}
 	s.wx663.callID = callID
+	if s.wx663.apiURL != "" {
+		args, err := json.Marshal(map[string]any{"url": s.wx663.apiURL, "max_bytes": 16384})
+		if err != nil {
+			return "", "", false
+		}
+		return "web_fetch", string(args), true
+	}
 	if s.wx663.fetchURL != "" {
 		args, err := json.Marshal(map[string]any{"url": s.wx663.fetchURL})
 		if err != nil {
@@ -563,6 +583,24 @@ func (s *toolTurnState) recordWeatherOutcome663(toolName string, failed, gateDen
 	name := permissions.NormalizeToolName(toolName)
 	if name != "web_search" && name != "web_fetch" {
 		return
+	}
+	// r681: Open-Meteo leg. Real numbers on success; on
+	// failure/unusable JSON exactly one deterministic search
+	// fallback (agent.go executes it through the normal tool
+	// batch, gate included). A gate denial never falls back.
+	if s.wx663.apiURL != "" && !s.wx663.apiTried681 && name == "web_fetch" {
+		s.wx663.apiTried681 = true
+		if !failed && !gateDenied {
+			if final, ok := s.weatherAPIFinal681(result); ok {
+				s.wx663.done = true
+				s.wx663.final = final
+				return
+			}
+		}
+		if !gateDenied && s.wx663.query != "" {
+			s.wx663.fallbackPending681 = true
+			return
+		}
 	}
 	s.wx663.done = true
 	if failed || gateDenied {

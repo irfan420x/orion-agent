@@ -72,8 +72,11 @@ func TestWeather663SingleSearchDeterministicFinal(t *testing.T) {
 	if prov.calls() != 1 {
 		t.Errorf("provider calls = %d, want 1 (deterministic final, no re-ask)", prov.calls())
 	}
-	if search.callCount() != 1 || fetch.callCount() != 0 {
-		t.Errorf("search/fetch calls = %d/%d, want 1/0", search.callCount(), fetch.callCount())
+	// r681: Dhaka is a known place — one Open-Meteo fetch
+	// (fake fetch returns non-JSON) + one deterministic search
+	// fallback, still one provider call.
+	if search.callCount() != 1 || fetch.callCount() != 1 {
+		t.Errorf("search/fetch calls = %d/%d, want 1/1 (API fetch + fallback search)", search.callCount(), fetch.callCount())
 	}
 	steer := ""
 	for _, m := range firstReq.Messages {
