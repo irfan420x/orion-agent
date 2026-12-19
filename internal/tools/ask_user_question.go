@@ -74,6 +74,26 @@ const (
 	MaxOptionRunes = 200
 )
 
+// questionTimeout resolves a model-supplied timeout_seconds to the
+// effective wait: 0 means the default, anything else clamps to
+// [MinQuestionTimeout, MaxQuestionTimeout]. The clamp happens in
+// seconds BEFORE converting to a Duration — converting first
+// overflows int64 nanoseconds for |seconds| > ~9.22e9 and wraps
+// sign, so a huge requested wait landed on the 10s minimum instead
+// of the 30m maximum (and a huge negative on the maximum).
+func questionTimeout(seconds int) time.Duration {
+	if seconds == 0 {
+		return DefaultQuestionTimeout
+	}
+	if seconds < int(MinQuestionTimeout/time.Second) {
+		return MinQuestionTimeout
+	}
+	if seconds > int(MaxQuestionTimeout/time.Second) {
+		return MaxQuestionTimeout
+	}
+	return time.Duration(seconds) * time.Second
+}
+
 // QuestionAskFunc asks the user a question on the given chat and
 // blocks until the user answers, the timeout expires, or ctx is
 // cancelled. It returns the answer text, the source ("button" when
@@ -174,16 +194,7 @@ func (t *askUserQuestionTool) Execute(ctx context.Context, args json.RawMessage)
 	}
 	// A single option is a valid question (a confirm button), and
 	// zero options means free text — both are accepted as given.
-	timeout := DefaultQuestionTimeout
-	if a.TimeoutSeconds != 0 {
-		timeout = time.Duration(a.TimeoutSeconds) * time.Second
-		if timeout < MinQuestionTimeout {
-			timeout = MinQuestionTimeout
-		}
-		if timeout > MaxQuestionTimeout {
-			timeout = MaxQuestionTimeout
-		}
-	}
+	timeout := questionTimeout(a.TimeoutSeconds)
 	// M-E1: question cards are Telegram-only in v1; a Discord
 	// session cannot be addressed there. Fail cleanly instead
 	// of blocking the turn on an undeliverable question.
