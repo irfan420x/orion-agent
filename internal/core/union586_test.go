@@ -14,7 +14,9 @@ import (
 // computer steer yields to both, and the mediachain583 arm
 // leg survives. A whole-file promotion dropping either leg
 // fails this pin. Guard strings updated r587: every steer
-// also yields to winStateSteer587 (winstate587.go).
+// also yields to winStateSteer587 (winstate587.go). Updated
+// r589 union: appInputSteer588 leg present, yields to
+// winStateSteer587, computer steer yields to both.
 func TestUnion586IntentDisjoint(t *testing.T) {
 	media := []string{"gan ta bondho koro", "youtube e gan ta pause koro", "volume barhao"}
 	win := []string{"window ta bondho koro", "calculator bondho koro", "app ta minimize koro"}
@@ -45,7 +47,9 @@ func TestUnion586AgentWiringPin(t *testing.T) {
 		"if appLaunchSteer582 && !mediaSteer580 && !mediaControlSteer581 && !winStateSteer587 && !browserSteer561 {",
 		"winCloseSteer585 := a.preRevealWinClose585(input)",
 		"if winCloseSteer585 && !mediaSteer580 && !mediaControlSteer581 && !winStateSteer587 && !browserSteer561 && !appLaunchSteer582 {",
-		"if a.preRevealComputerUse561(input) && !browserSteer561 && !mediaSteer580 && !mediaControlSteer581 && !winStateSteer587 && !appLaunchSteer582 && !winCloseSteer585 && !turnState.shot549.armed {",
+		"appInputSteer588 := a.preRevealAppInput588(input)",
+		"if appInputSteer588 && !mediaSteer580 && !mediaControlSteer581 && !winStateSteer587 && !browserSteer561 && !appLaunchSteer582 && !winCloseSteer585 {",
+		"if a.preRevealComputerUse561(input) && !browserSteer561 && !mediaSteer580 && !mediaControlSteer581 && !winStateSteer587 && !appLaunchSteer582 && !winCloseSteer585 && !appInputSteer588 && !turnState.shot549.armed {",
 	} {
 		if n := strings.Count(s, want); n != 1 {
 			t.Errorf("agent.go has %d of %q, want exactly 1 (leg dropped/duplicated?)", n, want)

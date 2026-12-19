@@ -984,6 +984,18 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 	if winCloseSteer585 && !mediaSteer580 && !mediaControlSteer581 && !winStateSteer587 && !browserSteer561 && !appLaunchSteer582 {
 		messages = append(messages, model.Message{Role: "system", Content: winCloseFirstActionSteer585})
 	}
+	// r588 appinput588: named-app interact turns (notepad e
+	// hello lekho / settings e scroll koro) pre-reveal
+	// launch+ground+input + interact first-action steer, so
+	// step 1 is ground, not tool_search/skill/shell-xdotool
+	// detours (see appinput588.go). r589 union onto main
+	// 647ce3fe: intent disjoint from winstate587, and this
+	// steer yields to winStateSteer587. The bundle still
+	// reveals.
+	appInputSteer588 := a.preRevealAppInput588(input)
+	if appInputSteer588 && !mediaSteer580 && !mediaControlSteer581 && !winStateSteer587 && !browserSteer561 && !appLaunchSteer582 && !winCloseSteer585 {
+		messages = append(messages, model.Message{Role: "system", Content: appInputFirstActionSteer588})
+	}
 	// r549 shot549: screenshot-intent turns pre-reveal screenshot
 	// + first-action steer and arm the decision-phase guard, so
 	// step 1 is the capture, not tool_search/shell detours
@@ -998,7 +1010,7 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 	// pivot 4b193ee7; see computeruse561.go). The bundle reveals
 	// even on browser/screenshot turns (fallback path); the steer
 	// rides only when neither steer above already does.
-	if a.preRevealComputerUse561(input) && !browserSteer561 && !mediaSteer580 && !mediaControlSteer581 && !winStateSteer587 && !appLaunchSteer582 && !winCloseSteer585 && !turnState.shot549.armed {
+	if a.preRevealComputerUse561(input) && !browserSteer561 && !mediaSteer580 && !mediaControlSteer581 && !winStateSteer587 && !appLaunchSteer582 && !winCloseSteer585 && !appInputSteer588 && !turnState.shot549.armed {
 		messages = append(messages, model.Message{Role: "system", Content: computerUseFirstActionSteer561})
 	}
 	userMsg := model.Message{Role: "user", Content: input, Images: images}
