@@ -1,0 +1,90 @@
+package core
+
+// r581 Lane A mediacontrol581: media-control planning gap
+// (claim 6ec417d5). After the acceptance song plays, the
+// natural follow-ups fell through every pre-reveal intent at
+// mediaplay580 72d45d3b:
+//   - browserIntent379: youtube is webCtx, but its verb list
+//     has no pause/bondho/thamau, so "youtube e gan ta pause
+//     koro" is false.
+//   - computerUseIntent561: ctx needs app/window/screen/
+//     desktop/laptop/firefox/chromium/chrome, so "gan ta
+//     bondho koro" and "volume barhao" are false.
+//   - mediaPlayIntent580: verbs are play-only, so control
+//     turns never arm the media bundle.
+// Step 1 therefore offered neither browser nor input/ground/
+// launch for a one-action control turn, and the first steps
+// were tool_search detours by construction.
+//
+// Fix, same pattern as r379/r549/r561/r580: a pure
+// media-control intent core (strings/regexp only —
+// Windows-ready, no OS layer) plus thin wiring in agent.go.
+// A control turn pre-reveals browser and the desktop bundle
+// before step 1 and rides ONE first-action steer. A media
+// noun/platform is required, so bare "stop" / "bondho koro"
+// (task/app control, ambiguous) keep today's path, and play
+// turns stay owned by mediaplay580. Non-control turns are
+// byte-identical: no reveal, no steer.
+
+import (
+	"regexp"
+	"strings"
+)
+
+// Latin control verbs/nouns match on word boundaries so
+// "stopwatch" or "soundtrack" never arm; Bengali forms match
+// as substrings.
+var (
+	mediaControlVerb581 = regexp.MustCompile(`\b(?:pause|stop|mute|unmute|resume|bondho|thamau|thamao|barhao|komao|next|porer|previous)\b`)
+	mediaControlNoun581 = regexp.MustCompile(`\b(?:gan|song|songs|music|video|volume|sound|youtube)\b`)
+)
+
+// mediaControlIntent581 reports whether input asks to control
+// playing media (pause/stop/volume/next), as opposed to
+// playing, asking about, or downloading it. Narrow on
+// purpose: a false positive costs four tool definitions plus
+// the steer; a false negative keeps today's tool_search path.
+func mediaControlIntent581(input string) bool {
+	s := strings.ToLower(input)
+	if containsAny379(s, "lyrics", "লিরিক") {
+		return false
+	}
+	verb := mediaControlVerb581.MatchString(s) ||
+		containsAny379(s, "থামাও", "বন্ধ কর", "পরের", "ভলিউম বাড়া", "ভলিউম কমা", "শব্দ বাড়া", "শব্দ কমা")
+	if !verb {
+		return false
+	}
+	return mediaControlNoun581.MatchString(s) ||
+		containsAny379(s, "গান", "মিউজিক", "ভিডিও", "ভলিউম", "ইউটিউব")
+}
+
+// mediaControlFirstActionSteer581 rides after the history on a
+// media-control turn only. It names the exact first move (act
+// on the already-playing page/window) and the detours to skip.
+const mediaControlFirstActionSteer581 = "Media control task: the browser, launch, ground and input tools are already available — do not tool_search for them, do not invoke a skill for this, and do not probe with shell_exec first. Make your first tool call the control action itself on the already-playing page or window (browser snapshot/click the pause, next or volume control, or ground then input snapshot click/key on what ground showed) — do not restart the song or open a new search unless asked. Verify the new playback state (paused/stopped/volume/next track) before answering."
+
+// preRevealMediaControl581 reveals browser+input+ground+launch
+// for this session when the turn is a media-control task and
+// the tools are registered and skill-allowed, so step 1
+// already offers the right tool and its fallback. Returns true
+// when at least one tool was revealed (the steer may ride).
+func (a *Agent) preRevealMediaControl581(input string) bool {
+	if !mediaControlIntent581(input) {
+		return false
+	}
+	var names []string
+	for _, name := range []string{"browser", "input", "ground", "launch"} {
+		if _, ok := a.tools.Get(name); !ok {
+			continue
+		}
+		if allowed, _ := a.skillAllows(name); !allowed {
+			continue
+		}
+		names = append(names, name)
+	}
+	if len(names) == 0 {
+		return false
+	}
+	a.revealTools(names)
+	return true
+}

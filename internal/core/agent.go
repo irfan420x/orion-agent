@@ -939,8 +939,17 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 	if mediaSteer580 {
 		messages = append(messages, model.Message{Role: "system", Content: mediaPlayFirstActionSteer580})
 	}
+	// r581 mediacontrol581: media-control turns (gan bondho /
+	// pause / volume) pre-reveal the same bundle + control
+	// first-action steer, so step 1 is the control action on
+	// the playing page (see mediacontrol581.go). Play turns
+	// stay owned by the r580 steer above.
+	mediaControlSteer581 := !mediaSteer580 && a.preRevealMediaControl581(input)
+	if mediaControlSteer581 {
+		messages = append(messages, model.Message{Role: "system", Content: mediaControlFirstActionSteer581})
+	}
 	browserSteer561 := a.preRevealBrowser379(input)
-	if browserSteer561 && !mediaSteer580 {
+	if browserSteer561 && !mediaSteer580 && !mediaControlSteer581 {
 		messages = append(messages, model.Message{Role: "system", Content: browserFirstActionSteer379})
 	}
 	// r582 applaunch582: named-app launch turns (calculator /
@@ -950,7 +959,7 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 	// The steer rides only when neither steer above already
 	// does; the bundle still reveals as the fallback path.
 	appLaunchSteer582 := a.preRevealAppLaunch582(input)
-	if appLaunchSteer582 && !mediaSteer580 && !browserSteer561 {
+	if appLaunchSteer582 && !mediaSteer580 && !mediaControlSteer581 && !browserSteer561 {
 		messages = append(messages, model.Message{Role: "system", Content: appLaunchFirstActionSteer582})
 	}
 	// r585 winclose585: window/app close+minimize turns
@@ -960,7 +969,7 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 	// winclose585.go). The steer rides only when no steer
 	// above already does; the bundle still reveals.
 	winCloseSteer585 := a.preRevealWinClose585(input)
-	if winCloseSteer585 && !mediaSteer580 && !browserSteer561 && !appLaunchSteer582 {
+	if winCloseSteer585 && !mediaSteer580 && !mediaControlSteer581 && !browserSteer561 && !appLaunchSteer582 {
 		messages = append(messages, model.Message{Role: "system", Content: winCloseFirstActionSteer585})
 	}
 	// r549 shot549: screenshot-intent turns pre-reveal screenshot
@@ -977,7 +986,7 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 	// pivot 4b193ee7; see computeruse561.go). The bundle reveals
 	// even on browser/screenshot turns (fallback path); the steer
 	// rides only when neither steer above already does.
-	if a.preRevealComputerUse561(input) && !browserSteer561 && !mediaSteer580 && !appLaunchSteer582 && !winCloseSteer585 && !turnState.shot549.armed {
+	if a.preRevealComputerUse561(input) && !browserSteer561 && !mediaSteer580 && !mediaControlSteer581 && !appLaunchSteer582 && !winCloseSteer585 && !turnState.shot549.armed {
 		messages = append(messages, model.Message{Role: "system", Content: computerUseFirstActionSteer561})
 	}
 	userMsg := model.Message{Role: "user", Content: input, Images: images}
