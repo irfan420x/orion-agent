@@ -220,7 +220,7 @@ func (p *ollamaProvider) Chat(ctx context.Context, req ChatRequest) (*ChatRespon
 	if len(msg.ToolCalls) > 0 {
 		finish = "tool_calls"
 	}
-	if msg.Content == "" && len(msg.ToolCalls) == 0 {
+	if msg.Content == "" && len(msg.ToolCalls) == 0 && !isLengthFinish610(resp.DoneReason) {
 		// An empty reply with no tool calls is not an answer:
 		// returning it as success hands the agent loop a blank
 		// turn (Audit 3 stress). A null content with tool calls
@@ -381,7 +381,7 @@ func (p *ollamaProvider) Stream(ctx context.Context, req ChatRequest, fn func(ch
 			}
 			return nil, fmt.Errorf("ollama: reading stream: %w", scanErr)
 		}
-		if emitted == 0 && len(toolCalls) == 0 {
+		if emitted == 0 && len(toolCalls) == 0 && !isLengthFinish610(doneReason) {
 			// Nothing usable was streamed. Fall back to a plain Chat so
 			// the caller still gets an answer instead of an empty reply.
 			return p.streamFallback(ctx, req, fn)

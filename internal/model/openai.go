@@ -686,7 +686,7 @@ func (p *openAIProvider) Chat(ctx context.Context, req ChatRequest) (*ChatRespon
 			Arguments: tc.Function.Arguments,
 		})
 	}
-	if msg.Content == "" && len(msg.ToolCalls) == 0 {
+	if msg.Content == "" && len(msg.ToolCalls) == 0 && !isLengthFinish610(finishReason) {
 		// An empty reply with no tool calls is not an answer:
 		// returning it as success hands the agent loop a blank
 		// turn (Audit 3 stress). A null content with tool calls
@@ -891,7 +891,7 @@ func (p *openAIProvider) Stream(ctx context.Context, req ChatRequest, fn func(ch
 				Arguments: tc.Function.Arguments,
 			})
 		}
-		if emitted == 0 && len(msg.ToolCalls) == 0 {
+		if emitted == 0 && len(msg.ToolCalls) == 0 && !isLengthFinish610(finishReason) {
 			// Nothing usable was streamed — including a valid SSE stream
 			// of role-only (empty) deltas, which previously returned nil
 			// having delivered nothing. Fall back to a plain Chat so the

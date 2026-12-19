@@ -1765,7 +1765,10 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 			// filterfinish602: an empty safety-filtered answer
 			// is not a provider fault — it falls through and
 			// delivers the filter notice alone (below).
-			if strings.TrimSpace(resp.Message.Content) == "" && !isFilteredFinish602(resp.FinishReason) {
+			// emptylength610: same for an empty length-truncated
+			// answer (reasoning ate the output budget) — the
+			// truncation notice alone is delivered below.
+			if strings.TrimSpace(resp.Message.Content) == "" && !isFilteredFinish602(resp.FinishReason) && !isLengthFinish599(resp.FinishReason) {
 				nerr := fmt.Errorf("core: provider returned an empty response at step %d", step+1)
 				finishTurn(nerr)
 				return "", nerr

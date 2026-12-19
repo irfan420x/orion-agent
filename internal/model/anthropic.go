@@ -660,7 +660,7 @@ func (p *anthropicProvider) Chat(ctx context.Context, req ChatRequest) (*ChatRes
 		// and return the content as success (Audit 3 stress).
 		return nil, fmt.Errorf("anthropic: API error: %s", resp.Error.describe())
 	}
-	if len(resp.Content) == 0 && !isAnthropicRefusal605(resp.StopReason) {
+	if len(resp.Content) == 0 && !isAnthropicRefusal605(resp.StopReason) && !isLengthFinish610(resp.StopReason) {
 		// No content blocks at all is not an answer: it used to
 		// return an empty message as success (Audit 3 stress).
 		// A refusal stop is exempt (anthrefusal605): it is a
@@ -684,7 +684,7 @@ func (p *anthropicProvider) Chat(ctx context.Context, req ChatRequest) (*ChatRes
 			})
 		}
 	}
-	if msg.Content == "" && len(msg.ToolCalls) == 0 && !isAnthropicRefusal605(resp.StopReason) {
+	if msg.Content == "" && len(msg.ToolCalls) == 0 && !isAnthropicRefusal605(resp.StopReason) && !isLengthFinish610(resp.StopReason) {
 		// Content blocks were present but carried nothing usable
 		// (e.g. only unknown block types): still not an answer,
 		// unless the provider refused (anthrefusal605).
@@ -963,7 +963,7 @@ func (p *anthropicProvider) Stream(ctx context.Context, req ChatRequest, fn func
 				toolCalls = append(toolCalls, ToolCall{ID: b.id, Name: b.name, Arguments: args})
 			}
 		}
-		if emitted == 0 && len(toolCalls) == 0 && !isAnthropicRefusal605(stopReason) {
+		if emitted == 0 && len(toolCalls) == 0 && !isAnthropicRefusal605(stopReason) && !isLengthFinish610(stopReason) {
 			// Nothing usable was streamed. Fall back to a plain Chat so
 			// the caller still gets an answer instead of an empty reply.
 			// A refusal stop is exempt (anthrefusal605): deliver it

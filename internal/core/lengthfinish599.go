@@ -44,5 +44,10 @@ func finalAnswerText599(content, finishReason string) string {
 	if !isLengthFinish599(finishReason) || strings.HasSuffix(content, truncationNotice599) {
 		return content
 	}
+	// emptylength610: empty content (reasoning ate the output
+	// budget) yields the notice alone, no leading blank lines.
+	if strings.TrimSpace(content) == "" {
+		return strings.TrimSpace(truncationNotice599)
+	}
 	return content + truncationNotice599
 }
