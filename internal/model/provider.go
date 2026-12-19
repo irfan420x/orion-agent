@@ -264,7 +264,9 @@ func NewProvider(cfg ProviderConfig) (Provider, error) {
 
 // isRetryableStatus reports whether a status code is worth retrying.
 func isRetryableStatus(status int) bool {
-	return status == http.StatusTooManyRequests || status >= 500
+	// 408 (connrefused598): the server timed out waiting for the
+	// request, so it was not processed and a retry is safe.
+	return status == http.StatusTooManyRequests || isRequestTimeout598(status) || status >= 500
 }
 
 // sleepBackoff waits d unless ctx is done first.
@@ -361,6 +363,12 @@ func isRetryableTransportError(err error) bool {
 		return true
 	}
 	if errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.EPIPE) || errors.Is(err, syscall.ECONNABORTED) {
+		return true
+	}
+	// A down/unreachable endpoint (connrefused598) may be back
+	// after backoff — a local aggregator mid-restart refuses
+	// dials for a few seconds, then answers.
+	if isConnRefused598(err) {
 		return true
 	}
 	return false

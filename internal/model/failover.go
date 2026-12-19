@@ -20,8 +20,9 @@
 //   - RateLimit (429): the provider is throttling. The provider
 //     layer already retried internally with backoff; fail over;
 //     bench 60 minutes.
-//   - Transient (5xx, timeouts, reset connections): the endpoint
-//     is sick. Another host may answer; bench 60 seconds only.
+//   - Transient (5xx, 408, timeouts, reset/refused/unreachable
+//     connections): the endpoint is sick or down. Another host may
+//     answer; bench 60 seconds only.
 //   - ModelNotFound (404): the model does not exist on this
 //     provider. The next provider runs its own model; bench
 //     60 minutes (the model will not appear mid-session).
@@ -145,6 +146,10 @@ func ClassifyProviderError(err error) FailoverClass {
 			return FailoverRateLimit
 		case apiErr.Status == 404:
 			return FailoverModelNotFound
+		case isRequestTimeout598(apiErr.Status):
+			// 408: server timed out waiting for the request;
+			// not processed, so the next provider may take it.
+			return FailoverTransient
 		case apiErr.Status >= 500:
 			return FailoverTransient
 		default:
@@ -193,6 +198,12 @@ func ClassifyProviderError(err error) FailoverClass {
 		return FailoverTransient
 	}
 	if errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.EPIPE) || errors.Is(err, syscall.ECONNABORTED) {
+		return FailoverTransient
+	}
+	// A down/unreachable endpoint (connrefused598): the local
+	// aggregator or ollama is not listening, or the host vanished.
+	// Another provider has its own endpoint, so fail over.
+	if isConnRefused598(err) {
 		return FailoverTransient
 	}
 	return FailoverNone
