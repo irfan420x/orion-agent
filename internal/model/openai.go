@@ -300,8 +300,11 @@ type openAIChatResponse struct {
 	Model   string `json:"model"`
 	Choices []struct {
 		Message struct {
-			Role      string           `json:"role"`
-			Content   string           `json:"content"`
+			Role    string `json:"role"`
+			Content string `json:"content"`
+			// Refusal carries a safety refusal instead of
+			// content (refusal604); null on normal answers.
+			Refusal   string           `json:"refusal,omitempty"`
 			ToolCalls []openAIToolCall `json:"tool_calls,omitempty"`
 		} `json:"message"`
 		FinishReason string `json:"finish_reason"`
@@ -314,7 +317,10 @@ type openAIStreamChunk struct {
 	Model   string `json:"model"`
 	Choices []struct {
 		Delta struct {
-			Content   string           `json:"content,omitempty"`
+			Content string `json:"content,omitempty"`
+			// Refusal fragments stream a safety refusal
+			// instead of content (refusal604).
+			Refusal   string           `json:"refusal,omitempty"`
 			ToolCalls []openAIToolCall `json:"tool_calls,omitempty"`
 		} `json:"delta"`
 		FinishReason string `json:"finish_reason,omitempty"`
@@ -665,7 +671,11 @@ func (p *openAIProvider) Chat(ctx context.Context, req ChatRequest) (*ChatRespon
 		return nil, fmt.Errorf("%s: response contained no choices", p.Name())
 	}
 	choice := resp.Choices[0]
-	msg := Message{Role: choice.Message.Role, Content: choice.Message.Content}
+	// refusal604: a safety refusal rides in message.refusal with
+	// content null — merge it before the empty check below, or
+	// the refusal dies as an empty-response error.
+	content, finishReason := applyRefusal604(choice.Message.Content, choice.Message.Refusal, choice.FinishReason)
+	msg := Message{Role: choice.Message.Role, Content: content}
 	if msg.Role == "" {
 		msg.Role = "assistant"
 	}
@@ -689,7 +699,7 @@ func (p *openAIProvider) Chat(ctx context.Context, req ChatRequest) (*ChatRespon
 	// leaves the split unreported, never a fabricated 0.
 	logRawUsage(p.Name(), strings.TrimSpace(resp.Model), resp.Usage.raw)
 	usage := estimateUsage(req, msg, toModelUsage(resp.Usage))
-	return &ChatResponse{Message: msg, FinishReason: choice.FinishReason, Usage: usage, ServingModel: strings.TrimSpace(resp.Model)}, nil
+	return &ChatResponse{Message: msg, FinishReason: finishReason, Usage: usage, ServingModel: strings.TrimSpace(resp.Model)}, nil
 }
 
 // Stream performs a streaming completion, calling fn for each content
@@ -736,6 +746,7 @@ func (p *openAIProvider) Stream(ctx context.Context, req ChatRequest, fn func(ch
 		}
 
 		var content strings.Builder
+		var refusal strings.Builder // refusal604 fragments
 		var toolCalls []openAIToolCall
 		var streamUsage *openAIUsage
 		servingModel := ""
@@ -784,7 +795,7 @@ func (p *openAIProvider) Stream(ctx context.Context, req ChatRequest, fn func(ch
 					if choice.FinishReason != "" {
 						finished = true
 					}
-					if choice.Delta.Content != "" || len(choice.Delta.ToolCalls) > 0 {
+					if choice.Delta.Content != "" || choice.Delta.Refusal != "" || len(choice.Delta.ToolCalls) > 0 {
 						hasDelta = true
 					}
 				}
@@ -804,6 +815,17 @@ func (p *openAIProvider) Stream(ctx context.Context, req ChatRequest, fn func(ch
 					emitted++
 					content.WriteString(choice.Delta.Content)
 					if err := fn(choice.Delta.Content); err != nil {
+						resp.Body.Close()
+						return nil, err
+					}
+				}
+				// refusal604: refusal fragments emit live
+				// like content, so the owner sees the
+				// refusal as it streams.
+				if choice.Delta.Refusal != "" {
+					emitted++
+					refusal.WriteString(choice.Delta.Refusal)
+					if err := fn(choice.Delta.Refusal); err != nil {
 						resp.Body.Close()
 						return nil, err
 					}
@@ -853,7 +875,10 @@ func (p *openAIProvider) Stream(ctx context.Context, req ChatRequest, fn func(ch
 		// delta index jumps, and a padded entry has no name and can
 		// never execute — it must not count as a tool call here, nor
 		// reach the agent as a nameless call.
-		msg := Message{Role: "assistant", Content: content.String()}
+		// refusal604: merge streamed refusal fragments into the
+		// delivered content (finish applied after defaulting).
+		mergedContent, mergedFinish := applyRefusal604(content.String(), refusal.String(), finishReason)
+		msg := Message{Role: "assistant", Content: mergedContent}
 		for _, tc := range toolCalls {
 			if strings.TrimSpace(tc.Function.Name) == "" {
 				continue
@@ -877,6 +902,11 @@ func (p *openAIProvider) Stream(ctx context.Context, req ChatRequest, fn func(ch
 			} else {
 				finishReason = "stop"
 			}
+		}
+		// refusal604: a refusal finish wins over the plain-stop
+		// default, never over tool_calls/length/content_filter.
+		if refusal.Len() > 0 && len(msg.ToolCalls) == 0 {
+			finishReason = mergedFinish
 		}
 		// A usage chunk arrived (stream_options.include_usage was
 		// honoured): report the provider's real counts, cache
