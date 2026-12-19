@@ -631,6 +631,12 @@ func (a *Agent) executeToolWave(ctx context.Context, step int, wave []model.Tool
 		// above stays driven by failed/gateDenied alone.
 		if !p.loopRefused && !p.deduped {
 			state.recordOutcome(p.tc.Name, p.tc.Arguments, p.failed || p.gateDenied || p.loopCounted, p.failed || p.gateDenied, p.result.Text)
+			// r593: fold unknown-tool outcome (typed flag,
+			// never text-sniffed) into the unknown-call breaker.
+			state.recordUnknownCall593(p.tc.Name, p.unknownTool593, p.failed, p.result.Text)
+			// r594: fold schema-invalid outcome (typed flag,
+			// never text-sniffed) into the invalid-args breaker.
+			state.recordInvalidArgs594(p.tc.Name, p.invalidArgs594, p.failed, p.result.Text)
 			// r416: fold type/click leg outcome (success or gate
 			// denial = legs done/terminal) for synth completion
 			// and the reserve chain exemption.

@@ -126,8 +126,19 @@ type preparedToolCall struct {
 	// repeated after the budget was exhausted looped to
 	// max_steps, and a refusal reset an already-armed count.
 	loopCounted bool
-	done        bool
-	executed    bool
+	// unknownTool593 marks a never-executed unknown-tool
+	// failure (typed ToolError kind "unknown_tool" at
+	// execution, never result-text sniffing) for the r593
+	// unknown-call breaker fold at finalisation.
+	unknownTool593 bool
+	// invalidArgs594 marks a never-executed schema-invalid
+	// failure (typed ToolError kind "invalid_args" with a
+	// valid JSON-object argument set, never result-text
+	// sniffing) for the r594 invalid-args breaker fold at
+	// finalisation. Non-JSON-object arguments stay r592's.
+	invalidArgs594 bool
+	done           bool
+	executed       bool
 	// approvedCtx is the ctx Gate.Check returned (D6): ctx plus
 	// the bound egress identity for an approved detected form.
 	// Prepare-phase hooks/journal run under it directly; the
@@ -372,6 +383,16 @@ func (a *Agent) executePreparedToolCall(ctx context.Context, p *preparedToolCall
 		// The registry enforces the security denylist for shell tools; log
 		// denials here so they are visible in the agent log.
 		var toolErr *tools.ToolError
+		if errors.As(err, &toolErr) && toolErr.Kind == "unknown_tool" {
+			// r593: typed never-executed unknown-tool signal
+			// for the unknown-call breaker (unknowncall593.go).
+			p.unknownTool593 = true
+		}
+		if errors.As(err, &toolErr) && toolErr.Kind == "invalid_args" && !invalidArguments592(tc.Arguments) {
+			// r594: typed never-executed schema-invalid signal
+			// for the invalid-args breaker (invalidargs594.go).
+			p.invalidArgs594 = true
+		}
 		if errors.As(err, &toolErr) && toolErr.Kind == "denied" {
 			a.logf("tool %q denied: %v", tc.Name, err)
 		} else {

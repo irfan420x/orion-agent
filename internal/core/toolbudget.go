@@ -142,6 +142,13 @@ type toolTurnState struct {
 	// invalidCalls592 is the r592 consecutive invalid-argument
 	// call count (invalidcall592.go); any success resets it.
 	invalidCalls592 int
+	// unknownCalls593 is the r593 consecutive unknown-tool
+	// call count (unknowncall593.go); any success resets it.
+	unknownCalls593 int
+	// invalidArgs594 is the r594 consecutive schema-invalid
+	// call count (invalidargs594.go); any non-failed outcome
+	// resets it.
+	invalidArgs594 int
 }
 
 // FailLoopError stops a turn whose model kept retrying an
@@ -194,6 +201,19 @@ type FailLoopError struct {
 	// evading the identical-call/same-error guards. Attempts
 	// is how many consecutive invalid calls preceded the stop.
 	InvalidCall592 bool
+	// UnknownCall593 marks the r593 stop: consecutive tool
+	// calls naming a tool that does not exist (never executed)
+	// reached the threshold with varying invented names
+	// evading the identical-call/same-error guards. Attempts
+	// is how many consecutive unknown calls preceded the stop.
+	UnknownCall593 bool
+	// InvalidArgs594 marks the r594 stop: consecutive tool
+	// calls with a valid JSON object that failed schema/
+	// argument validation (never executed) reached the
+	// threshold with varying bad values evading the
+	// identical-call/same-error guards. Attempts is how many
+	// consecutive invalid-args calls preceded the stop.
+	InvalidArgs594 bool
 }
 
 func (e *FailLoopError) Error() string {
@@ -219,6 +239,14 @@ func (e *FailLoopError) Error() string {
 	}
 	if e.InvalidCall592 {
 		return fmt.Sprintf("core: stopped an invalid-call loop: %d consecutive tool calls had arguments that are not a JSON object and never executed (last from tool %q); last failure: %s — send arguments as one JSON object, change the approach, or ask the owner how to proceed",
+			e.Attempts, e.Tool, e.LastError)
+	}
+	if e.UnknownCall593 {
+		return fmt.Sprintf("core: stopped an unknown-tool loop: %d consecutive tool calls named a tool that does not exist and never executed (last %q); last failure: %s — use a tool from the catalogue (tool_search reveals more), change the approach, or ask the owner how to proceed",
+			e.Attempts, e.Tool, e.LastError)
+	}
+	if e.InvalidArgs594 {
+		return fmt.Sprintf("core: stopped an invalid-args loop: %d consecutive tool calls failed argument validation and never executed (last from tool %q); last failure: %s — fix the argument values to match the tool schema, change the approach, or ask the owner how to proceed",
 			e.Attempts, e.Tool, e.LastError)
 	}
 	if e.SameError {
