@@ -301,6 +301,21 @@ func (a *Agent) executeToolWave(ctx context.Context, step int, wave []model.Tool
 			}
 			continue
 		}
+		// r663 weather663: an armed weather turn executes
+		// exactly one evidence call (rewritten in agent.go);
+		// every other call is stubbed before the gate, so a
+		// repeat search/fetch or detour cannot execute or
+		// re-prompt. Deduped bookkeeping, not a failure.
+		if state.wx663.armed && tc.ID != state.wx663.callID {
+			a.logf("step %d: weather663 stubbed extra call of tool %q (single evidence call only)", step, tools.BoundEchoedName(foldedName))
+			prepared[i] = &preparedToolCall{
+				tc: tc, eventName: tc.Name,
+				result:  tools.TextOnly("Weather turn: single evidence call only; this extra call was not executed. The system answers deterministically from the evidence already gathered."),
+				done:    true,
+				deduped: true,
+			}
+			continue
+		}
 		// Fail-loop guard (P2): an identical call that already
 		// failed maxIdenticalFailures times this turn is refused
 		// here, in the decision phase — before the fetch budget,
@@ -648,6 +663,12 @@ func (a *Agent) executeToolWave(ctx context.Context, step int, wave []model.Tool
 			// the deterministic final agent.go delivers before any
 			// further provider call (no repeat navigate/final 400).
 			state.recordMediaOutcome623(p.tc.Name, p.tc.Arguments, p.failed, p.gateDenied, p.result.Text)
+			// r663 weather663: fold the single evidence verdict
+			// into the deterministic Bengali final agent.go
+			// delivers before any further provider call.
+			if !p.deduped {
+				state.recordWeatherOutcome663(p.tc.Name, p.failed, p.gateDenied, p.result.Text)
+			}
 			// r549: fold capture outcome (executed ends forcing;
 			// gate denial ends forcing, own-capture block stays).
 			state.recordShotOutcome549(p.tc.Name, p.failed, p.gateDenied)

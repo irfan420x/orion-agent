@@ -925,6 +925,16 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 			a.logf("chain-synth armed but no owner value/label extracted (input %d bytes); plain navigate will fall back to chain-force refusal+escape", len(input))
 		}
 	}
+	// r663 weather663: weather/rain turns pre-reveal
+	// web_search+web_fetch + one lean steer naming the exact
+	// single evidence call, so step 1 is that call and the
+	// deterministic Bengali final ends the turn with no repeat
+	// search and no provider re-ask (Atlas d1677f47, see
+	// weather663.go). Intent is disjoint from media/account.
+	turnState.armWeather663(input)
+	if a.preRevealWeather663(turnState) {
+		messages = append(messages, model.Message{Role: "system", Content: turnState.weatherSteer663()})
+	}
 	// r580 mediaplay580: media-play turns (gan chalao / play a
 	// song) pre-reveal browser+input/ground/launch + media
 	// first-action steer, so step 1 is the YouTube play action,
@@ -1130,6 +1140,21 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 			messages = append(messages, assistantMsg)
 			a.recordMessage(assistantMsg)
 			a.logf("step %d: deterministic media final (r623): chain verdict delivered, no provider final call", step+1)
+			finishTurn(nil)
+			return answer, nil
+		}
+
+		// r663 weather663: the single evidence call already
+		// produced the deterministic Bengali final. Deliver it
+		// now, before steer drain and any provider call — no
+		// repeat search, and a provider error after evidence
+		// cannot lose the answer (mediafinal623 pattern).
+		if turnState.wx663.final != "" {
+			answer := turnState.wx663.final
+			assistantMsg := model.Message{Role: "assistant", Content: answer}
+			messages = append(messages, assistantMsg)
+			a.recordMessage(assistantMsg)
+			a.logf("step %d: deterministic weather final (r663): evidence delivered, no provider final call", step+1)
 			finishTurn(nil)
 			return answer, nil
 		}
@@ -1783,6 +1808,26 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 			// On a ceiling-forced final step the reminder is
 			// suppressed: re-planning deferred calls would pay
 			// another full prompt past the ceiling (r249 guard).
+			// r663 weather663: a text-only answer on an armed
+			// weather turn is the model answering from memory
+			// without fresh evidence. Remind once to make the
+			// one evidence call; a second text answer (or a
+			// ceiling-forced final) gets the honest
+			// deterministic final instead of stale memory.
+			if turnState.wx663.armed && turnState.wx663.final == "" {
+				if !turnState.wx663.reminded && !forceFinalStep {
+					turnState.wx663.reminded = true
+					a.logf("step %d: weather turn answered without evidence; reminding once to make the single evidence call", step+1)
+					messages = append(messages, model.Message{Role: "user", Content: turnState.weatherSteer663()})
+					continue
+				}
+				answer := fmt.Sprintf("%s-এর আবহাওয়ার নিশ্চিত তথ্য এখন পাইনি — যাচাই করা তথ্য ছাড়া আন্দাজে বলছি না। একটু পরে আবার জিজ্ঞেস করো।", turnState.wx663.location)
+				assistantMsg := model.Message{Role: "assistant", Content: answer}
+				messages = append(messages, assistantMsg)
+				a.recordMessage(assistantMsg)
+				finishTurn(nil)
+				return answer, nil
+			}
 			if len(deferred) > 0 && !forceFinalStep {
 				names := make([]string, 0, len(deferred))
 				for _, tc := range deferred {
@@ -1875,6 +1920,19 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 					usedIDs[candidate] = true
 					break
 				}
+			}
+		}
+		// r663 weather663: rewrite the turn's first tool call
+		// into the one exact lean evidence call, whatever detour
+		// the model picked; the prepare phase stubs every other
+		// call on an armed weather turn, so no repeat search can
+		// execute. History/approval/execution show the rewritten
+		// call (toolCalls copies these fields).
+		if len(toolCalls) > 0 {
+			if name, args, ok := turnState.rewriteWeather663(toolCalls[0].ID); ok {
+				a.logf("step %d: weather663 rewrote first call of tool %q into the single lean %s evidence call", step+1, tools.BoundEchoedName(toolCalls[0].Name), name)
+				toolCalls[0].Name = name
+				toolCalls[0].Arguments = args
 			}
 		}
 		// Parallel tool calls (M-H3): independent calls from one

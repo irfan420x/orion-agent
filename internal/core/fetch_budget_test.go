@@ -120,7 +120,7 @@ func TestFetchBudgetCapsFollowUpFetchesAfterSearch(t *testing.T) {
 		[2]string{"web_fetch", fetchArgs(4)},
 	)
 	a, _, fetch, mem := fetchBudgetAgent(t, prov, fakeSearchResults)
-	out, err := a.Run(context.Background(), "আজ ঢাকার আবহাওয়া কেমন?")
+	out, err := a.Run(context.Background(), "dhaka niye research kore page gula compare koro") // r663: non-weather vehicle (weather is single-call deterministic now)
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
@@ -154,7 +154,7 @@ func TestFetchBudgetUnderCapUnchanged(t *testing.T) {
 		[2]string{"web_fetch", fetchArgs(1)},
 	)
 	a, search, fetch, mem := fetchBudgetAgent(t, prov, fakeSearchResults)
-	if _, err := a.Run(context.Background(), "weather?"); err != nil {
+	if _, err := a.Run(context.Background(), "research this topic"); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
 	if search.callCount() != 1 || fetch.callCount() != 1 {
@@ -213,7 +213,7 @@ func TestFetchBudgetPagingExempt(t *testing.T) {
 		[2]string{"web_fetch", `{"fetch_id":"abc","offset":24000}`},
 	)
 	a, _, fetch, mem := fetchBudgetAgent(t, prov, fakeSearchResults)
-	if _, err := a.Run(context.Background(), "weather, in depth"); err != nil {
+	if _, err := a.Run(context.Background(), "research this topic in depth"); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
 	if got := fetch.callCount(); got != 4 {

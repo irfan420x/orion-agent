@@ -211,7 +211,7 @@ func TestMixedCaseWebFetchCountsAgainstBudget(t *testing.T) {
 		[2]string{"WEB_FETCH", fetchArgs(4)},
 	)
 	a, search, fetch, mem := fetchBudgetAgent(t, prov, fakeSearchResults)
-	if _, err := a.Run(context.Background(), "weather?"); err != nil {
+	if _, err := a.Run(context.Background(), "research this topic"); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
 	if search.callCount() != 1 {

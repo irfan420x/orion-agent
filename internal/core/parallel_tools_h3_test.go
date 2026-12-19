@@ -518,7 +518,7 @@ func TestParallelBatchFetchBudget(t *testing.T) {
 	a := newTestAgent(t, testConfig(5), prov, reg, mem)
 	a.SetPermissionGate(gate)
 	ctx := permissions.WithApprovalContext(context.Background(), 42, 42)
-	if _, err := a.Run(ctx, "weather"); err != nil {
+	if _, err := a.Run(ctx, "research this topic"); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
 	if got := fetch.callCount(); got != 2 {
@@ -654,7 +654,7 @@ func TestParallelBatchSearchWaveCapsSiblingFetches(t *testing.T) {
 	a := newTestAgent(t, testConfig(5), prov, reg, mem)
 	a.SetPermissionGate(gate)
 	ctx := permissions.WithApprovalContext(context.Background(), 42, 42)
-	if _, err := a.Run(ctx, "weather"); err != nil {
+	if _, err := a.Run(ctx, "research this topic"); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
 	if got := search.callCount(); got != 1 {

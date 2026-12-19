@@ -131,6 +131,10 @@ type toolTurnState struct {
 	// mc583 is the r583 deterministic media chain state
 	// (mediachain583.go).
 	mc583 mediaChainState583
+	// wx663 is the r663 deterministic weather state
+	// (weather663.go): armed intent, exact lean evidence call,
+	// deterministic Bengali final.
+	wx663 weatherState663
 	// r432 clickrepair state (browserclickrepair432.go): last
 	// successful browser origin for expect_origin fill, invalid
 	// browser call count for the terminal trip, and once-per-leg
