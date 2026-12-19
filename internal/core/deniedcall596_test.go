@@ -25,7 +25,7 @@ func deniedOutcome596(s *toolTurnState, tool, payload string) {
 	// Result text mirrors production's echo of the denied
 	// payload, so each variant is a distinct same-error
 	// signature exactly as in production.
-	s.recordDeniedCall596(tool, true, true,
+	s.recordDeniedCall596(tool, true, true, false,
 		"Error executing tool \""+tool+"\": tool \""+tool+"\" (denied): refusing "+payload)
 }
 
@@ -56,7 +56,7 @@ func TestDeniedCall596SuccessResets(t *testing.T) {
 	deniedOutcome596(s, "shell_exec", "rm -rf /tmp/one")
 	deniedOutcome596(s, "shell_exec", "rm -rf /tmp/two")
 	// A permitted call succeeding is correction/progress proof.
-	s.recordDeniedCall596("file_read", false, false, "file contents")
+	s.recordDeniedCall596("file_read", false, false, false, "file contents")
 	deniedOutcome596(s, "web_fetch", "https://example.com/three")
 	deniedOutcome596(s, "browser", "click selector .four")
 	if s.tripped != nil {
@@ -74,7 +74,7 @@ func TestDeniedCall596OtherFailuresDoNotCount(t *testing.T) {
 	// unknown_tool, invalid_args) stay with their own guards,
 	// however often they fail.
 	for _, tool := range []string{"file_read", "grep", "shell_exec", "browser"} {
-		s.recordDeniedCall596(tool, false, true, "Error: variant failure for "+tool)
+		s.recordDeniedCall596(tool, false, true, false, "Error: variant failure for "+tool)
 	}
 	if s.tripped != nil {
 		t.Fatalf("non-denied failures tripped denied breaker: %v", s.tripped)

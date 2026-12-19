@@ -21,7 +21,7 @@ func unknownOutcome593(s *toolTurnState, tool string) {
 	// Result text mirrors production's double echo of the
 	// supplied name, so each invented name is a distinct
 	// same-error signature exactly as in production.
-	s.recordUnknownCall593(tool, true, true,
+	s.recordUnknownCall593(tool, true, true, false,
 		"Error executing tool \""+tool+"\": tool \""+tool+"\" (unknown_tool): unknown tool")
 }
 
@@ -52,7 +52,7 @@ func TestUnknownCall593SuccessResets(t *testing.T) {
 	unknownOutcome593(s, "play_song")
 	unknownOutcome593(s, "music_player")
 	// A real tool succeeding is correction/progress proof.
-	s.recordUnknownCall593("browser", false, false, "page opened")
+	s.recordUnknownCall593("browser", false, false, false, "page opened")
 	unknownOutcome593(s, "youtube_play")
 	unknownOutcome593(s, "song_search")
 	if s.tripped != nil {
@@ -69,7 +69,7 @@ func TestUnknownCall593KnownToolFailuresDoNotCount(t *testing.T) {
 	// Known-tool failures (unknown=false) stay with the
 	// identical-call/same-error guards, however often they fail.
 	for _, tool := range []string{"file_read", "grep", "shell_exec", "browser"} {
-		s.recordUnknownCall593(tool, false, true, "Error: variant failure for "+tool)
+		s.recordUnknownCall593(tool, false, true, false, "Error: variant failure for "+tool)
 	}
 	if s.tripped != nil {
 		t.Fatalf("known-tool failures tripped unknown breaker: %v", s.tripped)

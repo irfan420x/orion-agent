@@ -226,6 +226,10 @@ func (a *Agent) prepareToolCall(ctx context.Context, tc model.ToolCall) *prepare
 		reason := "denied: tool-less watcher turn — no tool can run; reply with text only"
 		p.result = tools.ToolResult{Text: prefix + sanitiseReason("permission gate", reason, len(prefix))}
 		p.gateDenied = true
+		// r600: an unclassified (hallucinated) name counts
+		// toward the r593 unknown-call breaker even though
+		// it never reaches execution (Vega ffe49b9d).
+		p.unknownTool593 = unknownGateDenial600(tc.Name)
 		p.done = true
 		return p
 	}
@@ -244,6 +248,9 @@ func (a *Agent) prepareToolCall(ctx context.Context, tc model.ToolCall) *prepare
 			prefix := fmt.Sprintf("Error: permission denied for tool %q: ", boundedName)
 			p.result = tools.ToolResult{Text: prefix + sanitiseReason("permission gate", reason, len(prefix))}
 			p.gateDenied = true
+			// r600: typed unclassified-name flag for the
+			// r593 breaker; never reason-text sniffing.
+			p.unknownTool593 = unknownGateDenial600(tc.Name)
 			p.done = true
 			return p
 		}

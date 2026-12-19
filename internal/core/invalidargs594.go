@@ -52,12 +52,13 @@ const maxInvalidArgs594 = 3
 // recordInvalidArgs594 folds one finished call into the
 // breaker: only a never-executed schema-invalid failure
 // counts; any non-failed outcome resets, mirroring r593.
-func (s *toolTurnState) recordInvalidArgs594(toolName string, invalidArgs, failed bool, resultText string) {
-	if !failed {
+func (s *toolTurnState) recordInvalidArgs594(toolName string, invalidArgs, failed, gateDenied bool, resultText string) {
+	// r600: a gate denial is not success and never resets.
+	if !failed && !gateDenied {
 		s.invalidArgs594 = 0
 		return
 	}
-	if !invalidArgs {
+	if !invalidArgs || gateDenied {
 		return
 	}
 	s.invalidArgs594++

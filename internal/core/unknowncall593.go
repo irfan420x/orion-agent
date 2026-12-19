@@ -43,15 +43,30 @@ import (
 // re-sending the prompt for a fourth.
 const maxUnknownCalls593 = 3
 
+// unknownGateDenial600 reports whether a gate-denied name is
+// unclassified (hallucinated): typed classification, never
+// denial-reason text sniffing. r600 Vega FAIL-FIX ffe49b9d:
+// gated invented names are denied in prepareToolCall before
+// execution, so the execution unknown_tool flag never fired
+// and the fold below reset the count.
+func unknownGateDenial600(toolName string) bool {
+	_, known := permissions.ClassifyKnown(toolName)
+	return !known
+}
+
 // recordUnknownCall593 folds one finished call into the
-// breaker: only a never-executed unknown-tool failure counts;
-// any success resets, mirroring recordOutcome's r592 reset.
-func (s *toolTurnState) recordUnknownCall593(toolName string, unknown, failed bool, resultText string) {
-	if !failed {
+// breaker: a never-executed unknown-tool failure counts,
+// whether it failed at execution or was denied at the gate
+// as unclassified; any success resets, mirroring
+// recordOutcome's r592 reset. A gate denial of a known tool
+// is not success and never resets (r600).
+func (s *toolTurnState) recordUnknownCall593(toolName string, unknown, failed, gateDenied bool, resultText string) {
+	if unknown && (failed || gateDenied) {
+		// count below
+	} else if !failed && !gateDenied {
 		s.unknownCalls593 = 0
 		return
-	}
-	if !unknown {
+	} else {
 		return
 	}
 	s.unknownCalls593++

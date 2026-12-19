@@ -52,12 +52,13 @@ const maxDeniedCalls596 = 3
 // recordDeniedCall596 folds one finished call into the
 // breaker: only a typed denied failure counts; any
 // non-failed outcome resets, mirroring r593/r594.
-func (s *toolTurnState) recordDeniedCall596(toolName string, denied, failed bool, resultText string) {
-	if !failed {
+func (s *toolTurnState) recordDeniedCall596(toolName string, denied, failed, gateDenied bool, resultText string) {
+	// r600: a gate denial is not success and never resets.
+	if !failed && !gateDenied {
 		s.deniedCalls596 = 0
 		return
 	}
-	if !denied {
+	if !denied || gateDenied {
 		return
 	}
 	s.deniedCalls596++
