@@ -953,6 +953,16 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 	if appLaunchSteer582 && !mediaSteer580 && !browserSteer561 {
 		messages = append(messages, model.Message{Role: "system", Content: appLaunchFirstActionSteer582})
 	}
+	// r585 winclose585: window/app close+minimize turns
+	// (window ta bondho koro) pre-reveal ground+input +
+	// close first-action steer, so step 1 is ground, not
+	// tool_search/skill/shell-kill detours (see
+	// winclose585.go). The steer rides only when no steer
+	// above already does; the bundle still reveals.
+	winCloseSteer585 := a.preRevealWinClose585(input)
+	if winCloseSteer585 && !mediaSteer580 && !browserSteer561 && !appLaunchSteer582 {
+		messages = append(messages, model.Message{Role: "system", Content: winCloseFirstActionSteer585})
+	}
 	// r549 shot549: screenshot-intent turns pre-reveal screenshot
 	// + first-action steer and arm the decision-phase guard, so
 	// step 1 is the capture, not tool_search/shell detours
@@ -967,7 +977,7 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 	// pivot 4b193ee7; see computeruse561.go). The bundle reveals
 	// even on browser/screenshot turns (fallback path); the steer
 	// rides only when neither steer above already does.
-	if a.preRevealComputerUse561(input) && !browserSteer561 && !mediaSteer580 && !appLaunchSteer582 && !turnState.shot549.armed {
+	if a.preRevealComputerUse561(input) && !browserSteer561 && !mediaSteer580 && !appLaunchSteer582 && !winCloseSteer585 && !turnState.shot549.armed {
 		messages = append(messages, model.Message{Role: "system", Content: computerUseFirstActionSteer561})
 	}
 	userMsg := model.Message{Role: "user", Content: input, Images: images}
