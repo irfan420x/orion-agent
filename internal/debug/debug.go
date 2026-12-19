@@ -104,7 +104,12 @@ const MaxProfileSeconds = 30
 // handler, is unwrapped). NaN is dropped rather than passed
 // through: it parses cleanly yet NaN > cap and the stdlib's
 // sec <= 0 are both false, so neither the cap nor the stdlib
-// default would apply.
+// default would apply. An empty form-body value (seconds= or a
+// bare seconds key) is dropped the same way (pproffix651): body
+// precedence means it overrides the query, so leaving the query
+// in the stripped clone would resurrect an uncapped seconds the
+// body had already shadowed; dropping it restores the stdlib
+// default the empty body value produced before pprofform644.
 func capProfileSeconds(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		effective, fromBody := r.URL.Query().Get("seconds"), false
@@ -133,7 +138,7 @@ func capProfileSeconds(next http.HandlerFunc) http.HandlerFunc {
 		}
 		q := r.URL.Query()
 		switch {
-		case drop:
+		case drop || (fromBody && effective == ""):
 			q.Del("seconds")
 		case effective != "":
 			q.Set("seconds", clamped)
