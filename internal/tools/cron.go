@@ -407,7 +407,8 @@ func parseCronExpression(expr string) (*cronSchedule, error) {
 }
 
 // parseCronField parses one field into a bitmask. star reports
-// whether the field was exactly "*" (unrestricted).
+// whether the field is unrestricted: "*" or any spelling whose
+// mask covers the whole range (cronstar614).
 func parseCronField(field, name string, min, max int) (mask uint64, star bool, err error) {
 	if field == "" {
 		return 0, false, fmt.Errorf("cron expression: %s field is empty", name)
@@ -466,6 +467,12 @@ func parseCronField(field, name string, min, max int) (mask uint64, star bool, e
 		for v := lo; v <= hi; v += step {
 			mask |= 1 << uint(v)
 		}
+	}
+	// Full coverage is unrestricted however spelled ("*/1",
+	// "1-31"): without this, dayMatches OR semantics let a
+	// matches-every-day field swallow its restricted partner.
+	if cronFieldCoversAll(mask, min, max) {
+		star = true
 	}
 	return mask, star, nil
 }
