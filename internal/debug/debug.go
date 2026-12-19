@@ -45,6 +45,7 @@ package debug
 import (
 	"context"
 	"fmt"
+	"math"
 	"net"
 	"net/http"
 	"net/http/pprof"
@@ -83,26 +84,70 @@ const (
 const MaxProfileSeconds = 30
 
 // capProfileSeconds wraps a pprof handler and clamps its
-// `seconds` query parameter to MaxProfileSeconds. A missing,
+// effective `seconds` parameter to MaxProfileSeconds. A missing,
 // invalid, zero, negative, or in-range value passes through
 // untouched, so the stdlib defaults still apply (profile: 30s,
 // trace: 1s); only a value above the cap is rewritten, to the
 // cap. The request is cloned, so the caller's request is never
 // mutated.
+//
+// The stdlib handlers read r.FormValue("seconds"), whose
+// precedence is urlencoded POST/PUT/PATCH body, then query, then
+// multipart body — so clamping the query alone let a form-body
+// seconds=3600 bypass the cap entirely (pprofform644). The
+// effective value (body first, else query) is therefore resolved
+// here, clamped, written back as the sole query value, and the
+// handler receives a clone with body and form caches stripped so
+// FormValue can only see that clamped query; multipart fields
+// likewise cannot inject a seconds. The wrapped profile/trace/
+// index handlers need no body (Symbol, the one POST pprof
+// handler, is unwrapped). NaN is dropped rather than passed
+// through: it parses cleanly yet NaN > cap and the stdlib's
+// sec <= 0 are both false, so neither the cap nor the stdlib
+// default would apply.
 func capProfileSeconds(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if s := r.URL.Query().Get("seconds"); s != "" {
-			if v, err := strconv.ParseFloat(s, 64); err == nil && v > MaxProfileSeconds {
-				q := r.URL.Query()
-				q.Set("seconds", strconv.Itoa(MaxProfileSeconds))
-				r2 := r.Clone(r.Context())
-				u := *r.URL
-				u.RawQuery = q.Encode()
-				r2.URL = &u
-				r = r2
+		effective, fromBody := r.URL.Query().Get("seconds"), false
+		if r.Method == http.MethodPost || r.Method == http.MethodPut || r.Method == http.MethodPatch {
+			r = r.Clone(r.Context()) // ParseForm mutates caches; keep caller's request intact
+			// ParseForm is stdlib-bounded (10MB) and only reads
+			// urlencoded bodies; other content types leave
+			// PostForm empty and are stripped below regardless.
+			_ = r.ParseForm()
+			if vs := r.PostForm["seconds"]; len(vs) > 0 {
+				effective, fromBody = vs[0], true
 			}
 		}
-		next(w, r)
+		clamped, drop := effective, false
+		if v, err := strconv.ParseFloat(effective, 64); err == nil {
+			switch {
+			case math.IsNaN(v):
+				drop = true
+			case v > MaxProfileSeconds: // includes +Inf
+				clamped = strconv.Itoa(MaxProfileSeconds)
+			}
+		}
+		if !fromBody && !drop && clamped == effective && r.Body == nil {
+			next(w, r) // plain GET innocent: untouched
+			return
+		}
+		q := r.URL.Query()
+		switch {
+		case drop:
+			q.Del("seconds")
+		case effective != "":
+			q.Set("seconds", clamped)
+		}
+		r2 := r.Clone(r.Context())
+		u := *r.URL
+		u.RawQuery = q.Encode()
+		r2.URL = &u
+		r2.Body = http.NoBody
+		r2.ContentLength = 0
+		r2.Form, r2.PostForm, r2.MultipartForm = nil, nil, nil
+		r2.Header = r.Header.Clone()
+		r2.Header.Del("Content-Type")
+		next(w, r2)
 	}
 }
 
