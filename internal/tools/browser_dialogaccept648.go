@@ -16,8 +16,12 @@ package tools
 // text, 2-minute expiry) on the shared tool instance. The next
 // click / chained-navigate click on that origin in that chat
 // consumes the arm into its session conn; the BiDi handler
-// accepts only the first dialog iff type==confirm AND the
-// sanitized message contains the armed text. Alert, prompt,
+// accepts only the first dialog iff type==confirm, it comes
+// from the session's own browsing context (r656 Vega fix 1:
+// other-tab/child-context confirms dismiss, arm unspent), AND
+// the whole sanitized message exactly equals the armed text
+// (r656 Vega fix 2: no substring — arm "?" accepts nothing
+// else). Alert, prompt,
 // beforeunload, mismatch and every later dialog dismiss exactly
 // as r319; a mismatched confirm spends the arm (fail closed,
 // no fishing); non-confirm dialogs do not spend it. No arm =
@@ -31,10 +35,11 @@ package tools
 //
 // Residuals, named: CDP extract and handler-overflow paths stay
 // dismiss-only (fail closed; an overflowed armed confirm
-// dismisses and the flow retries); the arm is consumed when the
-// click action connects, so a tab-moved refusal spends it;
-// dialog text is matched as a sanitized substring, so the model
-// should copy the evidence text whole. The arm core is pure
+// dismisses and the flow retries); r656 Vega fix 4: the arm is
+// installed only after the click origin re-check / chained-
+// navigate landed-origin check, so a timer confirm on a moved-
+// to origin cannot spend it (a dialog during navigate load
+// dismisses). The arm core is pure
 // (no OS/browser wiring) — Windows-ready; only the BiDi handler
 // seam is platform wiring.
 
@@ -62,8 +67,11 @@ type dialogAcceptArm648 struct {
 }
 
 func newDialogAcceptArm648(chatID int64, origin, text string, now time.Time) *dialogAcceptArm648 {
-	return &dialogAcceptArm648{chatID: chatID, origin: origin, text: text,
-		expires: now.Add(dialogAccept648TTL)}
+	// r656: store the text exactly as dialog evidence sanitizes
+	// it, so decide648 equality compares like with like and a
+	// whitespace-only arm collapses to "" (never accepts).
+	return &dialogAcceptArm648{chatID: chatID, origin: origin,
+		text: sanitizeSessionField(text, 200), expires: now.Add(dialogAccept648TTL)}
 }
 
 // decide648 reports whether this dialog may be accepted. Only
@@ -82,7 +90,7 @@ func (a *dialogAcceptArm648) decide648(kind, msg string, now time.Time) bool {
 	if now.After(a.expires) {
 		return false
 	}
-	return a.text != "" && strings.Contains(msg, a.text)
+	return a.text != "" && msg == a.text
 }
 
 // armDialogAccept648 installs (replacing) the pending arm.
@@ -111,6 +119,25 @@ func (t *browserTool) consumeDialogAccept648(chatID int64, origin string, now ti
 	}
 	t.dialogAccept648 = nil
 	return arm
+}
+
+// installDialogAccept656 consumes a matching arm into the conn.
+// r656 Vega fix 4: callers invoke it only AFTER the origin
+// re-check (click/chain) or landed-origin check (navigate
+// chain), never at connect time.
+func (t *browserTool) installDialogAccept656(conn browserSessionConn, chatID int64, origin string) {
+	if origin == "" {
+		return
+	}
+	bc, ok := conn.(*bidiConn)
+	if !ok {
+		return
+	}
+	nowFn := t.now
+	if nowFn == nil {
+		nowFn = time.Now
+	}
+	bc.dialogAccept648 = t.consumeDialogAccept648(chatID, origin, nowFn())
 }
 
 // dialogAcceptOrigin648 is the origin a click-bearing action
@@ -149,7 +176,11 @@ func handleUserPrompt648(ctx context.Context, ownContext string, params json.Raw
 		kind = "unknown"
 	}
 	msg := sanitizeSessionField(p.Message, 200)
-	accept := arm.decide648(kind, msg, now)
+	// r656 Vega fix 1: the subscription is unscoped, so bind at
+	// dialog time — only the session's own context may accept.
+	// Other/empty context dismisses WITHOUT spending the arm.
+	ownDialog656 := p.Context != "" && ownContext != "" && p.Context == ownContext
+	accept := ownDialog656 && arm.decide648(kind, msg, now)
 	callCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	err := call(callCtx, "browsingContext.handleUserPrompt", map[string]any{
@@ -165,6 +196,9 @@ func handleUserPrompt648(ctx context.Context, ownContext string, params json.Raw
 	}
 	if accept {
 		return fmt.Sprintf(" Dialog: %s %q accepted (owner-approved accept_dialog, one-shot).", kind, msg)
+	}
+	if arm != nil && kind == "confirm" && !ownDialog656 {
+		return fmt.Sprintf(" Dialog: %s %q dismissed (dialog from another tab/context; armed accept not spent, never auto-accepted).", kind, msg)
 	}
 	if arm != nil && kind == "confirm" {
 		return fmt.Sprintf(" Dialog: %s %q dismissed (armed accept did not match or was spent; never auto-accepted).", kind, msg)

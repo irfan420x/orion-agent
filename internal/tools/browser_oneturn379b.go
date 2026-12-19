@@ -85,6 +85,16 @@ func (t *browserTool) browserNavigateChain379b(ctx context.Context, conn browser
 			"; type/click NOT performed: the landed page on %s is not a readable public page.", origin))
 	}
 
+	// r656 Vega fix 4: install a matching armed dialog accept
+	// only after the landed-origin+readable checks above and
+	// only when a click leg will run; dialogs during navigate
+	// load dismissed with the arm unspent.
+	if _, _, hasClick := a.ChainClick379b(); hasClick {
+		if origin648 := dialogAcceptOrigin648(a); origin648 != "" {
+			t.installDialogAccept656(conn, chatIDFromContext(ctx), origin648)
+		}
+	}
+
 	// r583 mediachain583: deterministic media leg — extract first
 	// video href, navigate watch, verify title, compact verdict,
 	// no snapshot/click (browser_mediachain583.go).

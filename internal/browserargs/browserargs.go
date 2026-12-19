@@ -372,7 +372,9 @@ func Parse(raw []byte) (Args, error) {
 		// r648: text is the dialog message learned from the
 		// dismissed-dialog evidence; the card shows it whole,
 		// so the same caps/control rules as click text apply.
-		if a.Text == "" {
+		if strings.TrimSpace(a.Text) == "" {
+			// r656: whitespace-only renders "" on the card yet
+			// could match a spaced confirm — refuse it.
 			return Args{}, fmt.Errorf("accept_dialog needs text: the exact dialog message from the dismissed-dialog evidence line")
 		}
 		if len(a.Text) > MaxTextBytes {

@@ -273,20 +273,6 @@ func (t *browserTool) executeSession(ctx context.Context, a browserargs.Args) (T
 		return ToolResult{Text: fallback}, nil
 	}
 	defer conn.close()
-	// r648: a click-bearing action consumes a matching armed
-	// dialog accept into its conn (chat+origin bound); other
-	// actions never consume. Consumed at connect, so a later
-	// refusal spends it — fail closed.
-	if origin648 := dialogAcceptOrigin648(a); origin648 != "" {
-		if bc, ok := conn.(*bidiConn); ok {
-			nowFn := t.now
-			if nowFn == nil {
-				nowFn = time.Now
-			}
-			bc.dialogAccept648 = t.consumeDialogAccept648(
-				chatIDFromContext(ctx), origin648, nowFn())
-		}
-	}
 	// Reading a loopback/private/internal page is refused (the
 	// daemon's own services must stay unreadable through the
 	// session). Navigate is exempt: leaving such a page for a
@@ -331,6 +317,14 @@ func (t *browserTool) executeSession(ctx context.Context, a browserargs.Args) (T
 			return ToolResult{}, t.sessionError("denied",
 				"%s refused: the page on the approved origin %s is not a readable public page; snapshot again after navigating to a public page", a.Action, a.ExpectOrigin)
 		}
+	}
+	// r656 Vega fix 4: a click/chain consumes a matching armed
+	// dialog accept only now, after the origin+readable re-check
+	// above — a timer confirm on a moved-to origin before this
+	// point dismisses and cannot spend the arm. Navigate-chain
+	// installs after its landed-origin check (oneturn379b).
+	if a.Action == "click" || a.Action == "chain" {
+		t.installDialogAccept656(conn, chatIDFromContext(ctx), a.ExpectOrigin)
 	}
 	// r297 snapshot-bound identity (browser_stale297.go),
 	// resolved AFTER the origin/readable checks above so a
