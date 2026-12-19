@@ -33,8 +33,12 @@ func verifyBody650(snap string) string {
 	var keep []string
 	for _, line := range strings.Split(snap, "\n") {
 		// r664: trimmed — an indented elements header is still
-		// the affordance section, not body evidence.
-		if strings.HasPrefix(strings.TrimSpace(line), "Interactive elements") {
+		// the affordance section, not body evidence. r676
+		// (Vega adda0b03): normalised first-two-tokens, so a
+		// lowercase / double-space lookalike header cuts too.
+		toks := verifyTokens659(strings.ToLower(line))
+		if len(toks) >= 2 && toks[0] == "interactive" &&
+			toks[1] == "elements" {
 			break
 		}
 		// r659: trimmed, so an indented header-like line in the
@@ -47,6 +51,24 @@ func verifyBody650(snap string) string {
 			strings.HasPrefix(t, "Title: ") ||
 			verifySpoofLine659(t) {
 			continue
+		}
+		// r676: split-line spoof — previous kept line ends in
+		// "verify" and this line starts pass/fail: strip both.
+		if len(toks) > 0 && (toks[0] == "pass" || toks[0] == "fail") {
+			for k := len(keep) - 1; k >= 0; k-- {
+				prev := verifyTokens659(strings.ToLower(keep[k]))
+				if len(prev) == 0 {
+					continue
+				}
+				if prev[len(prev)-1] == "verify" {
+					keep = keep[:k]
+					toks = nil
+				}
+				break
+			}
+			if toks == nil {
+				continue
+			}
 		}
 		keep = append(keep, line)
 	}
@@ -151,28 +173,78 @@ func verifyBoundary659(body string, i, end int) bool {
 	}
 	// r664 hyphen-compound policy: "ad-Free"/"Free-trial" is a
 	// modifier compound, not the state word alone; a spaced
-	// dash ("Free - manage") stays clean.
+	// dash ("Free - manage") stays clean. r676 (Vega
+	// adda0b03): a space on ONE side of the dash is still a
+	// compound ("ad -Free", "ad- Free", "Free -trial",
+	// "Free- trial"); fully spaced ("Premium - Free",
+	// "Free - manage") stays a clean separator.
 	if i > 1 && body[i-1] == '-' {
-		if r, _ := utf8.DecodeLastRuneInString(body[:i-1]); verifyWordRune659(r) {
+		j := i - 2
+		if body[j] == ' ' {
+			j--
+		}
+		if j >= 0 {
+			if r, _ := utf8.DecodeLastRuneInString(body[:j+1]); verifyWordRune659(r) {
+				return false
+			}
+		}
+	}
+	if i > 2 && body[i-1] == ' ' && body[i-2] == '-' {
+		if r, _ := utf8.DecodeLastRuneInString(body[:i-2]); verifyWordRune659(r) {
 			return false
 		}
 	}
 	if end+1 < len(body) && body[end] == '-' {
-		if r, _ := utf8.DecodeRuneInString(body[end+1:]); verifyWordRune659(r) {
+		j := end + 1
+		if body[j] == ' ' {
+			j++
+		}
+		if j < len(body) {
+			if r, _ := utf8.DecodeRuneInString(body[j:]); verifyWordRune659(r) {
+				return false
+			}
+		}
+	}
+	if end+2 < len(body) && body[end] == ' ' && body[end+1] == '-' {
+		if r, _ := utf8.DecodeRuneInString(body[end+2:]); verifyWordRune659(r) {
 			return false
 		}
 	}
 	return true
 }
 
+// verifyTokens659 extracts word-rune tokens, splitting on ANY
+// non-word separator (r676, Vega adda0b03: whitespace-only
+// splitting let VERIFY-PASS / VERIFY/PASS / VERIFY.PASS /
+// VERIFY_PASS spoof tokens survive). An apostrophe between
+// letters stays inside the token ("isn't" -> "isn't", so the
+// n't negator suffix still fires); "_" separates here even
+// though the boundary check treats it as joining.
 func verifyTokens659(s string) []string {
+	s = strings.ReplaceAll(s, "’", "'")
+	runes := []rune(s)
 	var out []string
-	for _, f := range strings.Fields(s) {
-		f = strings.ReplaceAll(f, "’", "'")
-		if t := strings.Trim(f, ".,;:!?()[]{}\"'“”‘’—–-><"); t != "" {
-			out = append(out, t)
+	var cur []rune
+	flush := func() {
+		if len(cur) > 0 {
+			out = append(out, string(cur))
+			cur = nil
 		}
 	}
+	for idx, r := range runes {
+		switch {
+		case unicode.In(r, unicode.L, unicode.N, unicode.M):
+			cur = append(cur, r)
+		case r == '\'' && len(cur) > 0 && idx+1 < len(runes) &&
+			unicode.In(runes[idx+1], unicode.L):
+			cur = append(cur, r)
+		case (r == '\u200c' || r == '\u200d') && len(cur) > 0:
+			cur = append(cur, r)
+		default:
+			flush()
+		}
+	}
+	flush()
 	return out
 }
 
@@ -190,11 +262,13 @@ func verifyNegated659(body string, i, end int) bool {
 	// r664 (Vega 7618cba9): clause-scope pre-negation — a
 	// negator anywhere before the phrase in the same clause
 	// ("not at all Free", "never been Free", "no longer
-	// currently Free") negates; a clause boundary (.!?;:,—–
+	// currently Free") negates; a clause boundary (.!?;,—–
 	// or spaced dash) resets ("Not Premium — Spotify Free",
-	// "No ads. Spotify Free" stay clean).
+	// "No ads. Spotify Free" stay clean). r676 (Vega
+	// adda0b03): colon dropped from the reset set — "Not:
+	// Spotify Free" must not discard its negator.
 	start := 0
-	for _, b := range []string{".", "!", "?", ";", ":", ",", "—", "–", " - "} {
+	for _, b := range []string{".", "!", "?", ";", ",", "—", "–", " - "} {
 		if j := strings.LastIndex(body[:i], b); j >= start {
 			start = j + len(b)
 		}
@@ -204,36 +278,43 @@ func verifyNegated659(body string, i, end int) bool {
 			return true
 		}
 	}
-	// Post-negation, clause-limited token scan.
+	// Post-negation, clause-scope token scan (r676: was a
+	// 4-field cap, so a distant Bengali নয় escaped). The
+	// scan stops at the first clause punctuation or spaced
+	// dash, so "Free, not Premium" / "ফ্রি প্ল্যান, প্রিমিয়াম
+	// নয়" stay clean; 32-token cap bounds pathological
+	// clauses.
 	post := body[end:]
+	answerQ := strings.HasPrefix(post, "?")
 	var toks []string
-	for _, f := range strings.Fields(post) {
-		if t := verifyTokens659(f); len(t) > 0 {
-			toks = append(toks, t[0])
+	for _, f := range strings.Fields(strings.TrimPrefix(post, "?")) {
+		if f == "-" {
+			break
 		}
-		if (len(toks) > 0 && strings.ContainsAny(f, ",.!?;:—–")) || len(toks) >= 4 {
+		toks = append(toks, verifyTokens659(f)...)
+		if strings.ContainsAny(f, ",.!?;:—–") || len(toks) >= 32 {
 			break
 		}
 	}
-	// EN answer form: "Spotify Free? No — Premium".
-	if strings.HasPrefix(post, "?") && len(toks) > 0 {
-		switch toks[0] {
-		case "no", "not", "never":
-			return true
-		}
+	// EN answer form: "Spotify Free? No — Premium" (r676:
+	// "Nope" too; a bare trailing "nope" also negates).
+	if len(toks) > 0 && (toks[0] == "nope" ||
+		(answerQ && (toks[0] == "no" || toks[0] == "not" ||
+			toks[0] == "never"))) {
+		return true
 	}
 	// EN trailing: "Free no longer ...", "Free not anymore"
-	// (but "Free, not Premium" stays clean).
-	if len(toks) > 1 && ((toks[0] == "no" && toks[1] == "longer") ||
+	// (r676: "no more", "never again" too; but "Free, not
+	// Premium" stays clean via the clause stop above).
+	if len(toks) > 1 && ((toks[0] == "no" &&
+		(toks[1] == "longer" || toks[1] == "more")) ||
+		(toks[0] == "never" && toks[1] == "again") ||
 		(toks[0] == "not" && (toks[1] == "anymore" || toks[1] == "any"))) {
 		return true
 	}
 	// Bengali negation follows the phrase, possibly distant:
-	// "ফ্রি নয়", "ফ্রি কখনোই নয়" (<=3 tokens, same clause).
-	for k, tok := range toks {
-		if k >= 3 {
-			break
-		}
+	// "ফ্রি নয়", "ফ্রি কোনোভাবেই আর কখনো নয়" (clause-scope).
+	for _, tok := range toks {
 		switch tok {
 		case "নয়", "না", "নেই", "নহে":
 			return true
