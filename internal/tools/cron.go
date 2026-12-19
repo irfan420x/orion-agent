@@ -1096,6 +1096,13 @@ func validateCronJobs(raw []*CronJob, chatID int64) *cronJobsDoc {
 	seen := make(map[string]bool, len(raw))
 	seenWatcherPreset := make(map[string]bool)
 	for _, j := range raw {
+		if j != nil {
+			// cronrescap618: bound a stored/hand-edited
+			// LastResult at load so list/watch output is
+			// capped even before the next outcome save.
+			// Truncate, never quarantine (diagnostic only).
+			j.LastResult = capCronLastResult(j.LastResult)
+		}
 		var reason string
 		switch {
 		case j == nil || j.ID == "":
@@ -3987,7 +3994,9 @@ func (s *CronScheduler) applyOutcomes(ctx context.Context, b cronBucket, outcome
 		// store, not where each outcome is built, means no
 		// outcome kind — error, disabled, budget-exceeded,
 		// skipped, stopped, or a future one — can bypass it.
-		j.LastResult = security.RedactSecrets(oc.lastRes)
+		// cronrescap618: cap after redaction so a huge
+		// runner error is never stored/echoed whole.
+		j.LastResult = capCronLastResult(security.RedactSecrets(oc.lastRes))
 		j.ConsecutiveFailures = oc.failures
 		j.Disabled = oc.disabled
 	}
