@@ -715,11 +715,8 @@ func (t *screenshotTool) executeCaptureInner(ctx context.Context, args json.RawM
 	if maxWidth < screenshotMinWidth || maxWidth > screenshotMaxWidth {
 		return invalid("max_width must be between %d and %d, got %d", screenshotMinWidth, screenshotMaxWidth, maxWidth)
 	}
-	if a.Region != nil {
-		r := a.Region
-		if r.Width <= 0 || r.Height <= 0 || r.X < 0 || r.Y < 0 {
-			return invalid("region must have non-negative x/y and positive width/height, got %+v", *r)
-		}
+	if a.Region != nil && !validRegion640(a.Region) {
+		return invalid("region must have non-negative x/y, positive width/height, each at most %d, got %+v", maxRegionCoord640, *a.Region)
 	}
 
 	// Capability detection at Execute start, never cached (plan

@@ -840,8 +840,7 @@ func groundSensitiveContentCategory(tree *atspiOutput, kwin []kwinWindow, reg *r
 			default:
 				screenTrue = len(matchKWinCandidates(win, kwin)) == 1
 			}
-			disjoint := el.X+el.W <= reg.X || reg.X+reg.Width <= el.X ||
-				el.Y+el.H <= reg.Y || reg.Y+reg.Height <= el.Y
+			disjoint := disjoint640(el.X, el.Y, el.W, el.H, reg)
 			excluded = screenTrue && disjoint &&
 				win.X >= 0 && win.Y >= 0 && win.W > 1 && win.H > 1
 		}
@@ -887,8 +886,7 @@ func groundSensitiveContentCategory(tree *atspiOutput, kwin []kwinWindow, reg *r
 // boxDisjointRegion reports whether a valid box is disjoint
 // from the capture region (touching edges are disjoint).
 func boxDisjointRegion(x, y, w, h int, reg *region) bool {
-	return x+w <= reg.X || reg.X+reg.Width <= x ||
-		y+h <= reg.Y || reg.Y+reg.Height <= y
+	return disjoint640(x, y, w, h, reg)
 }
 
 // kwinSensExcluded is the D1 title-leg exclusion for a KWin
@@ -1648,11 +1646,8 @@ func (t *groundTool) ExecuteResult(ctx context.Context, args json.RawMessage) (T
 	for _, r := range roles {
 		roleSet[r] = true
 	}
-	if a.Region != nil {
-		r := a.Region
-		if r.Width <= 0 || r.Height <= 0 || r.X < 0 || r.Y < 0 {
-			return invalid("region must have non-negative x/y and positive width/height, got %+v", *r)
-		}
+	if a.Region != nil && !validRegion640(a.Region) {
+		return invalid("region must have non-negative x/y, positive width/height, each at most %d, got %+v", maxRegionCoord640, *a.Region)
 	}
 	if os.Getenv("DISPLAY") == "" && os.Getenv("WAYLAND_DISPLAY") == "" {
 		return failed("no graphical session available: neither DISPLAY nor WAYLAND_DISPLAY is set")
