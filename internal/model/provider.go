@@ -805,6 +805,10 @@ func estimateUsage(req ChatRequest, msg Message, reported Usage) Usage {
 	// negusage609: negative reported counts are malformed, not
 	// a measurement — clamp to unreported before zero-fill.
 	reported = clampNegativeUsage609(reported)
+	// hugecap620: a count above 10M (10x the largest context
+	// window) is likewise malformed — unreported, never charged
+	// verbatim or overflowed into a negative total.
+	reported = clampHugeUsage620(reported)
 	// Source + reconciliation (M-F10): the heuristic total is
 	// always computed and kept on EstimatedTokens, but it only
 	// FILLS counts the provider left at zero — provider-reported
