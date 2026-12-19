@@ -41,8 +41,10 @@ func (t *browserTool) browserChain652(ctx context.Context, conn browserSessionCo
 		if stop != "" {
 			steer = chainResumeSteer662(a.Steps652, done)
 		}
+		// r680: stop text embeds denied/navigate error text
+		// verbatim; scrub URL secrets like chainWrap668 does.
 		text := fmt.Sprintf("%s: %d/%d legs done.%s%s%s%s",
-			head, done, len(a.Steps652), verdict.String(), stop, steer, browserDialogEvidence319(conn))
+			head, done, len(a.Steps652), verdict.String(), scrubErrURLs674(stop), steer, browserDialogEvidence319(conn))
 		// Final snapshot only on the approved origin.
 		loc, err := conn.currentURL(ctx)
 		if err != nil {
@@ -57,7 +59,7 @@ func (t *browserTool) browserChain652(ctx context.Context, conn browserSessionCo
 		textChars, elementCap := chainSnapshotCaps420(a)
 		snap, serr := t.sessionSnapshotCapped420(ctx, conn, textChars, "", elementCap)
 		if serr != nil {
-			return text + fmt.Sprintf(" Snapshot failed: %v", serr), nil
+			return text + fmt.Sprintf(" Snapshot failed: %s", scrubErrURLs674(serr.Error())), nil
 		}
 		return text + "\n" + snap, nil
 	}
@@ -89,6 +91,12 @@ func (t *browserTool) browserChain652(ctx context.Context, conn browserSessionCo
 				var te *ToolError
 				if errors.As(err, &te) && te.Kind == "denied" {
 					return finish(fmt.Sprintf(" Leg %d/%d click NOT performed: %v; later legs not attempted.", i+1, len(a.Steps652), te.Err))
+				}
+				if errors.Is(err, errBrowserClickNotDispatched680) {
+					// r680: probe failed before dispatch; leg
+					// provably NOT performed, resume remaining
+					// (incl. this leg) without UNKNOWN branch.
+					return "", chainFail668(err, a.Steps652, done)
 				}
 				return "", chainUnknown668(err, a.Steps652, done, i)
 			}

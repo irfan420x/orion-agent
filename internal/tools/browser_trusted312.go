@@ -122,12 +122,16 @@ func (t *browserTool) browserClick312(ctx context.Context, conn browserSessionCo
 	raw, err := conn.evaluate(ctx, browserClickProbeScript312(t.deps.AccessMode, a.Selector, a.Text, a.ExpectOrigin, identity))
 	if err != nil {
 		// Probe transport failure: nothing dispatched (probe only
-		// scrolls), plain execution error, safe to snapshot/retry.
-		return browserClickResult312{}, false, t.sessionError("execution", "click via %s: %v", conn.engine(), err)
+		// scrolls), safe to retry. r680: sentinel lets the chain
+		// resume remaining legs without UNKNOWN verification.
+		return browserClickResult312{}, false, &ToolError{Tool: t.Name(), Kind: "execution", Err: fmt.Errorf(
+			"click via %s: %v; click NOT performed (%w)", conn.engine(), err, errBrowserClickNotDispatched680)}
 	}
 	var res browserClickResult312
 	if err := json.Unmarshal([]byte(raw), &res); err != nil {
-		return browserClickResult312{}, false, t.sessionError("execution", "click: undecodable page reply")
+		// Undecodable PROBE reply: still nothing dispatched.
+		return browserClickResult312{}, false, &ToolError{Tool: t.Name(), Kind: "execution", Err: fmt.Errorf(
+			"click: undecodable page reply; click NOT performed (%w)", errBrowserClickNotDispatched680)}
 	}
 	if !res.OK {
 		return browserClickResult312{}, false, t.sessionError("denied", "click refused: %s", sanitizeSessionField(res.Error, 300))

@@ -18,6 +18,15 @@ import (
 	"github.com/irfan/orion/internal/browserargs"
 )
 
+// errBrowserClickNotDispatched680 marks a trusted-click probe
+// failure (r680): the probe only scrolls and returns coords, so
+// evaluate transport error / undecodable probe reply means the
+// click was provably NOT performed — chain resume may re-run
+// the leg directly instead of terminal-UNKNOWN verification.
+// Legacy DOM and trusted-dispatch failures never carry it
+// (those may have landed).
+var errBrowserClickNotDispatched680 = errors.New("browser click not dispatched")
+
 // chainResumeSteer662 returns the recovery steer for a chain
 // stopped after `done` legs, or "" when every leg is done.
 func chainResumeSteer662(steps []browserargs.ChainStep652, done int) string {
@@ -123,25 +132,32 @@ func chainWrap668(err error, steer string) error {
 		if scrubbed := scrubErrURLs674(te.Err.Error()); scrubbed != te.Err.Error() {
 			// Rebuild from scrubbed text: wrapping the raw
 			// error would re-embed the secret. Keep the
-			// may-have-landed sentinel terminal.
-			inner := fmt.Errorf("%s.%s", scrubbed, steer)
-			if errors.Is(err, errBrowserNavigateMayHaveLanded) {
-				inner = fmt.Errorf("%s.%s (%w)", scrubbed, steer,
-					errBrowserNavigateMayHaveLanded)
-			}
-			return &ToolError{Tool: te.Tool, Kind: te.Kind, Err: inner}
+			// classification sentinels (r680).
+			return &ToolError{Tool: te.Tool, Kind: te.Kind,
+				Err: chainSentinels680(err, scrubbed, steer)}
 		}
 		return &ToolError{Tool: te.Tool, Kind: te.Kind,
 			Err: fmt.Errorf("%w.%s", te.Err, steer)}
 	}
 	if scrubbed := scrubErrURLs674(err.Error()); scrubbed != err.Error() {
-		if errors.Is(err, errBrowserNavigateMayHaveLanded) {
-			return fmt.Errorf("%s.%s (%w)", scrubbed, steer,
-				errBrowserNavigateMayHaveLanded)
-		}
-		return fmt.Errorf("%s.%s", scrubbed, steer)
+		return chainSentinels680(err, scrubbed, steer)
 	}
 	return fmt.Errorf("%w.%s", err, steer)
+}
+
+// chainSentinels680 rebuilds scrubbed error text + steer,
+// preserving classification sentinels through the rebuild.
+func chainSentinels680(err error, scrubbed, steer string) error {
+	inner := fmt.Errorf("%s.%s", scrubbed, steer)
+	for _, sentinel := range []error{
+		errBrowserNavigateMayHaveLanded,
+		errBrowserClickNotDispatched680,
+	} {
+		if errors.Is(err, sentinel) {
+			inner = fmt.Errorf("%w (%w)", inner, sentinel)
+		}
+	}
+	return inner
 }
 
 // chainFail668 wraps a known-not-performed leg failure with the
