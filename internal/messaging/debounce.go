@@ -90,10 +90,14 @@ func MessageDebounceFromEnv() time.Duration {
 	if err != nil || ms < 0 {
 		return DefaultMessageDebounce
 	}
-	if d := time.Duration(ms) * time.Millisecond; d <= maxMessageDebounce {
-		return d
+	// Clamp BEFORE converting: time.Duration(ms)*time.Millisecond
+	// overflows int64 nanoseconds for ms > ~9.22e12 and wraps
+	// negative/small, which would slip past the cap and silently
+	// disable (or shrink) coalescing instead of capping at 30s.
+	if ms > int(maxMessageDebounce/time.Millisecond) {
+		return maxMessageDebounce
 	}
-	return maxMessageDebounce
+	return time.Duration(ms) * time.Millisecond
 }
 
 // WithMessageDebounce sets the per-(chat,sender) quiet window
