@@ -660,9 +660,11 @@ func (p *anthropicProvider) Chat(ctx context.Context, req ChatRequest) (*ChatRes
 		// and return the content as success (Audit 3 stress).
 		return nil, fmt.Errorf("anthropic: API error: %s", resp.Error.describe())
 	}
-	if len(resp.Content) == 0 {
+	if len(resp.Content) == 0 && !isAnthropicRefusal605(resp.StopReason) {
 		// No content blocks at all is not an answer: it used to
 		// return an empty message as success (Audit 3 stress).
+		// A refusal stop is exempt (anthrefusal605): it is a
+		// delivered answer core turns into the filter notice.
 		return nil, fmt.Errorf("anthropic: response contained no content blocks")
 	}
 	msg := Message{Role: "assistant"}
@@ -682,9 +684,10 @@ func (p *anthropicProvider) Chat(ctx context.Context, req ChatRequest) (*ChatRes
 			})
 		}
 	}
-	if msg.Content == "" && len(msg.ToolCalls) == 0 {
+	if msg.Content == "" && len(msg.ToolCalls) == 0 && !isAnthropicRefusal605(resp.StopReason) {
 		// Content blocks were present but carried nothing usable
-		// (e.g. only unknown block types): still not an answer.
+		// (e.g. only unknown block types): still not an answer,
+		// unless the provider refused (anthrefusal605).
 		return nil, fmt.Errorf("anthropic: response contained no content or tool calls")
 	}
 	// The cache split rides along when the provider reported it:
@@ -960,9 +963,11 @@ func (p *anthropicProvider) Stream(ctx context.Context, req ChatRequest, fn func
 				toolCalls = append(toolCalls, ToolCall{ID: b.id, Name: b.name, Arguments: args})
 			}
 		}
-		if emitted == 0 && len(toolCalls) == 0 {
+		if emitted == 0 && len(toolCalls) == 0 && !isAnthropicRefusal605(stopReason) {
 			// Nothing usable was streamed. Fall back to a plain Chat so
 			// the caller still gets an answer instead of an empty reply.
+			// A refusal stop is exempt (anthrefusal605): deliver it
+			// instead of burning a second call that refuses again.
 			return p.streamFallback(ctx, req, fn)
 		}
 		msg := Message{Role: "assistant", Content: content.String(), ToolCalls: toolCalls}
