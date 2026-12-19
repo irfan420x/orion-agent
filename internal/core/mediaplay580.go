@@ -45,29 +45,46 @@ var (
 // Verb-specific negation: "gan chalao, bondho korio na" still
 // plays; Banglish urging "chalao na" is pleading, not negation
 // (negation is chalio/korio na), so bare "na" never disarms.
+// r678 media678: Vega 5260c25e FIX1-3 — the 672 form-list let
+// same-class variants arm: curly don’t, koro/koris-na, BN
+// প্লে করো না, >2-word negation spans, how should/would, BN
+// কেমন করে, split ki vabe, non-initial did-you, BN অ্যালার্ম
+// and generic second legs (and set a timer / tell me the
+// time / ar khobor bolo). Negation span widens to 5 words; a
+// comma breaks it, so "never mind, play..." stays armed.
+// Multi-leg now guards control too (same dropped-leg class).
+// Weather-song collocation is stripped before the multi
+// check so "play the weather song" arms (672 residual).
 var (
-	mediaNegPlay672    = regexp.MustCompile(`\b(?:don't|do not|dont|never)\s+(?:\w+\s+){0,2}?(?:play|chalao|bajao|lagao|shunao)\b|\bno\s+(?:song|songs|music|gan)\b|\b(?:chalio|bajio|lagio|shunio)\s+na\b|\bplay\s+korio\s+na\b|\bshunte\s+chai\s+na\b`)
-	mediaNegControl672 = regexp.MustCompile(`\b(?:don't|do not|dont|never)\s+(?:\w+\s+){0,2}?(?:pause|stop|mute|resume|bondho|thamau)\b|\b(?:bondho|pause|stop|thamau)\s+korio\s+na\b`)
-	mediaHow672        = regexp.MustCompile(`\bhow\s+(?:to|do|does|can)\b|\b(?:kivabe|kibhabe)\b|\bwhat\s+does\b.*\bmean\b|\bmeaning\s+of\b|^\s*(?:did|have)\s+you\b|\bwhy\s+did\s+you\b`)
-	mediaMulti672      = regexp.MustCompile(`\b(?:reminder|remind|alarm|weather|download)\b`)
+	mediaNegPlay672     = regexp.MustCompile(`\b(?:don't|do not|dont|never)\s+(?:\w+\s+){0,5}?(?:play|chalao|bajao|lagao|shunao)\b|\bno\s+(?:song|songs|music|gan)\b|\b(?:chalio|bajio|lagio|shunio)\s+na\b|\b(?:play|chalao|bajao|lagao|shunao)\s+(?:koro|koris|korio)\s+na\b|\b(?:shunte|play|chalate|bajate)\s+(?:korte\s+)?chai\s+na\b`)
+	mediaNegControl672  = regexp.MustCompile(`\b(?:don't|do not|dont|never)\s+(?:\w+\s+){0,5}?(?:pause|stop|mute|resume|bondho|thamau|thamao)\b|\b(?:bondho|pause|stop|thamau|thamao|mute|resume)\s+(?:koro|koris|korio)\s+na\b|\b(?:thamau|thamao|bondho)\s+na\b`)
+	mediaHow672         = regexp.MustCompile(`\bhow\s+(?:to|do|does|can|should|would|could|shall)\b|\b(?:kivabe|kibhabe|ki\s+vabe|ki\s+bhabe|kemon\s+kore|kemon\s+vabe)\b|\bwhat\s+does\b.*\bmean\b|\bmeaning\s+of\b|\b(?:did|have)\s+you\b|\bwhy\s+did\s+you\b`)
+	mediaMulti672       = regexp.MustCompile(`\b(?:reminder|remind|alarm|weather|download|timer|message|khobor|news|email)\b|\btell\s+me\b|\b(?:and|ar)\s+(?:set|send|tell|show|call|text|search|open|write|read|check|bolo|dao|deo|pathao|likho|dekhao|janio|janau)\b|এবং[^,]*?(?:দাও|বলো|পাঠাও|জানাও|করো)`)
+	mediaWeatherSong678 = regexp.MustCompile(`\bweather\s+(?:song|songs|music|video|gan)\b`)
 )
 
 // mediaDisarm672 reports whether a media-shaped ask must keep
 // the model path instead of the deterministic chain/steer.
 func mediaDisarm672(s string, play bool) bool {
-	if mediaHow672.MatchString(s) ||
-		containsAny379(s, "কীভাবে", "কিভাবে", "মানে কি", "রিমাইন্ডার",
+	s = strings.ReplaceAll(s, "’", "'")
+	sMulti := mediaWeatherSong678.ReplaceAllString(s, "")
+	sMulti = strings.ReplaceAll(sMulti, "আবহাওয়ার গান", "")
+	if mediaHow672.MatchString(s) || mediaMulti672.MatchString(sMulti) ||
+		containsAny379(sMulti, "কীভাবে", "কিভাবে", "কেমন করে", "কেমনভাবে",
+			"মানে কি", "রিমাইন্ডার", "অ্যালার্ম", "টাইমার", "খবর", "মেসেজ",
 			"মনে করিয়ে", "mone koriye", "mone korie", "আবহাওয়া",
 			"abhawa", "ডাউনলোড") {
 		return true
 	}
 	if play {
-		return mediaNegPlay672.MatchString(s) || mediaMulti672.MatchString(s) ||
+		return mediaNegPlay672.MatchString(s) ||
 			containsAny379(s, "চালিও না", "বাজিও না", "চালাতে হবে না",
-				"বাজাতে হবে না", "শুনতে চাই না", "গান চাই না")
+				"বাজাতে হবে না", "শুনতে চাই না", "গান চাই না",
+				"প্লে করো না", "প্লে কোরো না", "প্লে করিস না")
 	}
 	return mediaNegControl672.MatchString(s) ||
-		containsAny379(s, "বন্ধ করো না", "থামিও না", "বন্ধ কোরো না")
+		containsAny379(s, "বন্ধ করো না", "থামিও না", "বন্ধ কোরো না",
+			"থামাও না", "বন্ধ করিস না", "পজ করো না")
 }
 
 // mediaPlayIntent580 reports whether input asks to play media
