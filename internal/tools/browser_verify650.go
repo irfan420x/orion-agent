@@ -37,8 +37,14 @@ func verifyBody650(snap string) string {
 		// (Vega adda0b03): normalised first-two-tokens, so a
 		// lowercase / double-space lookalike header cuts too.
 		toks := verifyTokens659(strings.ToLower(line))
+		// r686 (Vega cfbdc14f): singular lookalike header cuts
+		// too, but only header-like (colon-ended, like the
+		// genuine producer line) — a body sentence beginning
+		// "Interactive elements are listed below" must not cut
+		// all following evidence (false refuse).
 		if len(toks) >= 2 && toks[0] == "interactive" &&
-			toks[1] == "elements" {
+			(toks[1] == "elements" || toks[1] == "element") &&
+			strings.HasSuffix(strings.TrimSpace(line), ":") {
 			break
 		}
 		// r659: trimmed, so an indented header-like line in the
@@ -171,44 +177,16 @@ func verifyBoundary659(body string, i, end int) bool {
 			return false
 		}
 	}
-	// r664 hyphen-compound policy: "ad-Free"/"Free-trial" is a
-	// modifier compound, not the state word alone; a spaced
-	// dash ("Free - manage") stays clean. r676 (Vega
-	// adda0b03): a space on ONE side of the dash is still a
-	// compound ("ad -Free", "ad- Free", "Free -trial",
-	// "Free- trial"); fully spaced ("Premium - Free",
-	// "Free - manage") stays a clean separator.
-	if i > 1 && body[i-1] == '-' {
-		j := i - 2
-		if body[j] == ' ' {
-			j--
-		}
-		if j >= 0 {
-			if r, _ := utf8.DecodeLastRuneInString(body[:j+1]); verifyWordRune659(r) {
-				return false
-			}
-		}
-	}
-	if i > 2 && body[i-1] == ' ' && body[i-2] == '-' {
-		if r, _ := utf8.DecodeLastRuneInString(body[:i-2]); verifyWordRune659(r) {
-			return false
-		}
-	}
-	if end+1 < len(body) && body[end] == '-' {
-		j := end + 1
-		if body[j] == ' ' {
-			j++
-		}
-		if j < len(body) {
-			if r, _ := utf8.DecodeRuneInString(body[j:]); verifyWordRune659(r) {
-				return false
-			}
-		}
-	}
-	if end+2 < len(body) && body[end] == ' ' && body[end+1] == '-' {
-		if r, _ := utf8.DecodeRuneInString(body[end+2:]); verifyWordRune659(r) {
-			return false
-		}
+	// r664 hyphen-compound policy, r686 dash-rune generalisation
+	// (Vega cfbdc14f): "ad-Free"/"ad–Free"/"ad—Free"/
+	// "Free-trial"/"Free–trial" is a modifier compound, not the
+	// state word alone; a space on ONE side of the dash is
+	// still a compound ("ad -Free", "ad –Free", "Free -trial");
+	// fully spaced ("Premium — Free", "Free - manage") stays a
+	// clean separator.
+	if verifyDashCompoundBefore686(body, i) ||
+		verifyDashCompoundAfter686(body, end) {
+		return false
 	}
 	return true
 }
@@ -220,6 +198,58 @@ func verifyBoundary659(body string, i, end int) bool {
 // letters stays inside the token ("isn't" -> "isn't", so the
 // n't negator suffix still fires); "_" separates here even
 // though the boundary check treats it as joining.
+// verifyDash686 reports dash runes that form compounds:
+// hyphen, en dash, em dash (r686).
+func verifyDash686(r rune) bool {
+	return r == '-' || r == '–' || r == '—'
+}
+
+// verifyDashCompoundBefore686: body[:i] ends word+dash,
+// word+dash+space, or word+space+dash.
+func verifyDashCompoundBefore686(body string, i int) bool {
+	rest := body[:i]
+	space := strings.HasSuffix(rest, " ")
+	rest = strings.TrimSuffix(rest, " ")
+	r, size := utf8.DecodeLastRuneInString(rest)
+	if !verifyDash686(r) {
+		return false
+	}
+	rest = rest[:len(rest)-size]
+	spaceBefore := strings.HasSuffix(rest, " ")
+	if space && spaceBefore {
+		return false // fully spaced separator
+	}
+	rest = strings.TrimSuffix(rest, " ")
+	if rest == "" {
+		return false
+	}
+	r, _ = utf8.DecodeLastRuneInString(rest)
+	return verifyWordRune659(r)
+}
+
+// verifyDashCompoundAfter686: body[end:] starts dash+word,
+// dash+space+word, or space+dash+word.
+func verifyDashCompoundAfter686(body string, end int) bool {
+	rest := body[end:]
+	space := strings.HasPrefix(rest, " ")
+	rest = strings.TrimPrefix(rest, " ")
+	r, size := utf8.DecodeRuneInString(rest)
+	if !verifyDash686(r) {
+		return false
+	}
+	rest = rest[size:]
+	spaceAfter := strings.HasPrefix(rest, " ")
+	if space && spaceAfter {
+		return false
+	}
+	rest = strings.TrimPrefix(rest, " ")
+	if rest == "" {
+		return false
+	}
+	r, _ = utf8.DecodeRuneInString(rest)
+	return verifyWordRune659(r)
+}
+
 func verifyTokens659(s string) []string {
 	s = strings.ReplaceAll(s, "’", "'")
 	runes := []rune(s)
@@ -285,6 +315,21 @@ func verifyNegated659(body string, i, end int) bool {
 	// নয়" stay clean; 32-token cap bounds pathological
 	// clauses.
 	post := body[end:]
+	// r686 (Vega cfbdc14f): clause-punctuated answer negation —
+	// "Free, nope" / "Free — nah" — the clause stop below
+	// discarded the trailing answer word. Only punctuation/
+	// dash may intervene; "Free, no ads" stays clean.
+	{
+		rest := strings.TrimSpace(post)
+		rest = strings.TrimLeft(rest, "?,")
+		if r, size := utf8.DecodeRuneInString(rest); verifyDash686(r) {
+			rest = rest[size:]
+		}
+		if toks := verifyTokens659(strings.TrimSpace(rest)); len(toks) > 0 &&
+			(toks[0] == "nope" || toks[0] == "nah") {
+			return true
+		}
+	}
 	answerQ := strings.HasPrefix(post, "?")
 	var toks []string
 	for _, f := range strings.Fields(strings.TrimPrefix(post, "?")) {
@@ -298,7 +343,7 @@ func verifyNegated659(body string, i, end int) bool {
 	}
 	// EN answer form: "Spotify Free? No — Premium" (r676:
 	// "Nope" too; a bare trailing "nope" also negates).
-	if len(toks) > 0 && (toks[0] == "nope" ||
+	if len(toks) > 0 && (toks[0] == "nope" || toks[0] == "nah" ||
 		(answerQ && (toks[0] == "no" || toks[0] == "not" ||
 			toks[0] == "never"))) {
 		return true
