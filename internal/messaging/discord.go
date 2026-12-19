@@ -866,10 +866,10 @@ func (g *DiscordGateway) restJSON(ctx context.Context, method, path string, body
 				RetryAfter float64 `json:"retry_after"`
 			}
 			if json.Unmarshal(raw, &rl) == nil && rl.RetryAfter > 0 {
-				httpErr.retryAfter = time.Duration(rl.RetryAfter * float64(time.Second))
+				httpErr.retryAfter = discordRetryAfter(rl.RetryAfter)
 			} else if hdr := resp.Header.Get("Retry-After"); hdr != "" {
 				if secs, err := strconv.ParseFloat(hdr, 64); err == nil && secs > 0 {
-					httpErr.retryAfter = time.Duration(secs * float64(time.Second))
+					httpErr.retryAfter = discordRetryAfter(secs)
 				}
 			}
 		}
@@ -881,4 +881,25 @@ func (g *DiscordGateway) restJSON(ctx context.Context, method, path string, body
 		}
 	}
 	return nil
+}
+
+// discordRetryAfterCap bounds a server-directed 429 wait.
+const discordRetryAfterCap = 60 * time.Second
+
+// discordRetryAfter converts a server-provided retry_after in
+// seconds to a Duration, clamping BEFORE converting: for
+// secs > ~9.22e9 the float->Duration conversion overflows int64
+// nanoseconds and wraps negative, which the consumer would treat
+// as absent and fall back to the short backoff — retrying far
+// sooner than directed against a rate-limiting endpoint. +Inf
+// (a Retry-After header can carry it) clamps to the cap; NaN and
+// non-positive values mean no server-directed wait.
+func discordRetryAfter(secs float64) time.Duration {
+	if secs != secs || secs <= 0 { // NaN or non-positive
+		return 0
+	}
+	if secs >= float64(discordRetryAfterCap/time.Second) {
+		return discordRetryAfterCap
+	}
+	return time.Duration(secs * float64(time.Second))
 }
