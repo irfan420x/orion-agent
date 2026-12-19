@@ -1767,11 +1767,15 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 				finishTurn(nerr)
 				return "", nerr
 			}
-			assistantMsg := model.Message{Role: "assistant", Content: resp.Message.Content}
+			// lengthfinish599: a final answer the provider cut
+			// off at its output limit (finish_reason "length")
+			// must not be delivered or recorded as complete.
+			finalText := finalAnswerText599(resp.Message.Content, resp.FinishReason)
+			assistantMsg := model.Message{Role: "assistant", Content: finalText}
 			messages = append(messages, assistantMsg)
 			a.recordMessage(assistantMsg)
 			finishTurn(nil)
-			return resp.Message.Content, nil
+			return finalText, nil
 		}
 
 		// Tool-call turn: record the assistant message, then execute
