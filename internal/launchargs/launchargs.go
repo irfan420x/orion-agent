@@ -133,7 +133,7 @@ func Parse(raw []byte) (Args, error) {
 		return Args{}, fmt.Errorf("target is over the %d-byte cap", MaxTargetBytes)
 	}
 	if hasControl(a.Target) {
-		return Args{}, fmt.Errorf("target contains control characters the approval card cannot show")
+		return Args{}, fmt.Errorf("target contains control or format characters the approval card cannot show")
 	}
 	if a.Kind == "url" {
 		if err := validateURL(a.Target); err != nil {
@@ -142,7 +142,7 @@ func Parse(raw []byte) (Args, error) {
 	}
 	for _, s := range a.Args {
 		if hasControl(s) {
-			return Args{}, fmt.Errorf("args contains control characters the approval card cannot show")
+			return Args{}, fmt.Errorf("args contains control or format characters the approval card cannot show")
 		}
 		if len(s) > MaxArgBytes {
 			return Args{}, fmt.Errorf("an arg is over the %d-byte cap", MaxArgBytes)
@@ -169,7 +169,7 @@ func ValidateTarget(kind, target string) error {
 // schemes (Atlas review round 1, P3).
 func validateURL(raw string) error {
 	if hasControl(raw) || strings.ContainsAny(raw, " \t\r\n\\") {
-		return fmt.Errorf("url contains spaces, controls or backslashes")
+		return fmt.Errorf("url contains spaces, controls/format characters or backslashes")
 	}
 	i := strings.Index(raw, "://")
 	if i <= 0 {
@@ -186,9 +186,21 @@ func validateURL(raw string) error {
 	return nil
 }
 
+// hasControl reports C0/C1 controls, DEL, and bidi/format runes
+// (launchfmt625): the approval card space-maps format characters
+// while the executed argv would keep the raw bytes, so a target or
+// arg carrying U+202E reorder, isolates, marks or separators would
+// render on the card differently than it executes — the mismatch
+// this package exists to prevent. Same set as
+// browserargs.hasAmbiguousFormat; ZWJ/ZWNJ stay allowed (emoji and
+// script shaping in file targets).
 func hasControl(s string) bool {
 	for _, r := range s {
-		if r < 0x20 || r == 0x7f {
+		switch {
+		case r < 0x20, r >= 0x7f && r <= 0x9f,
+			r >= 0x202a && r <= 0x202e, r >= 0x2066 && r <= 0x2069,
+			r == 0x200e, r == 0x200f, r == 0x061c, r == 0x2028,
+			r == 0x2029, r == 0xfeff, r == 0x00ad:
 			return true
 		}
 	}
