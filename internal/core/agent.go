@@ -961,7 +961,16 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 		messages = append(messages, model.Message{Role: "system", Content: winStateFirstActionSteer587})
 	}
 	browserSteer561 := a.preRevealBrowser379(input)
-	if browserSteer561 && !mediaSteer580 && !mediaControlSteer581 && !winStateSteer587 {
+	// r654 acctsteer654: multi-step account tasks (benchmark
+	// 4df03ca7) ride the sequence steer (navigate -> enter_code
+	// -> chain -> accept_dialog -> verify) instead of the
+	// search-flow 379 steer; yields to media/winstate above.
+	// browserSteer561 is set so every steer below also yields.
+	accountSteer654 := !mediaSteer580 && !mediaControlSteer581 && !winStateSteer587 && a.preRevealAccount654(input)
+	if accountSteer654 {
+		messages = append(messages, model.Message{Role: "system", Content: accountFirstActionSteer654})
+		browserSteer561 = true
+	} else if browserSteer561 && !mediaSteer580 && !mediaControlSteer581 && !winStateSteer587 {
 		messages = append(messages, model.Message{Role: "system", Content: browserFirstActionSteer379})
 	}
 	// r582 applaunch582: named-app launch turns (calculator /
