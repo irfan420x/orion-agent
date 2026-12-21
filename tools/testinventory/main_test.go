@@ -1013,6 +1013,63 @@ func TestUnattributedPanicOutputIsNotSilentlyDropped(t *testing.T) {
 	}
 }
 
+// invcrash792: Vega invpanic758 residual — crashOutput
+// matched only the exact lowercase prefixes "panic:" /
+// "fatal error:" on the whole trimmed Output, so crash-class
+// variants ("panic : boom", "PANIC: boom", "fatal error :
+// boom", "[signal SIGSEGV...]", "goroutine 1 [running]:",
+// panic on the second line of a multi-line output) fell
+// through the unattributed-ghost refusal and were dropped
+// green beside real passes — the invmark786 case-variant
+// class, one marker family left. Real runtime crash output
+// is always package-attributed; any of these shapes with no
+// Package is corrupt/mixed capture and Parse must refuse.
+// Attributed quoting (invattr719), ghost plain output
+// (invpkg722) and near-miss words stay unchanged.
+func TestUnattributedCrashVariantsAreNotSilentlyDropped(t *testing.T) {
+	hdr := Header{SHA: "37a0be711228a760027916dfaec65355a27a88ee", Compiler: "go1.27.4", Platform: "linux/amd64"}
+	good := "{\"Action\":\"pass\",\"Package\":\"example.com/a\",\"Test\":\"TestAlpha\",\"Elapsed\":0.01}\n" +
+		"{\"Action\":\"pass\",\"Package\":\"example.com/a\",\"Elapsed\":0.02}\n"
+	for name, bad := range map[string]string{
+		"ghost panic space colon":  "{\"Action\":\"output\",\"Output\":\"panic : boom\\n\"}\n",
+		"ghost panic upper":        "{\"Action\":\"output\",\"Output\":\"PANIC: boom\\n\"}\n",
+		"ghost fatal space colon":  "{\"Action\":\"output\",\"Output\":\"fatal error : concurrent map writes\\n\"}\n",
+		"ghost fatal upper":        "{\"Action\":\"output\",\"Output\":\"FATAL ERROR: concurrent map writes\\n\"}\n",
+		"ghost signal":             "{\"Action\":\"output\",\"Output\":\"[signal SIGSEGV: segmentation violation code=0x1]\\n\"}\n",
+		"ghost goroutine":          "{\"Action\":\"output\",\"Output\":\"goroutine 1 [running]:\\n\"}\n",
+		"ghost goroutine indented": "{\"Action\":\"output\",\"Output\":\"\\tgoroutine 42 [chan receive]:\\n\"}\n",
+		"ghost panic second line":  "{\"Action\":\"output\",\"Output\":\"some preamble\\npanic: boom\\n\"}\n",
+	} {
+		if _, err := Parse(strings.NewReader(good+bad), hdr); err == nil {
+			t.Errorf("%s beside real pass: Parse error = nil, want refusal (unattributed crash evidence must not be silently dropped into a green inventory)", name)
+		}
+	}
+	// invattr719 preserved: attributed output quoting a crash
+	// variant does not refuse or redden.
+	quoted := "{\"Action\":\"output\",\"Package\":\"example.com/a\",\"Test\":\"TestAlpha\",\"Output\":\"PANIC: quoted, not a crash\\n\"}\n"
+	inv, err := Parse(strings.NewReader(good+quoted), hdr)
+	if err != nil {
+		t.Fatalf("test-quoted crash variant: Parse: %v", err)
+	}
+	if inv.PassedTests() != 1 || inv.HasFailures() {
+		t.Errorf("test-quoted crash variant: passed=%d HasFailures=%v, want 1/false", inv.PassedTests(), inv.HasFailures())
+	}
+	// Near-miss ghost plain output stays uncounted, not red:
+	// prefix shapes only, ordinary words are not crash evidence.
+	for name, plain := range map[string]string{
+		"ghost panicking":     "{\"Action\":\"output\",\"Output\":\"panicking: not a crash line\\n\"}\n",
+		"ghost goroutine mid": "{\"Action\":\"output\",\"Output\":\"talking about goroutine 1 [running]: stuff\\n\"}\n",
+	} {
+		inv, err = Parse(strings.NewReader(good+plain), hdr)
+		if err != nil {
+			t.Fatalf("%s: Parse: %v", name, err)
+		}
+		if inv.PassedTests() != 1 || inv.HasFailures() {
+			t.Errorf("%s: passed=%d HasFailures=%v, want 1/false", name, inv.PassedTests(), inv.HasFailures())
+		}
+	}
+}
+
 // invspace760: invblank755's premise is that real import
 // paths never contain whitespace, but its guard only cleared
 // an ALL-whitespace Package. A Package with whitespace

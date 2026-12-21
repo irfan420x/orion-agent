@@ -30,7 +30,12 @@
 // invmark786: real cmd/go emits exact lowercase, so a
 // case-variant marker is corrupt/mixed capture, never green);
 // invpanic758 to
-// unattributed panic:/fatal error: crash output) and a non-JSON
+// unattributed panic:/fatal error: crash output, widened
+// invcrash792 to the crash variants Vega's invpanic758
+// residual named — case-variant, space-before-colon,
+// [signal ...], goroutine N [...] and panic on a later line
+// of a multi-line output all dropped green beside real
+// passes) and a non-JSON
 // event line (invnoise733: producers capture stdout
 // only, so plain-text/array lines are corrupt/mixed
 // capture, refused the same way). Render escapes
@@ -609,15 +614,43 @@ func buildFailMarker(s string) bool {
 }
 
 // crashOutput reports the genuine runtime crash shapes
-// (invpanic758): a trimmed output line starting "panic:" or
-// "fatal error:". Prefix, not substring — attributed output
-// quoting crash text mid-line is ordinary printing
-// (invattr719), and only the unattributed branch refuses on
-// this, where no package exists to classify the crash under.
+// (invpanic758, widened invcrash792): any line of the output
+// starting, case-insensitively, "panic" or "fatal error"
+// with optional space before the colon, "[signal ", or
+// "goroutine <digits> [". The exact-lowercase whole-string
+// prefix check let every variant Vega's invpanic758 residual
+// named fall through the unattributed-ghost refusal and drop
+// green beside real passes; real runtime crash output is
+// always package-attributed and exact-shape, so a variant
+// with no Package is corrupt/mixed capture, never green —
+// the invmark786 case-variant class. Prefix per line, not
+// substring — attributed output quoting crash text mid-line
+// is ordinary printing (invattr719), and only the
+// unattributed branch refuses on this, where no package
+// exists to classify the crash under.
 func crashOutput(s string) bool {
-	s = strings.TrimSpace(s)
-	return strings.HasPrefix(s, "panic:") ||
-		strings.HasPrefix(s, "fatal error:")
+	for _, line := range strings.Split(s, "\n") {
+		line = strings.ToLower(strings.TrimSpace(line))
+		for _, head := range []string{"panic", "fatal error"} {
+			if rest, ok := strings.CutPrefix(line, head); ok &&
+				strings.HasPrefix(strings.TrimLeft(rest, " \t"), ":") {
+				return true
+			}
+		}
+		if strings.HasPrefix(line, "[signal ") {
+			return true
+		}
+		if rest, ok := strings.CutPrefix(line, "goroutine "); ok {
+			digits := 0
+			for digits < len(rest) && rest[digits] >= '0' && rest[digits] <= '9' {
+				digits++
+			}
+			if digits > 0 && strings.HasPrefix(rest[digits:], " [") {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // harnessLine reports go-test bookkeeping output (=== RUN/PAUSE/
