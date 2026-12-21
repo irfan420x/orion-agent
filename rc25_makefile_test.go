@@ -1375,12 +1375,12 @@ func TestMakefileInventoryProvenanceSubstitution(t *testing.T) {
 		"\techo \"- toolchain: $$toolchain\"; \\":       7,
 		"\techo \"- checked (UTC): $$checked\"; \\":     6,
 		"\techo \"- scanned (UTC): $$scanned\"; \\":     1,
-		"	printf '%s' \"$$toolchain\" | grep -Eq '^go version (go[0-9]+\\.[0-9]+(\\.[0-9]+)?([a-z]+[0-9]*)?|devel go[0-9]+\\.[0-9]+-[0-9a-f]+) [a-z0-9]+/[a-z0-9]+$$' || exit 1; \\": 7,
-		"\tcase \"$$checked\" in [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z) ;; *) exit 1;; esac; \\":                                              6,
-		"\tcase \"$$scanned\" in [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z) ;; *) exit 1;; esac; \\":                                              1,
-		"\tcommit=$$(git rev-parse HEAD 2>/dev/null || echo unknown); \\":                                                                                                            7,
-		"\tcase \"$$commit\" in *[!0-9a-f]*) commit=unknown;; esac; [ \"$${#commit}\" -eq 40 ] || commit=unknown; \\":                                                                7,
-		"\techo \"- commit: $$commit\"; \\": 7,
+		"	printf '%s' \"$$toolchain\" | grep -Eq '^go version (go[0-9]+\\.[0-9]+(\\.[0-9]+)?([a-z]+[0-9]*)?|devel go[0-9]+\\.[0-9]+-[0-9a-f]+) [a-z0-9]+/[a-z0-9]+$$' || exit 1; \\":           7,
+		"\t[ \"$${#checked}\" -eq 20 ] && printf '%s' \"$$checked\" | grep -Eq '^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]Z$$' || exit 1; \\": 6,
+		"\t[ \"$${#scanned}\" -eq 20 ] && printf '%s' \"$$scanned\" | grep -Eq '^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]Z$$' || exit 1; \\": 1,
+		"\tcommit=$$(git rev-parse HEAD 2>/dev/null || echo unknown); \\":                                             7,
+		"\tcase \"$$commit\" in *[!0-9a-f]*) commit=unknown;; esac; [ \"$${#commit}\" -eq 40 ] || commit=unknown; \\": 7,
+		"\techo \"- commit: $$commit\"; \\":                                                                           7,
 	} {
 		if counts[want] != n {
 			t.Errorf("Makefile has %d exact lines %q, want %d (P0 makesub770)", counts[want], want, n)
@@ -2127,8 +2127,8 @@ func TestMakefileLdflagsProvenanceNeverFalseGreen(t *testing.T) {
 		counts[line]++
 	}
 	for want, n := range map[string]int{
-		`COMMIT := $(shell c=$$(git rev-parse --short HEAD 2>/dev/null || echo unknown); n=$$(expr "$$c" : '[0-9a-f]*$$' 2>/dev/null); if [ "$$n" = "$${#c}" ] && [ "$$n" -ge 7 ] && [ "$$n" -le 40 ]; then echo "$$c"; else echo unknown; fi)`:      1,
-		`DATE := $(shell d=$$(date -u +%Y-%m-%dT%H:%M:%SZ 2>/dev/null); n=$$(expr "$$d" : '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z$$' 2>/dev/null); if [ "$$n" = 20 ]; then echo "$$d"; else echo unknown; fi)`: 1,
+		`COMMIT := $(shell c=$$(git rev-parse --short HEAD 2>/dev/null || echo unknown); n=$$(expr "$$c" : '[0-9a-f]*$$' 2>/dev/null); if [ "$$n" = "$${#c}" ] && [ "$$n" -ge 7 ] && [ "$$n" -le 40 ]; then echo "$$c"; else echo unknown; fi)`:                                     1,
+		`DATE := $(shell d=$$(date -u +%Y-%m-%dT%H:%M:%SZ 2>/dev/null); if [ "$${#d}" = 20 ] && printf '%s' "$$d" | grep -Eq '^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]Z$$' 2>/dev/null; then echo "$$d"; else echo unknown; fi)`: 1,
 	} {
 		if counts[want] != n {
 			t.Errorf("Makefile has %d exact lines %q, want %d (P0 makeldprov812)", counts[want], want, n)
@@ -2267,6 +2267,133 @@ func TestMakefileToolchainGuardExactShape(t *testing.T) {
 		}
 		if !tc.wantOK && code == 0 {
 			t.Errorf("%s: make vulncheck exit 0, want nonzero (fake toolchain provenance published green) (P0 maketool815):\n%s", tc.name, out)
+		}
+	}
+}
+
+// P0 (makedaterange817, cidaterange816 Makefile-mirror
+// residual): the 7 Makefile inventory blocks guarded
+// checked/scanned by digit shape only, and the parse-time
+// DATE capture (makeldprov812) validated digit shape only,
+// so a wrapper date exiting 0 with 9999-99-99T99:99:99Z
+// published an impossible timestamp in the SHA-bound
+// inventory and baked it into ldflags BuildDate, green
+// (probe-verified on main 92643736: inventory guard exit 0,
+// make version `built 9999-99-99T99:99:99Z` exit 0). Every
+// block and the DATE capture now guard range-valid month
+// 01-12, day 01-31, hour 00-23, minute/second 00-59, same
+// semantics as cidaterange816, in POSIX sh (Makefile has
+// no SHELL=; grep -Eq fail-closed, length pinned so a
+// multiline first-line-valid value cannot slip the grep
+// line anchor). Behavioural: extract each guard line and
+// execute it under sh against impossible and genuine
+// values, plus stub-date make vulncheck/version cases.
+// Residual: range-valid forged date, Feb-31/leap, year
+// 0000, install.sh date mirror, explicit DATE= override.
+func TestMakefileDateGuardRangeValid(t *testing.T) {
+	repoRoot := installTestRepoRoot(t)
+	raw, err := os.ReadFile(filepath.Join(repoRoot, "Makefile"))
+	if err != nil {
+		t.Fatalf("read Makefile: %v", err)
+	}
+	var guards []string
+	for _, line := range strings.Split(string(raw), "\n") {
+		trimmed := strings.TrimSpace(line)
+		if (strings.Contains(trimmed, "$$checked") || strings.Contains(trimmed, "$$scanned")) && strings.Contains(trimmed, "exit 1") {
+			guard := strings.ReplaceAll(trimmed, "$$", "$")
+			guard = strings.TrimSuffix(guard, `\`)
+			guards = append(guards, strings.TrimSpace(guard))
+		}
+	}
+	if len(guards) != 7 {
+		t.Fatalf("Makefile has %d timestamp guard lines, want exactly 7 (P0 makedaterange817)", len(guards))
+	}
+	for _, tc := range []struct {
+		value string
+		want  bool
+	}{
+		{"2026-12-22T04:36:00Z", true},
+		{"2026-01-01T00:00:00Z", true},
+		{"2026-12-31T23:59:59Z", true},
+		{"2024-02-29T12:00:00Z", true},
+		{"9999-99-99T99:99:99Z", false},
+		{"2026-00-10T00:00:00Z", false},
+		{"2026-13-10T00:00:00Z", false},
+		{"2026-12-00T00:00:00Z", false},
+		{"2026-12-32T00:00:00Z", false},
+		{"2026-12-22T24:00:00Z", false},
+		{"2026-12-22T04:60:00Z", false},
+		{"2026-12-22T04:36:60Z", false},
+		{"2026-12-22T04:36:00Z\njunk", false},
+		{"2026-12-22T04:36:00Z ", false},
+		{"not-a-date", false},
+		{"unknown", false},
+		{"", false},
+	} {
+		for i, guard := range guards {
+			cmd := exec.Command("sh", "-c", guard)
+			cmd.Env = append(os.Environ(), "checked="+tc.value, "scanned="+tc.value)
+			err := cmd.Run()
+			if tc.want && err != nil {
+				t.Errorf("guard %d rejected genuine timestamp %q: %v (P0 makedaterange817)", i, tc.value, err)
+			}
+			if !tc.want && err == nil {
+				t.Errorf("guard %d accepted impossible timestamp %q (P0 makedaterange817)", i, tc.value)
+			}
+		}
+	}
+	for _, tc := range []struct {
+		name     string
+		dateBody string
+		wantOK   bool
+		wantDate string
+	}{
+		{"impossible date", "echo 9999-99-99T99:99:99Z", false, "unknown"},
+		{"month 13 date", "echo 2026-13-22T04:36:00Z", false, "unknown"},
+		{"genuine date", "echo 2026-12-22T04:36:00Z", true, "2026-12-22T04:36:00Z"},
+	} {
+		dir := t.TempDir()
+		makefile := filepath.Join(dir, "Makefile")
+		if err := os.WriteFile(makefile, raw, 0o644); err != nil {
+			t.Fatalf("%s: copy Makefile: %v", tc.name, err)
+		}
+		goStub := "#!/bin/sh\ncase \"$1\" in\nversion) echo \"go version go1.27.4 linux/amd64\" ;;\nrun) echo \"scan ok\" ;;\nesac\nexit 0\n"
+		stubPath := filepath.Join(dir, "go-stub")
+		if err := os.WriteFile(stubPath, []byte(goStub), 0o755); err != nil {
+			t.Fatalf("%s: write stub go: %v", tc.name, err)
+		}
+		dateStub := "#!/bin/sh\n" + tc.dateBody + "\n"
+		if err := os.WriteFile(filepath.Join(dir, "date"), []byte(dateStub), 0o755); err != nil {
+			t.Fatalf("%s: write stub date: %v", tc.name, err)
+		}
+		run := func(args ...string) (string, int) {
+			cmd := exec.Command("make", append([]string{"-f", makefile}, args...)...)
+			cmd.Dir = dir
+			cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"))
+			outBytes, runErr := cmd.CombinedOutput()
+			code := 0
+			if runErr != nil {
+				if exitErr, ok := runErr.(*exec.ExitError); ok {
+					code = exitErr.ExitCode()
+				} else {
+					t.Fatalf("%s: run make %v: %v", tc.name, args, runErr)
+				}
+			}
+			return string(outBytes), code
+		}
+		out, code := run("GO="+stubPath, "vulncheck")
+		if tc.wantOK && code != 0 {
+			t.Errorf("%s: make vulncheck exit %d, want 0:\n%s", tc.name, code, out)
+		}
+		if !tc.wantOK && code == 0 {
+			t.Errorf("%s: make vulncheck exit 0, want nonzero (impossible timestamp provenance published green) (P0 makedaterange817):\n%s", tc.name, out)
+		}
+		out, code = run("version")
+		if code != 0 {
+			t.Errorf("%s: make version exit %d, want 0:\n%s", tc.name, code, out)
+		}
+		if want := " built " + tc.wantDate + "\n"; !strings.HasSuffix(out, want) {
+			t.Errorf("%s: make version output %q lacks suffix %q, impossible ldflags BuildDate published green (P0 makedaterange817)", tc.name, out, want)
 		}
 	}
 }

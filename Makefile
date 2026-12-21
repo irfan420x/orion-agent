@@ -137,8 +137,17 @@ VERSION_PKG := github.com/irfan/orion/internal/version
 # terminate make's $(shell ...) parse; absent expr also
 # fails closed to unknown). rc25_makefile_test.go guards
 # both captures.
+# P0 (makedaterange817, cidaterange816 Makefile mirror):
+# DATE digit shape alone accepted 9999-99-99T99:99:99Z
+# into ldflags BuildDate, green. DATE now also guards
+# range-valid month 01-12, day 01-31, hour 00-23,
+# minute/second 00-59 (grep -Eq fail-closed, length
+# pinned against multiline first-line-valid values);
+# genuine date byte-identical. Residual: range-valid
+# forged date, Feb-31/leap, year 0000, install.sh
+# mirror, explicit DATE= override.
 COMMIT := $(shell c=$$(git rev-parse --short HEAD 2>/dev/null || echo unknown); n=$$(expr "$$c" : '[0-9a-f]*$$' 2>/dev/null); if [ "$$n" = "$${#c}" ] && [ "$$n" -ge 7 ] && [ "$$n" -le 40 ]; then echo "$$c"; else echo unknown; fi)
-DATE := $(shell d=$$(date -u +%Y-%m-%dT%H:%M:%SZ 2>/dev/null); n=$$(expr "$$d" : '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z$$' 2>/dev/null); if [ "$$n" = 20 ]; then echo "$$d"; else echo unknown; fi)
+DATE := $(shell d=$$(date -u +%Y-%m-%dT%H:%M:%SZ 2>/dev/null); if [ "$${#d}" = 20 ] && printf '%s' "$$d" | grep -Eq '^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]Z$$' 2>/dev/null; then echo "$$d"; else echo unknown; fi)
 # Version source of truth: the exact-match git tag (v0.2.0-rc11 -> 0.2.0-rc11),
 # set via -ldflags -X. When HEAD is not exactly on a tag (an untagged
 # commit between releases) TAG_VERSION is empty and no -X is passed,
@@ -466,9 +475,22 @@ install:
 # exact genuine shape (release or devel, with os/arch)
 # under the same set -e, POSIX sh via grep -Eq
 # (fail-closed); inventory bytes on a genuine toolchain
-# unchanged. Residual: shape-valid forged version; date
-# range-validity. rc25_makefile_test.go guards every
-# block and executes each guard line.
+# unchanged. Residual: shape-valid forged version.
+# rc25_makefile_test.go guards every block and executes
+# each guard line.
+# P0 (makedaterange817, cidaterange816 Makefile mirror):
+# the checked/scanned timestamp guard was digit-shape
+# only, so a wrapper date exiting 0 with
+# 9999-99-99T99:99:99Z published an impossible timestamp
+# in the SHA-bound inventory, green. Each block now
+# guards range-valid month 01-12, day 01-31, hour
+# 00-23, minute/second 00-59 under the same set -e,
+# POSIX sh via grep -Eq (fail-closed, length pinned
+# against multiline first-line-valid values); inventory
+# bytes on a genuine date unchanged. Residual:
+# range-valid forged date, Feb-31/leap, year 0000,
+# install.sh date mirror. rc25_makefile_test.go guards
+# every block and executes each guard line.
 # P0 (makelink780, cilink779 Makefile mirror): every gate
 # recipe below (test, ci, race, vulncheck, golden, fmt)
 # writes its log/inventory with a shell redirect, which
@@ -513,7 +535,7 @@ test:
 	toolchain=$$($(GO) version); \
 	printf '%s' "$$toolchain" | grep -Eq '^go version (go[0-9]+\.[0-9]+(\.[0-9]+)?([a-z]+[0-9]*)?|devel go[0-9]+\.[0-9]+-[0-9a-f]+) [a-z0-9]+/[a-z0-9]+$$' || exit 1; \
 	checked=$$(date -u +%Y-%m-%dT%H:%M:%SZ); \
-	case "$$checked" in [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z) ;; *) exit 1;; esac; \
+	[ "$${#checked}" -eq 20 ] && printf '%s' "$$checked" | grep -Eq '^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]Z$$' || exit 1; \
 	echo "# test failure inventory (render failed)"; \
 	echo; \
 	commit=$$(git rev-parse HEAD 2>/dev/null || echo unknown); \
@@ -607,7 +629,7 @@ ci: tmp-preflight
 	toolchain=$$($(GO) version); \
 	printf '%s' "$$toolchain" | grep -Eq '^go version (go[0-9]+\.[0-9]+(\.[0-9]+)?([a-z]+[0-9]*)?|devel go[0-9]+\.[0-9]+-[0-9a-f]+) [a-z0-9]+/[a-z0-9]+$$' || exit 1; \
 	checked=$$(date -u +%Y-%m-%dT%H:%M:%SZ); \
-	case "$$checked" in [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z) ;; *) exit 1;; esac; \
+	[ "$${#checked}" -eq 20 ] && printf '%s' "$$checked" | grep -Eq '^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]Z$$' || exit 1; \
 	echo "# gofmt inventory"; \
 	echo; \
 	commit=$$(git rev-parse HEAD 2>/dev/null || echo unknown); \
@@ -630,7 +652,7 @@ ci: tmp-preflight
 	toolchain=$$($(GO) version); \
 	printf '%s' "$$toolchain" | grep -Eq '^go version (go[0-9]+\.[0-9]+(\.[0-9]+)?([a-z]+[0-9]*)?|devel go[0-9]+\.[0-9]+-[0-9a-f]+) [a-z0-9]+/[a-z0-9]+$$' || exit 1; \
 	checked=$$(date -u +%Y-%m-%dT%H:%M:%SZ); \
-	case "$$checked" in [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z) ;; *) exit 1;; esac; \
+	[ "$${#checked}" -eq 20 ] && printf '%s' "$$checked" | grep -Eq '^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]Z$$' || exit 1; \
 	echo "# go vet inventory"; \
 	echo; \
 	commit=$$(git rev-parse HEAD 2>/dev/null || echo unknown); \
@@ -653,7 +675,7 @@ ci: tmp-preflight
 	toolchain=$$($(GO) version); \
 	printf '%s' "$$toolchain" | grep -Eq '^go version (go[0-9]+\.[0-9]+(\.[0-9]+)?([a-z]+[0-9]*)?|devel go[0-9]+\.[0-9]+-[0-9a-f]+) [a-z0-9]+/[a-z0-9]+$$' || exit 1; \
 	checked=$$(date -u +%Y-%m-%dT%H:%M:%SZ); \
-	case "$$checked" in [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z) ;; *) exit 1;; esac; \
+	[ "$${#checked}" -eq 20 ] && printf '%s' "$$checked" | grep -Eq '^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]Z$$' || exit 1; \
 	echo "# go build inventory"; \
 	echo; \
 	commit=$$(git rev-parse HEAD 2>/dev/null || echo unknown); \
@@ -680,7 +702,7 @@ ci: tmp-preflight
 	toolchain=$$($(GO) version); \
 	printf '%s' "$$toolchain" | grep -Eq '^go version (go[0-9]+\.[0-9]+(\.[0-9]+)?([a-z]+[0-9]*)?|devel go[0-9]+\.[0-9]+-[0-9a-f]+) [a-z0-9]+/[a-z0-9]+$$' || exit 1; \
 	checked=$$(date -u +%Y-%m-%dT%H:%M:%SZ); \
-	case "$$checked" in [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z) ;; *) exit 1;; esac; \
+	[ "$${#checked}" -eq 20 ] && printf '%s' "$$checked" | grep -Eq '^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]Z$$' || exit 1; \
 	echo "# test failure inventory (render failed)"; \
 	echo; \
 	commit=$$(git rev-parse HEAD 2>/dev/null || echo unknown); \
@@ -734,7 +756,7 @@ race:
 	toolchain=$$($(GO) version); \
 	printf '%s' "$$toolchain" | grep -Eq '^go version (go[0-9]+\.[0-9]+(\.[0-9]+)?([a-z]+[0-9]*)?|devel go[0-9]+\.[0-9]+-[0-9a-f]+) [a-z0-9]+/[a-z0-9]+$$' || exit 1; \
 	checked=$$(date -u +%Y-%m-%dT%H:%M:%SZ); \
-	case "$$checked" in [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z) ;; *) exit 1;; esac; \
+	[ "$${#checked}" -eq 20 ] && printf '%s' "$$checked" | grep -Eq '^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]Z$$' || exit 1; \
 	echo "# race failure inventory (render failed)"; \
 	echo; \
 	commit=$$(git rev-parse HEAD 2>/dev/null || echo unknown); \
@@ -777,7 +799,7 @@ vulncheck:
 	toolchain=$$($(GO) version); \
 	printf '%s' "$$toolchain" | grep -Eq '^go version (go[0-9]+\.[0-9]+(\.[0-9]+)?([a-z]+[0-9]*)?|devel go[0-9]+\.[0-9]+-[0-9a-f]+) [a-z0-9]+/[a-z0-9]+$$' || exit 1; \
 	scanned=$$(date -u +%Y-%m-%dT%H:%M:%SZ); \
-	case "$$scanned" in [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z) ;; *) exit 1;; esac; \
+	[ "$${#scanned}" -eq 20 ] && printf '%s' "$$scanned" | grep -Eq '^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]Z$$' || exit 1; \
 	echo "# govulncheck inventory"; \
 	echo; \
 	commit=$$(git rev-parse HEAD 2>/dev/null || echo unknown); \
