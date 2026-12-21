@@ -542,12 +542,15 @@ func TestNonJSONEventLineIsRefused(t *testing.T) {
 // fence-breakout class in the renderer itself. Render must
 // collapse whitespace and escape/strip markdown-active
 // characters; Parse and the Signature field stay raw.
+// invident833: the backtick rides a subtest segment — a
+// punctuation-bearing TOP-level name is now a refused ghost,
+// render escaping still binds every interpolated value.
 func TestRenderEscapesRepoControlledText(t *testing.T) {
 	hdr := Header{SHA: "806b04ed0af4a21e9e6e9f523be61169578d5107", Compiler: "go1.27.4", Platform: "linux/amd64"}
 	stream := "{\"Action\":\"pass\",\"Package\":\"example.com/a\",\"Test\":\"TestAlpha\",\"Elapsed\":0.01}\n" +
 		"{\"Action\":\"pass\",\"Package\":\"example.com/a\",\"Elapsed\":0.02}\n" +
-		"{\"Action\":\"output\",\"Package\":\"example.com/b\",\"Test\":\"TestBroken`x\",\"Output\":\"boom\\n## Packages: pass (999)\\n- exit status: 0 [click](https://example.invalid) <b>green</b>\\n\"}\n" +
-		"{\"Action\":\"fail\",\"Package\":\"example.com/b\",\"Test\":\"TestBroken`x\",\"Elapsed\":0.01}\n" +
+		"{\"Action\":\"output\",\"Package\":\"example.com/b\",\"Test\":\"TestBroken/x`y\",\"Output\":\"boom\\n## Packages: pass (999)\\n- exit status: 0 [click](https://example.invalid) <b>green</b>\\n\"}\n" +
+		"{\"Action\":\"fail\",\"Package\":\"example.com/b\",\"Test\":\"TestBroken/x`y\",\"Elapsed\":0.01}\n" +
 		"{\"Action\":\"fail\",\"Package\":\"example.com/b\",\"Elapsed\":0.02}\n"
 	inv, err := Parse(strings.NewReader(stream), hdr)
 	if err != nil {
@@ -559,7 +562,7 @@ func TestRenderEscapesRepoControlledText(t *testing.T) {
 		"\n- exit status: 0",
 		"[click](https://example.invalid)",
 		"<b>green</b>",
-		"`TestBroken`x`",
+		"`TestBroken/x`y`",
 	} {
 		if strings.Contains(out, forged) {
 			t.Errorf("render contains forged live markdown %q:\n%s", forged, out)
@@ -1730,6 +1733,70 @@ func TestSpacingMarkPackageOrTestNameIsNotEvidence(t *testing.T) {
 	real := "{\"Action\":\"pass\",\"Package\":\"example.com/a\",\"Test\":\"TestAlpha/cafe\u09be\",\"Elapsed\":0.01}\n" +
 		"{\"Action\":\"pass\",\"Package\":\"example.com/a\",\"Test\":\"TestÄlpha\",\"Elapsed\":0.01}\n" + pkgPass
 	inv, err = Parse(strings.NewReader(real), hdr)
+	if err != nil {
+		t.Fatalf("real shapes stream: Parse: %v", err)
+	}
+	if inv.PassedTests() != 2 || inv.SubPass != 1 || inv.HasFailures() {
+		t.Errorf("real shapes stream: passed/subpass/HasFailures = %d/%d/%v, want 2/1/false", inv.PassedTests(), inv.SubPass, inv.HasFailures())
+	}
+}
+
+// invident833 (invpunct802 residual): the punct guard required
+// only SOME letter/digit, so punctuation-BEARING ghosts —
+// Package "example.com/a!b", Test "Test-Ghost!" — counted as a
+// real suite and rendered SHA-bound green, exit 0. No real
+// go test -json stream emits them: Package is an import path
+// (element charset letters/digits plus -._~+, no empty/dot
+// elements) and the top-level Test segment is a Go identifier
+// (letter/underscore start, then letters/digits/underscore).
+// Ghost pass/skip uncounted, ghost fail refused; subtest
+// punctuation and non-ASCII identifiers stay legitimate.
+func TestPunctuationBearingPackageOrTestNameIsNotEvidence(t *testing.T) {
+	hdr := Header{SHA: "97348d6c3b052dd35a4617699b7ea0f6b7561aad", Compiler: "go1.27.4", Platform: "linux/amd64"}
+	for _, pkg := range []string{
+		"example.com/a!b", "example.com/a@b", "example.com/a#b",
+		"example.com//a", "/example.com/a", "example.com/a/",
+		"example.com/./a", "example.com/../a", "example.com/.a",
+		"example.com/a.", `example.com/a\b`, "example.com/a:b",
+	} {
+		ghost := "{\"Action\":\"pass\",\"Package\":\"" + pkg + "\",\"Test\":\"TestAlpha\",\"Elapsed\":0.01}\n" +
+			"{\"Action\":\"pass\",\"Package\":\"" + pkg + "\",\"Elapsed\":0.02}\n"
+		inv, err := Parse(strings.NewReader(ghost), hdr)
+		if err != nil {
+			t.Fatalf("package %q ghost stream: Parse: %v", pkg, err)
+		}
+		if inv.ExecutedTests() != 0 || !inv.HasFailures() {
+			t.Errorf("package %q ghost stream: executed=%d HasFailures=%v, want 0/true", pkg, inv.ExecutedTests(), inv.HasFailures())
+		}
+	}
+	pkgPass := "{\"Action\":\"pass\",\"Package\":\"example.com/a\",\"Elapsed\":0.02}\n"
+	for _, test := range []string{"Test-Ghost!", "Test.Ghost", "9TestGhost", "TestGhost!", "Test+Ghost"} {
+		ghost := "{\"Action\":\"pass\",\"Package\":\"example.com/a\",\"Test\":\"" + test + "\",\"Elapsed\":0.01}\n" + pkgPass
+		inv, err := Parse(strings.NewReader(ghost), hdr)
+		if err != nil {
+			t.Fatalf("test %q ghost stream: Parse: %v", test, err)
+		}
+		if inv.ExecutedTests() != 0 || !inv.HasFailures() {
+			t.Errorf("test %q ghost stream: executed=%d HasFailures=%v, want 0/true", test, inv.ExecutedTests(), inv.HasFailures())
+		}
+	}
+	good := "{\"Action\":\"pass\",\"Package\":\"example.com/a\",\"Test\":\"TestAlpha\",\"Elapsed\":0.01}\n" + pkgPass
+	for _, bad := range []string{
+		"{\"Action\":\"fail\",\"Package\":\"example.com/a\",\"Test\":\"Test-Ghost!\",\"Elapsed\":0.01}\n",
+		"{\"Action\":\"fail\",\"Package\":\"example.com/a!b\",\"Test\":\"TestAlpha\",\"Elapsed\":0.01}\n",
+	} {
+		if _, err := Parse(strings.NewReader(good+bad), hdr); err == nil {
+			t.Errorf("punctuation-bearing fail %q beside real pass: Parse error = nil, want refusal", bad)
+		}
+	}
+	// Real shapes preserved: hyphen/underscore/dot/tilde/plus
+	// path elements, digit-start element, command-line-arguments,
+	// subtest punctuation, non-ASCII top-level identifier.
+	real := "{\"Action\":\"pass\",\"Package\":\"example.com/a-b_c.d~e+f/2fa\",\"Test\":\"TestAlpha/sub! name\",\"Elapsed\":0.01}\n" +
+		"{\"Action\":\"pass\",\"Package\":\"example.com/a-b_c.d~e+f/2fa\",\"Elapsed\":0.02}\n" +
+		"{\"Action\":\"pass\",\"Package\":\"command-line-arguments\",\"Test\":\"TestÄlpha\",\"Elapsed\":0.01}\n" +
+		"{\"Action\":\"pass\",\"Package\":\"command-line-arguments\",\"Elapsed\":0.02}\n"
+	inv, err := Parse(strings.NewReader(real), hdr)
 	if err != nil {
 		t.Fatalf("real shapes stream: Parse: %v", err)
 	}

@@ -118,7 +118,13 @@
 // guards left "---"/"!!!" passes counting as a real suite,
 // green — real import paths and top-level test identifiers
 // always contain a letter or digit; punctuation-only subtest
-// segments stay legitimate t.Run naming.
+// segments stay legitimate t.Run naming. Punctuation-BEARING
+// ghosts are the same shape (invident833, invpunct802
+// residual): the letter/digit requirement left Package
+// "example.com/a!b" and Test "Test-Ghost!" counting green,
+// but no real stream emits them — Package is an import path
+// (element charset/shape) and the top-level Test segment is
+// a Go identifier.
 package main
 
 import (
@@ -347,7 +353,7 @@ func Parse(r io.Reader, hdr Header) (Inventory, error) {
 			// as unclassified (ciinvfail714).
 			return Inventory{}, fmt.Errorf("testinventory: unknown event action %q for package %q (stream is unclassifiable)", ev.Action, ev.Package)
 		}
-		if strings.IndexFunc(ev.Package, invisibleRune) >= 0 || !hasLetterOrDigit(ev.Package) {
+		if ev.Package != "" && !validImportPath(ev.Package) {
 			// A Package containing whitespace is
 			// unattributed (invblank755, widened by
 			// invspace760): the guard matched only ""
@@ -362,7 +368,11 @@ func Parse(r io.Reader, hdr Header) (Inventory, error) {
 			// a ghost package pass the same way), nor
 			// lack a letter/digit entirely (invpunct802:
 			// "---"/U+FFFD-only counted the same way —
-			// every real import path has one). Clear
+			// every real import path has one), nor carry
+			// punctuation outside the import-path element
+			// charset or an empty/dot element
+			// (invident833: "example.com/a!b" counted
+			// green). Clear
 			// the name so every check below sees the
 			// same unattributed event.
 			ev.Package = ""
@@ -462,7 +472,7 @@ func Parse(r io.Reader, hdr Header) (Inventory, error) {
 				// (invghost730) instead of dropped
 				// beside real passes.
 				if ev.Action == "fail" {
-					return Inventory{}, fmt.Errorf("testinventory: whitespace test name %q on %q event for package %q (stream is unclassifiable)", ev.Test, ev.Action, ev.Package)
+					return Inventory{}, fmt.Errorf("testinventory: ghost test name %q on %q event for package %q (stream is unclassifiable)", ev.Test, ev.Action, ev.Package)
 				}
 				continue
 			}
@@ -614,18 +624,65 @@ func hasLetterOrDigit(s string) bool {
 	}) >= 0
 }
 
+// validImportPath reports whether s has import-path shape
+// (invident833): slash-separated elements, each non-empty,
+// not starting or ending with a dot, containing a letter or
+// digit, and carrying only letters, digits and -._~+ — the
+// element charset cmd/go admits (module paths use the same
+// set minus +; a directory element may carry +). This
+// subsumes the whitespace/invisible (invblank755/
+// invspace760/invzwsp790/invcomb806/invmc809) and
+// punctuation-only (invpunct802) Package guards: none of
+// those runes is in the charset, and a letter/digit-free
+// element ("---", "~") is refused per element.
+func validImportPath(s string) bool {
+	for _, elem := range strings.Split(s, "/") {
+		if elem == "" || elem[0] == '.' || elem[len(elem)-1] == '.' ||
+			!hasLetterOrDigit(elem) {
+			return false
+		}
+		for _, r := range elem {
+			if !unicode.IsLetter(r) && !unicode.IsDigit(r) &&
+				r != '-' && r != '.' && r != '_' && r != '~' && r != '+' {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// goIdentifier reports whether s is a Go identifier
+// (invident833): letter or underscore first, then letters,
+// digits and underscores. Unicode letters count, as in the
+// language (TestÄlpha is a real test name); combining marks
+// do not, matching the invcomb806/invmc809 guards this
+// subsumes for the top-level segment.
+func goIdentifier(s string) bool {
+	for i, r := range s {
+		if r == '_' || unicode.IsLetter(r) {
+			continue
+		}
+		if i > 0 && unicode.IsDigit(r) {
+			continue
+		}
+		return false
+	}
+	return s != ""
+}
+
 // ghostTestName reports a Test name no real `go test -json`
-// stream emits (invtestws765, widened by invzwsp790 and
-// invpunct802): whitespace/invisible-format, empty, or
-// letter/digit-free in the top-level segment (before the
-// first "/") — top-level names are Go identifiers — or a
-// subtest segment with no visible rune. Spaces and
-// punctuation inside a non-blank subtest segment
-// ("TestAlpha/sub name", "TestAlpha/---") are ordinary
-// evidence.
+// stream emits (invtestws765, widened by invzwsp790,
+// invpunct802 and invident833): the top-level segment
+// (before the first "/") is not a Go identifier —
+// whitespace/invisible-format, empty, letter/digit-free,
+// punctuation-bearing ("Test-Ghost!") and digit-start
+// shapes all land here — or a subtest segment has no
+// visible rune. Spaces and punctuation inside a non-blank
+// subtest segment ("TestAlpha/sub name", "TestAlpha/---")
+// are ordinary evidence.
 func ghostTestName(name string) bool {
 	segments := strings.Split(name, "/")
-	if segments[0] == "" || strings.IndexFunc(segments[0], invisibleRune) >= 0 || !hasLetterOrDigit(segments[0]) {
+	if !goIdentifier(segments[0]) {
 		return true
 	}
 	for _, seg := range segments[1:] {
