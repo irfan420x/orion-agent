@@ -1186,3 +1186,52 @@ func TestSymlinkedParentDirIsNeverGreen(t *testing.T) {
 		t.Errorf("stderr %q does not name the symlink refusal", stderr.String())
 	}
 }
+
+// depexec777: the bound pair is binaries (oriond + orion);
+// depzero741 refuses a zero-byte member as never deployable,
+// but a member that lost its owner-execute bit (cp without
+// -p, archive extraction) created and verified green —
+// deploy/rollback truth for bytes nobody can execute.
+func TestNonExecutableBoundFileIsNeverGreen(t *testing.T) {
+	dir := t.TempDir()
+	d := writeFile(t, dir, "oriond.prev-"+testSHA, "daemon-bytes")
+	c := writeFile(t, dir, "orion.prev-"+testSHA, "cli-bytes")
+	man := filepath.Join(dir, "PREV.manifest")
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"create", "-sha", testSHA, "-out", man, d, c}, &stdout, &stderr); code != 0 {
+		t.Fatalf("clean create exit %d stderr %s", code, stderr.String())
+	}
+	// Control: executable pair verifies green.
+	stdout.Reset()
+	stderr.Reset()
+	if code := run([]string{"verify", "-manifest", man, "-dir", dir, "-sha", testSHA}, &stdout, &stderr); code != 0 {
+		t.Fatalf("verify executable pair exit %d stderr %s", code, stderr.String())
+	}
+
+	// Verify refuses once a member loses owner-execute,
+	// even though size and digest still match.
+	if err := os.Chmod(d, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	stdout.Reset()
+	stderr.Reset()
+	if code := run([]string{"verify", "-manifest", man, "-dir", dir, "-sha", testSHA}, &stdout, &stderr); code == 0 {
+		t.Errorf("verify non-executable pair exit 0, want refusal (stdout %s)", stdout.String())
+	} else if !strings.Contains(stderr.String(), "executable") {
+		t.Errorf("stderr %q does not name the executable refusal", stderr.String())
+	}
+
+	// Create refuses to bind a non-executable pair and
+	// writes no manifest.
+	out := filepath.Join(dir, "NEW.manifest")
+	stdout.Reset()
+	stderr.Reset()
+	if code := run([]string{"create", "-sha", testSHA, "-out", out, d, c}, &stdout, &stderr); code != 2 {
+		t.Errorf("create non-executable pair exit %d, want 2 (stdout %s stderr %s)", code, stdout.String(), stderr.String())
+	} else if !strings.Contains(stderr.String(), "executable") {
+		t.Errorf("stderr %q does not name the executable refusal", stderr.String())
+	}
+	if _, err := os.Lstat(out); !os.IsNotExist(err) {
+		t.Errorf("NEW.manifest exists after refused create (err %v)", err)
+	}
+}

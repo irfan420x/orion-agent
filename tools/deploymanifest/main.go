@@ -89,7 +89,13 @@
 // create wrote deploy truth, and which pair create
 // digested, the depmanlink773 -dir redirect one level up
 // on this tool's own paths (invevlink774 closed the
-// testinventory-events twin).
+// testinventory-events twin); depexec777: create and
+// verify also refuse a bound file without owner-execute
+// — the pair is binaries, and a member that lost its
+// exec bits (cp without -p, archive extraction) created
+// and verified green as deploy/rollback truth for bytes
+// nobody can execute, the depzero741 non-deployable-pair
+// class one attribute over.
 // Exit status is 1 on a verification
 // failure, 2 on usage/input errors, 0 only when every named
 // file matches.
@@ -205,6 +211,16 @@ func digestFile(path string) (FileEntry, os.FileInfo, error) {
 	}
 	if !finfo.Mode().IsRegular() || !os.SameFile(linfo, finfo) {
 		return FileEntry{}, nil, fmt.Errorf("%s changed between check and open; refusing to digest", path)
+	}
+	// depexec777: the bound pair is binaries, so a member
+	// without owner-execute is never deployable — the
+	// depzero741 class one attribute over. A pair that lost
+	// its exec bits (cp without -p, archive extraction)
+	// created and verified green while systemd/the operator
+	// could not execute the certified bytes. The fd mode is
+	// the digested inode's own, not a re-stat of the path.
+	if finfo.Mode().Perm()&0o100 == 0 {
+		return FileEntry{}, nil, fmt.Errorf("%s is not executable (mode %s); refusing to bind a binary nobody can execute", path, finfo.Mode())
 	}
 	h := sha256.New()
 	size, err := io.Copy(h, f)
