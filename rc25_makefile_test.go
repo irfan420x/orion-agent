@@ -1475,3 +1475,89 @@ func TestMakefileCheckVersionStatusNotDiscarded(t *testing.T) {
 		}
 	}
 }
+
+// P0 (makefmtcat776, makecat754 residual): make fmt printed
+// format.log with a bare `cat format.log;` under set +e and
+// discarded its status — the last unfolder evidence print
+// after makecat754 folded the seven inventory cats and the
+// doc-counts cat. A clean tree whose print failed (stdout
+// ENOSPC/broken pipe under `make fmt > log`, unreadable
+// format.log) exited 0 claiming a shown verdict that never
+// reached the operator. The print failure now folds into
+// the fmt verdict; gofmt's own nonzero status still wins,
+// else print failure reds, else test ! -s unchanged.
+// Behavioural: stub cat exit 1 against clean/unformatted/
+// syntax-error trees, plus the clean control.
+func TestMakefileFmtPrintFailure(t *testing.T) {
+	if _, err := exec.LookPath("gofmt"); err != nil {
+		t.Skip("gofmt not on PATH; make fmt gate cannot run here")
+	}
+	repoRoot := installTestRepoRoot(t)
+	raw, err := os.ReadFile(filepath.Join(repoRoot, "Makefile"))
+	if err != nil {
+		t.Fatalf("read Makefile: %v", err)
+	}
+	fmtCats := 0
+	for _, line := range strings.Split(string(raw), "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), "#") {
+			continue // comment prose naming the old shape
+		}
+		if strings.Contains(line, "cat format.log") {
+			fmtCats++
+			if !strings.Contains(line, "||") {
+				t.Errorf("Makefile fmt print %q discards its failure: a clean tree with a failed format.log print exits 0 with the verdict never shown (P0 makefmtcat776)", line)
+			}
+		}
+	}
+	if fmtCats != 1 {
+		t.Errorf("Makefile has %d fmt format.log prints, want exactly 1 (P0 makefmtcat776)", fmtCats)
+	}
+	for _, tc := range []struct {
+		name    string
+		content string
+		catFail bool
+		wantOK  bool
+	}{
+		{"clean tree print fails", "package good\n\nfunc F() {}\n", true, false},
+		{"clean tree print ok", "package good\n\nfunc F() {}\n", false, true},
+		{"unformatted print fails", "package bad\n\nfunc  F( ) {}\n", true, false},
+		{"syntax error print fails", "package bad\n\nfunc F( {\n", true, false},
+	} {
+		dir := t.TempDir()
+		makefile := filepath.Join(dir, "Makefile")
+		if err := os.WriteFile(makefile, raw, 0o644); err != nil {
+			t.Fatalf("%s: copy Makefile: %v", tc.name, err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "x.go"), []byte(tc.content), 0o644); err != nil {
+			t.Fatalf("%s: write x.go: %v", tc.name, err)
+		}
+		stubPath := filepath.Join(dir, "go-stub")
+		stub := "#!/bin/sh\necho \"go version go1.27.4 linux/amd64\"\nexit 0\n"
+		if err := os.WriteFile(stubPath, []byte(stub), 0o755); err != nil {
+			t.Fatalf("%s: write stub go: %v", tc.name, err)
+		}
+		cmd := exec.Command("make", "-f", makefile, "GO="+stubPath, "fmt")
+		cmd.Dir = dir
+		if tc.catFail {
+			if err := os.WriteFile(filepath.Join(dir, "cat"), []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+				t.Fatalf("%s: write stub cat: %v", tc.name, err)
+			}
+			cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"))
+		}
+		outBytes, runErr := cmd.CombinedOutput()
+		code := 0
+		if runErr != nil {
+			if exitErr, ok := runErr.(*exec.ExitError); ok {
+				code = exitErr.ExitCode()
+			} else {
+				t.Fatalf("%s: run make fmt: %v", tc.name, runErr)
+			}
+		}
+		if tc.wantOK && code != 0 {
+			t.Errorf("%s: make fmt exit %d, want 0:\n%s", tc.name, code, outBytes)
+		}
+		if !tc.wantOK && code == 0 {
+			t.Errorf("%s: make fmt exit 0, want nonzero (failed format.log print discarded) (P0 makefmtcat776):\n%s", tc.name, outBytes)
+		}
+	}
+}

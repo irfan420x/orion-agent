@@ -652,12 +652,24 @@ vet:
 # on stderr, empty stdout) or an absent gofmt passed green.
 # $(GOFMT) is the resolved toolchain's sibling gofmt
 # (gofmtpin724), same as the make ci leg.
+# P0 (makefmtcat776, makecat754 residual): the format.log
+# print discarded its status under set +e — the last
+# unfolder evidence print after makecat754 folded the
+# seven inventory cats. A clean tree whose print failed
+# (stdout ENOSPC/broken pipe under `make fmt > log`,
+# unreadable format.log) exited 0 claiming a shown
+# verdict that never reached the operator. Print failure
+# now folds into the verdict; gofmt's own nonzero status
+# still wins, else print failure reds, else test ! -s
+# unchanged. rc25_makefile_test.go guards the print.
 fmt:
 	@set +e; \
 	$(GOFMT) -l . > format.log 2>&1; \
 	gofmt_status=$$?; \
-	cat format.log; \
+	cat_status=0; \
+	cat format.log || cat_status=1; \
 	if [ $$gofmt_status -ne 0 ]; then exit $$gofmt_status; fi; \
+	if [ $$cat_status -ne 0 ]; then exit 1; fi; \
 	test ! -s format.log
 
 version:
