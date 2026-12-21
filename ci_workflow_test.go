@@ -166,6 +166,17 @@
 // that label. Honest limit: a release label still receives
 // GitHub's weekly image updates; hosted runners offer no image
 // digest pin, so this freezes the OS release, not the image.
+// P0 (cireup731): upload-artifact v4 artifacts are immutable
+// and `overwrite` defaults false — the pinned action fails
+// when an artifact of the same name already exists on the run.
+// Every inventory name is SHA-bound, so re-running a run (the
+// base-vs-candidate / flake classification move) collided with
+// attempt 1's artifact: the upload step failed, the job went
+// red even on a green gate, and the retained inventory stayed
+// the stale first attempt. All six uploads now set
+// `overwrite: true` (no failure when absent, so first runs are
+// unchanged); a generic guard requires exactly six upload
+// steps each carrying it, like the cicred727 checkout guard.
 package orion_test
 
 import (
@@ -240,7 +251,8 @@ func TestCIWorkflow(t *testing.T) {
 			"          name: format-inventory-${{ github.sha }}\n" +
 			"          path: format-inventory.md\n" +
 			"          if-no-files-found: ignore\n" +
-			"          retention-days: 14\n",
+			"          retention-days: 14\n" +
+			"          overwrite: true\n",
 			"format must be its own independent mandatory job failing when gofmt lists any file (or errors), publishing the SHA-bound inventory with toolchain/check-time/exit-status provenance to the job summary and as a retained SHA-named artifact even on failure, exiting with the gate status (P0-01 cisplit694, cigateinv710)"},
 		{"      - name: go test\n" +
 			"        run: |\n" +
@@ -280,7 +292,8 @@ func TestCIWorkflow(t *testing.T) {
 			"          name: test-inventory-${{ github.sha }}\n" +
 			"          path: test-inventory.md\n" +
 			"          if-no-files-found: ignore\n" +
-			"          retention-days: 14\n",
+			"          retention-days: 14\n" +
+			"          overwrite: true\n",
 			"the SHA-bound inventory must be uploaded as a retained artifact named by exact SHA, inventory file only (never raw test-events.json), even on a red suite (P0 ciartifact700)"},
 		{"  vet:\n" +
 			"    runs-on: ubuntu-24.04\n" +
@@ -320,7 +333,8 @@ func TestCIWorkflow(t *testing.T) {
 			"          name: vet-inventory-${{ github.sha }}\n" +
 			"          path: vet-inventory.md\n" +
 			"          if-no-files-found: ignore\n" +
-			"          retention-days: 14\n",
+			"          retention-days: 14\n" +
+			"          overwrite: true\n",
 			"vet must be its own independent mandatory job with the exact gate command, publishing the SHA-bound inventory with toolchain/check-time/exit-status provenance to the job summary and as a retained SHA-named artifact even on failure, exiting with the gate status, so a vet failure cannot suppress build or the shuffled suite and its evidence stays classifiable (P0 civetsplit708, cigateinv710)"},
 		{"  build:\n" +
 			"    runs-on: ubuntu-24.04\n" +
@@ -360,7 +374,8 @@ func TestCIWorkflow(t *testing.T) {
 			"          name: build-inventory-${{ github.sha }}\n" +
 			"          path: build-inventory.md\n" +
 			"          if-no-files-found: ignore\n" +
-			"          retention-days: 14\n",
+			"          retention-days: 14\n" +
+			"          overwrite: true\n",
 			"build must be its own independent mandatory job with the exact gate command, publishing the SHA-bound inventory with toolchain/check-time/exit-status provenance to the job summary and as a retained SHA-named artifact even on failure, exiting with the gate status, so a build failure cannot suppress the shuffled suite and its evidence stays classifiable (P0 civetsplit708, cigateinv710)"},
 		{"  race:\n" +
 			"    runs-on: ubuntu-24.04\n" +
@@ -412,7 +427,8 @@ func TestCIWorkflow(t *testing.T) {
 			"          name: race-inventory-${{ github.sha }}\n" +
 			"          path: race-inventory.md\n" +
 			"          if-no-files-found: ignore\n" +
-			"          retention-days: 14\n",
+			"          retention-days: 14\n" +
+			"          overwrite: true\n",
 			"the race job must be an independent mandatory job running the full suite under the race detector, uncached, with cgo explicitly enabled (the detector requires it) and a timeout sized for race instrumentation, publishing the SHA-bound failure inventory to the job summary and as a retained SHA-named artifact even on failure, exiting with the race status (P0 ciracevuln702, ciraceinv704)"},
 		{"  vulncheck:\n" +
 			"    runs-on: ubuntu-24.04\n" +
@@ -460,7 +476,8 @@ func TestCIWorkflow(t *testing.T) {
 			"          name: vuln-inventory-${{ github.sha }}\n" +
 			"          path: vuln-inventory.md\n" +
 			"          if-no-files-found: ignore\n" +
-			"          retention-days: 14\n",
+			"          retention-days: 14\n" +
+			"          overwrite: true\n",
 			"the vulncheck job must be an independent mandatory job running a version-pinned govulncheck over all packages, publishing the SHA-bound inventory with scanner/toolchain/scan-time/exit-status provenance to the job summary and as a retained SHA-named artifact even on failure, exiting with the scan status (install status on install failure) so reachable vulnerabilities fail the workflow with classifiable evidence (P0 ciracevuln702, civulninv706)"},
 	}
 	for _, b := range blocks {
@@ -573,6 +590,29 @@ func TestCIWorkflow(t *testing.T) {
 	}
 	if checkoutCount != 6 || persistFalseCount != 6 {
 		t.Errorf("ci.yml has %d checkout steps and %d persist-credentials: false lines, want exactly 6 each (one per P0.1 job) (P0 cicred727)", checkoutCount, persistFalseCount)
+	}
+
+	// P0 (cireup731): every inventory upload must overwrite a
+	// same-name artifact. Names are SHA-bound and v4 artifacts
+	// are immutable with overwrite defaulting false, so a
+	// re-run of the same SHA otherwise fails the upload step
+	// (job red on a green gate) and retains attempt 1's stale
+	// inventory as the classified evidence. Generic like the
+	// cicred727 guard: a new upload step without it fails here.
+	uploadCount, overwriteCount := 0, 0
+	for _, line := range ciLines {
+		if strings.TrimSpace(line) == "overwrite: true" {
+			overwriteCount++
+		}
+		if strings.Contains(line, "overwrite: false") {
+			t.Errorf("ci.yml line %q refuses to overwrite a same-name inventory artifact: a re-run then fails the upload and retains the stale first attempt (P0 cireup731)", line)
+		}
+		if strings.HasPrefix(line, "        uses: actions/upload-artifact@") {
+			uploadCount++
+		}
+	}
+	if uploadCount != 6 || overwriteCount != 6 {
+		t.Errorf("ci.yml has %d upload-artifact steps and %d overwrite: true lines, want exactly 6 each (one per P0.1 job) (P0 cireup731)", uploadCount, overwriteCount)
 	}
 
 	// P0-01 (cisplit694) + P0 (ciracevuln702, civetsplit708):

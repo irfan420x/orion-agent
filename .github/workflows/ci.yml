@@ -139,6 +139,18 @@
 # permissions stay contents: read; this removes a
 # credential no step needs. ci_workflow_test.go guards
 # every checkout step.
+# P0 (cireup731): upload-artifact v4 artifacts are immutable
+# and `overwrite` defaults false — the pinned action fails if
+# an artifact of the same name already exists on the run.
+# Every inventory name is SHA-bound, so re-running a run (the
+# base-vs-candidate / flake classification move) collided with
+# attempt 1's artifact: the upload step failed, the job went
+# red even when the gate was green, and the retained artifact
+# stayed the stale first attempt's inventory. All six uploads
+# set `overwrite: true`; it does not fail when no artifact
+# exists, so first runs are unchanged and a re-run retains the
+# current attempt's inventory. ci_workflow_test.go guards
+# every upload step.
 name: CI
 
 on:
@@ -195,6 +207,7 @@ jobs:
           path: format-inventory.md
           if-no-files-found: ignore
           retention-days: 14
+          overwrite: true
   vet:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -234,6 +247,7 @@ jobs:
           path: vet-inventory.md
           if-no-files-found: ignore
           retention-days: 14
+          overwrite: true
   build:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -273,6 +287,7 @@ jobs:
           path: build-inventory.md
           if-no-files-found: ignore
           retention-days: 14
+          overwrite: true
   test:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -322,6 +337,7 @@ jobs:
           path: test-inventory.md
           if-no-files-found: ignore
           retention-days: 14
+          overwrite: true
   race:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
@@ -373,6 +389,7 @@ jobs:
           path: race-inventory.md
           if-no-files-found: ignore
           retention-days: 14
+          overwrite: true
   vulncheck:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -420,3 +437,4 @@ jobs:
           path: vuln-inventory.md
           if-no-files-found: ignore
           retention-days: 14
+          overwrite: true
