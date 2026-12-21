@@ -408,6 +408,18 @@ install:
 # Commit keeps its intentional unknown fallback. Gate
 # commands, statuses and names unchanged.
 # rc25_makefile_test.go guards every capture and echo.
+# P0 (makecommit803, makeprov795 class): the commit line
+# was the one provenance field never captured -- it embedded
+# $$(git rev-parse HEAD ... || echo unknown) inside echo, and
+# the fallback fires only on nonzero exit, so a git exiting
+# 0 printing ---/empty/invisible/whitespace published
+# near-blank commit provenance in the SHA-bound inventory
+# and the green gate exited 0. Each block now captures
+# commit, maps any capture with no ASCII alphanumeric to
+# the intentional unknown fallback (never a fabricated SHA,
+# gate exit semantics unchanged), and echoes the variable;
+# inventory bytes on success are unchanged for a real SHA.
+# rc25_makefile_test.go guards every block.
 # P0 (makelink780, cilink779 Makefile mirror): every gate
 # recipe below (test, ci, race, vulncheck, golden, fmt)
 # writes its log/inventory with a shell redirect, which
@@ -455,7 +467,9 @@ test:
 	case "$$checked" in *[A-Za-z0-9]*) ;; *) exit 1;; esac; \
 	echo "# test failure inventory (render failed)"; \
 	echo; \
-	echo "- commit: $$(git rev-parse HEAD 2>/dev/null || echo unknown)"; \
+	commit=$$(git rev-parse HEAD 2>/dev/null || echo unknown); \
+	case "$$commit" in *[A-Za-z0-9]*) ;; *) commit=unknown;; esac; \
+	echo "- commit: $$commit"; \
 	echo "- toolchain: $$toolchain"; \
 	echo "- checked (UTC): $$checked"; \
 	echo "- test exit status: $$status"; \
@@ -547,7 +561,9 @@ ci: tmp-preflight
 	case "$$checked" in *[A-Za-z0-9]*) ;; *) exit 1;; esac; \
 	echo "# gofmt inventory"; \
 	echo; \
-	echo "- commit: $$(git rev-parse HEAD 2>/dev/null || echo unknown)"; \
+	commit=$$(git rev-parse HEAD 2>/dev/null || echo unknown); \
+	case "$$commit" in *[A-Za-z0-9]*) ;; *) commit=unknown;; esac; \
+	echo "- commit: $$commit"; \
 	echo "- toolchain: $$toolchain"; \
 	echo "- checked (UTC): $$checked"; \
 	echo "- exit status: $$fstatus"; \
@@ -568,7 +584,9 @@ ci: tmp-preflight
 	case "$$checked" in *[A-Za-z0-9]*) ;; *) exit 1;; esac; \
 	echo "# go vet inventory"; \
 	echo; \
-	echo "- commit: $$(git rev-parse HEAD 2>/dev/null || echo unknown)"; \
+	commit=$$(git rev-parse HEAD 2>/dev/null || echo unknown); \
+	case "$$commit" in *[A-Za-z0-9]*) ;; *) commit=unknown;; esac; \
+	echo "- commit: $$commit"; \
 	echo "- toolchain: $$toolchain"; \
 	echo "- checked (UTC): $$checked"; \
 	echo "- exit status: $$vstatus"; \
@@ -589,7 +607,9 @@ ci: tmp-preflight
 	case "$$checked" in *[A-Za-z0-9]*) ;; *) exit 1;; esac; \
 	echo "# go build inventory"; \
 	echo; \
-	echo "- commit: $$(git rev-parse HEAD 2>/dev/null || echo unknown)"; \
+	commit=$$(git rev-parse HEAD 2>/dev/null || echo unknown); \
+	case "$$commit" in *[A-Za-z0-9]*) ;; *) commit=unknown;; esac; \
+	echo "- commit: $$commit"; \
 	echo "- toolchain: $$toolchain"; \
 	echo "- checked (UTC): $$checked"; \
 	echo "- exit status: $$bstatus"; \
@@ -614,7 +634,9 @@ ci: tmp-preflight
 	case "$$checked" in *[A-Za-z0-9]*) ;; *) exit 1;; esac; \
 	echo "# test failure inventory (render failed)"; \
 	echo; \
-	echo "- commit: $$(git rev-parse HEAD 2>/dev/null || echo unknown)"; \
+	commit=$$(git rev-parse HEAD 2>/dev/null || echo unknown); \
+	case "$$commit" in *[A-Za-z0-9]*) ;; *) commit=unknown;; esac; \
+	echo "- commit: $$commit"; \
 	echo "- toolchain: $$toolchain"; \
 	echo "- checked (UTC): $$checked"; \
 	echo "- test exit status: $$tstatus"; \
@@ -666,7 +688,9 @@ race:
 	case "$$checked" in *[A-Za-z0-9]*) ;; *) exit 1;; esac; \
 	echo "# race failure inventory (render failed)"; \
 	echo; \
-	echo "- commit: $$(git rev-parse HEAD 2>/dev/null || echo unknown)"; \
+	commit=$$(git rev-parse HEAD 2>/dev/null || echo unknown); \
+	case "$$commit" in *[A-Za-z0-9]*) ;; *) commit=unknown;; esac; \
+	echo "- commit: $$commit"; \
 	echo "- toolchain: $$toolchain"; \
 	echo "- checked (UTC): $$checked"; \
 	echo "- race exit status: $$status"; \
@@ -707,7 +731,9 @@ vulncheck:
 	case "$$scanned" in *[A-Za-z0-9]*) ;; *) exit 1;; esac; \
 	echo "# govulncheck inventory"; \
 	echo; \
-	echo "- commit: $$(git rev-parse HEAD 2>/dev/null || echo unknown)"; \
+	commit=$$(git rev-parse HEAD 2>/dev/null || echo unknown); \
+	case "$$commit" in *[A-Za-z0-9]*) ;; *) commit=unknown;; esac; \
+	echo "- commit: $$commit"; \
 	echo "- scanner: golang.org/x/vuln/cmd/govulncheck@v1.11.0"; \
 	echo "- toolchain: $$toolchain"; \
 	echo "- scanned (UTC): $$scanned"; \

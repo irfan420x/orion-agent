@@ -178,7 +178,9 @@ func TestMakefileCIParity(t *testing.T) {
 		// the SHA-bound inventory below; gate unchanged (same
 		// pinned scanner, same ./... scope).
 		"\t$(GO) run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./... > vuln-scan.log 2>&1; \\",
-		"\techo \"- commit: $$(git rev-parse HEAD 2>/dev/null || echo unknown)\"; \\",
+		"\tcommit=$$(git rev-parse HEAD 2>/dev/null || echo unknown); \\",
+		"\tcase \"$$commit\" in *[A-Za-z0-9]*) ;; *) commit=unknown;; esac; \\",
+		"\techo \"- commit: $$commit\"; \\",
 		"\techo \"- scanner: golang.org/x/vuln/cmd/govulncheck@v1.11.0\"; \\",
 		"\ttoolchain=$$($(GO) version); \\",
 		"\tscanned=$$(date -u +%Y-%m-%dT%H:%M:%SZ); \\",
@@ -1323,6 +1325,23 @@ func TestMakefileInventoryBlockFailure(t *testing.T) {
 // invisible-only go version and date. Residual:
 // punctuation-only forged provenance (visible, different
 // class).
+//
+// P0 (makecommit803, makeprov795 class): the commit line
+// was the one provenance field never captured — it embedded
+// `git rev-parse HEAD 2>/dev/null || echo unknown` inside
+// echo, and the fallback fires only on nonzero exit. A git
+// exiting 0 printing `---`, empty, U+200B-only or
+// spaces-only published `- commit: ---` / blank /
+// near-blank in the SHA-bound inventory and the green gate
+// exited 0. Each block now captures commit the same way,
+// maps any capture with no ASCII alphanumeric to the
+// intentional `unknown` fallback (never a fabricated SHA,
+// gate exit semantics unchanged), and echoes the variable;
+// inventory bytes on success are unchanged for a real SHA.
+// Behavioural cases cover punctuation/empty/invisible/
+// whitespace-only git output. Residual: forged-but-
+// alphanumeric SHA, ci.yml $GITHUB_SHA mirror, parse-time
+// COMMIT ldflags capture.
 func TestMakefileInventoryProvenanceSubstitution(t *testing.T) {
 	repoRoot := installTestRepoRoot(t)
 	raw, err := os.ReadFile(filepath.Join(repoRoot, "Makefile"))
@@ -1333,21 +1352,25 @@ func TestMakefileInventoryProvenanceSubstitution(t *testing.T) {
 	for _, line := range strings.Split(string(raw), "\n") {
 		if strings.Contains(line, "echo \"- toolchain: $$(") ||
 			strings.Contains(line, "echo \"- checked (UTC): $$(") ||
-			strings.Contains(line, "echo \"- scanned (UTC): $$(") {
-			t.Errorf("Makefile provenance echo %q embeds a substitution: its failure renders blank provenance and exits green (P0 makesub770)", line)
+			strings.Contains(line, "echo \"- scanned (UTC): $$(") ||
+			strings.Contains(line, "echo \"- commit: $$(") {
+			t.Errorf("Makefile provenance echo %q embeds a substitution: its failure renders blank provenance and exits green (P0 makesub770/makecommit803)", line)
 		}
 		counts[line]++
 	}
 	for want, n := range map[string]int{
-		"\ttoolchain=$$($(GO) version); \\":                                7,
-		"\tchecked=$$(date -u +%Y-%m-%dT%H:%M:%SZ); \\":                    6,
-		"\tscanned=$$(date -u +%Y-%m-%dT%H:%M:%SZ); \\":                    1,
-		"\techo \"- toolchain: $$toolchain\"; \\":                          7,
-		"\techo \"- checked (UTC): $$checked\"; \\":                        6,
-		"\techo \"- scanned (UTC): $$scanned\"; \\":                        1,
-		"\tcase \"$$toolchain\" in *[A-Za-z0-9]*) ;; *) exit 1;; esac; \\": 7,
-		"\tcase \"$$checked\" in *[A-Za-z0-9]*) ;; *) exit 1;; esac; \\":   6,
-		"\tcase \"$$scanned\" in *[A-Za-z0-9]*) ;; *) exit 1;; esac; \\":   1,
+		"\ttoolchain=$$($(GO) version); \\":                                     7,
+		"\tchecked=$$(date -u +%Y-%m-%dT%H:%M:%SZ); \\":                         6,
+		"\tscanned=$$(date -u +%Y-%m-%dT%H:%M:%SZ); \\":                         1,
+		"\techo \"- toolchain: $$toolchain\"; \\":                               7,
+		"\techo \"- checked (UTC): $$checked\"; \\":                             6,
+		"\techo \"- scanned (UTC): $$scanned\"; \\":                             1,
+		"\tcase \"$$toolchain\" in *[A-Za-z0-9]*) ;; *) exit 1;; esac; \\":      7,
+		"\tcase \"$$checked\" in *[A-Za-z0-9]*) ;; *) exit 1;; esac; \\":        6,
+		"\tcase \"$$scanned\" in *[A-Za-z0-9]*) ;; *) exit 1;; esac; \\":        1,
+		"\tcommit=$$(git rev-parse HEAD 2>/dev/null || echo unknown); \\":       7,
+		"\tcase \"$$commit\" in *[A-Za-z0-9]*) ;; *) commit=unknown;; esac; \\": 7,
+		"\techo \"- commit: $$commit\"; \\":                                     7,
 	} {
 		if counts[want] != n {
 			t.Errorf("Makefile has %d exact lines %q, want %d (P0 makesub770)", counts[want], want, n)
@@ -1396,6 +1419,49 @@ func TestMakefileInventoryProvenanceSubstitution(t *testing.T) {
 		}
 		if code == 0 {
 			t.Errorf("%s: make vulncheck exit 0, want nonzero (green scan, provenance substitution failure discarded, blank SHA-bound inventory) (P0 makesub770/makeprov795):\n%s", tc.name, outBytes)
+		}
+	}
+
+	// P0 (makecommit803): a git exiting 0 with near-blank
+	// rev-parse output must publish `- commit: unknown`
+	// (the intentional fallback), never near-blank commit
+	// provenance, and the green gate stays green; a real
+	// SHA-shaped output is published unchanged.
+	for _, tc := range []struct {
+		name     string
+		gitBody  string
+		wantLine string
+	}{
+		{"vulncheck green scan git punctuation exit0", "echo ---", "- commit: unknown"},
+		{"vulncheck green scan git empty exit0", "exit 0", "- commit: unknown"},
+		{"vulncheck green scan git invisible exit0", "printf '\\342\\200\\213\\n'", "- commit: unknown"},
+		{"vulncheck green scan git whitespace exit0", "printf '   \\n'", "- commit: unknown"},
+		{"vulncheck green scan git real sha", "echo 7090fb0df46ebc8b5575339c4aa26d53dbdfebad", "- commit: 7090fb0df46ebc8b5575339c4aa26d53dbdfebad"},
+	} {
+		dir := t.TempDir()
+		makefile := filepath.Join(dir, "Makefile")
+		if err := os.WriteFile(makefile, raw, 0o644); err != nil {
+			t.Fatalf("%s: copy Makefile: %v", tc.name, err)
+		}
+		stubPath := filepath.Join(dir, "go-stub")
+		goStub := "#!/bin/sh\ncase \"$1\" in\nversion) echo \"go version go1.27.4 linux/amd64\" ;;\nrun) echo \"scan ok\" ;;\nesac\nexit 0\n"
+		if err := os.WriteFile(stubPath, []byte(goStub), 0o755); err != nil {
+			t.Fatalf("%s: write stub go: %v", tc.name, err)
+		}
+		gitStub := "#!/bin/sh\ncase \"$1\" in\nrev-parse) " + tc.gitBody + " ;;\n*) exit 1 ;;\nesac\nexit 0\n"
+		if err := os.WriteFile(filepath.Join(dir, "git"), []byte(gitStub), 0o755); err != nil {
+			t.Fatalf("%s: write stub git: %v", tc.name, err)
+		}
+		cmd := exec.Command("make", "-f", makefile, "GO="+stubPath, "vulncheck")
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"))
+		outBytes, runErr := cmd.CombinedOutput()
+		if runErr != nil {
+			t.Errorf("%s: make vulncheck failed (%v), want green gate with truthful commit provenance (P0 makecommit803):\n%s", tc.name, runErr, outBytes)
+			continue
+		}
+		if !strings.Contains(string(outBytes), tc.wantLine+"\n") {
+			t.Errorf("%s: vuln inventory missing %q, near-blank commit provenance published green (P0 makecommit803):\n%s", tc.name, tc.wantLine, outBytes)
 		}
 	}
 }
