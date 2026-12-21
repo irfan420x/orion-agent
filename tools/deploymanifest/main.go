@@ -37,12 +37,19 @@
 // zero-byte bound file / non-positive entry size - a
 // truncated-to-zero daemon or CLI is never a deployable
 // pair, yet size 0 plus the empty-input digest verified
-// green). Exit status is 1 on a verification
+// green; depkeys744: verify also refuses duplicate or
+// case-variant-duplicate JSON keys at any object level -
+// bare json.Unmarshal is last-wins and case-insensitive, so
+// a manifest whose face binds the pair at commit A verified
+// green against one file at commit B, every guard above
+// running on the overwritten value; the invdup742 class in
+// this sibling tool). Exit status is 1 on a verification
 // failure, 2 on usage/input errors, 0 only when every named
 // file matches.
 package main
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -52,6 +59,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"syscall"
 )
 
@@ -293,6 +301,79 @@ func readManifest(path string) ([]byte, error) {
 	return data, nil
 }
 
+// maxManifestDepth caps the duplicate-key walk. A manifest
+// create emits nests 3 deep (object, files array, entry
+// object); 32 is generous headroom, and refusing deeper
+// nesting keeps the recursive walk bounded on the
+// 1 MiB-capped untrusted input instead of recursing on
+// pathological brackets.
+const maxManifestDepth = 32
+
+// refuseDuplicateManifestKeys token-walks the untrusted
+// manifest JSON and refuses any object - top level or file
+// entry - whose keys repeat under case-insensitive
+// normalization (depkeys744). A bare json.Unmarshal resolves
+// duplicate keys last-wins and binds case-insensitively, so
+// {"sha":A,"files":[pair],"sha":B,"files":[one]} verified
+// green against B/one while the manifest on its face binds
+// A/pair, and {"sha":A,"SHA":B} resolved to B - the
+// depname723/depzero741/depdup739 guards all ran on the
+// overwritten value. Create emits each key once in exact
+// case, so a repeat is a weakened/hand-written manifest with
+// two interpretations, never deploy truth (the invdup742
+// class). Malformed JSON returns nil here: the Unmarshal
+// right after reports the syntax error with its existing
+// message.
+func refuseDuplicateManifestKeys(data []byte) error {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	return scanManifestValue(dec, 0)
+}
+
+func scanManifestValue(dec *json.Decoder, depth int) error {
+	if depth > maxManifestDepth {
+		return fmt.Errorf("manifest nesting over %d deep; refusing it", maxManifestDepth)
+	}
+	tok, err := dec.Token()
+	if err != nil {
+		return nil // malformed: Unmarshal reports it
+	}
+	delim, ok := tok.(json.Delim)
+	if !ok {
+		return nil // scalar consumed
+	}
+	switch delim {
+	case '{':
+		seen := map[string]bool{}
+		for dec.More() {
+			ktok, err := dec.Token()
+			if err != nil {
+				return nil
+			}
+			key, ok := ktok.(string)
+			if !ok {
+				return nil
+			}
+			norm := strings.ToLower(key)
+			if seen[norm] {
+				return fmt.Errorf("duplicate manifest key %q; refusing a manifest with two interpretations", key)
+			}
+			seen[norm] = true
+			if err := scanManifestValue(dec, depth+1); err != nil {
+				return err
+			}
+		}
+		_, _ = dec.Token() // consume closing brace
+	case '[':
+		for dec.More() {
+			if err := scanManifestValue(dec, depth+1); err != nil {
+				return err
+			}
+		}
+		_, _ = dec.Token() // consume closing bracket
+	}
+	return nil
+}
+
 func run(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		fmt.Fprintln(stderr, "usage: deploymanifest create|verify ...")
@@ -392,6 +473,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 		}
 		data, err := readManifest(*man)
 		if err != nil {
+			fmt.Fprintln(stderr, "verify:", err)
+			return 2
+		}
+		if err := refuseDuplicateManifestKeys(data); err != nil {
 			fmt.Fprintln(stderr, "verify:", err)
 			return 2
 		}

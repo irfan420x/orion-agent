@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -496,4 +497,69 @@ func TestCreateVerifyRefuseZeroByteFile(t *testing.T) {
 			t.Fatalf("verify negative-size entry err = %v, want refusal naming it", err)
 		}
 	})
+}
+
+// depkeys744: verify parsed the untrusted manifest with a bare
+// json.Unmarshal, which resolves duplicate keys last-wins and
+// binds case-insensitively (the invdup742 class, residual in
+// this sibling tool). A manifest whose face binds the pair at
+// commit A verified green against one file at commit B: every
+// depname723/depzero741/depdup739 guard ran on the overwritten
+// value, never on what the manifest states first. Create emits
+// each key once in exact case, so verify refuses any object —
+// top level or file entry — whose keys repeat under
+// case-insensitive normalization.
+func TestVerifyRefusesDuplicateManifestKeys(t *testing.T) {
+	dir := t.TempDir()
+	d := writeFile(t, dir, "oriond.prev-"+testSHA, "daemon-bytes")
+	c := writeFile(t, dir, "orion.prev-"+testSHA, "cli-bytes")
+	m, err := createManifest(testSHA, []string{d, c})
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry := func(e FileEntry) string {
+		return fmt.Sprintf(`{"name":%q,"size":%d,"sha256":%q}`, e.Name, e.Size, e.SHA256)
+	}
+	// m.Files is sorted: orion before oriond.
+	cli, daemon := entry(m.Files[0]), entry(m.Files[1])
+	otherSHA := strings.Repeat("a", 40)
+
+	cases := map[string]string{
+		// Face binds the pair at otherSHA; last-wins checks
+		// one file at testSHA and goes green.
+		"duplicate sha and files keys": fmt.Sprintf(
+			`{"sha":%q,"files":[%s,%s],"sha":%q,"files":[%s]}`,
+			otherSHA, cli, daemon, testSHA, daemon),
+		// Case-variant duplicate: "SHA" overwrites "sha".
+		"case-variant duplicate sha key": fmt.Sprintf(
+			`{"sha":%q,"SHA":%q,"files":[%s,%s]}`,
+			otherSHA, testSHA, cli, daemon),
+		// Duplicate key inside a file entry: the zero digest
+		// on the face is overwritten by the real one.
+		"duplicate key inside file entry": fmt.Sprintf(
+			`{"sha":%q,"files":[%s,{"name":%q,"size":%d,"sha256":%q,"sha256":%q}]}`,
+			testSHA, cli, m.Files[1].Name, m.Files[1].Size,
+			strings.Repeat("0", 64), m.Files[1].SHA256),
+	}
+	for name, body := range cases {
+		man := writeFile(t, dir, "DUP.manifest", body)
+		var stdout, stderr bytes.Buffer
+		code := run([]string{"verify", "-manifest", man, "-dir", dir, "-sha", testSHA}, &stdout, &stderr)
+		if code != 2 || !strings.Contains(stderr.String(), "duplicate") {
+			t.Errorf("%s: verify exit %d stderr %q, want exit 2 refusing the duplicate key",
+				name, code, stderr.String())
+		}
+	}
+
+	// A manifest create itself wrote still verifies.
+	man := filepath.Join(dir, "PREV.manifest")
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"create", "-sha", testSHA, "-out", man, d, c}, &stdout, &stderr); code != 0 {
+		t.Fatalf("create exit %d stderr %s", code, stderr.String())
+	}
+	stdout.Reset()
+	stderr.Reset()
+	if code := run([]string{"verify", "-manifest", man, "-dir", dir, "-sha", testSHA}, &stdout, &stderr); code != 0 {
+		t.Fatalf("clean manifest verify exit %d stderr %s", code, stderr.String())
+	}
 }
