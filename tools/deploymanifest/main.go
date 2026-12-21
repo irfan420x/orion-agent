@@ -13,9 +13,13 @@
 //
 // create refuses a non-full-length SHA and an empty or duplicate
 // file set; verify fails closed on a missing or digest-mismatched
-// file, a weakened (short-SHA/empty) manifest, or an expected-SHA
-// mismatch. Exit status is 1 on a verification failure, 2 on
-// usage/input errors, 0 only when every named file matches.
+// file, a weakened (short-SHA/empty) manifest, an expected-SHA
+// mismatch, or a weakened entry name (depname723: create only
+// emits unique base names, so verify refuses empty, "."/"..",
+// separator-bearing or duplicate names instead of digesting
+// bytes outside -dir). Exit status is 1 on a verification
+// failure, 2 on usage/input errors, 0 only when every named
+// file matches.
 package main
 
 import (
@@ -111,6 +115,22 @@ func (m Manifest) verify(dir, expectSHA string) error {
 	}
 	if expectSHA != "" && expectSHA != m.SHA {
 		return fmt.Errorf("manifest sha %s does not match expected %s", m.SHA, expectSHA)
+	}
+	// depname723: re-check the invariant create guarantees.
+	// The manifest is untrusted input here; without this a
+	// "../oriond" entry digests bytes outside dir and verify
+	// goes green while the pair in dir is absent/different,
+	// and duplicate entries inflate the bound-file count.
+	seen := map[string]bool{}
+	for _, want := range m.Files {
+		if want.Name == "" || want.Name == "." || want.Name == ".." ||
+			want.Name != filepath.Base(want.Name) {
+			return fmt.Errorf("manifest entry name %q is not a plain base name", want.Name)
+		}
+		if seen[want.Name] {
+			return fmt.Errorf("duplicate manifest entry %q", want.Name)
+		}
+		seen[want.Name] = true
 	}
 	for _, want := range m.Files {
 		got, err := digestFile(filepath.Join(dir, want.Name))

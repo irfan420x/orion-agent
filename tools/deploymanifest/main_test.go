@@ -113,6 +113,45 @@ func TestDeployManifestCreateVerify(t *testing.T) {
 		}
 	})
 
+	t.Run("verify refuses weakened entry names", func(t *testing.T) {
+		// depname723: create only emits unique base names, but
+		// verify trusted a hand-edited manifest's names, so an
+		// entry like ../oriond.prev-x digested bytes OUTSIDE
+		// -dir and verified green while the deployed pair in
+		// -dir was absent; duplicates verified too.
+		dir := t.TempDir()
+		deploy := filepath.Join(dir, "bin")
+		if err := os.Mkdir(deploy, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		outside := writeFile(t, dir, "oriond.prev-x", "daemon-bytes")
+		sub := filepath.Join(deploy, "sub")
+		if err := os.Mkdir(sub, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, sub, "oriond.prev-x", "daemon-bytes")
+		base, err := createManifest(testSHA, []string{outside})
+		if err != nil {
+			t.Fatal(err)
+		}
+		entry := base.Files[0]
+		for _, name := range []string{"../oriond.prev-x", "sub/oriond.prev-x", "", ".", ".."} {
+			weak := Manifest{SHA: testSHA, Files: []FileEntry{{Name: name, Size: entry.Size, SHA256: entry.SHA256}}}
+			if err := weak.verify(deploy, testSHA); err == nil {
+				t.Fatalf("verify of entry name %q ok, want refusal", name)
+			}
+		}
+		writeFile(t, deploy, "oriond.prev-x", "daemon-bytes")
+		dup := Manifest{SHA: testSHA, Files: []FileEntry{entry, entry}}
+		if err := dup.verify(deploy, testSHA); err == nil {
+			t.Fatal("verify of duplicate entries ok, want refusal")
+		}
+		// The honest manifest still verifies.
+		if err := base.verify(deploy, testSHA); err != nil {
+			t.Fatalf("verify honest manifest: %v", err)
+		}
+	})
+
 	t.Run("cli create then verify, tamper exits nonzero", func(t *testing.T) {
 		dir := t.TempDir()
 		d := writeFile(t, dir, "oriond.prev-"+testSHA, "daemon-bytes")
