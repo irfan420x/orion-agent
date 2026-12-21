@@ -847,12 +847,24 @@ func TestRunRefusesEmptyCompilerOrPlatformFlag(t *testing.T) {
 		"empty platform":      {"-platform", ""},
 		"whitespace compiler": {"-compiler", "  "},
 		"whitespace platform": {"-platform", "\t"},
+		// invinvis800: invisible-format-only (Cf/Cc, not
+		// unicode.IsSpace) and punctuation-only values pass
+		// the invhdr750 TrimSpace guard and render near-blank
+		// provenance — the ciinvis798/makeinvis799 class in
+		// this tool. Genuine go1.27.4/linux/amd64 always
+		// contain an ASCII alphanumeric.
+		"zwsp compiler":        {"-compiler", "\u200b"},
+		"bom platform":         {"-platform", "\ufeff"},
+		"soft-hyphen compiler": {"-compiler", "\u00ad"},
+		"control platform":     {"-platform", "\u0007"},
+		"punctuation compiler": {"-compiler", "---"},
+		"punctuation platform": {"-platform", "///"},
 	} {
 		var out, errOut strings.Builder
 		code := run(append(append([]string{}, sha...), extra...),
 			strings.NewReader(green), &out, &errOut)
-		if code != 2 || !strings.Contains(errOut.String(), "empty") {
-			t.Errorf("%s: run exit %d stdout %q stderr %q, want exit 2 refusing the empty flag value",
+		if code != 2 || !strings.Contains(errOut.String(), "provenance") {
+			t.Errorf("%s: run exit %d stdout %q stderr %q, want exit 2 refusing the blank-provenance flag value",
 				name, code, out.String(), errOut.String())
 		}
 	}

@@ -62,7 +62,10 @@
 // variable) overwrote the default and rendered blank
 // provenance in the SHA-bound inventory, exit 0 — counts no
 // longer bound to the toolchain that produced them, the
-// depempty749 class in this tool. A render write failure is an
+// depempty749 class in this tool; invinvis800 widens that
+// guard to invisible-format/control/punctuation-only values
+// (no ASCII alphanumeric), the ciinvis798/makeinvis799
+// class. A render write failure is an
 // output error, exit 2 (invout748): callers redirect stdout
 // to the retained evidence file, so discarding the write
 // error exited 0 green over a truncated/empty SHA-bound
@@ -753,6 +756,19 @@ func (inv *Inventory) countTest(ev event, firstOutput map[string]string) {
 	}
 }
 
+// hasASCIIAlnum reports whether s contains an ASCII letter
+// or digit (invinvis800: genuine compiler/platform
+// provenance always does; empty, whitespace, invisible
+// format/control and punctuation-only values never do).
+func hasASCIIAlnum(s string) bool {
+	for _, r := range s {
+		if (r >= '0' && r <= '9') || (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') {
+			return true
+		}
+	}
+	return false
+}
+
 // isDigits reports whether s is a non-empty run of ASCII
 // digits (invseed753: a shuffle seed is a decimal integer).
 func isDigits(s string) bool {
@@ -1037,18 +1053,26 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	// exit 0 — a toolchain change became indistinguishable
 	// from a code change in the retained evidence, the
 	// depempty749 class. Whitespace-only collapses to blank
-	// in mdCodeSpan the same way. Visit distinguishes
-	// given-empty from omitted: omitted keeps the runtime
-	// defaults, explicit non-empty is unchanged.
+	// in mdCodeSpan the same way. invinvis800 widens the
+	// guard: TrimSpace (unicode.IsSpace) excludes format
+	// runes (Cf: U+200B, U+FEFF, U+00AD) and control runes
+	// (Cc), so invisible-format-only and punctuation-only
+	// values passed and rendered near-blank provenance green
+	// — the ciinvis798/makeinvis799 class in this tool.
+	// Require an ASCII alphanumeric, as genuine go1.27.4 /
+	// linux/amd64 provenance always contains one; this
+	// subsumes the empty/whitespace refusal. Visit
+	// distinguishes given from omitted: omitted keeps the
+	// runtime defaults, explicit genuine is unchanged.
 	emptyFlag := ""
 	fs.Visit(func(f *flag.Flag) {
-		if (f.Name == "compiler" && strings.TrimSpace(*compiler) == "") ||
-			(f.Name == "platform" && strings.TrimSpace(*platform) == "") {
+		if (f.Name == "compiler" && !hasASCIIAlnum(*compiler)) ||
+			(f.Name == "platform" && !hasASCIIAlnum(*platform)) {
 			emptyFlag = f.Name
 		}
 	})
 	if emptyFlag != "" {
-		fmt.Fprintf(stderr, "testinventory: -%s is empty (unset variable?); refusing to publish counts with blank provenance\n", emptyFlag)
+		fmt.Fprintf(stderr, "testinventory: -%s has no alphanumeric provenance (unset variable?); refusing to publish counts with blank provenance\n", emptyFlag)
 		return 2
 	}
 
