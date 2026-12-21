@@ -200,6 +200,8 @@ func TestCIWorkflow(t *testing.T) {
 			"    timeout-minutes: 10\n" +
 			"    steps:\n" +
 			"      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4\n" +
+			"        with:\n" +
+			"          persist-credentials: false\n" +
 			"      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5\n" +
 			"        with:\n" +
 			"          go-version-file: go.mod\n" +
@@ -285,6 +287,8 @@ func TestCIWorkflow(t *testing.T) {
 			"    timeout-minutes: 10\n" +
 			"    steps:\n" +
 			"      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4\n" +
+			"        with:\n" +
+			"          persist-credentials: false\n" +
 			"      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5\n" +
 			"        with:\n" +
 			"          go-version-file: go.mod\n" +
@@ -323,6 +327,8 @@ func TestCIWorkflow(t *testing.T) {
 			"    timeout-minutes: 10\n" +
 			"    steps:\n" +
 			"      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4\n" +
+			"        with:\n" +
+			"          persist-credentials: false\n" +
 			"      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5\n" +
 			"        with:\n" +
 			"          go-version-file: go.mod\n" +
@@ -363,6 +369,8 @@ func TestCIWorkflow(t *testing.T) {
 			"      CGO_ENABLED: \"1\"\n" +
 			"    steps:\n" +
 			"      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4\n" +
+			"        with:\n" +
+			"          persist-credentials: false\n" +
 			"      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5\n" +
 			"        with:\n" +
 			"          go-version-file: go.mod\n" +
@@ -411,6 +419,8 @@ func TestCIWorkflow(t *testing.T) {
 			"    timeout-minutes: 20\n" +
 			"    steps:\n" +
 			"      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4\n" +
+			"        with:\n" +
+			"          persist-credentials: false\n" +
 			"      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5\n" +
 			"        with:\n" +
 			"          go-version-file: go.mod\n" +
@@ -534,6 +544,35 @@ func TestCIWorkflow(t *testing.T) {
 	}
 	if runsOnCount != 6 {
 		t.Errorf("ci.yml has %d runs-on lines, want exactly 6 (one per P0.1 job) (P0 cirunpin720)", runsOnCount)
+	}
+
+	// P0 (cicred727): checkout must not persist the workflow
+	// GITHUB_TOKEN into .git/config. Its default does, and
+	// every job then executes repo code (go test, go run
+	// ./tools/testinventory, govulncheck install) with that
+	// credential readable by the code under test, although
+	// no step runs git or pushes. Generic like the cipin716
+	// guard: a new job whose checkout omits the opt-out
+	// fails here even though no exact block names it yet.
+	ciLines := strings.Split(text, "\n")
+	checkoutCount, persistFalseCount := 0, 0
+	for i, line := range ciLines {
+		if strings.TrimSpace(line) == "persist-credentials: false" {
+			persistFalseCount++
+		}
+		if strings.Contains(line, "persist-credentials: true") {
+			t.Errorf("ci.yml line %q persists the workflow token for the code under test; no step needs git credentials (P0 cicred727)", line)
+		}
+		if !strings.HasPrefix(line, "      - uses: actions/checkout@") {
+			continue
+		}
+		checkoutCount++
+		if i+2 >= len(ciLines) || ciLines[i+1] != "        with:" || ciLines[i+2] != "          persist-credentials: false" {
+			t.Errorf("ci.yml checkout step %q is not followed by persist-credentials: false: the workflow token must not persist into .git/config for the code under test (P0 cicred727)", line)
+		}
+	}
+	if checkoutCount != 6 || persistFalseCount != 6 {
+		t.Errorf("ci.yml has %d checkout steps and %d persist-credentials: false lines, want exactly 6 each (one per P0.1 job) (P0 cicred727)", checkoutCount, persistFalseCount)
 	}
 
 	// P0-01 (cisplit694) + P0 (ciracevuln702, civetsplit708):

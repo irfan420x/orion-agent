@@ -128,6 +128,17 @@
 # label change; ci_workflow_test.go guards every runner line.
 # Honest limit: the label still receives weekly image updates;
 # hosted runners offer no image digest pin.
+# P0 (cicred727): checkout's default persists the workflow
+# GITHUB_TOKEN into the local git config for the rest of the
+# job, and every job then executes repo code (go test,
+# go run ./tools/testinventory, govulncheck install) with
+# that credential readable from .git/config by the code
+# under test. No step in any job runs git or pushes —
+# inventories bind $GITHUB_SHA from the environment — so
+# all six checkouts set persist-credentials: false.
+# permissions stay contents: read; this removes a
+# credential no step needs. ci_workflow_test.go guards
+# every checkout step.
 name: CI
 
 on:
@@ -143,6 +154,8 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version-file: go.mod
@@ -187,6 +200,8 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version-file: go.mod
@@ -224,6 +239,8 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version-file: go.mod
@@ -261,6 +278,8 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version-file: go.mod
@@ -310,6 +329,8 @@ jobs:
       CGO_ENABLED: "1"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version-file: go.mod
@@ -357,6 +378,8 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version-file: go.mod
