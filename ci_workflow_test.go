@@ -130,6 +130,44 @@ func TestCIWorkflow(t *testing.T) {
 		}
 	}
 
+	// P0-01 (cisplit694): formatting and the Go checks are two
+	// independent mandatory jobs. In one sequential job a gofmt
+	// failure skips vet/build/test, which hid every downstream
+	// result for 15 CI runs (upgrade/audit/CI.md). The gofmt
+	// step must live in the format job only, vet/build/test in
+	// the test job only, and neither job may depend on the
+	// other (the `needs:` spelling is forbidden below).
+	formatIdx := strings.Index(text, "\n  format:\n")
+	testIdx := strings.Index(text, "\n  test:\n")
+	if formatIdx < 0 {
+		t.Errorf("ci.yml has no `format` job: gofmt must run as its own job so its failure cannot suppress vet/build/test (P0-01)")
+	}
+	if testIdx < 0 {
+		t.Errorf("ci.yml has no `test` job: vet/build/test must run as their own job, independent of formatting (P0-01)")
+	}
+	if formatIdx >= 0 && testIdx >= 0 {
+		var formatSection, testSection string
+		if formatIdx < testIdx {
+			formatSection, testSection = text[formatIdx:testIdx], text[testIdx:]
+		} else {
+			testSection, formatSection = text[testIdx:formatIdx], text[formatIdx:]
+		}
+		if !strings.Contains(formatSection, "unformatted=\"$(gofmt -l .)\"") {
+			t.Errorf("ci.yml format job does not contain the gofmt step (P0-01)")
+		}
+		if strings.Contains(testSection, "gofmt -l") {
+			t.Errorf("ci.yml test job contains the gofmt step: a formatting failure would again skip vet/build/test (P0-01)")
+		}
+		for _, gate := range []string{"run: go vet ./...", "run: go build ./...", "go test -timeout 20m"} {
+			if !strings.Contains(testSection, gate) {
+				t.Errorf("ci.yml test job is missing %q (P0-01)", gate)
+			}
+			if strings.Contains(formatSection, gate) {
+				t.Errorf("ci.yml format job contains %q: Go checks belong in the independent test job (P0-01)", gate)
+			}
+		}
+	}
+
 	// Forbidden weakenings, wherever they appear: each one makes a
 	// gate advisory or skips it while every pin above still reads
 	// present.
@@ -147,6 +185,7 @@ func TestCIWorkflow(t *testing.T) {
 		{"branches:", "triggers must not be narrowed to specific branches"},
 		{"paths:", "triggers must not be narrowed to specific paths"},
 		{"secrets.", "minimal CI needs no secrets (zero external deps) — keep it secret-free"},
+		{"needs:", "jobs must be independent; a job dependency lets a formatting failure suppress vet/build/test diagnostics again (P0-01)"},
 	}
 	for _, f := range forbidden {
 		if strings.Contains(text, f.needle) {

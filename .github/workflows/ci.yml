@@ -2,6 +2,12 @@
 # gofmt, vet, build, full test suite — on every push and PR.
 # Zero external dependencies, so no module download, no cache and
 # no secrets are needed; permissions stay read-only.
+# P0-01 (cisplit694): formatting and the Go checks are two
+# independent mandatory jobs, neither depending on the other.
+# In one sequential job a gofmt failure skipped vet, build and
+# test, hiding every downstream result for 15 runs
+# (upgrade/audit/CI.md). Both jobs must pass; a red format job
+# can no longer suppress the real failure list.
 # Test/CI S4: the suite runs -shuffle=on -count=1 (order
 # dependence and cached-PASS replay surface here, not later) and
 # the step publishes the named skip census + shuffle seeds to the
@@ -17,9 +23,9 @@ permissions:
   contents: read
 
 jobs:
-  test:
+  format:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -34,6 +40,15 @@ jobs:
             echo "$unformatted"
             exit 1
           fi
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
       - name: go vet
         run: go vet ./...
       - name: go build
