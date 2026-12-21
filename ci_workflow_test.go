@@ -357,8 +357,10 @@ package orion_test
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -409,7 +411,7 @@ func TestCIWorkflow(t *testing.T) {
 			"          fi\n" +
 			"          ( set -e\n" +
 			"            toolchain=$(go version)\n" +
-			"            case \"$toolchain\" in \"go version go\"*) ;; *) exit 1;; esac\n" +
+			"            [[ $toolchain =~ ^go\\ version\\ (go[0-9]+\\.[0-9]+(\\.[0-9]+)?([a-z]+[0-9]*)?|devel\\ go[0-9]+\\.[0-9]+-[0-9a-f]+)\\ [a-z0-9]+/[a-z0-9]+$ ]] || exit 1\n" +
 			"            checked=$(date -u +%Y-%m-%dT%H:%M:%SZ)\n" +
 			"            case \"$checked\" in [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z) ;; *) exit 1;; esac\n" +
 			"            commit=$GITHUB_SHA\n" +
@@ -454,7 +456,7 @@ func TestCIWorkflow(t *testing.T) {
 			"          if [ ! -s test-inventory.md ]; then\n" +
 			"            ( set -e\n" +
 			"              toolchain=$(go version)\n" +
-			"              case \"$toolchain\" in \"go version go\"*) ;; *) exit 1;; esac\n" +
+			"              [[ $toolchain =~ ^go\\ version\\ (go[0-9]+\\.[0-9]+(\\.[0-9]+)?([a-z]+[0-9]*)?|devel\\ go[0-9]+\\.[0-9]+-[0-9a-f]+)\\ [a-z0-9]+/[a-z0-9]+$ ]] || exit 1\n" +
 			"              checked=$(date -u +%Y-%m-%dT%H:%M:%SZ)\n" +
 			"              case \"$checked\" in [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z) ;; *) exit 1;; esac\n" +
 			"              commit=$GITHUB_SHA\n" +
@@ -513,7 +515,7 @@ func TestCIWorkflow(t *testing.T) {
 			"          status=$?\n" +
 			"          ( set -e\n" +
 			"            toolchain=$(go version)\n" +
-			"            case \"$toolchain\" in \"go version go\"*) ;; *) exit 1;; esac\n" +
+			"            [[ $toolchain =~ ^go\\ version\\ (go[0-9]+\\.[0-9]+(\\.[0-9]+)?([a-z]+[0-9]*)?|devel\\ go[0-9]+\\.[0-9]+-[0-9a-f]+)\\ [a-z0-9]+/[a-z0-9]+$ ]] || exit 1\n" +
 			"            checked=$(date -u +%Y-%m-%dT%H:%M:%SZ)\n" +
 			"            case \"$checked\" in [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z) ;; *) exit 1;; esac\n" +
 			"            commit=$GITHUB_SHA\n" +
@@ -564,7 +566,7 @@ func TestCIWorkflow(t *testing.T) {
 			"          status=$?\n" +
 			"          ( set -e\n" +
 			"            toolchain=$(go version)\n" +
-			"            case \"$toolchain\" in \"go version go\"*) ;; *) exit 1;; esac\n" +
+			"            [[ $toolchain =~ ^go\\ version\\ (go[0-9]+\\.[0-9]+(\\.[0-9]+)?([a-z]+[0-9]*)?|devel\\ go[0-9]+\\.[0-9]+-[0-9a-f]+)\\ [a-z0-9]+/[a-z0-9]+$ ]] || exit 1\n" +
 			"            checked=$(date -u +%Y-%m-%dT%H:%M:%SZ)\n" +
 			"            case \"$checked\" in [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z) ;; *) exit 1;; esac\n" +
 			"            commit=$GITHUB_SHA\n" +
@@ -622,7 +624,7 @@ func TestCIWorkflow(t *testing.T) {
 			"          if [ ! -s race-inventory.md ]; then\n" +
 			"            ( set -e\n" +
 			"              toolchain=$(go version)\n" +
-			"              case \"$toolchain\" in \"go version go\"*) ;; *) exit 1;; esac\n" +
+			"              [[ $toolchain =~ ^go\\ version\\ (go[0-9]+\\.[0-9]+(\\.[0-9]+)?([a-z]+[0-9]*)?|devel\\ go[0-9]+\\.[0-9]+-[0-9a-f]+)\\ [a-z0-9]+/[a-z0-9]+$ ]] || exit 1\n" +
 			"              checked=$(date -u +%Y-%m-%dT%H:%M:%SZ)\n" +
 			"              case \"$checked\" in [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z) ;; *) exit 1;; esac\n" +
 			"              commit=$GITHUB_SHA\n" +
@@ -687,7 +689,7 @@ func TestCIWorkflow(t *testing.T) {
 			"          fi\n" +
 			"          ( set -e\n" +
 			"            toolchain=$(go version)\n" +
-			"            case \"$toolchain\" in \"go version go\"*) ;; *) exit 1;; esac\n" +
+			"            [[ $toolchain =~ ^go\\ version\\ (go[0-9]+\\.[0-9]+(\\.[0-9]+)?([a-z]+[0-9]*)?|devel\\ go[0-9]+\\.[0-9]+-[0-9a-f]+)\\ [a-z0-9]+/[a-z0-9]+$ ]] || exit 1\n" +
 			"            scanned=$(date -u +%Y-%m-%dT%H:%M:%SZ)\n" +
 			"            case \"$scanned\" in [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z) ;; *) exit 1;; esac\n" +
 			"            commit=$GITHUB_SHA\n" +
@@ -1028,14 +1030,14 @@ func TestCIWorkflow(t *testing.T) {
 	// non-space case), publishing blank/near-blank
 	// provenance green. Every block must guard both
 	// captures with the exact-shape case under its
-	// (ciprov810: junk a/unknown/not-a-date refused)
+	// (ciprov810/citool814: junk and version-less/forged toolchain refused)
 	// set -e subshell. Generic like the cisub768 guard: a
 	// new job capturing provenance without the guard
 	// fails here.
 	toolchainGuardCount, dateGuardCount := 0, 0
 	for _, line := range ciLines {
 		trimmed := strings.TrimSpace(line)
-		if trimmed == `case "$toolchain" in "go version go"*) ;; *) exit 1;; esac` {
+		if trimmed == `[[ $toolchain =~ ^go\ version\ (go[0-9]+\.[0-9]+(\.[0-9]+)?([a-z]+[0-9]*)?|devel\ go[0-9]+\.[0-9]+-[0-9a-f]+)\ [a-z0-9]+/[a-z0-9]+$ ]] || exit 1` {
 			toolchainGuardCount++
 		}
 		if trimmed == `case "$checked" in [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z) ;; *) exit 1;; esac` || trimmed == `case "$scanned" in [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z) ;; *) exit 1;; esac` {
@@ -1043,7 +1045,7 @@ func TestCIWorkflow(t *testing.T) {
 		}
 	}
 	if toolchainGuardCount != 6 || dateGuardCount != 6 {
-		t.Errorf("ci.yml has %d toolchain exact-shape guards and %d timestamp exact-shape guards, want exactly 6 each (one per P0.1 job): an exit-0 junk capture (a/unknown/not-a-date) renders fake provenance and exits green (P0 ciprov810)", toolchainGuardCount, dateGuardCount)
+		t.Errorf("ci.yml has %d toolchain exact-shape guards and %d timestamp exact-shape guards, want exactly 6 each (one per P0.1 job): an exit-0 junk or version-less/forged capture (a/unknown/go version go/goevil) renders fake provenance and exits green (P0 ciprov810/citool814)", toolchainGuardCount, dateGuardCount)
 	}
 
 	// P0 (cicommit804, makecommit803 mirror): the commit
@@ -1208,5 +1210,66 @@ func TestCIWorkflow(t *testing.T) {
 	}
 	if alwaysCount != 6 {
 		t.Errorf("ci.yml has %d `if: always()` lines, want exactly 6 on the inventory upload steps (P0 ciartifact700, ciraceinv704, civulninv706, cigateinv710)", alwaysCount)
+	}
+}
+
+// P0 (citool814, ciprov810 residual): the toolchain guard
+// was prefix-only ("go version go"*), so a wrapper go
+// exiting 0 with `go version go`, `go version goevil` or
+// version-less output published fake toolchain provenance
+// in the SHA-bound inventory, green. Every block now
+// guards the exact genuine shape (release or devel, with
+// os/arch). Behavioural: extract each guard line from
+// ci.yml and execute it under bash (the Actions run
+// shell) against forged and genuine values. Residual:
+// shape-valid forged version; Makefile mirror blocks
+// carry the same prefix guard (follow-up after pending
+// makeldprov812 promotes); date range-validity.
+func TestCIToolchainGuardExactShape(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("CI run steps are bash on ubuntu-24.04")
+	}
+	repoRoot := installTestRepoRoot(t)
+	raw, err := os.ReadFile(filepath.Join(repoRoot, ".github", "workflows", "ci.yml"))
+	if err != nil {
+		t.Fatalf("read ci.yml: %v", err)
+	}
+	var guards []string
+	for _, line := range strings.Split(string(raw), "\n") {
+		trimmed := strings.TrimSpace(line)
+		if strings.Contains(trimmed, "$toolchain") && strings.Contains(trimmed, "exit 1") {
+			guards = append(guards, trimmed)
+		}
+	}
+	if len(guards) != 6 {
+		t.Fatalf("ci.yml has %d toolchain guard lines, want exactly 6 (P0 citool814)", len(guards))
+	}
+	for _, tc := range []struct {
+		value string
+		want  bool
+	}{
+		{"go version go1.27.4 linux/amd64", true},
+		{"go version go1.27 linux/amd64", true},
+		{"go version go1.28rc1 linux/amd64", true},
+		{"go version devel go1.28-abc1234 linux/amd64", true},
+		{"go version go", false},
+		{"go version goevil", false},
+		{"go version go1", false},
+		{"go version go1.27.4", false},
+		{"go version go1.27.4 linux/amd64 extra", false},
+		{"unknown", false},
+		{"", false},
+	} {
+		for i, guard := range guards {
+			cmd := exec.Command("bash", "-c", guard)
+			cmd.Env = append(os.Environ(), "toolchain="+tc.value)
+			err := cmd.Run()
+			if tc.want && err != nil {
+				t.Errorf("guard %d rejected genuine toolchain %q: %v (P0 citool814)", i, tc.value, err)
+			}
+			if !tc.want && err == nil {
+				t.Errorf("guard %d accepted forged toolchain %q (P0 citool814)", i, tc.value)
+			}
+		}
 	}
 }
