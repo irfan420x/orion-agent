@@ -563,3 +563,44 @@ func TestVerifyRefusesDuplicateManifestKeys(t *testing.T) {
 		t.Fatalf("clean manifest verify exit %d stderr %s", code, stderr.String())
 	}
 }
+
+// deparg747: verify silently discarded positional arguments, so
+// `verify -manifest M <sha>` (or <dir>) ran with no expected-SHA
+// check (or -dir .) and exited 0 "verified" for a pair never
+// checked against the commit/directory the operator named.
+func TestVerifyRefusesPositionalArgs(t *testing.T) {
+	dir := t.TempDir()
+	d := writeFile(t, dir, "oriond.prev-"+testSHA, "daemon-bytes")
+	c := writeFile(t, dir, "orion.prev-"+testSHA, "cli-bytes")
+	man := filepath.Join(dir, "PREV.manifest")
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"create", "-sha", testSHA, "-out", man, d, c}, &stdout, &stderr); code != 0 {
+		t.Fatalf("create exit %d stderr %s", code, stderr.String())
+	}
+	otherSHA := strings.Repeat("a", 40)
+	for name, args := range map[string][]string{
+		// Positional SHA the manifest does not bind: dropped,
+		// so no expected-SHA check ran and verify went green.
+		"positional sha": {"verify", "-manifest", man, "-dir", dir, otherSHA},
+		// Positional dir: dropped, so -dir defaulted to "."
+		// instead of the directory the operator named.
+		"positional dir": {"verify", "-manifest", man, dir},
+		// Even a positional that happens to match is a usage
+		// error: the flag form is the only checked form.
+		"positional matching sha": {"verify", "-manifest", man, "-dir", dir, "-sha", testSHA, testSHA},
+	} {
+		stdout.Reset()
+		stderr.Reset()
+		code := run(args, &stdout, &stderr)
+		if code != 2 || !strings.Contains(stderr.String(), "unexpected") {
+			t.Errorf("%s: verify exit %d stdout %q stderr %q, want exit 2 refusing the positional argument",
+				name, code, stdout.String(), stderr.String())
+		}
+	}
+	// The flag form still verifies.
+	stdout.Reset()
+	stderr.Reset()
+	if code := run([]string{"verify", "-manifest", man, "-dir", dir, "-sha", testSHA}, &stdout, &stderr); code != 0 {
+		t.Fatalf("flag-form verify exit %d stderr %s", code, stderr.String())
+	}
+}

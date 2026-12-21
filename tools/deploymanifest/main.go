@@ -43,7 +43,12 @@
 // a manifest whose face binds the pair at commit A verified
 // green against one file at commit B, every guard above
 // running on the overwritten value; the invdup742 class in
-// this sibling tool). Exit status is 1 on a verification
+// this sibling tool; deparg747: verify also refuses
+// positional arguments instead of silently discarding them —
+// `verify -manifest M <sha>` ran with no expected-SHA check
+// and `verify -manifest M <dir>` checked "." instead of the
+// named directory, both exiting 0 "verified" for a weaker
+// question than the operator asked). Exit status is 1 on a verification
 // failure, 2 on usage/input errors, 0 only when every named
 // file matches.
 package main
@@ -465,6 +470,19 @@ func run(args []string, stdout, stderr io.Writer) int {
 		dir := fs.String("dir", ".", "directory holding the named files")
 		sha := fs.String("sha", "", "expected full commit (optional)")
 		if err := fs.Parse(args[1:]); err != nil {
+			return 2
+		}
+		// deparg747: verify takes no positional arguments.
+		// Silently discarding one meant `verify -manifest M
+		// <sha>` ran with no expected-SHA check and `verify
+		// -manifest M <dir>` checked "." — exit 0 "verified"
+		// for a pair never checked against the commit or
+		// directory the operator named. Refuse before
+		// reading the manifest; the flag form is the only
+		// checked form (create's positionals are its files,
+		// by design).
+		if fs.NArg() > 0 {
+			fmt.Fprintf(stderr, "verify: unexpected argument %q (want -manifest/-dir/-sha flags only)\n", fs.Arg(0))
 			return 2
 		}
 		if *man == "" {
