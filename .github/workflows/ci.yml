@@ -193,6 +193,22 @@
 # content/names, uploads and exit semantics otherwise
 # unchanged. ci_workflow_test.go guards every inventory
 # cat and both fallback writes.
+# P0 (ciblock762): the block status cipub743/cifbpub759
+# fold was only the brace group's last command (the sed
+# render) — every header/provenance echo failure inside
+# the block was discarded under `set +e`, so a disk-full
+# mid-block on a green gate (empty log, sed writes
+# nothing and succeeds) exited green with a truncated headerless
+# inventory appended and uploaded: blank retained
+# evidence with no signal. Each block is now a
+# `( set -e; ... )` subshell exiting nonzero on the
+# first failed write, so the inv_status fold fires.
+# Inventory content, gate commands, names, uploads and
+# exit semantics otherwise unchanged. Residual:
+# substitution failures inside an echo still render
+# blank provenance; Makefile mirror blocks are the
+# named follow-up leg. ci_workflow_test.go guards every
+# inventory block.
 name: CI
 
 on:
@@ -226,7 +242,7 @@ jobs:
           else
             status=0
           fi
-          {
+          ( set -e
             echo "# gofmt inventory"
             echo
             echo "- commit: $GITHUB_SHA"
@@ -235,7 +251,7 @@ jobs:
             echo "- exit status: $status"
             echo
             sed 's/^/    /' format.log
-          } > format-inventory.md
+          ) > format-inventory.md
           inv_status=$?
           cat format-inventory.md || inv_status=1
           cat format-inventory.md >> "$GITHUB_STEP_SUMMARY" || inv_status=1
@@ -268,7 +284,7 @@ jobs:
           set +e
           go vet ./... > vet.log 2>&1
           status=$?
-          {
+          ( set -e
             echo "# go vet inventory"
             echo
             echo "- commit: $GITHUB_SHA"
@@ -277,7 +293,7 @@ jobs:
             echo "- exit status: $status"
             echo
             sed 's/^/    /' vet.log
-          } > vet-inventory.md
+          ) > vet-inventory.md
           inv_status=$?
           cat vet-inventory.md || inv_status=1
           cat vet-inventory.md >> "$GITHUB_STEP_SUMMARY" || inv_status=1
@@ -310,7 +326,7 @@ jobs:
           set +e
           go build ./... > build.log 2>&1
           status=$?
-          {
+          ( set -e
             echo "# go build inventory"
             echo
             echo "- commit: $GITHUB_SHA"
@@ -319,7 +335,7 @@ jobs:
             echo "- exit status: $status"
             echo
             sed 's/^/    /' build.log
-          } > build-inventory.md
+          ) > build-inventory.md
           inv_status=$?
           cat build-inventory.md || inv_status=1
           cat build-inventory.md >> "$GITHUB_STEP_SUMMARY" || inv_status=1
@@ -355,7 +371,7 @@ jobs:
           go run ./tools/testinventory -sha "$GITHUB_SHA" test-events.json > test-inventory.md 2> test-inventory.err
           inv_status=$?
           if [ ! -s test-inventory.md ]; then
-            {
+            ( set -e
               echo "# test failure inventory (render failed)"
               echo
               echo "- commit: $GITHUB_SHA"
@@ -367,7 +383,7 @@ jobs:
               echo "testinventory produced no inventory; this result is unclassified (ciinvfail714). Inventory error:"
               echo
               sed 's/^/    /' test-inventory.err
-            } > test-inventory.md || inv_status=1
+            ) > test-inventory.md || inv_status=1
           fi
           cat test-inventory.md || inv_status=1
           cat test-inventory.md >> "$GITHUB_STEP_SUMMARY" || inv_status=1
@@ -405,7 +421,7 @@ jobs:
           go run ./tools/testinventory -sha "$GITHUB_SHA" race-events.json > race-inventory.md 2> race-inventory.err
           inv_status=$?
           if [ ! -s race-inventory.md ]; then
-            {
+            ( set -e
               echo "# race failure inventory (render failed)"
               echo
               echo "- commit: $GITHUB_SHA"
@@ -417,7 +433,7 @@ jobs:
               echo "testinventory produced no inventory; this result is unclassified (ciinvfail714). Inventory error:"
               echo
               sed 's/^/    /' race-inventory.err
-            } > race-inventory.md || inv_status=1
+            ) > race-inventory.md || inv_status=1
           fi
           cat race-inventory.md || inv_status=1
           cat race-inventory.md >> "$GITHUB_STEP_SUMMARY" || inv_status=1
@@ -457,7 +473,7 @@ jobs:
             : > vuln-scan.log
             status=$install_status
           fi
-          {
+          ( set -e
             echo "# govulncheck inventory"
             echo
             echo "- commit: $GITHUB_SHA"
@@ -467,7 +483,7 @@ jobs:
             echo "- exit status: $status"
             echo
             sed 's/^/    /' vuln-install.log vuln-scan.log
-          } > vuln-inventory.md
+          ) > vuln-inventory.md
           inv_status=$?
           cat vuln-inventory.md || inv_status=1
           cat vuln-inventory.md >> "$GITHUB_STEP_SUMMARY" || inv_status=1

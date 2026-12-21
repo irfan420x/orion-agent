@@ -215,6 +215,24 @@
 // the evidence had been shown. All eight now fold into
 // inv_status; a generic guard requires every inventory
 // cat line and both fallback writes to fold.
+//
+// P0 (ciblock762): cipub743/cifbpub759 fold the inventory
+// block status into inv_status, but a brace group's exit
+// status is only its last command (the sed render). Under
+// `set +e` every header/provenance echo failure inside the
+// block is discarded: disk full mid-block with an empty
+// gate log (the green-gate shape) leaves sed writing
+// nothing and exiting 0, so inv_status=0 and the step
+// exits 0 with a truncated headerless inventory appended
+// to the summary and uploaded — blank retained evidence
+// with no signal. Each block is now a `( set -e; ... )`
+// subshell, so the first failed write exits the block
+// nonzero and the existing inv_status fold fires. A
+// generic guard requires exactly six such subshells and
+// no bare brace-group inventory block. Residual:
+// `$(go version)` / `$(date ...)` substitution failures
+// inside an echo still render blank provenance; the
+// Makefile mirror blocks are the named follow-up leg.
 package orion_test
 
 import (
@@ -267,7 +285,7 @@ func TestCIWorkflow(t *testing.T) {
 			"          else\n" +
 			"            status=0\n" +
 			"          fi\n" +
-			"          {\n" +
+			"          ( set -e\n" +
 			"            echo \"# gofmt inventory\"\n" +
 			"            echo\n" +
 			"            echo \"- commit: $GITHUB_SHA\"\n" +
@@ -276,7 +294,7 @@ func TestCIWorkflow(t *testing.T) {
 			"            echo \"- exit status: $status\"\n" +
 			"            echo\n" +
 			"            sed 's/^/    /' format.log\n" +
-			"          } > format-inventory.md\n" +
+			"          ) > format-inventory.md\n" +
 			"          inv_status=$?\n" +
 			"          cat format-inventory.md || inv_status=1\n" +
 			"          cat format-inventory.md >> \"$GITHUB_STEP_SUMMARY\" || inv_status=1\n" +
@@ -302,7 +320,7 @@ func TestCIWorkflow(t *testing.T) {
 			"          go run ./tools/testinventory -sha \"$GITHUB_SHA\" test-events.json > test-inventory.md 2> test-inventory.err\n" +
 			"          inv_status=$?\n" +
 			"          if [ ! -s test-inventory.md ]; then\n" +
-			"            {\n" +
+			"            ( set -e\n" +
 			"              echo \"# test failure inventory (render failed)\"\n" +
 			"              echo\n" +
 			"              echo \"- commit: $GITHUB_SHA\"\n" +
@@ -314,7 +332,7 @@ func TestCIWorkflow(t *testing.T) {
 			"              echo \"testinventory produced no inventory; this result is unclassified (ciinvfail714). Inventory error:\"\n" +
 			"              echo\n" +
 			"              sed 's/^/    /' test-inventory.err\n" +
-			"            } > test-inventory.md || inv_status=1\n" +
+			"            ) > test-inventory.md || inv_status=1\n" +
 			"          fi\n" +
 			"          cat test-inventory.md || inv_status=1\n" +
 			"          cat test-inventory.md >> \"$GITHUB_STEP_SUMMARY\" || inv_status=1\n" +
@@ -349,7 +367,7 @@ func TestCIWorkflow(t *testing.T) {
 			"          set +e\n" +
 			"          go vet ./... > vet.log 2>&1\n" +
 			"          status=$?\n" +
-			"          {\n" +
+			"          ( set -e\n" +
 			"            echo \"# go vet inventory\"\n" +
 			"            echo\n" +
 			"            echo \"- commit: $GITHUB_SHA\"\n" +
@@ -358,7 +376,7 @@ func TestCIWorkflow(t *testing.T) {
 			"            echo \"- exit status: $status\"\n" +
 			"            echo\n" +
 			"            sed 's/^/    /' vet.log\n" +
-			"          } > vet-inventory.md\n" +
+			"          ) > vet-inventory.md\n" +
 			"          inv_status=$?\n" +
 			"          cat vet-inventory.md || inv_status=1\n" +
 			"          cat vet-inventory.md >> \"$GITHUB_STEP_SUMMARY\" || inv_status=1\n" +
@@ -392,7 +410,7 @@ func TestCIWorkflow(t *testing.T) {
 			"          set +e\n" +
 			"          go build ./... > build.log 2>&1\n" +
 			"          status=$?\n" +
-			"          {\n" +
+			"          ( set -e\n" +
 			"            echo \"# go build inventory\"\n" +
 			"            echo\n" +
 			"            echo \"- commit: $GITHUB_SHA\"\n" +
@@ -401,7 +419,7 @@ func TestCIWorkflow(t *testing.T) {
 			"            echo \"- exit status: $status\"\n" +
 			"            echo\n" +
 			"            sed 's/^/    /' build.log\n" +
-			"          } > build-inventory.md\n" +
+			"          ) > build-inventory.md\n" +
 			"          inv_status=$?\n" +
 			"          cat build-inventory.md || inv_status=1\n" +
 			"          cat build-inventory.md >> \"$GITHUB_STEP_SUMMARY\" || inv_status=1\n" +
@@ -440,7 +458,7 @@ func TestCIWorkflow(t *testing.T) {
 			"          go run ./tools/testinventory -sha \"$GITHUB_SHA\" race-events.json > race-inventory.md 2> race-inventory.err\n" +
 			"          inv_status=$?\n" +
 			"          if [ ! -s race-inventory.md ]; then\n" +
-			"            {\n" +
+			"            ( set -e\n" +
 			"              echo \"# race failure inventory (render failed)\"\n" +
 			"              echo\n" +
 			"              echo \"- commit: $GITHUB_SHA\"\n" +
@@ -452,7 +470,7 @@ func TestCIWorkflow(t *testing.T) {
 			"              echo \"testinventory produced no inventory; this result is unclassified (ciinvfail714). Inventory error:\"\n" +
 			"              echo\n" +
 			"              sed 's/^/    /' race-inventory.err\n" +
-			"            } > race-inventory.md || inv_status=1\n" +
+			"            ) > race-inventory.md || inv_status=1\n" +
 			"          fi\n" +
 			"          cat race-inventory.md || inv_status=1\n" +
 			"          cat race-inventory.md >> \"$GITHUB_STEP_SUMMARY\" || inv_status=1\n" +
@@ -493,7 +511,7 @@ func TestCIWorkflow(t *testing.T) {
 			"            : > vuln-scan.log\n" +
 			"            status=$install_status\n" +
 			"          fi\n" +
-			"          {\n" +
+			"          ( set -e\n" +
 			"            echo \"# govulncheck inventory\"\n" +
 			"            echo\n" +
 			"            echo \"- commit: $GITHUB_SHA\"\n" +
@@ -503,7 +521,7 @@ func TestCIWorkflow(t *testing.T) {
 			"            echo \"- exit status: $status\"\n" +
 			"            echo\n" +
 			"            sed 's/^/    /' vuln-install.log vuln-scan.log\n" +
-			"          } > vuln-inventory.md\n" +
+			"          ) > vuln-inventory.md\n" +
 			"          inv_status=$?\n" +
 			"          cat vuln-inventory.md || inv_status=1\n" +
 			"          cat vuln-inventory.md >> \"$GITHUB_STEP_SUMMARY\" || inv_status=1\n" +
@@ -725,7 +743,7 @@ func TestCIWorkflow(t *testing.T) {
 		// Fallback writes sit one indent deeper (inside the
 		// empty-inventory if) than the four gate inventory
 		// blocks, which capture inv_status on the next line.
-		if strings.HasPrefix(line, "            } > ") && strings.Contains(trimmed, "-inventory.md") {
+		if strings.HasPrefix(line, "            ) > ") && strings.Contains(trimmed, "-inventory.md") {
 			fallbackCount++
 			if !strings.HasSuffix(trimmed, "|| inv_status=1") {
 				t.Errorf("ci.yml fallback inventory write %q discards its failure: a failed write leaves blank retained SHA-bound evidence with no signal (P0 cifbpub759)", line)
@@ -737,6 +755,30 @@ func TestCIWorkflow(t *testing.T) {
 	}
 	if fallbackCount != 2 {
 		t.Errorf("ci.yml has %d fallback inventory writes, want exactly 2 (test + race render-failure fallbacks) (P0 cifbpub759)", fallbackCount)
+	}
+
+	// P0 (ciblock762): every inventory block must be a
+	// `( set -e; ... )` subshell, never a bare brace group.
+	// A brace group's status is its last command (the sed
+	// render), so header/provenance echo failures under
+	// `set +e` are discarded and an empty-log green gate
+	// exits 0 with a truncated headerless inventory. The
+	// subshell exits nonzero on the first failed write, so
+	// the inv_status capture/fold fires. Generic like the
+	// cifbpub759 guard: a new job with a bare brace block
+	// fails here.
+	subshellCount := 0
+	for _, line := range ciLines {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "( set -e" {
+			subshellCount++
+		}
+		if trimmed == "{" || (strings.HasPrefix(trimmed, "} > ") && strings.Contains(trimmed, "-inventory.md")) {
+			t.Errorf("ci.yml inventory block line %q is a bare brace group: its status is only the sed render, so header echo failures exit green with truncated evidence (P0 ciblock762)", line)
+		}
+	}
+	if subshellCount != 6 {
+		t.Errorf("ci.yml has %d `( set -e` inventory subshells, want exactly 6 (format/vet/build/vuln blocks + test/race fallbacks) (P0 ciblock762)", subshellCount)
 	}
 
 	// P0-01 (cisplit694) + P0 (ciracevuln702, civetsplit708):
