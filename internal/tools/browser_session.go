@@ -405,10 +405,12 @@ func (t *browserTool) executeSession(ctx context.Context, a browserargs.Args) (T
 			return ToolResult{}, err
 		}
 		// r653: verdict over the FULL page evidence; only the
-		// returned snapshot below is lean-capped.
-		verdict, _ := verifyState650(a.Text, a.ExpectOrigin, evidence)
-		return ToolResult{Text: fmt.Sprintf("Browser session (%s): %s%s\n%s",
-			conn.engine(), verdict, browserDialogEvidence319(conn), snap)}, nil
+		// returned snapshot below is lean-capped. r690: PASS
+		// at default caps omits that snapshot entirely
+		// (verifyResult690); FAIL / explicit max_chars keep it.
+		verdict, pass := verifyState650(a.Text, a.ExpectOrigin, evidence)
+		return ToolResult{Text: verifyResult690(conn.engine(), verdict, pass,
+			browserDialogEvidence319(conn), snap, a.MaxCharsExplicit)}, nil
 	case "chain":
 		// r652: sequential legs, origin re-checked per leg,
 		// one final snapshot (browser_multileg652.go).
