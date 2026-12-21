@@ -11,6 +11,12 @@
 #                  /tmp ENOSPC preflight, then gofmt check, vet,
 #                  build, test — same gates, same order, same
 #                  flags, reference env
+#   make race      local mirror of the CI race job
+#                  (ciracevuln702): full suite under the race
+#                  detector, same flags, reference env
+#   make vulncheck local mirror of the CI vulncheck job
+#                  (ciracevuln702): pinned govulncheck over
+#                  ./... (needs network for module + vuln DB)
 #   make golden    run the M-G1 golden set (offline, recorded turns)
 #   make vet       go vet ./...
 #   make fmt       gofmt -l (fails if any file needs formatting)
@@ -93,7 +99,7 @@ LDFLAGS := -X $(VERSION_PKG).Commit=$(COMMIT) -X $(VERSION_PKG).BuildDate=$(DATE
 
 BIN_DIR ?= bin
 
-.PHONY: build install test ci tmp-preflight vet fmt version clean release-check check-version check-version-fallback check-changelog check-readme-counts golden
+.PHONY: build install test ci race vulncheck tmp-preflight vet fmt version clean release-check check-version check-version-fallback check-changelog check-readme-counts golden
 
 # Release gate (Audit 7, F-A7-P2-7; Audit 8, F-A8-P2-4). The
 # version-vs-tag check used to be a doc-only checklist item in
@@ -270,6 +276,25 @@ ci: tmp-preflight
 	$(GO) vet ./...
 	$(GO) build ./...
 	env -u DISPLAY -u WAYLAND_DISPLAY TMPDIR=/tmp $(GO) test -timeout 20m -shuffle=on -count=1 ./...
+
+# P0 (cimirror703): local mirrors of the ciracevuln702 CI jobs
+# (RELEASE.md P0.1 independent race + vulnerability results), so
+# a red job is reproducible before push with the same gate
+# flags and the same pinned scanner instead of first seen in
+# Actions. race carries make test's reference env plus
+# CGO_ENABLED=1 (the detector requires cgo; CI sets it
+# explicitly too) and no -shuffle, matching the CI job.
+# vulncheck uses the go run form of the same pinned scanner
+# version CI installs, so nothing lands in GOPATH/bin; it
+# needs network for the module and the vulnerability database.
+# Neither target is a make ci dependency yet: folding a long
+# race run plus a network scan into every local ci is Atlas's
+# owed decision (ciracevuln702 status), not taken here.
+race:
+	env -u DISPLAY -u WAYLAND_DISPLAY TMPDIR=/tmp CGO_ENABLED=1 $(GO) test -race -count=1 -timeout 75m ./...
+
+vulncheck:
+	$(GO) run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
 
 # Golden set (M-G1): recorded turn cases, offline scripted provider,
 # code-based checks. Non-zero exit on regression.

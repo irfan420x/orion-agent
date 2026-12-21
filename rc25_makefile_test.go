@@ -152,4 +152,27 @@ func TestMakefileCIParity(t *testing.T) {
 	if strings.Contains(string(raw), "gofmt -l cmd internal") {
 		t.Error("Makefile fmt still checks only cmd internal; CI checks gofmt -l . (S3 parity)")
 	}
+	// P0 (cimirror703): the race and govulncheck CI jobs
+	// (ciracevuln702, RELEASE.md P0.1) must have local mirrors
+	// with the same gate flags and the same pinned scanner, so
+	// a red job is reproducible before push instead of first
+	// seen in Actions. Exact recipe lines, anchored like the
+	// S3 pins above: a weakened flag or an unpinned scanner is
+	// a different line and fails. The targets are deliberately
+	// NOT make ci dependencies yet — folding a long race run
+	// plus a network scan into every local ci is Atlas's owed
+	// decision (702 status), so this pin does not lock it.
+	for _, want := range []string{
+		"race:",
+		"\tenv -u DISPLAY -u WAYLAND_DISPLAY TMPDIR=/tmp CGO_ENABLED=1 $(GO) test -race -count=1 -timeout 75m ./...",
+		"vulncheck:",
+		"\t$(GO) run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...",
+	} {
+		if !lineSet[want] {
+			t.Errorf("Makefile is missing exact line %q (make race/vulncheck must mirror the ciracevuln702 CI jobs: same flags, pinned scanner) (P0 cimirror703)", want)
+		}
+	}
+	if strings.Contains(string(raw), "@latest") {
+		t.Error("Makefile uses @latest: the govulncheck scanner version must stay pinned; @latest makes vulnerability results non-reproducible (P0 cimirror703)")
+	}
 }
