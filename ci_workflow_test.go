@@ -202,6 +202,19 @@
 // (the test/race green-only semantics). A generic guard
 // requires exactly six summary publishes, each folding its
 // failure into inv_status.
+//
+// P0 (cifbpub759): cipub743/makecat754 sibling residual —
+// the six log-print cats and the test/race render-failure
+// fallback inventory writes still discarded their status
+// under `set +e` (the Makefile fallbacks were folded by
+// makeinvpub746, the Makefile prints by makecat754). A
+// failed fallback write leaves a blank/truncated SHA-bound
+// inventory whose summary append of an empty file succeeds
+// and whose upload ignores missing files: blank retained
+// evidence with no signal. A failed log print exits as if
+// the evidence had been shown. All eight now fold into
+// inv_status; a generic guard requires every inventory
+// cat line and both fallback writes to fold.
 package orion_test
 
 import (
@@ -265,7 +278,7 @@ func TestCIWorkflow(t *testing.T) {
 			"            sed 's/^/    /' format.log\n" +
 			"          } > format-inventory.md\n" +
 			"          inv_status=$?\n" +
-			"          cat format-inventory.md\n" +
+			"          cat format-inventory.md || inv_status=1\n" +
 			"          cat format-inventory.md >> \"$GITHUB_STEP_SUMMARY\" || inv_status=1\n" +
 			"          if [ $status -ne 0 ]; then\n" +
 			"            exit $status\n" +
@@ -301,9 +314,9 @@ func TestCIWorkflow(t *testing.T) {
 			"              echo \"testinventory produced no inventory; this result is unclassified (ciinvfail714). Inventory error:\"\n" +
 			"              echo\n" +
 			"              sed 's/^/    /' test-inventory.err\n" +
-			"            } > test-inventory.md\n" +
+			"            } > test-inventory.md || inv_status=1\n" +
 			"          fi\n" +
-			"          cat test-inventory.md\n" +
+			"          cat test-inventory.md || inv_status=1\n" +
 			"          cat test-inventory.md >> \"$GITHUB_STEP_SUMMARY\" || inv_status=1\n" +
 			"          if [ $status -ne 0 ]; then\n" +
 			"            exit $status\n" +
@@ -347,7 +360,7 @@ func TestCIWorkflow(t *testing.T) {
 			"            sed 's/^/    /' vet.log\n" +
 			"          } > vet-inventory.md\n" +
 			"          inv_status=$?\n" +
-			"          cat vet-inventory.md\n" +
+			"          cat vet-inventory.md || inv_status=1\n" +
 			"          cat vet-inventory.md >> \"$GITHUB_STEP_SUMMARY\" || inv_status=1\n" +
 			"          if [ $status -ne 0 ]; then\n" +
 			"            exit $status\n" +
@@ -390,7 +403,7 @@ func TestCIWorkflow(t *testing.T) {
 			"            sed 's/^/    /' build.log\n" +
 			"          } > build-inventory.md\n" +
 			"          inv_status=$?\n" +
-			"          cat build-inventory.md\n" +
+			"          cat build-inventory.md || inv_status=1\n" +
 			"          cat build-inventory.md >> \"$GITHUB_STEP_SUMMARY\" || inv_status=1\n" +
 			"          if [ $status -ne 0 ]; then\n" +
 			"            exit $status\n" +
@@ -439,9 +452,9 @@ func TestCIWorkflow(t *testing.T) {
 			"              echo \"testinventory produced no inventory; this result is unclassified (ciinvfail714). Inventory error:\"\n" +
 			"              echo\n" +
 			"              sed 's/^/    /' race-inventory.err\n" +
-			"            } > race-inventory.md\n" +
+			"            } > race-inventory.md || inv_status=1\n" +
 			"          fi\n" +
-			"          cat race-inventory.md\n" +
+			"          cat race-inventory.md || inv_status=1\n" +
 			"          cat race-inventory.md >> \"$GITHUB_STEP_SUMMARY\" || inv_status=1\n" +
 			"          if [ $status -ne 0 ]; then\n" +
 			"            exit $status\n" +
@@ -492,7 +505,7 @@ func TestCIWorkflow(t *testing.T) {
 			"            sed 's/^/    /' vuln-install.log vuln-scan.log\n" +
 			"          } > vuln-inventory.md\n" +
 			"          inv_status=$?\n" +
-			"          cat vuln-inventory.md\n" +
+			"          cat vuln-inventory.md || inv_status=1\n" +
 			"          cat vuln-inventory.md >> \"$GITHUB_STEP_SUMMARY\" || inv_status=1\n" +
 			"          if [ $status -ne 0 ]; then\n" +
 			"            exit $status\n" +
@@ -687,6 +700,43 @@ func TestCIWorkflow(t *testing.T) {
 	}
 	if summaryCount != 6 {
 		t.Errorf("ci.yml has %d summary publishes, want exactly 6 (one per P0.1 job) (P0 cipub743)", summaryCount)
+	}
+
+	// P0 (cifbpub759): every inventory cat — the six
+	// log prints and the six summary publishes — and both
+	// test/race render-failure fallback writes must fold
+	// failure into inv_status. A bare cat or fallback
+	// redirect under `set +e` discards the failure: a
+	// failed fallback write leaves blank retained evidence
+	// (summary append of an empty file succeeds, upload
+	// ignores missing files) and a failed log print exits
+	// as if the evidence had been shown. Generic like the
+	// cipub743 guard: a new job printing or writing bare
+	// fails here.
+	catCount, fallbackCount := 0, 0
+	for _, line := range ciLines {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "cat ") && strings.Contains(trimmed, "-inventory.md") {
+			catCount++
+			if !strings.HasSuffix(trimmed, "|| inv_status=1") {
+				t.Errorf("ci.yml inventory cat %q discards its failure: the step exits as if the SHA-bound evidence had been published/shown (P0 cifbpub759)", line)
+			}
+		}
+		// Fallback writes sit one indent deeper (inside the
+		// empty-inventory if) than the four gate inventory
+		// blocks, which capture inv_status on the next line.
+		if strings.HasPrefix(line, "            } > ") && strings.Contains(trimmed, "-inventory.md") {
+			fallbackCount++
+			if !strings.HasSuffix(trimmed, "|| inv_status=1") {
+				t.Errorf("ci.yml fallback inventory write %q discards its failure: a failed write leaves blank retained SHA-bound evidence with no signal (P0 cifbpub759)", line)
+			}
+		}
+	}
+	if catCount != 12 {
+		t.Errorf("ci.yml has %d inventory cat lines, want exactly 12 (six log prints + six summary publishes) (P0 cifbpub759)", catCount)
+	}
+	if fallbackCount != 2 {
+		t.Errorf("ci.yml has %d fallback inventory writes, want exactly 2 (test + race render-failure fallbacks) (P0 cifbpub759)", fallbackCount)
 	}
 
 	// P0-01 (cisplit694) + P0 (ciracevuln702, civetsplit708):

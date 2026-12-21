@@ -179,6 +179,20 @@
 # — the test/race green-only semantics. Gate commands,
 # inventory content, artifact names and uploads unchanged.
 # ci_workflow_test.go guards every summary publish.
+# P0 (cifbpub759): cipub743/makecat754 sibling residual —
+# the six log-print cats and the test/race render-failure
+# fallback inventory writes still discarded their status
+# under `set +e` (Makefile fallbacks folded by
+# makeinvpub746, Makefile prints by makecat754). A failed
+# fallback write leaves a blank/truncated SHA-bound
+# inventory whose summary append of an empty file succeeds
+# and whose upload ignores missing files — blank retained
+# evidence with no signal, the ciinvfail714 class. A failed
+# log print exits as if the evidence had been shown. All
+# eight fold into inv_status. Gate commands, inventory
+# content/names, uploads and exit semantics otherwise
+# unchanged. ci_workflow_test.go guards every inventory
+# cat and both fallback writes.
 name: CI
 
 on:
@@ -223,7 +237,7 @@ jobs:
             sed 's/^/    /' format.log
           } > format-inventory.md
           inv_status=$?
-          cat format-inventory.md
+          cat format-inventory.md || inv_status=1
           cat format-inventory.md >> "$GITHUB_STEP_SUMMARY" || inv_status=1
           if [ $status -ne 0 ]; then
             exit $status
@@ -265,7 +279,7 @@ jobs:
             sed 's/^/    /' vet.log
           } > vet-inventory.md
           inv_status=$?
-          cat vet-inventory.md
+          cat vet-inventory.md || inv_status=1
           cat vet-inventory.md >> "$GITHUB_STEP_SUMMARY" || inv_status=1
           if [ $status -ne 0 ]; then
             exit $status
@@ -307,7 +321,7 @@ jobs:
             sed 's/^/    /' build.log
           } > build-inventory.md
           inv_status=$?
-          cat build-inventory.md
+          cat build-inventory.md || inv_status=1
           cat build-inventory.md >> "$GITHUB_STEP_SUMMARY" || inv_status=1
           if [ $status -ne 0 ]; then
             exit $status
@@ -353,9 +367,9 @@ jobs:
               echo "testinventory produced no inventory; this result is unclassified (ciinvfail714). Inventory error:"
               echo
               sed 's/^/    /' test-inventory.err
-            } > test-inventory.md
+            } > test-inventory.md || inv_status=1
           fi
-          cat test-inventory.md
+          cat test-inventory.md || inv_status=1
           cat test-inventory.md >> "$GITHUB_STEP_SUMMARY" || inv_status=1
           if [ $status -ne 0 ]; then
             exit $status
@@ -403,9 +417,9 @@ jobs:
               echo "testinventory produced no inventory; this result is unclassified (ciinvfail714). Inventory error:"
               echo
               sed 's/^/    /' race-inventory.err
-            } > race-inventory.md
+            } > race-inventory.md || inv_status=1
           fi
-          cat race-inventory.md
+          cat race-inventory.md || inv_status=1
           cat race-inventory.md >> "$GITHUB_STEP_SUMMARY" || inv_status=1
           if [ $status -ne 0 ]; then
             exit $status
@@ -455,7 +469,7 @@ jobs:
             sed 's/^/    /' vuln-install.log vuln-scan.log
           } > vuln-inventory.md
           inv_status=$?
-          cat vuln-inventory.md
+          cat vuln-inventory.md || inv_status=1
           cat vuln-inventory.md >> "$GITHUB_STEP_SUMMARY" || inv_status=1
           if [ $status -ne 0 ]; then
             exit $status
