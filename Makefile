@@ -340,6 +340,18 @@ install:
 # ok is initialised before the cat and folds its failure.
 # Gate commands, inventory content/names unchanged.
 # rc25_makefile_test.go guards every inventory print.
+# P0 (makeblock763, ciblock762 Makefile residual): the seven
+# inventory blocks were brace groups, whose exit status is
+# only their last command (the sed render), so header/
+# provenance echo failures under set +e were discarded and a
+# green gate with a full disk mid-block exited 0 with a
+# truncated headerless SHA-bound inventory. Each block is now
+# a plain ( set -e; ... ) subshell whose status is captured
+# into block_status and folded into the same status the write
+# folded into; the ( set -e; ... ) > file || status=1 form
+# does not work (errexit is suppressed inside an AND-OR list,
+# dash and bash both). Gate commands, inventory content/names
+# unchanged. rc25_makefile_test.go guards every block.
 test:
 	@set +e; \
 	env -u DISPLAY -u WAYLAND_DISPLAY TMPDIR=/tmp $(GO) test -timeout 20m -shuffle=on -count=1 -json ./... > test-events.json; \
@@ -347,7 +359,7 @@ test:
 	$(GO) run ./tools/testinventory -sha "$$(git rev-parse HEAD)" test-events.json > test-inventory.md 2> test-inventory.err; \
 	inv_status=$$?; \
 	if [ ! -s test-inventory.md ]; then \
-	{ \
+	( set -e; \
 	echo "# test failure inventory (render failed)"; \
 	echo; \
 	echo "- commit: $$(git rev-parse HEAD 2>/dev/null || echo unknown)"; \
@@ -359,7 +371,8 @@ test:
 	echo "testinventory produced no inventory; this result is unclassified (makeinvfail718). Inventory error:"; \
 	echo; \
 	sed 's/^/    /' test-inventory.err; \
-	} > test-inventory.md || inv_status=1; \
+	) > test-inventory.md; block_status=$$?; \
+	if [ $$block_status -ne 0 ]; then inv_status=1; fi; \
 	fi; \
 	cat test-inventory.md || inv_status=1; \
 	if [ $$status -ne 0 ]; then exit $$status; fi; \
@@ -432,7 +445,7 @@ ci: tmp-preflight
 	$(GOFMT) -l . > format.log 2>&1; \
 	gofmt_status=$$?; \
 	if [ $$gofmt_status -ne 0 ]; then fstatus=$$gofmt_status; elif [ -s format.log ]; then fstatus=1; else fstatus=0; fi; \
-	{ \
+	( set -e; \
 	echo "# gofmt inventory"; \
 	echo; \
 	echo "- commit: $$(git rev-parse HEAD 2>/dev/null || echo unknown)"; \
@@ -441,13 +454,14 @@ ci: tmp-preflight
 	echo "- exit status: $$fstatus"; \
 	echo; \
 	sed 's/^/    /' format.log; \
-	} > format-inventory.md || status=1; \
+	) > format-inventory.md; block_status=$$?; \
+	if [ $$block_status -ne 0 ]; then status=1; fi; \
 	cat format-inventory.md || status=1; \
 	if [ $$fstatus -ne 0 ]; then status=1; fi; \
 	echo "== vet"; \
 	$(GO) vet ./... > vet.log 2>&1; \
 	vstatus=$$?; \
-	{ \
+	( set -e; \
 	echo "# go vet inventory"; \
 	echo; \
 	echo "- commit: $$(git rev-parse HEAD 2>/dev/null || echo unknown)"; \
@@ -456,13 +470,14 @@ ci: tmp-preflight
 	echo "- exit status: $$vstatus"; \
 	echo; \
 	sed 's/^/    /' vet.log; \
-	} > vet-inventory.md || status=1; \
+	) > vet-inventory.md; block_status=$$?; \
+	if [ $$block_status -ne 0 ]; then status=1; fi; \
 	cat vet-inventory.md || status=1; \
 	if [ $$vstatus -ne 0 ]; then status=1; fi; \
 	echo "== build"; \
 	$(GO) build ./... > build.log 2>&1; \
 	bstatus=$$?; \
-	{ \
+	( set -e; \
 	echo "# go build inventory"; \
 	echo; \
 	echo "- commit: $$(git rev-parse HEAD 2>/dev/null || echo unknown)"; \
@@ -471,7 +486,8 @@ ci: tmp-preflight
 	echo "- exit status: $$bstatus"; \
 	echo; \
 	sed 's/^/    /' build.log; \
-	} > build-inventory.md || status=1; \
+	) > build-inventory.md; block_status=$$?; \
+	if [ $$block_status -ne 0 ]; then status=1; fi; \
 	cat build-inventory.md || status=1; \
 	if [ $$bstatus -ne 0 ]; then status=1; fi; \
 	echo "== test"; \
@@ -480,7 +496,7 @@ ci: tmp-preflight
 	$(GO) run ./tools/testinventory -sha "$$(git rev-parse HEAD)" test-events.json > test-inventory.md 2> test-inventory.err; \
 	inv_status=$$?; \
 	if [ ! -s test-inventory.md ]; then \
-	{ \
+	( set -e; \
 	echo "# test failure inventory (render failed)"; \
 	echo; \
 	echo "- commit: $$(git rev-parse HEAD 2>/dev/null || echo unknown)"; \
@@ -492,7 +508,8 @@ ci: tmp-preflight
 	echo "testinventory produced no inventory; this result is unclassified (makeinvfail718). Inventory error:"; \
 	echo; \
 	sed 's/^/    /' test-inventory.err; \
-	} > test-inventory.md || status=1; \
+	) > test-inventory.md; block_status=$$?; \
+	if [ $$block_status -ne 0 ]; then status=1; fi; \
 	fi; \
 	cat test-inventory.md || status=1; \
 	if [ $$tstatus -ne 0 ] || [ $$inv_status -ne 0 ]; then status=1; fi; \
@@ -524,7 +541,7 @@ race:
 	$(GO) run ./tools/testinventory -sha "$$(git rev-parse HEAD)" race-events.json > race-inventory.md 2> race-inventory.err; \
 	inv_status=$$?; \
 	if [ ! -s race-inventory.md ]; then \
-	{ \
+	( set -e; \
 	echo "# race failure inventory (render failed)"; \
 	echo; \
 	echo "- commit: $$(git rev-parse HEAD 2>/dev/null || echo unknown)"; \
@@ -536,7 +553,8 @@ race:
 	echo "testinventory produced no inventory; this result is unclassified (makeinvfail718). Inventory error:"; \
 	echo; \
 	sed 's/^/    /' race-inventory.err; \
-	} > race-inventory.md || inv_status=1; \
+	) > race-inventory.md; block_status=$$?; \
+	if [ $$block_status -ne 0 ]; then inv_status=1; fi; \
 	fi; \
 	cat race-inventory.md || inv_status=1; \
 	if [ $$status -ne 0 ]; then exit $$status; fi; \
@@ -558,7 +576,7 @@ vulncheck:
 	$(GO) run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./... > vuln-scan.log 2>&1; \
 	status=$$?; \
 	inv_status=0; \
-	{ \
+	( set -e; \
 	echo "# govulncheck inventory"; \
 	echo; \
 	echo "- commit: $$(git rev-parse HEAD 2>/dev/null || echo unknown)"; \
@@ -568,7 +586,8 @@ vulncheck:
 	echo "- exit status: $$status"; \
 	echo; \
 	sed 's/^/    /' vuln-scan.log; \
-	} > vuln-inventory.md || inv_status=1; \
+	) > vuln-inventory.md; block_status=$$?; \
+	if [ $$block_status -ne 0 ]; then inv_status=1; fi; \
 	cat vuln-inventory.md || inv_status=1; \
 	if [ $$status -ne 0 ]; then exit $$status; fi; \
 	exit $$inv_status

@@ -113,9 +113,9 @@ func TestMakefileCIParity(t *testing.T) {
 		"\t$(GOFMT) -l . > format.log 2>&1; \\",
 		"\t$(GO) vet ./... > vet.log 2>&1; \\",
 		"\t$(GO) build ./... > build.log 2>&1; \\",
-		"\t} > format-inventory.md || status=1; \\",
-		"\t} > vet-inventory.md || status=1; \\",
-		"\t} > build-inventory.md || status=1; \\",
+		"\t) > format-inventory.md; block_status=$$?; \\",
+		"\t) > vet-inventory.md; block_status=$$?; \\",
+		"\t) > build-inventory.md; block_status=$$?; \\",
 		// S6 (census entry 10, D8): /tmp ENOSPC preflight —
 		// exact recipe, named harness error, floor variable.
 		"ORION_TMP_MIN_FREE_KB ?= 262144",
@@ -182,7 +182,7 @@ func TestMakefileCIParity(t *testing.T) {
 		"\techo \"- scanner: golang.org/x/vuln/cmd/govulncheck@v1.11.0\"; \\",
 		"\techo \"- toolchain: $$($(GO) version)\"; \\",
 		"\techo \"- exit status: $$status\"; \\",
-		"\t} > vuln-inventory.md || inv_status=1; \\",
+		"\t) > vuln-inventory.md; block_status=$$?; \\",
 		"\tcat vuln-inventory.md || inv_status=1; \\",
 		"\tif [ $$status -ne 0 ]; then exit $$status; fi; \\",
 	} {
@@ -943,11 +943,11 @@ func TestMakefileInventoryWriteFailure(t *testing.T) {
 	}
 	writeCount := 0
 	for _, line := range strings.Split(string(raw), "\n") {
-		if !strings.Contains(line, "} > ") || !strings.Contains(line, "-inventory.md") {
+		if !strings.Contains(line, ") > ") || !strings.Contains(line, "-inventory.md") {
 			continue
 		}
 		writeCount++
-		if !strings.HasSuffix(line, "|| status=1; \\") && !strings.HasSuffix(line, "|| inv_status=1; \\") {
+		if !strings.HasSuffix(line, "; block_status=$$?; \\") {
 			t.Errorf("Makefile inventory write %q discards its failure: green gates with a failed inventory write retain zero SHA-bound evidence (P0 makeinvpub746)", line)
 		}
 	}
@@ -1147,6 +1147,128 @@ func TestMakefileTmpPreflightFloorNeverFalseGreen(t *testing.T) {
 		}
 		if !strings.Contains(out, "harness: /tmp ENOSPC preflight FAIL") {
 			t.Errorf("%s: make tmp-preflight output missing the named harness FAIL:\n%s", tc.name, out)
+		}
+	}
+}
+
+// TestMakefileInventoryBlockFailure pins P0 (makeblock763, the
+// ciblock762 Makefile residual): makeinvpub746 folded every
+// inventory block WRITE status and makecat754 every PRINT, but
+// the seven blocks were brace groups, whose exit status is
+// only their last command (the sed render). Under set +e / no
+// errexit every header/provenance echo failure inside the
+// block was discarded: disk full mid-block with an empty gate
+// log (the green-gate shape) leaves sed writing nothing and
+// exiting 0, so the fold never fires and the target exits 0 /
+// prints PASS with a truncated headerless SHA-bound inventory.
+// Each block is now a plain `( set -e; ... )` subshell whose
+// status is captured and folded (ci: status, gates still all
+// run; test/race/vulncheck: inv_status, gate status wins when
+// red). The `( set -e; ... ) > file || status=1` form does
+// NOT work: errexit is suppressed inside a compound command
+// in an AND-OR list (dash and bash both run to sed and exit
+// 0), so the capture-then-fold shape is pinned exactly.
+// Generic guard over exactly the seven blocks, plus
+// behavioural green-gate cases through make ci and make
+// vulncheck with the inventory path symlinked to /dev/full
+// (every block write fails ENOSPC, sed of the empty log
+// succeeds) and a succeeding cat stub (cat of /dev/full
+// never reaches EOF).
+func TestMakefileInventoryBlockFailure(t *testing.T) {
+	if _, err := exec.LookPath("gofmt"); err != nil {
+		t.Skip("gofmt not on PATH; make ci gofmt gate cannot run here")
+	}
+	if _, err := os.Stat("/dev/full"); err != nil {
+		t.Skip("/dev/full absent; cannot simulate ENOSPC inventory writes")
+	}
+	repoRoot := installTestRepoRoot(t)
+	raw, err := os.ReadFile(filepath.Join(repoRoot, "Makefile"))
+	if err != nil {
+		t.Fatalf("read Makefile: %v", err)
+	}
+	openCount := 0
+	closeCount := 0
+	for _, line := range strings.Split(string(raw), "\n") {
+		if line == "\t{ \\" {
+			t.Errorf("Makefile bare brace-group block %q: block status is sed-only, header echo failures exit green with a truncated headerless inventory (P0 makeblock763)", line)
+		}
+		if line == "\t( set -e; \\" {
+			openCount++
+		}
+		if strings.HasPrefix(line, "\t) > ") && strings.Contains(line, "-inventory.md") {
+			closeCount++
+			if !strings.HasSuffix(line, "; block_status=$$?; \\") {
+				t.Errorf("Makefile inventory block close %q does not capture the subshell status for the fold (P0 makeblock763)", line)
+			}
+		}
+		if strings.Contains(line, "> ") && strings.Contains(line, "-inventory.md || ") {
+			t.Errorf("Makefile inventory block %q folds via AND-OR list: errexit is suppressed there, header echo failures still exit green (P0 makeblock763)", line)
+		}
+	}
+	if openCount != 7 {
+		t.Errorf("Makefile has %d inventory subshell opens, want exactly 7 (test/ci-test/race fallbacks + ci format/vet/build + vulncheck) (P0 makeblock763)", openCount)
+	}
+	if closeCount != 7 {
+		t.Errorf("Makefile has %d inventory subshell closes, want exactly 7 (P0 makeblock763)", closeCount)
+	}
+	for _, want := range []string{
+		"\tif [ $$block_status -ne 0 ]; then status=1; fi; \\",
+		"\tif [ $$block_status -ne 0 ]; then inv_status=1; fi; \\",
+	} {
+		if !strings.Contains(string(raw), want+"\n") {
+			t.Errorf("Makefile is missing exact block-status fold line %q (P0 makeblock763)", want)
+		}
+	}
+
+	for _, tc := range []struct {
+		name      string
+		target    string
+		blockLink string
+		wantInOut string
+	}{
+		{"ci green gates format inventory ENOSPC", "ci", "format-inventory.md", "make ci: FAIL"},
+		{"vulncheck green scan inventory ENOSPC", "vulncheck", "vuln-inventory.md", ""},
+	} {
+		dir := t.TempDir()
+		makefile := filepath.Join(dir, "Makefile")
+		if err := os.WriteFile(makefile, raw, 0o644); err != nil {
+			t.Fatalf("%s: copy Makefile: %v", tc.name, err)
+		}
+		if err := os.Symlink("/dev/full", filepath.Join(dir, tc.blockLink)); err != nil {
+			t.Fatalf("%s: link inventory path to /dev/full: %v", tc.name, err)
+		}
+		stub := "#!/bin/sh\n" +
+			"case \"$1\" in\n" +
+			"version) echo \"go version go1.27.4 linux/amd64\" ;;\n" +
+			"test) echo '{\"Action\":\"pass\",\"Package\":\"stub\"}' ;;\n" +
+			"run) echo \"# stub inventory\" ;;\n" +
+			"esac\n" +
+			"exit 0\n"
+		stubPath := filepath.Join(dir, "go-stub")
+		if err := os.WriteFile(stubPath, []byte(stub), 0o755); err != nil {
+			t.Fatalf("%s: write stub go: %v", tc.name, err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "cat"), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+			t.Fatalf("%s: write stub cat: %v", tc.name, err)
+		}
+		cmd := exec.Command("make", "-f", makefile, "GO="+stubPath, tc.target)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"))
+		outBytes, runErr := cmd.CombinedOutput()
+		out := string(outBytes)
+		code := 0
+		if runErr != nil {
+			if exitErr, ok := runErr.(*exec.ExitError); ok {
+				code = exitErr.ExitCode()
+			} else {
+				t.Fatalf("%s: run make %s: %v", tc.name, tc.target, runErr)
+			}
+		}
+		if code == 0 {
+			t.Errorf("%s: make %s exit 0, want nonzero (green gates, header echo ENOSPC discarded, truncated headerless inventory) (P0 makeblock763):\n%s", tc.name, tc.target, out)
+		}
+		if tc.wantInOut != "" && !strings.Contains(out, tc.wantInOut) {
+			t.Errorf("%s: make %s output missing %q:\n%s", tc.name, tc.target, tc.wantInOut, out)
 		}
 	}
 }
