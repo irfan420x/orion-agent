@@ -639,8 +639,27 @@ vulncheck:
 
 # Golden set (M-G1): recorded turn cases, offline scripted provider,
 # code-based checks. Non-zero exit on regression.
+# P0 (makegolden778): the only -run gate in Makefile/ci.yml,
+# and `go test -run TestGoldenSet` exits 0 with "no tests
+# to run" when the pattern matches nothing — a rename,
+# delete or build-tag slip of TestGoldenSet turned this
+# gate green with zero cases executed, the invempty711
+# zero-executed class; a t.Skip in the test is the
+# invskip713 shape. Capture the run to golden.log with its
+# status (no pipe, status never discarded), print it with
+# the print failure folded (makecat754), and require the
+# top-level PASS line before exiting 0; the go test status
+# still wins when red. Gate flags unchanged.
+# rc25_makefile_test.go guards every shape.
 golden:
-	$(GO) test ./internal/core/ -run TestGoldenSet -count=1 -v
+	@set +e; \
+	$(GO) test ./internal/core/ -run TestGoldenSet -count=1 -v > golden.log 2>&1; \
+	status=$$?; \
+	cat_status=0; \
+	cat golden.log || cat_status=1; \
+	if [ $$status -ne 0 ]; then exit $$status; fi; \
+	if [ $$cat_status -ne 0 ]; then exit 1; fi; \
+	grep -q '^--- PASS: TestGoldenSet[[:space:](]' golden.log || { echo "golden: FAIL — no top-level '--- PASS: TestGoldenSet' line in golden.log (renamed/deleted/skipped test? zero golden cases executed is not a pass)"; exit 1; }
 
 vet:
 	$(GO) vet ./...

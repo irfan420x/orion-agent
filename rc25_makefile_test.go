@@ -1561,3 +1561,100 @@ func TestMakefileFmtPrintFailure(t *testing.T) {
 		}
 	}
 }
+
+// TestMakefileGoldenNeverFalseGreen guards makegolden778:
+// `make golden` was the only -run gate in Makefile/ci.yml,
+// and `go test -run TestGoldenSet` exits 0 with "no tests
+// to run" when the pattern matches nothing, so a rename,
+// delete or build-tag slip of TestGoldenSet turned the
+// M-G1 golden gate green with zero cases executed — the
+// invempty711 zero-executed class; a t.Skip in the test is
+// the invskip713 shape. The recipe must capture the run
+// with its status, print it with the print failure folded
+// (makecat754), and require the top-level PASS line.
+func TestMakefileGoldenNeverFalseGreen(t *testing.T) {
+	repoRoot := installTestRepoRoot(t)
+	raw, err := os.ReadFile(filepath.Join(repoRoot, "Makefile"))
+	if err != nil {
+		t.Fatalf("read Makefile: %v", err)
+	}
+	for _, tc := range []struct {
+		name    string
+		lines   []string
+		exit    string
+		catFail bool
+		wantOK  bool
+	}{
+		{"no tests to run", []string{
+			"testing: warning: no tests to run",
+			"PASS",
+			"ok github.com/irfan/orion/internal/core 0.001s [no tests to run]",
+		}, "0", false, false},
+		{"golden passes", []string{
+			"=== RUN TestGoldenSet",
+			"--- PASS: TestGoldenSet (0.12s)",
+			"PASS",
+			"ok github.com/irfan/orion/internal/core 0.123s",
+		}, "0", false, true},
+		{"golden skips", []string{
+			"=== RUN TestGoldenSet",
+			"--- SKIP: TestGoldenSet (0.00s)",
+			"PASS",
+			"ok github.com/irfan/orion/internal/core 0.001s",
+		}, "0", false, false},
+		{"subtest pass only", []string{
+			"    --- PASS: TestGoldenSet/case-one (0.01s)",
+			"PASS",
+			"ok github.com/irfan/orion/internal/core 0.001s",
+		}, "0", false, false},
+		{"golden fails", []string{
+			"=== RUN TestGoldenSet",
+			"--- FAIL: TestGoldenSet (0.12s)",
+			"FAIL",
+		}, "1", false, false},
+		{"pass print fails", []string{
+			"--- PASS: TestGoldenSet (0.12s)",
+			"PASS",
+		}, "0", true, false},
+	} {
+		dir := t.TempDir()
+		makefile := filepath.Join(dir, "Makefile")
+		if err := os.WriteFile(makefile, raw, 0o644); err != nil {
+			t.Fatalf("%s: copy Makefile: %v", tc.name, err)
+		}
+		var stub strings.Builder
+		stub.WriteString("#!/bin/sh\n")
+		stub.WriteString("if [ \"$1\" = version ]; then echo \"go version go1.27.4 linux/amd64\"; exit 0; fi\n")
+		for _, line := range tc.lines {
+			stub.WriteString("printf '%s\\n' '" + line + "'\n")
+		}
+		stub.WriteString("exit " + tc.exit + "\n")
+		stubPath := filepath.Join(dir, "go-stub")
+		if err := os.WriteFile(stubPath, []byte(stub.String()), 0o755); err != nil {
+			t.Fatalf("%s: write stub go: %v", tc.name, err)
+		}
+		cmd := exec.Command("make", "-f", makefile, "GO="+stubPath, "golden")
+		cmd.Dir = dir
+		if tc.catFail {
+			if err := os.WriteFile(filepath.Join(dir, "cat"), []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+				t.Fatalf("%s: write stub cat: %v", tc.name, err)
+			}
+			cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"))
+		}
+		outBytes, runErr := cmd.CombinedOutput()
+		code := 0
+		if runErr != nil {
+			if exitErr, ok := runErr.(*exec.ExitError); ok {
+				code = exitErr.ExitCode()
+			} else {
+				t.Fatalf("%s: run make golden: %v", tc.name, runErr)
+			}
+		}
+		if tc.wantOK && code != 0 {
+			t.Errorf("%s: make golden exit %d, want 0:\n%s", tc.name, code, outBytes)
+		}
+		if !tc.wantOK && code == 0 {
+			t.Errorf("%s: make golden exit 0, want nonzero (zero/skipped/unshown golden run counted green) (P0 makegolden778):\n%s", tc.name, outBytes)
+		}
+	}
+}
