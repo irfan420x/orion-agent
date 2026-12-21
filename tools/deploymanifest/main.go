@@ -329,24 +329,113 @@ func readManifest(path string) ([]byte, error) {
 // pathological brackets.
 const maxManifestDepth = 32
 
-// refuseDuplicateManifestKeys token-walks the untrusted
-// manifest JSON and refuses any object - top level or file
-// entry - whose keys repeat under case-insensitive
-// normalization (depkeys744). A bare json.Unmarshal resolves
+// checkManifestKeys token-walks the untrusted manifest JSON
+// and refuses any object - top level or file entry - whose
+// keys repeat under case-insensitive normalization
+// (depkeys744) or fall outside the exact key set create
+// emits (depfield761). A bare json.Unmarshal resolves
 // duplicate keys last-wins and binds case-insensitively, so
 // {"sha":A,"files":[pair],"sha":B,"files":[one]} verified
 // green against B/one while the manifest on its face binds
 // A/pair, and {"sha":A,"SHA":B} resolved to B - the
 // depname723/depzero741/depdup739 guards all ran on the
-// overwritten value. Create emits each key once in exact
-// case, so a repeat is a weakened/hand-written manifest with
-// two interpretations, never deploy truth (the invdup742
+// overwritten value. Unmarshal also ignores unknown fields,
+// so {"sha":A,"files":[pair],"files2":[one]} or an entry
+// carrying "path":"/elsewhere" verified green while the
+// face claims were never checked, and a lone case-variant
+// {"SHA":A,"Files":[...]} bound through case-insensitive
+// matching in a form create never emits. Create emits each
+// key once, in exact case, from {sha, files} at the top
+// level and {name, size, sha256} per entry, so anything
+// else is a weakened/hand-written manifest with two
+// interpretations, never deploy truth (the invdup742
 // class). Malformed JSON returns nil here: the Unmarshal
 // right after reports the syntax error with its existing
 // message.
-func refuseDuplicateManifestKeys(data []byte) error {
+func checkManifestKeys(data []byte) error {
 	dec := json.NewDecoder(bytes.NewReader(data))
-	return scanManifestValue(dec, 0)
+	tok, err := dec.Token()
+	if err != nil {
+		return nil // malformed: Unmarshal reports it
+	}
+	if delim, ok := tok.(json.Delim); !ok || delim != '{' {
+		return nil // wrong shape: Unmarshal reports it
+	}
+	return scanManifestObject(dec, manifestTopKeys, true)
+}
+
+var (
+	manifestTopKeys   = map[string]bool{"sha": true, "files": true}
+	manifestEntryKeys = map[string]bool{"name": true, "size": true, "sha256": true}
+)
+
+// scanManifestObject walks one manifest object whose opening
+// brace is already consumed, refusing duplicate (under
+// case-insensitive normalization) and unknown/case-variant
+// keys. The top-level "files" value is walked as entries so
+// entry keys get the entry key set; every other value is
+// skipped generically (a wrong-shaped value is Unmarshal's
+// error to report, but duplicate keys inside it still
+// refuse here).
+func scanManifestObject(dec *json.Decoder, allowed map[string]bool, top bool) error {
+	seen := map[string]bool{}
+	for dec.More() {
+		ktok, err := dec.Token()
+		if err != nil {
+			return nil
+		}
+		key, ok := ktok.(string)
+		if !ok {
+			return nil
+		}
+		norm := strings.ToLower(key)
+		if seen[norm] {
+			return fmt.Errorf("duplicate manifest key %q; refusing a manifest with two interpretations", key)
+		}
+		seen[norm] = true
+		if !allowed[key] {
+			return fmt.Errorf("unknown manifest key %q; refusing a manifest create never emits", key)
+		}
+		if top && key == "files" {
+			err = scanManifestFiles(dec)
+		} else {
+			err = scanManifestValue(dec, 1)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	_, _ = dec.Token() // consume closing brace
+	return nil
+}
+
+// scanManifestFiles walks the top-level "files" value: an
+// array whose object elements are entries checked against
+// the entry key set. A non-array value or non-object element
+// is skipped generically for Unmarshal to report.
+func scanManifestFiles(dec *json.Decoder) error {
+	tok, err := dec.Token()
+	if err != nil {
+		return nil
+	}
+	if delim, ok := tok.(json.Delim); !ok || delim != '[' {
+		return scanManifestRest(dec, tok, 1)
+	}
+	for dec.More() {
+		etok, err := dec.Token()
+		if err != nil {
+			return nil
+		}
+		if delim, ok := etok.(json.Delim); ok && delim == '{' {
+			if err := scanManifestObject(dec, manifestEntryKeys, false); err != nil {
+				return err
+			}
+		} else if err := scanManifestRest(dec, etok, 2); err != nil {
+			return err
+		}
+	}
+	_, _ = dec.Token() // consume closing bracket
+	return nil
 }
 
 func scanManifestValue(dec *json.Decoder, depth int) error {
@@ -356,6 +445,16 @@ func scanManifestValue(dec *json.Decoder, depth int) error {
 	tok, err := dec.Token()
 	if err != nil {
 		return nil // malformed: Unmarshal reports it
+	}
+	return scanManifestRest(dec, tok, depth)
+}
+
+// scanManifestRest skips the remainder of a value whose first
+// token is already consumed, still refusing duplicate keys
+// in any nested object.
+func scanManifestRest(dec *json.Decoder, tok json.Token, depth int) error {
+	if depth > maxManifestDepth {
+		return fmt.Errorf("manifest nesting over %d deep; refusing it", maxManifestDepth)
 	}
 	delim, ok := tok.(json.Delim)
 	if !ok {
@@ -623,7 +722,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stderr, "verify:", err)
 			return 2
 		}
-		if err := refuseDuplicateManifestKeys(data); err != nil {
+		if err := checkManifestKeys(data); err != nil {
 			fmt.Fprintln(stderr, "verify:", err)
 			return 2
 		}

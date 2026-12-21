@@ -809,3 +809,68 @@ func TestWriteManifestVerifiesFdBeforeTruncating(t *testing.T) {
 		t.Errorf("new manifest = %q err %v", got, err)
 	}
 }
+
+// depfield761: verify decoded the untrusted manifest with bare
+// json.Unmarshal after the depkeys744 duplicate walk, and
+// Unmarshal ignores unknown fields and binds keys
+// case-insensitively. A hand-written manifest whose face carries
+// binding claims create never emits — a second file list under
+// "files2", an entry "path" pointing elsewhere, case-variant
+// "SHA"/"Name" keys — verified exit 0 while those face claims
+// were never checked: the depkeys744 face-vs-checked divergence,
+// unknown-field half.
+func TestVerifyRefusesUnknownManifestKeys(t *testing.T) {
+	dir := t.TempDir()
+	d := writeFile(t, dir, "oriond.prev-"+testSHA, "daemon-bytes")
+	c := writeFile(t, dir, "orion.prev-"+testSHA, "cli-bytes")
+	m, err := createManifest(testSHA, []string{d, c})
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry := func(e FileEntry) string {
+		return fmt.Sprintf(`{"name":%q,"size":%d,"sha256":%q}`, e.Name, e.Size, e.SHA256)
+	}
+	cli, daemon := entry(m.Files[0]), entry(m.Files[1])
+	otherSHA := strings.Repeat("a", 40)
+
+	cases := map[string]string{
+		// Face binds a second pair at otherSHA under a key
+		// create never emits; only sha/files are checked.
+		"unknown top-level files2 key": fmt.Sprintf(
+			`{"sha":%q,"files":[%s,%s],"files2":[%s],"commit":%q}`,
+			testSHA, cli, daemon, daemon, otherSHA),
+		// Case-variant single keys bind through Unmarshal's
+		// case-insensitive matching, not the create form.
+		"case-variant top-level keys": fmt.Sprintf(
+			`{"SHA":%q,"Files":[%s,%s]}`, testSHA, cli, daemon),
+		// Entry face claims a path outside -dir; the name
+		// is what gets digested.
+		"unknown entry path key": fmt.Sprintf(
+			`{"sha":%q,"files":[%s,{"name":%q,"size":%d,"sha256":%q,"path":"/etc/passwd"}]}`,
+			testSHA, cli, m.Files[1].Name, m.Files[1].Size, m.Files[1].SHA256),
+		"case-variant entry keys": fmt.Sprintf(
+			`{"sha":%q,"files":[%s,{"Name":%q,"Size":%d,"SHA256":%q}]}`,
+			testSHA, cli, m.Files[1].Name, m.Files[1].Size, m.Files[1].SHA256),
+	}
+	for name, body := range cases {
+		man := writeFile(t, dir, "FIELD.manifest", body)
+		var stdout, stderr bytes.Buffer
+		code := run([]string{"verify", "-manifest", man, "-dir", dir, "-sha", testSHA}, &stdout, &stderr)
+		if code != 2 || !strings.Contains(stderr.String(), "key") {
+			t.Errorf("%s: verify exit %d stdout %q stderr %q, want exit 2 refusing the unknown key",
+				name, code, stdout.String(), stderr.String())
+		}
+	}
+
+	// A manifest create itself wrote still verifies.
+	man := filepath.Join(dir, "PREV.manifest")
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"create", "-sha", testSHA, "-out", man, d, c}, &stdout, &stderr); code != 0 {
+		t.Fatalf("create exit %d stderr %s", code, stderr.String())
+	}
+	stdout.Reset()
+	stderr.Reset()
+	if code := run([]string{"verify", "-manifest", man, "-dir", dir, "-sha", testSHA}, &stdout, &stderr); code != 0 {
+		t.Fatalf("clean manifest verify exit %d stderr %s", code, stderr.String())
+	}
+}
