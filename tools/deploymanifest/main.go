@@ -48,7 +48,11 @@
 // `verify -manifest M <sha>` ran with no expected-SHA check
 // and `verify -manifest M <dir>` checked "." instead of the
 // named directory, both exiting 0 "verified" for a weaker
-// question than the operator asked). Exit status is 1 on a verification
+// question than the operator asked; depempty749: verify also
+// refuses an explicitly empty -sha/-dir instead of reading it
+// as "not given" — `-sha ""` (unset script variable) ran with
+// no expected-SHA check and `-dir ""` digested the pair in the
+// current directory, both exit 0 "verified"). Exit status is 1 on a verification
 // failure, 2 on usage/input errors, 0 only when every named
 // file matches.
 package main
@@ -483,6 +487,25 @@ func run(args []string, stdout, stderr io.Writer) int {
 		// by design).
 		if fs.NArg() > 0 {
 			fmt.Fprintf(stderr, "verify: unexpected argument %q (want -manifest/-dir/-sha flags only)\n", fs.Arg(0))
+			return 2
+		}
+		// depempty749: an explicitly empty -sha/-dir is not
+		// "not given". `-sha ""` (unset EXPECTED in a deploy
+		// script) read as no expected-SHA check and `-dir ""`
+		// (unset BIN_DIR) digested the pair in the current
+		// directory (filepath.Join("", name) == name) — both
+		// exit 0 "verified" for a weaker question than the
+		// operator asked, the deparg747 class. Visit
+		// distinguishes given-empty from omitted: omitted
+		// -sha stays optional, omitted -dir stays ".".
+		emptyFlag := ""
+		fs.Visit(func(f *flag.Flag) {
+			if (f.Name == "sha" && *sha == "") || (f.Name == "dir" && *dir == "") {
+				emptyFlag = f.Name
+			}
+		})
+		if emptyFlag != "" {
+			fmt.Fprintf(stderr, "verify: -%s is empty (unset variable?); refusing to verify a weaker question\n", emptyFlag)
 			return 2
 		}
 		if *man == "" {

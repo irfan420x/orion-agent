@@ -604,3 +604,48 @@ func TestVerifyRefusesPositionalArgs(t *testing.T) {
 		t.Fatalf("flag-form verify exit %d stderr %s", code, stderr.String())
 	}
 }
+
+// depempty749: verify treated an explicitly empty flag value as
+// "not given" and silently weakened the check — `-sha ""` (unset
+// EXPECTED in a deploy script) ran with no expected-SHA check and
+// `-dir ""` (unset BIN_DIR) digested the pair in the current
+// directory (filepath.Join("", name) == name), both exiting 0
+// "verified" for a weaker question than the operator asked, the
+// deparg747 class. Omitted -sha stays optional and omitted -dir
+// stays "."; given-but-empty is a usage error.
+func TestVerifyRefusesEmptySHAOrDirFlag(t *testing.T) {
+	dir := t.TempDir()
+	d := writeFile(t, dir, "oriond.prev-"+testSHA, "daemon-bytes")
+	c := writeFile(t, dir, "orion.prev-"+testSHA, "cli-bytes")
+	man := filepath.Join(dir, "PREV.manifest")
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"create", "-sha", testSHA, "-out", man, d, c}, &stdout, &stderr); code != 0 {
+		t.Fatalf("create exit %d stderr %s", code, stderr.String())
+	}
+	// cwd holds the matching pair, so pre-fix `-dir ""` verifies
+	// green against cwd instead of refusing.
+	t.Chdir(dir)
+	for name, args := range map[string][]string{
+		"empty sha": {"verify", "-manifest", man, "-dir", dir, "-sha", ""},
+		"empty dir": {"verify", "-manifest", man, "-dir", "", "-sha", testSHA},
+	} {
+		stdout.Reset()
+		stderr.Reset()
+		code := run(args, &stdout, &stderr)
+		if code != 2 || !strings.Contains(stderr.String(), "empty") {
+			t.Errorf("%s: verify exit %d stdout %q stderr %q, want exit 2 refusing the empty flag value",
+				name, code, stdout.String(), stderr.String())
+		}
+	}
+	// Omitted -sha (optional) and the full flag form still verify.
+	for name, args := range map[string][]string{
+		"omitted sha": {"verify", "-manifest", man, "-dir", dir},
+		"full form":   {"verify", "-manifest", man, "-dir", dir, "-sha", testSHA},
+	} {
+		stdout.Reset()
+		stderr.Reset()
+		if code := run(args, &stdout, &stderr); code != 0 {
+			t.Errorf("%s: verify exit %d stderr %s, want 0", name, code, stderr.String())
+		}
+	}
+}
