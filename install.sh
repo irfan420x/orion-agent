@@ -101,12 +101,25 @@ fi
 
 # Build info for `orion version`. Outside a git checkout the commit
 # is "unknown" and version.String() leaves it out.
+# P0 (instldprov813, makeldprov812 install.sh-mirror residual):
+# these captures feed the -ldflags string below and were
+# unvalidated — a wrapper git/date exiting 0 with garbage or
+# space-bearing output injected extra -X flags (forged
+# Version/Commit) and fake provenance while the install stayed
+# green. Each capture is now exact-shape-or-unknown/empty:
+# COMMIT is the git rev-parse --short shape (7-40 lower-hex) or
+# unknown, BUILD_DATE is exact YYYY-MM-DDTHH:MM:SSZ or unknown,
+# TAG_VERSION is a release version shape or empty (no -X, source
+# default). Genuine values byte-identical.
+# install_ldprov813_test.go guards all three captures.
 if command -v git >/dev/null 2>&1 && COMMIT="$(git -C "$REPO_ROOT" rev-parse --short HEAD 2>/dev/null)"; then
 	:
 else
 	COMMIT="unknown"
 fi
-BUILD_DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+[[ $COMMIT =~ ^[0-9a-f]{7,40}$ ]] || COMMIT="unknown"
+BUILD_DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ 2>/dev/null)" || BUILD_DATE=""
+[[ $BUILD_DATE =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] || BUILD_DATE="unknown"
 # Version from the exact-match tag (v0.2.0-rc11 -> 0.2.0-rc11). On an
 # untagged commit TAG_VERSION is empty and Version is left at its
 # source default (see internal/version/version.go), so the installed
@@ -115,6 +128,7 @@ TAG_VERSION=""
 if command -v git >/dev/null 2>&1; then
 	TAG_VERSION="$(git -C "$REPO_ROOT" describe --tags --exact-match 2>/dev/null | sed -E 's/^v//')" || TAG_VERSION=""
 fi
+[[ $TAG_VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || TAG_VERSION=""
 LDFLAGS="-X github.com/irfan/orion/internal/version.Commit=${COMMIT} -X github.com/irfan/orion/internal/version.BuildDate=${BUILD_DATE}"
 if [ -n "$TAG_VERSION" ]; then
 	LDFLAGS="$LDFLAGS -X github.com/irfan/orion/internal/version.Version=${TAG_VERSION}"
