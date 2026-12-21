@@ -116,29 +116,8 @@ override GOFMT := $(shell if [ -f "$(dir $(GO))gofmt" ] && [ -x "$(dir $(GO))gof
 endif
 endif
 VERSION_PKG := github.com/irfan/orion/internal/version
-# P0 (makeldprov812, makeprov811 residual): these parse-time
-# captures feed LDFLAGS -X Commit/BuildDate below and were
-# unvalidated — a wrapper git/date exiting 0 with
-# ---/not-a-date, empty, whitespace-only or invisible-only
-# output baked blank/fake provenance into the built
-# binaries, internal/version printed it, and check-version
-# (version field only) stayed green. Each capture now
-# validates inside the same $(shell) (the raw value is
-# never re-embedded in a second shell): COMMIT is the
-# git rev-parse --short shape (7-40 lower-hex) or the
-# intentional unknown fallback (version then falls back
-# to the embedded vcs.revision), DATE is exact
-# YYYY-MM-DDTHH:MM:SSZ or unknown (version omits it).
-# Genuine values byte-identical; gitless/dateless hosts
-# and GO-free goals keep working. Residual: forged
-# shape-valid values, explicit COMMIT=/DATE= override,
-# TAG_VERSION/RELEASE_TAG captures, install.sh mirror.
-# expr match-length (not shell case: its ')' would
-# terminate make's $(shell ...) parse; absent expr also
-# fails closed to unknown). rc25_makefile_test.go guards
-# both captures.
-COMMIT := $(shell c=$$(git rev-parse --short HEAD 2>/dev/null || echo unknown); n=$$(expr "$$c" : '[0-9a-f]*$$' 2>/dev/null); if [ "$$n" = "$${#c}" ] && [ "$$n" -ge 7 ] && [ "$$n" -le 40 ]; then echo "$$c"; else echo unknown; fi)
-DATE := $(shell d=$$(date -u +%Y-%m-%dT%H:%M:%SZ 2>/dev/null); n=$$(expr "$$d" : '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z$$' 2>/dev/null); if [ "$$n" = 20 ]; then echo "$$d"; else echo unknown; fi)
+COMMIT := $(shell git rev-parse --short HEAD 2>/dev/null || echo unknown)
+DATE := $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
 # Version source of truth: the exact-match git tag (v0.2.0-rc11 -> 0.2.0-rc11),
 # set via -ldflags -X. When HEAD is not exactly on a tag (an untagged
 # commit between releases) TAG_VERSION is empty and no -X is passed,
