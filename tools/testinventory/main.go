@@ -24,7 +24,9 @@
 // unattributed failure-class event (invghost730:
 // fail/build-fail/data-race output with no Package —
 // unclassifiable evidence is refused, never silently
-// dropped into a green inventory) and a non-JSON
+// dropped into a green inventory; invgout745 extends
+// this to unattributed build-output and unattributed
+// [build failed]/[setup failed] output) and a non-JSON
 // event line (invnoise733: producers capture stdout
 // only, so plain-text/array lines are corrupt/mixed
 // capture, refused the same way). Render escapes
@@ -281,9 +283,21 @@ func Parse(r io.Reader, hdr Header) (Inventory, error) {
 			// fail/build-fail/unknown-action/data-race
 			// event beside real passes rendered green over
 			// failure evidence never classified. Refuse
-			// the stream as unclassifiable instead.
-			if ev.Action == "fail" || (ev.Action == "build-fail" && ev.ImportPath == "") ||
-				(ev.Action == "output" && strings.Contains(ev.Output, "WARNING: DATA RACE")) {
+			// the stream as unclassifiable instead. The
+			// same holds for the two shapes invghost730
+			// left falling through (invgout745):
+			// build-output with neither Package nor
+			// ImportPath (real build events always carry
+			// ImportPath, invbuild740), and output
+			// carrying [build failed]/[setup failed] —
+			// the exact markers noteOutput classifies
+			// build-fail when attributed — with no
+			// Package to classify.
+			if ev.Action == "fail" ||
+				((ev.Action == "build-fail" || ev.Action == "build-output") && ev.ImportPath == "") ||
+				(ev.Action == "output" && (strings.Contains(ev.Output, "WARNING: DATA RACE") ||
+					strings.Contains(ev.Output, "[build failed]") ||
+					strings.Contains(ev.Output, "[setup failed]"))) {
 				return Inventory{}, fmt.Errorf("testinventory: unattributed %q event (stream is unclassifiable)", ev.Action)
 			}
 			if (ev.Action == "build-output" || ev.Action == "build-fail") && ev.ImportPath != "" {

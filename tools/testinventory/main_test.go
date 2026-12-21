@@ -741,3 +741,41 @@ func TestDuplicateEventKeysAreRefused(t *testing.T) {
 		t.Errorf("unique-key stream: passed=%d HasFailures=%v, want 1/false", inv.PassedTests(), inv.HasFailures())
 	}
 }
+
+// invgout745: invghost730 refused unattributed fail /
+// build-fail / data-race events, but two failure-class shapes
+// still fell through the Package=="" branch and were dropped:
+// build-output with neither Package nor ImportPath (real
+// build events always carry ImportPath, invbuild740), and
+// output carrying [build failed] / [setup failed] with no
+// Package — the exact markers noteOutput classifies
+// build-fail when attributed. Beside real passes both
+// rendered a SHA-bound green inventory over a build failure
+// never classified. Refuse the stream as unclassifiable;
+// ImportPath-attributed build events, test-attributed output
+// quoting the markers (invattr719) and ghost pass semantics
+// (invpkg722) stay unchanged.
+func TestUnattributedBuildOutputIsNotSilentlyDropped(t *testing.T) {
+	hdr := Header{SHA: "3b0f91198084b3ab2eefb083621ae2c4fe96f39b", Compiler: "go1.27.4", Platform: "linux/amd64"}
+	good := "{\"Action\":\"pass\",\"Package\":\"example.com/a\",\"Test\":\"TestAlpha\",\"Elapsed\":0.01}\n" +
+		"{\"Action\":\"pass\",\"Package\":\"example.com/a\",\"Elapsed\":0.02}\n"
+	for name, bad := range map[string]string{
+		"ghost build-output": "{\"Action\":\"build-output\",\"Output\":\"./c.go:3:1: undefined: nope\\n\"}\n",
+		"ghost build failed": "{\"Action\":\"output\",\"Output\":\"FAIL\\texample.com/b [build failed]\\n\"}\n",
+		"ghost setup failed": "{\"Action\":\"output\",\"Output\":\"FAIL\\texample.com/b [setup failed]\\n\"}\n",
+	} {
+		if _, err := Parse(strings.NewReader(good+bad), hdr); err == nil {
+			t.Errorf("%s beside real pass: Parse error = nil, want refusal (unattributed build-failure evidence must not be silently dropped into a green inventory)", name)
+		}
+	}
+	// invattr719 preserved: a passing test quoting the marker
+	// in its own output does not refuse or redden the stream.
+	quoted := "{\"Action\":\"output\",\"Package\":\"example.com/a\",\"Test\":\"TestAlpha\",\"Output\":\"quoting [build failed] here\\n\"}\n"
+	inv, err := Parse(strings.NewReader(good+quoted), hdr)
+	if err != nil {
+		t.Fatalf("test-quoted marker: Parse: %v", err)
+	}
+	if inv.PassedTests() != 1 || inv.HasFailures() {
+		t.Errorf("test-quoted marker: passed=%d HasFailures=%v, want 1/false", inv.PassedTests(), inv.HasFailures())
+	}
+}
