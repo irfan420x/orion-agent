@@ -170,6 +170,25 @@ override VERSION_PKG := github.com/irfan/orion/internal/version
 override GOFLAGS :=
 override GOENV := off
 export GOFLAGS GOENV
+# P0 (maketarget840, gotoolchain838 class): the pins above
+# still left the build target itself to the environment.
+# Probe on main a17f3ec0 (x86_64): GOARCH=arm64 make build
+# exited 0 green producing an aarch64 orion/oriond/
+# orion-seccomp triple that cannot execute on the host
+# (exec format error) — a deploy pair certified by a green
+# gate, dead on arrival; vet/test legs reshape to the
+# foreign arch's build tags likewise. GOOS=windows is
+# red/by-design (syscall constants undefined), linux cross
+# is the false-green shape. Pin both empty, exported
+# (empty resolves to the native target; GOENV=off above
+# closes the GOENV-file source), so env and command-line
+# make GOOS=/GOARCH= are neutralised for every recipe.
+# Residual: install.sh + ci.yml mirrors; direct
+# cross-compile outside make (operator seam, unchanged).
+# rc25_makefile_test.go guards every source.
+override GOOS :=
+override GOARCH :=
+export GOOS GOARCH
 # P0 (makeldprov812, makeprov811 residual): these parse-time
 # captures feed LDFLAGS -X Commit/BuildDate below and were
 # unvalidated — a wrapper git/date exiting 0 with

@@ -3270,3 +3270,89 @@ func TestMakefileCheckBinNeverFalseGreen(t *testing.T) {
 		})
 	}
 }
+
+// P0 (maketarget840, gotoolchain838 class): GOFLAGS/GOENV/
+// GOTOOLCHAIN/GOWORK are pinned, but GOOS/GOARCH still
+// reached the go tool. Probe on main a17f3ec0 (x86_64, real
+// go1.27.4): GOARCH=arm64 make build exited 0 green while
+// producing an aarch64 orion/oriond/orion-seccomp triple
+// that cannot execute on the host (exec format error,
+// exit 126) — a deploy pair certified by a green gate,
+// dead on arrival; vet/test legs likewise reshape to the
+// foreign arch's build tags. GOOS=windows is red/by-design
+// (syscall constants undefined). The Makefile now pins
+// override GOOS/GOARCH empty, exported (empty resolves to
+// the native target, go env verified; GOENV=off already
+// pinned), neutralising env and command-line make
+// GOOS=/GOARCH= for every recipe. Residual: install.sh +
+// ci.yml mirrors; direct cross-compile outside make
+// (operator seam, unchanged).
+func TestMakefileGoosGoarchNeverFalseGreen(t *testing.T) {
+	repoRoot := installTestRepoRoot(t)
+	raw, err := os.ReadFile(filepath.Join(repoRoot, "Makefile"))
+	if err != nil {
+		t.Fatalf("read Makefile: %v", err)
+	}
+	setup := func(t *testing.T) (string, string) {
+		t.Helper()
+		dir := t.TempDir()
+		if err := os.Chmod(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		makefile := filepath.Join(dir, "Makefile")
+		if err := os.WriteFile(makefile, raw, 0o644); err != nil {
+			t.Fatalf("copy Makefile: %v", err)
+		}
+		if err := os.MkdirAll(filepath.Join(dir, "internal", "version"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "internal", "version", "version.go"), []byte("package version\n\nvar Version = \"0.2.0-rc25\"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		gitStub := "#!/bin/sh\ncase \"$1\" in\nrev-parse) echo d85f458a ;;\n*) exit 1 ;;\nesac\nexit 0\n"
+		if err := os.WriteFile(filepath.Join(dir, "git"), []byte(gitStub), 0o755); err != nil {
+			t.Fatalf("write stub git: %v", err)
+		}
+		return dir, makefile
+	}
+	// probe840 prints the recipe-shell GOOS/GOARCH the go
+	// tool would inherit; want is the hermetic pair (empty =
+	// native target) in every case.
+	const probe = `probe840:;@echo "GOOS=[$${GOOS-unset}] GOARCH=[$${GOARCH-unset}]"`
+	const want = "GOOS=[] GOARCH=[]\n"
+	for _, tc := range []struct {
+		name string
+		env  []string
+		args []string
+	}{
+		{"clean env hermetic", nil, nil},
+		{"env GOARCH forged cross", []string{"GOARCH=arm64"}, nil},
+		{"env GOOS GOARCH forged cross", []string{"GOOS=windows", "GOARCH=arm64"}, nil},
+		{"command-line GOOS GOARCH forged", nil,
+			[]string{"GOOS=windows", "GOARCH=arm64"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir, makefile := setup(t)
+			args := append([]string{"-f", makefile, "--eval", probe}, tc.args...)
+			args = append(args, "probe840")
+			cmd := exec.Command("make", args...)
+			cmd.Dir = dir
+			env := []string{"PATH=" + dir + ":" + os.Getenv("PATH"), "HOME=" + dir}
+			for _, e := range os.Environ() {
+				if strings.HasPrefix(e, "GOOS=") || strings.HasPrefix(e, "GOARCH=") ||
+					strings.HasPrefix(e, "PATH=") || strings.HasPrefix(e, "HOME=") {
+					continue
+				}
+				env = append(env, e)
+			}
+			cmd.Env = append(env, tc.env...)
+			out, runErr := cmd.CombinedOutput()
+			if runErr != nil {
+				t.Fatalf("make probe840: %v\n%s", runErr, out)
+			}
+			if string(out) != want {
+				t.Errorf("recipe env %q, want %q, forged GOOS/GOARCH reaches go tool green (P0 maketarget840)", out, want)
+			}
+		})
+	}
+}
