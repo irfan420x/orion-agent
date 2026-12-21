@@ -24,7 +24,10 @@
 // unattributed failure-class event (invghost730:
 // fail/build-fail/data-race output with no Package —
 // unclassifiable evidence is refused, never silently
-// dropped into a green inventory). The inventory
+// dropped into a green inventory) and a non-JSON
+// event line (invnoise733: producers capture stdout
+// only, so plain-text/array lines are corrupt/mixed
+// capture, refused the same way). The inventory
 // is always printed before exiting so CI can publish it either way.
 package main
 
@@ -163,8 +166,26 @@ func Parse(r io.Reader, hdr Header) (Inventory, error) {
 	sc.Buffer(make([]byte, 0, 64*1024), 16*1024*1024)
 	for sc.Scan() {
 		line := strings.TrimSpace(sc.Text())
-		if line == "" || line[0] != '{' {
-			continue // tolerate non-JSON noise around the stream
+		if line == "" {
+			continue // blank lines carry no evidence either way
+		}
+		if line[0] != '{' {
+			// Non-JSON lines are unclassified evidence
+			// (invnoise733): every producer redirects
+			// stdout only and `go test -json` stdout is
+			// pure event JSON (build errors arrive as
+			// build-output/build-fail events, test output
+			// is wrapped in output events), so a plain
+			// text or JSON-array line means a corrupt/
+			// mixed capture (merged stderr, partial
+			// write, foreign output appended). Skipping
+			// it beside real passes rendered a SHA-bound
+			// green inventory over evidence never
+			// classified — the invact728/invghost730
+			// shape. Refuse the stream; the caller's
+			// render-failure fallback publishes it as
+			// unclassified (ciinvfail714).
+			return Inventory{}, fmt.Errorf("testinventory: non-JSON event line %q (stream is unclassifiable)", truncate(line, 80))
 		}
 		var ev event
 		if err := json.Unmarshal([]byte(line), &ev); err != nil {

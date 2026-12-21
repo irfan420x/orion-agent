@@ -117,15 +117,14 @@ func TestParseInventoryClassifiesEveryOutcome(t *testing.T) {
 }
 
 // invempty711: an inventory built from no evidence must never
-// read green. Empty, noise-only and all-no-tests streams have
+// read green. Empty and all-no-tests streams have
 // zero executed tests; RELEASE.md P0.1 forbids counting skipped
 // checks as passed, and invtruth705 already made a truncated
 // (unknown) package fail. Zero packages is the same class.
 func TestEmptyInventoryIsNeverGreen(t *testing.T) {
 	hdr := Header{SHA: "b9c6ebdeaade7feffc26a4829fc49715266b152b", Compiler: "go1.27.4", Platform: "linux/amd64"}
 	cases := map[string]string{
-		"empty":      "",
-		"noise only": "go: downloading example.com/dep\nnot json\n",
+		"empty": "",
 		"all no-tests": "{\"Action\":\"output\",\"Package\":\"example.com/d\",\"Output\":\"?   \\texample.com/d\\t[no test files]\\n\"}\n" +
 			"{\"Action\":\"skip\",\"Package\":\"example.com/d\",\"Elapsed\":0}\n",
 	}
@@ -493,5 +492,39 @@ func TestUnattributedFailureIsNotSilentlyDropped(t *testing.T) {
 	}
 	if inv.PassedTests() != 1 || len(inv.Packages) != 1 || inv.HasFailures() {
 		t.Errorf("ghost pass beside real pass: passed=%d packages=%d HasFailures=%v, want 1/1/false", inv.PassedTests(), len(inv.Packages), inv.HasFailures())
+	}
+}
+
+// invnoise733: Parse tolerated non-JSON lines ("noise around
+// the stream"), but every producer redirects stdout only and
+// `go test -json` stdout is pure event JSON, so a non-empty
+// non-object line is corrupt/mixed capture evidence. Beside a
+// real pass it was silently dropped and the SHA-bound
+// inventory rendered green — the invact728/invghost730
+// unclassifiable-evidence shape. Refuse the stream instead;
+// blank lines stay tolerated.
+func TestNonJSONEventLineIsRefused(t *testing.T) {
+	hdr := Header{SHA: "d3335b4db1b95f370488124aabc78ce7fba30f01", Compiler: "go1.27.4", Platform: "linux/amd64"}
+	good := "{\"Action\":\"pass\",\"Package\":\"example.com/a\",\"Test\":\"TestAlpha\",\"Elapsed\":0.01}\n" +
+		"{\"Action\":\"pass\",\"Package\":\"example.com/a\",\"Elapsed\":0.02}\n"
+	for name, bad := range map[string]string{
+		"merged stderr":   "go: downloading example.com/dep\n",
+		"plain text":      "FAIL example.com/b 0.02s\n",
+		"json array line": "[{\"Action\":\"fail\",\"Package\":\"example.com/b\"}]\n",
+		"json string":     "\"fail\"\n",
+	} {
+		if _, err := Parse(strings.NewReader(good+bad), hdr); err == nil {
+			t.Errorf("%s beside real pass: Parse error = nil, want refusal (unclassifiable line must not be silently dropped into a green inventory)", name)
+		}
+		if _, err := Parse(strings.NewReader(bad), hdr); err == nil {
+			t.Errorf("%s only: Parse error = nil, want refusal (noise-only stream is unclassifiable, never green)", name)
+		}
+	}
+	inv, err := Parse(strings.NewReader("\n"+good+"\n"), hdr)
+	if err != nil {
+		t.Fatalf("blank lines beside real pass: Parse: %v", err)
+	}
+	if inv.PassedTests() != 1 || inv.HasFailures() {
+		t.Errorf("blank lines beside real pass: passed=%d HasFailures=%v, want 1/false", inv.PassedTests(), inv.HasFailures())
 	}
 }
