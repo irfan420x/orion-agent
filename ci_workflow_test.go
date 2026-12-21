@@ -124,6 +124,19 @@
 // the gate. Gate commands and scope unchanged: gofmt -l . (any
 // listed file, or a gofmt error, fails), go vet ./...,
 // go build ./..., mandatory independent jobs.
+//
+// P0 (ciinvfail714): testinventory exit 2 (bad/oversized event
+// line, unreadable events, go run build failure) writes only to
+// stderr, so the stdout redirect left an EMPTY inventory that
+// was published to the summary and uploaded as the SHA-named
+// artifact, with inv_status discarded on a red suite — blank
+// retained evidence exactly when classification matters
+// (RELEASE.md P0.1). The test/race steps now capture inventory
+// stderr and, when the rendered inventory is empty, write a
+// fallback SHA-bound inventory (commit, toolchain, UTC time,
+// suite/race + inventory exit statuses, inventory error text,
+// never raw events) before publishing. Exit semantics and gate
+// commands unchanged.
 package orion_test
 
 import (
@@ -202,8 +215,25 @@ func TestCIWorkflow(t *testing.T) {
 			"          set +e\n" +
 			"          go test -timeout 20m -shuffle=on -count=1 -json ./... > test-events.json\n" +
 			"          status=$?\n" +
-			"          go run ./tools/testinventory -sha \"$GITHUB_SHA\" test-events.json > test-inventory.md\n" +
+			"          go run ./tools/testinventory -sha \"$GITHUB_SHA\" test-events.json > test-inventory.md 2> test-inventory.err\n" +
 			"          inv_status=$?\n" +
+			"          if [ ! -s test-inventory.md ]; then\n" +
+			"            {\n" +
+			"              echo \"# test failure inventory (render failed)\"\n" +
+			"              echo\n" +
+			"              echo \"- commit: $GITHUB_SHA\"\n" +
+			"              echo \"- toolchain: $(go version)\"\n" +
+			"              echo \"- checked (UTC): $(date -u +%Y-%m-%dT%H:%M:%SZ)\"\n" +
+			"              echo \"- test exit status: $status\"\n" +
+			"              echo \"- inventory exit status: $inv_status\"\n" +
+			"              echo\n" +
+			"              echo \"testinventory produced no inventory; this result is unclassified (ciinvfail714). Inventory error:\"\n" +
+			"              echo\n" +
+			"              echo '```'\n" +
+			"              cat test-inventory.err\n" +
+			"              echo '```'\n" +
+			"            } > test-inventory.md\n" +
+			"          fi\n" +
 			"          cat test-inventory.md\n" +
 			"          cat test-inventory.md >> \"$GITHUB_STEP_SUMMARY\"\n" +
 			"          if [ $status -ne 0 ]; then\n" +
@@ -312,8 +342,25 @@ func TestCIWorkflow(t *testing.T) {
 			"          set +e\n" +
 			"          go test -race -count=1 -timeout 75m -json ./... > race-events.json\n" +
 			"          status=$?\n" +
-			"          go run ./tools/testinventory -sha \"$GITHUB_SHA\" race-events.json > race-inventory.md\n" +
+			"          go run ./tools/testinventory -sha \"$GITHUB_SHA\" race-events.json > race-inventory.md 2> race-inventory.err\n" +
 			"          inv_status=$?\n" +
+			"          if [ ! -s race-inventory.md ]; then\n" +
+			"            {\n" +
+			"              echo \"# race failure inventory (render failed)\"\n" +
+			"              echo\n" +
+			"              echo \"- commit: $GITHUB_SHA\"\n" +
+			"              echo \"- toolchain: $(go version)\"\n" +
+			"              echo \"- checked (UTC): $(date -u +%Y-%m-%dT%H:%M:%SZ)\"\n" +
+			"              echo \"- race exit status: $status\"\n" +
+			"              echo \"- inventory exit status: $inv_status\"\n" +
+			"              echo\n" +
+			"              echo \"testinventory produced no inventory; this result is unclassified (ciinvfail714). Inventory error:\"\n" +
+			"              echo\n" +
+			"              echo '```'\n" +
+			"              cat race-inventory.err\n" +
+			"              echo '```'\n" +
+			"            } > race-inventory.md\n" +
+			"          fi\n" +
 			"          cat race-inventory.md\n" +
 			"          cat race-inventory.md >> \"$GITHUB_STEP_SUMMARY\"\n" +
 			"          if [ $status -ne 0 ]; then\n" +
@@ -397,7 +444,7 @@ func TestCIWorkflow(t *testing.T) {
 		{"          go vet ./... > vet.log 2>&1", "CI must run go vet over all packages, captured for the SHA-bound inventory, as the whole gate command (P0 cigateinv710)"},
 		{"          go build ./... > build.log 2>&1", "CI must build all packages, captured for the SHA-bound inventory, as the whole gate command (P0 cigateinv710)"},
 		{"          go test -timeout 20m -shuffle=on -count=1 -json ./... > test-events.json", "CI must run the full suite shuffled and uncached with a generous timeout (tools package is slow) as a -json event stream for the SHA-bound inventory, as the whole test command (S4, P0-01 ciinv696)"},
-		{"          go run ./tools/testinventory -sha \"$GITHUB_SHA\" test-events.json > test-inventory.md", "CI must render the failure inventory bound to the exact commit SHA (P0-01 ciinv696)"},
+		{"          go run ./tools/testinventory -sha \"$GITHUB_SHA\" test-events.json > test-inventory.md 2> test-inventory.err", "CI must render the failure inventory bound to the exact commit SHA (P0-01 ciinv696)"},
 	}
 	for _, r := range exactLines {
 		if !lines[r.line] {
@@ -494,6 +541,8 @@ func TestCIWorkflow(t *testing.T) {
 		{"path: vuln-install.log", "raw scanner install output must never be uploaded; only the published vuln inventory artifact (P0 civulninv706)"},
 		{"path: format.log", "raw gofmt output must never be uploaded; only the published format inventory artifact (P0 cigateinv710)"},
 		{"path: vet.log", "raw go vet output must never be uploaded; only the published vet inventory artifact (P0 cigateinv710)"},
+		{"path: test-inventory.err", "raw testinventory stderr must never be uploaded; only the published test inventory artifact (P0 ciinvfail714)"},
+		{"path: race-inventory.err", "raw testinventory stderr must never be uploaded; only the published race inventory artifact (P0 ciinvfail714)"},
 		{"path: build.log", "raw go build output must never be uploaded; only the published build inventory artifact (P0 cigateinv710)"},
 		{"needs:", "jobs must be independent; a job dependency lets a formatting failure suppress vet/build/test diagnostics again (P0-01)"},
 		{"@latest", "the govulncheck scanner version must stay pinned; @latest makes vulnerability results non-reproducible (P0 ciracevuln702)"},

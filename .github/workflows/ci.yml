@@ -92,6 +92,19 @@
 # the job summary inside the step, upload it as a SHA-named
 # retained artifact (inventory file only, never raw logs),
 # and exit with the gate status. Gate commands unchanged.
+# P0 (ciinvfail714): testinventory exit 2 (bad/oversized event
+# line, unreadable events, go run build failure) writes only to
+# stderr, so the stdout redirect left an EMPTY test/race
+# inventory that was published to the summary and uploaded as
+# the SHA-named artifact, with inv_status discarded on a red
+# suite — blank retained evidence exactly when classification
+# matters (RELEASE.md P0.1 "classify each failure"). The steps
+# now capture inventory stderr and, when the rendered
+# inventory is empty, write a fallback SHA-bound inventory
+# (commit, toolchain, UTC time, suite/race + inventory exit
+# statuses, inventory error text, never raw events) before
+# publishing. Exit semantics unchanged: suite/race status
+# wins, inventory status only on a green run.
 name: CI
 
 on:
@@ -234,8 +247,25 @@ jobs:
           set +e
           go test -timeout 20m -shuffle=on -count=1 -json ./... > test-events.json
           status=$?
-          go run ./tools/testinventory -sha "$GITHUB_SHA" test-events.json > test-inventory.md
+          go run ./tools/testinventory -sha "$GITHUB_SHA" test-events.json > test-inventory.md 2> test-inventory.err
           inv_status=$?
+          if [ ! -s test-inventory.md ]; then
+            {
+              echo "# test failure inventory (render failed)"
+              echo
+              echo "- commit: $GITHUB_SHA"
+              echo "- toolchain: $(go version)"
+              echo "- checked (UTC): $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+              echo "- test exit status: $status"
+              echo "- inventory exit status: $inv_status"
+              echo
+              echo "testinventory produced no inventory; this result is unclassified (ciinvfail714). Inventory error:"
+              echo
+              echo '```'
+              cat test-inventory.err
+              echo '```'
+            } > test-inventory.md
+          fi
           cat test-inventory.md
           cat test-inventory.md >> "$GITHUB_STEP_SUMMARY"
           if [ $status -ne 0 ]; then
@@ -266,8 +296,25 @@ jobs:
           set +e
           go test -race -count=1 -timeout 75m -json ./... > race-events.json
           status=$?
-          go run ./tools/testinventory -sha "$GITHUB_SHA" race-events.json > race-inventory.md
+          go run ./tools/testinventory -sha "$GITHUB_SHA" race-events.json > race-inventory.md 2> race-inventory.err
           inv_status=$?
+          if [ ! -s race-inventory.md ]; then
+            {
+              echo "# race failure inventory (render failed)"
+              echo
+              echo "- commit: $GITHUB_SHA"
+              echo "- toolchain: $(go version)"
+              echo "- checked (UTC): $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+              echo "- race exit status: $status"
+              echo "- inventory exit status: $inv_status"
+              echo
+              echo "testinventory produced no inventory; this result is unclassified (ciinvfail714). Inventory error:"
+              echo
+              echo '```'
+              cat race-inventory.err
+              echo '```'
+            } > race-inventory.md
+          fi
           cat race-inventory.md
           cat race-inventory.md >> "$GITHUB_STEP_SUMMARY"
           if [ $status -ne 0 ]; then
