@@ -1369,17 +1369,17 @@ func TestMakefileInventoryProvenanceSubstitution(t *testing.T) {
 		counts[line]++
 	}
 	for want, n := range map[string]int{
-		"\ttoolchain=$$($(GO) version); \\":                                     7,
-		"\tchecked=$$(date -u +%Y-%m-%dT%H:%M:%SZ); \\":                         6,
-		"\tscanned=$$(date -u +%Y-%m-%dT%H:%M:%SZ); \\":                         1,
-		"\techo \"- toolchain: $$toolchain\"; \\":                               7,
-		"\techo \"- checked (UTC): $$checked\"; \\":                             6,
-		"\techo \"- scanned (UTC): $$scanned\"; \\":                             1,
-		"\tcase \"$$toolchain\" in \"go version go\"*) ;; *) exit 1;; esac; \\": 7,
-		"\tcase \"$$checked\" in [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z) ;; *) exit 1;; esac; \\": 6,
-		"\tcase \"$$scanned\" in [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z) ;; *) exit 1;; esac; \\": 1,
-		"\tcommit=$$(git rev-parse HEAD 2>/dev/null || echo unknown); \\":                                                               7,
-		"\tcase \"$$commit\" in *[!0-9a-f]*) commit=unknown;; esac; [ \"$${#commit}\" -eq 40 ] || commit=unknown; \\":                   7,
+		"\ttoolchain=$$($(GO) version); \\":             7,
+		"\tchecked=$$(date -u +%Y-%m-%dT%H:%M:%SZ); \\": 6,
+		"\tscanned=$$(date -u +%Y-%m-%dT%H:%M:%SZ); \\": 1,
+		"\techo \"- toolchain: $$toolchain\"; \\":       7,
+		"\techo \"- checked (UTC): $$checked\"; \\":     6,
+		"\techo \"- scanned (UTC): $$scanned\"; \\":     1,
+		"	printf '%s' \"$$toolchain\" | grep -Eq '^go version (go[0-9]+\\.[0-9]+(\\.[0-9]+)?([a-z]+[0-9]*)?|devel go[0-9]+\\.[0-9]+-[0-9a-f]+) [a-z0-9]+/[a-z0-9]+$$' || exit 1; \\": 7,
+		"\tcase \"$$checked\" in [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z) ;; *) exit 1;; esac; \\":                                              6,
+		"\tcase \"$$scanned\" in [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z) ;; *) exit 1;; esac; \\":                                              1,
+		"\tcommit=$$(git rev-parse HEAD 2>/dev/null || echo unknown); \\":                                                                                                            7,
+		"\tcase \"$$commit\" in *[!0-9a-f]*) commit=unknown;; esac; [ \"$${#commit}\" -eq 40 ] || commit=unknown; \\":                                                                7,
 		"\techo \"- commit: $$commit\"; \\": 7,
 	} {
 		if counts[want] != n {
@@ -2177,6 +2177,96 @@ func TestMakefileLdflagsProvenanceNeverFalseGreen(t *testing.T) {
 		want := "commit " + tc.wantCommit + " built " + tc.wantDate + "\n"
 		if !strings.HasSuffix(string(outBytes), want) {
 			t.Errorf("%s: make version output %q lacks suffix %q, blank/fake ldflags provenance published green (P0 makeldprov812)", tc.name, outBytes, want)
+		}
+	}
+}
+
+// P0 (maketool815, citool814 Makefile-mirror residual):
+// the 7 Makefile inventory blocks guarded toolchain only
+// by prefix "go version go"*, so a wrapper go exiting 0
+// with `go version go` / `go version goevil` / version-
+// less output published fake toolchain provenance in the
+// SHA-bound inventory, green (probe-verified on main
+// 13c0f187: make vulncheck exit 0, inventory toolchain
+// line `go version goevil`). Every block now guards the
+// exact genuine shape (release or devel, with os/arch),
+// same shape as citool814, in POSIX sh (Makefile has no
+// SHELL=; grep -Eq fail-closed). Behavioural: extract
+// each guard line and execute it under sh against forged
+// and genuine values, plus stub-go make vulncheck cases.
+// Residual: shape-valid forged version; date
+// range-validity.
+func TestMakefileToolchainGuardExactShape(t *testing.T) {
+	repoRoot := installTestRepoRoot(t)
+	raw, err := os.ReadFile(filepath.Join(repoRoot, "Makefile"))
+	if err != nil {
+		t.Fatalf("read Makefile: %v", err)
+	}
+	var guards []string
+	for _, line := range strings.Split(string(raw), "\n") {
+		trimmed := strings.TrimSpace(line)
+		if strings.Contains(trimmed, "$$toolchain") && strings.Contains(trimmed, "exit 1") {
+			guard := strings.ReplaceAll(trimmed, "$$", "$")
+			guard = strings.TrimSuffix(guard, `\`)
+			guards = append(guards, strings.TrimSpace(guard))
+		}
+	}
+	if len(guards) != 7 {
+		t.Fatalf("Makefile has %d toolchain guard lines, want exactly 7 (P0 maketool815)", len(guards))
+	}
+	for _, tc := range []struct {
+		value string
+		want  bool
+	}{
+		{"go version go1.27.4 linux/amd64", true},
+		{"go version go1.27 linux/amd64", true},
+		{"go version go1.28rc1 linux/amd64", true},
+		{"go version devel go1.28-abc1234 linux/amd64", true},
+		{"go version go", false},
+		{"go version goevil", false},
+		{"go version go1", false},
+		{"go version go1.27.4", false},
+		{"go version go1.27.4 linux/amd64 extra", false},
+		{"unknown", false},
+		{"", false},
+	} {
+		for i, guard := range guards {
+			cmd := exec.Command("sh", "-c", guard)
+			cmd.Env = append(os.Environ(), "toolchain="+tc.value)
+			err := cmd.Run()
+			if tc.want && err != nil {
+				t.Errorf("guard %d rejected genuine toolchain %q: %v (P0 maketool815)", i, tc.value, err)
+			}
+			if !tc.want && err == nil {
+				t.Errorf("guard %d accepted forged toolchain %q (P0 maketool815)", i, tc.value)
+			}
+		}
+	}
+	for _, tc := range []struct {
+		name    string
+		version string
+		wantOK  bool
+	}{
+		{"vulncheck forged goevil", "go version goevil", false},
+		{"vulncheck version-less", "go version go", false},
+		{"vulncheck genuine", "go version go1.27.4 linux/amd64", true},
+	} {
+		dir := t.TempDir()
+		makefile := filepath.Join(dir, "Makefile")
+		if err := os.WriteFile(makefile, raw, 0o644); err != nil {
+			t.Fatalf("%s: copy Makefile: %v", tc.name, err)
+		}
+		stub := "#!/bin/sh\ncase \"$1\" in\nversion) echo \"" + tc.version + "\" ;;\nrun) echo \"scan ok\" ;;\nesac\nexit 0\n"
+		stubPath := filepath.Join(dir, "go-stub")
+		if err := os.WriteFile(stubPath, []byte(stub), 0o755); err != nil {
+			t.Fatalf("%s: write stub go: %v", tc.name, err)
+		}
+		out, code := makeTestRun(t, dir, makefile, "GO="+stubPath, "vulncheck")
+		if tc.wantOK && code != 0 {
+			t.Errorf("%s: make vulncheck exit %d, want 0:\n%s", tc.name, code, out)
+		}
+		if !tc.wantOK && code == 0 {
+			t.Errorf("%s: make vulncheck exit 0, want nonzero (fake toolchain provenance published green) (P0 maketool815):\n%s", tc.name, out)
 		}
 	}
 }

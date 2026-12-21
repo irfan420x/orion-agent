@@ -457,6 +457,18 @@ install:
 # (go version go...; YYYY-MM-DDTHH:MM:SSZ) under the
 # same set -e; inventory bytes on success unchanged.
 # rc25_makefile_test.go guards every block.
+# P0 (maketool815, citool814 Makefile mirror): that
+# toolchain guard was still prefix-only
+# ("go version go"*), so a wrapper go exiting 0 with
+# `go version go`, `go version goevil` or version-less
+# output published fake toolchain provenance in the
+# SHA-bound inventory, green. Each block now guards the
+# exact genuine shape (release or devel, with os/arch)
+# under the same set -e, POSIX sh via grep -Eq
+# (fail-closed); inventory bytes on a genuine toolchain
+# unchanged. Residual: shape-valid forged version; date
+# range-validity. rc25_makefile_test.go guards every
+# block and executes each guard line.
 # P0 (makelink780, cilink779 Makefile mirror): every gate
 # recipe below (test, ci, race, vulncheck, golden, fmt)
 # writes its log/inventory with a shell redirect, which
@@ -499,7 +511,7 @@ test:
 	if [ ! -s test-inventory.md ]; then \
 	( set -e; \
 	toolchain=$$($(GO) version); \
-	case "$$toolchain" in "go version go"*) ;; *) exit 1;; esac; \
+	printf '%s' "$$toolchain" | grep -Eq '^go version (go[0-9]+\.[0-9]+(\.[0-9]+)?([a-z]+[0-9]*)?|devel go[0-9]+\.[0-9]+-[0-9a-f]+) [a-z0-9]+/[a-z0-9]+$$' || exit 1; \
 	checked=$$(date -u +%Y-%m-%dT%H:%M:%SZ); \
 	case "$$checked" in [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z) ;; *) exit 1;; esac; \
 	echo "# test failure inventory (render failed)"; \
@@ -593,7 +605,7 @@ ci: tmp-preflight
 	if [ $$gofmt_status -ne 0 ]; then fstatus=$$gofmt_status; elif [ -s format.log ]; then fstatus=1; else fstatus=0; fi; \
 	( set -e; \
 	toolchain=$$($(GO) version); \
-	case "$$toolchain" in "go version go"*) ;; *) exit 1;; esac; \
+	printf '%s' "$$toolchain" | grep -Eq '^go version (go[0-9]+\.[0-9]+(\.[0-9]+)?([a-z]+[0-9]*)?|devel go[0-9]+\.[0-9]+-[0-9a-f]+) [a-z0-9]+/[a-z0-9]+$$' || exit 1; \
 	checked=$$(date -u +%Y-%m-%dT%H:%M:%SZ); \
 	case "$$checked" in [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z) ;; *) exit 1;; esac; \
 	echo "# gofmt inventory"; \
@@ -616,7 +628,7 @@ ci: tmp-preflight
 	vstatus=$$?; \
 	( set -e; \
 	toolchain=$$($(GO) version); \
-	case "$$toolchain" in "go version go"*) ;; *) exit 1;; esac; \
+	printf '%s' "$$toolchain" | grep -Eq '^go version (go[0-9]+\.[0-9]+(\.[0-9]+)?([a-z]+[0-9]*)?|devel go[0-9]+\.[0-9]+-[0-9a-f]+) [a-z0-9]+/[a-z0-9]+$$' || exit 1; \
 	checked=$$(date -u +%Y-%m-%dT%H:%M:%SZ); \
 	case "$$checked" in [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z) ;; *) exit 1;; esac; \
 	echo "# go vet inventory"; \
@@ -639,7 +651,7 @@ ci: tmp-preflight
 	bstatus=$$?; \
 	( set -e; \
 	toolchain=$$($(GO) version); \
-	case "$$toolchain" in "go version go"*) ;; *) exit 1;; esac; \
+	printf '%s' "$$toolchain" | grep -Eq '^go version (go[0-9]+\.[0-9]+(\.[0-9]+)?([a-z]+[0-9]*)?|devel go[0-9]+\.[0-9]+-[0-9a-f]+) [a-z0-9]+/[a-z0-9]+$$' || exit 1; \
 	checked=$$(date -u +%Y-%m-%dT%H:%M:%SZ); \
 	case "$$checked" in [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z) ;; *) exit 1;; esac; \
 	echo "# go build inventory"; \
@@ -666,7 +678,7 @@ ci: tmp-preflight
 	if [ ! -s test-inventory.md ]; then \
 	( set -e; \
 	toolchain=$$($(GO) version); \
-	case "$$toolchain" in "go version go"*) ;; *) exit 1;; esac; \
+	printf '%s' "$$toolchain" | grep -Eq '^go version (go[0-9]+\.[0-9]+(\.[0-9]+)?([a-z]+[0-9]*)?|devel go[0-9]+\.[0-9]+-[0-9a-f]+) [a-z0-9]+/[a-z0-9]+$$' || exit 1; \
 	checked=$$(date -u +%Y-%m-%dT%H:%M:%SZ); \
 	case "$$checked" in [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z) ;; *) exit 1;; esac; \
 	echo "# test failure inventory (render failed)"; \
@@ -720,7 +732,7 @@ race:
 	if [ ! -s race-inventory.md ]; then \
 	( set -e; \
 	toolchain=$$($(GO) version); \
-	case "$$toolchain" in "go version go"*) ;; *) exit 1;; esac; \
+	printf '%s' "$$toolchain" | grep -Eq '^go version (go[0-9]+\.[0-9]+(\.[0-9]+)?([a-z]+[0-9]*)?|devel go[0-9]+\.[0-9]+-[0-9a-f]+) [a-z0-9]+/[a-z0-9]+$$' || exit 1; \
 	checked=$$(date -u +%Y-%m-%dT%H:%M:%SZ); \
 	case "$$checked" in [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z) ;; *) exit 1;; esac; \
 	echo "# race failure inventory (render failed)"; \
@@ -763,7 +775,7 @@ vulncheck:
 	inv_status=0; \
 	( set -e; \
 	toolchain=$$($(GO) version); \
-	case "$$toolchain" in "go version go"*) ;; *) exit 1;; esac; \
+	printf '%s' "$$toolchain" | grep -Eq '^go version (go[0-9]+\.[0-9]+(\.[0-9]+)?([a-z]+[0-9]*)?|devel go[0-9]+\.[0-9]+-[0-9a-f]+) [a-z0-9]+/[a-z0-9]+$$' || exit 1; \
 	scanned=$$(date -u +%Y-%m-%dT%H:%M:%SZ); \
 	case "$$scanned" in [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z) ;; *) exit 1;; esac; \
 	echo "# govulncheck inventory"; \
