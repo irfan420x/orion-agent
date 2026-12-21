@@ -182,6 +182,7 @@ release-check: build check-version check-version-fallback check-changelog check-
 # Comparisons and PASS lines unchanged.
 # rc25_makefile_test.go guards both legs.
 check-version:
+	@perm=$$(ls -ld . 2>/dev/null | awk '{print $$1}'); case "$$perm" in ''|????????w[!t]*) echo "harness: FAIL — gate cwd is world-writable and non-sticky (mode '$$perm'); anyone can replace bin/orion by name; chmod 0755 or 1777 the repo dir (makebuildperm789)"; exit 1;; esac
 	@test -n "$(RELEASE_TAG)" || { echo "release-check: FAIL — HEAD is not exactly on a git tag (git describe --tags --exact-match failed); tag the commit before release-check"; exit 1; }
 	@bin="$(CHECK_BIN)"; case "$$bin" in /*) ;; *) bin="./$$bin";; esac; \
 	test -x "$$bin" || { echo "release-check: FAIL — no executable binary at $$bin (run make build first)"; exit 1; }; \
@@ -277,7 +278,17 @@ check-readme-counts:
 	rm -rf "$$tmp"; \
 	echo "release-check: doc test counts match the suite ($$total total, $$fail fail, $$green/$$pkgs packages; $$n statements checked, pass/skip split $$pass/$$skip on this host not compared — environment-dependent)"
 
+# P0 (makebuildperm789, makeparperm785/ciparperm788 residual):
+# build and check-version bind the cwd mode like the evidence
+# gates. In a world-writable non-sticky repo dir anyone can
+# rename-replace bin/orion after build writes the release pair,
+# and check-version then executes the planted binary printing
+# the correct version line — release gate green on bytes nobody
+# built, and the replaced pair is what deploys. Both recipes
+# first refuse that cwd; sticky 1777 and 0775/0755 unchanged.
+# rc25_makefile_test.go guards both recipes.
 build:
+	@perm=$$(ls -ld . 2>/dev/null | awk '{print $$1}'); case "$$perm" in ''|????????w[!t]*) echo "harness: FAIL — gate cwd is world-writable and non-sticky (mode '$$perm'); anyone can replace bin/orion by name; chmod 0755 or 1777 the repo dir (makebuildperm789)"; exit 1;; esac
 	$(GO) build -trimpath -ldflags "$(LDFLAGS)" -o $(BIN_DIR)/orion ./cmd/orion
 	$(GO) build -trimpath -ldflags "$(LDFLAGS)" -o $(BIN_DIR)/oriond ./cmd/oriond
 	# The seccomp launcher MUST be built by the normal build:

@@ -1825,3 +1825,62 @@ func TestMakefileGateWorldWritableCwdNeverFalseGreen(t *testing.T) {
 		}
 	}
 }
+
+// P0 (makebuildperm789, makeparperm785/ciparperm788
+// residual): the evidence gates refuse a world-writable
+// non-sticky cwd, but build and check-version did not.
+// Anyone could rename-replace bin/orion after make build
+// and check-version would execute the planted binary
+// printing the correct version line — release gate green
+// on bytes nobody built. Both recipes must refuse that
+// cwd up front; sticky 1777 and group-writable 0775
+// build stay green.
+func TestMakefileBuildWorldWritableCwdNeverFalseGreen(t *testing.T) {
+	repoRoot := installTestRepoRoot(t)
+	raw, err := os.ReadFile(filepath.Join(repoRoot, "Makefile"))
+	if err != nil {
+		t.Fatalf("read Makefile: %v", err)
+	}
+	goStub := "#!/bin/sh\n" +
+		"case \"$1\" in\n" +
+		"version) echo \"go version go1.27.4 linux/amd64\" ;;\n" +
+		"build) out=\"\"; prev=\"\"; for a in \"$@\"; do if [ \"$prev\" = \"-o\" ]; then out=\"$a\"; fi; prev=\"$a\"; done; mkdir -p \"$(dirname \"$out\")\"; printf '#!/bin/sh\\necho stub\\n' > \"$out\"; chmod +x \"$out\" ;;\n" +
+		"esac\n" +
+		"exit 0\n"
+	for _, tc := range []struct {
+		name   string
+		target string
+		mode   os.FileMode
+		wantOK bool
+	}{
+		{"build 0777", "build", 0o777, false},
+		{"check-version 0777", "check-version", 0o777, false},
+		{"build sticky 1777", "build", 0o777 | os.ModeSticky, true},
+		{"build 0775", "build", 0o775, true},
+	} {
+		dir := t.TempDir()
+		makefile := filepath.Join(dir, "Makefile")
+		if err := os.WriteFile(makefile, raw, 0o644); err != nil {
+			t.Fatalf("%s: copy Makefile: %v", tc.name, err)
+		}
+		goPath := filepath.Join(dir, "go-stub")
+		if err := os.WriteFile(goPath, []byte(goStub), 0o755); err != nil {
+			t.Fatalf("%s: write stub go: %v", tc.name, err)
+		}
+		if err := os.Chmod(dir, tc.mode); err != nil {
+			t.Fatalf("%s: chmod %v: %v", tc.name, tc.mode, err)
+		}
+		out, code := makeTestRun(t, dir, makefile, "GO="+goPath, tc.target)
+		if tc.wantOK && code != 0 {
+			t.Errorf("%s: make %s exit %d, want 0:\n%s", tc.name, tc.target, code, out)
+		}
+		if !tc.wantOK {
+			if code == 0 {
+				t.Errorf("%s: make %s exit 0 in world-writable non-sticky cwd, want nonzero (bin replaceable by anyone) (P0 makebuildperm789):\n%s", tc.name, tc.target, out)
+			}
+			if !strings.Contains(out, "makebuildperm789") {
+				t.Errorf("%s: make %s output lacks makebuildperm789 refusal:\n%s", tc.name, tc.target, out)
+			}
+		}
+	}
+}
