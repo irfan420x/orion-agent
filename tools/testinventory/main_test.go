@@ -1579,3 +1579,58 @@ func TestInvisibleFormatTestNameIsNotEvidence(t *testing.T) {
 		t.Errorf("real shapes stream: passed/subpass/HasFailures = %d/%d/%v, want 2/1/false", inv.PassedTests(), inv.SubPass, inv.HasFailures())
 	}
 }
+
+// invpunct802: punctuation-only (or U+FFFD-only) Package and
+// top-level Test names are ghosts like the whitespace/invisible
+// shapes — real import paths and Test/Benchmark/Fuzz/Example
+// identifiers always contain a letter or digit, but "---"/"!!!"
+// passes rendered a SHA-bound green inventory, exit 0.
+func TestPunctuationOnlyPackageOrTestNameIsNotEvidence(t *testing.T) {
+	hdr := Header{SHA: "23341c001ce67d0b5b0ff5a39ba6387b1a57a325", Compiler: "go1.27.4", Platform: "linux/amd64"}
+	for _, pkg := range []string{"---", "***", "�"} {
+		ghost := "{\"Action\":\"pass\",\"Package\":\"" + pkg + "\",\"Test\":\"TestAlpha\",\"Elapsed\":0.01}\n" +
+			"{\"Action\":\"pass\",\"Package\":\"" + pkg + "\",\"Elapsed\":0.02}\n"
+		inv, err := Parse(strings.NewReader(ghost), hdr)
+		if err != nil {
+			t.Fatalf("package %q ghost stream: Parse: %v", pkg, err)
+		}
+		if inv.ExecutedTests() != 0 || !inv.HasFailures() {
+			t.Errorf("package %q ghost stream: executed=%d HasFailures=%v, want 0/true", pkg, inv.ExecutedTests(), inv.HasFailures())
+		}
+	}
+	pkgPass := "{\"Action\":\"pass\",\"Package\":\"example.com/a\",\"Elapsed\":0.02}\n"
+	for _, test := range []string{"---", "!!!", "�"} {
+		ghost := "{\"Action\":\"pass\",\"Package\":\"example.com/a\",\"Test\":\"" + test + "\",\"Elapsed\":0.01}\n" + pkgPass
+		inv, err := Parse(strings.NewReader(ghost), hdr)
+		if err != nil {
+			t.Fatalf("test %q ghost stream: Parse: %v", test, err)
+		}
+		if inv.ExecutedTests() != 0 || !inv.HasFailures() {
+			t.Errorf("test %q ghost stream: executed=%d HasFailures=%v, want 0/true", test, inv.ExecutedTests(), inv.HasFailures())
+		}
+	}
+	good := "{\"Action\":\"pass\",\"Package\":\"example.com/a\",\"Test\":\"TestAlpha\",\"Elapsed\":0.01}\n" + pkgPass
+	// Punctuation-only fail beside a real pass is
+	// unclassifiable failure evidence, refused — both the
+	// ghost-test and ghost-package shapes.
+	for _, bad := range []string{
+		"{\"Action\":\"fail\",\"Package\":\"example.com/a\",\"Test\":\"---\",\"Elapsed\":0.01}\n",
+		"{\"Action\":\"fail\",\"Package\":\"---\",\"Test\":\"TestAlpha\",\"Elapsed\":0.01}\n",
+	} {
+		if _, err := Parse(strings.NewReader(good+bad), hdr); err == nil {
+			t.Errorf("punctuation-only fail %q beside real pass: Parse error = nil, want refusal", bad)
+		}
+	}
+	// Real shapes preserved: a punctuation-only SUBTEST segment
+	// is legitimate t.Run naming, and a non-ASCII top-level
+	// identifier still counts.
+	real := "{\"Action\":\"pass\",\"Package\":\"example.com/a\",\"Test\":\"TestAlpha/---\",\"Elapsed\":0.01}\n" +
+		"{\"Action\":\"pass\",\"Package\":\"example.com/a\",\"Test\":\"TestÄlpha\",\"Elapsed\":0.01}\n" + pkgPass
+	inv, err := Parse(strings.NewReader(real), hdr)
+	if err != nil {
+		t.Fatalf("real shapes stream: Parse: %v", err)
+	}
+	if inv.PassedTests() != 2 || inv.SubPass != 1 || inv.HasFailures() {
+		t.Errorf("real shapes stream: passed/subpass/HasFailures = %d/%d/%v, want 2/1/false", inv.PassedTests(), inv.SubPass, inv.HasFailures())
+	}
+}

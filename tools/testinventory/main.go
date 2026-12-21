@@ -112,7 +112,13 @@
 // non-sticky parent directory is refused as well
 // (invparperm784): anyone could unlink/rename-replace the
 // stream by name, bypassing the inode's own mode; sticky
-// world-writable (1777) parents stay allowed.
+// world-writable (1777) parents stay allowed. A
+// punctuation-only (or U+FFFD-only) Package or top-level Test
+// name is a ghost too (invpunct802): the whitespace/invisible
+// guards left "---"/"!!!" passes counting as a real suite,
+// green — real import paths and top-level test identifiers
+// always contain a letter or digit; punctuation-only subtest
+// segments stay legitimate t.Run naming.
 package main
 
 import (
@@ -341,7 +347,7 @@ func Parse(r io.Reader, hdr Header) (Inventory, error) {
 			// as unclassified (ciinvfail714).
 			return Inventory{}, fmt.Errorf("testinventory: unknown event action %q for package %q (stream is unclassifiable)", ev.Action, ev.Package)
 		}
-		if strings.IndexFunc(ev.Package, invisibleRune) >= 0 {
+		if strings.IndexFunc(ev.Package, invisibleRune) >= 0 || !hasLetterOrDigit(ev.Package) {
 			// A Package containing whitespace is
 			// unattributed (invblank755, widened by
 			// invspace760): the guard matched only ""
@@ -353,7 +359,10 @@ func Parse(r io.Reader, hdr Header) (Inventory, error) {
 			// (Vega invpkg722 verdict residual), nor
 			// invisible format/control runes (Cf/Cc,
 			// invzwsp790: "example.com/\u200ba" counted
-			// a ghost package pass the same way). Clear
+			// a ghost package pass the same way), nor
+			// lack a letter/digit entirely (invpunct802:
+			// "---"/U+FFFD-only counted the same way —
+			// every real import path has one). Clear
 			// the name so every check below sees the
 			// same unattributed event.
 			ev.Package = ""
@@ -581,16 +590,28 @@ func invisibleRune(r rune) bool {
 	return unicode.IsSpace(r) || unicode.In(r, unicode.Cf, unicode.Cc)
 }
 
+// hasLetterOrDigit reports whether s contains a unicode
+// letter or digit (invpunct802: real import paths and
+// top-level test identifiers always do; punctuation-only
+// and U+FFFD-only ghost names never do).
+func hasLetterOrDigit(s string) bool {
+	return strings.IndexFunc(s, func(r rune) bool {
+		return unicode.IsLetter(r) || unicode.IsDigit(r)
+	}) >= 0
+}
+
 // ghostTestName reports a Test name no real `go test -json`
-// stream emits (invtestws765, widened by invzwsp790):
-// whitespace/invisible-format or empty in the top-level
-// segment (before the first "/") — top-level names are Go
-// identifiers — or a subtest segment with no visible rune.
-// Spaces inside a non-blank subtest segment
-// ("TestAlpha/sub name") are ordinary evidence.
+// stream emits (invtestws765, widened by invzwsp790 and
+// invpunct802): whitespace/invisible-format, empty, or
+// letter/digit-free in the top-level segment (before the
+// first "/") — top-level names are Go identifiers — or a
+// subtest segment with no visible rune. Spaces and
+// punctuation inside a non-blank subtest segment
+// ("TestAlpha/sub name", "TestAlpha/---") are ordinary
+// evidence.
 func ghostTestName(name string) bool {
 	segments := strings.Split(name, "/")
-	if segments[0] == "" || strings.IndexFunc(segments[0], invisibleRune) >= 0 {
+	if segments[0] == "" || strings.IndexFunc(segments[0], invisibleRune) >= 0 || !hasLetterOrDigit(segments[0]) {
 		return true
 	}
 	for _, seg := range segments[1:] {
