@@ -43,6 +43,17 @@
 # the CI toolchain remain, these jobs are red — that red is the
 # truthful inventory to classify base against candidate, and it
 # clears only when the debt or the toolchain does.
+# P0 (ciraceinv704): the race job publishes the same SHA-bound
+# failure inventory as the test job (ciinv696/ciartifact700) —
+# its failures were raw log text only, so a red race job could
+# not be classified base-vs-candidate from retained evidence
+# (RELEASE.md P0.1 "classify each failure"). The race step runs
+# -json (instrumentation only; gate flags and deterministic
+# order unchanged), renders tools/testinventory bound to the
+# exact SHA into the job summary, and uploads race-inventory.md
+# as a SHA-named retained artifact (never raw race-events.json).
+# The step exits with the race status; an inventory-tool
+# failure on a green race run also fails it.
 name: CI
 
 on:
@@ -116,7 +127,26 @@ jobs:
           go-version-file: go.mod
           cache: false
       - name: go test -race
-        run: go test -race -count=1 -timeout 75m ./...
+        run: |
+          set +e
+          go test -race -count=1 -timeout 75m -json ./... > race-events.json
+          status=$?
+          go run ./tools/testinventory -sha "$GITHUB_SHA" race-events.json > race-inventory.md
+          inv_status=$?
+          cat race-inventory.md
+          cat race-inventory.md >> "$GITHUB_STEP_SUMMARY"
+          if [ $status -ne 0 ]; then
+            exit $status
+          fi
+          exit $inv_status
+      - name: upload race inventory
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: race-inventory-${{ github.sha }}
+          path: race-inventory.md
+          if-no-files-found: ignore
+          retention-days: 14
   vulncheck:
     runs-on: ubuntu-latest
     timeout-minutes: 20

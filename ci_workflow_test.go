@@ -63,6 +63,20 @@
 // red while base debt / reachable stdlib vulnerabilities on the
 // CI toolchain remain — that red is the truthful P0.1 inventory
 // to classify base-vs-candidate, not a hidden failure.
+//
+// P0 (ciraceinv704): the race job's failures were raw log text
+// only — no SHA-bound inventory, named failures or retained
+// artifact — so a red race job could not be classified
+// base-vs-candidate from retained evidence (RELEASE.md P0.1
+// "classify each failure"), unlike the test job since
+// ciinv696/ciartifact700. The race step now mirrors that proven
+// pattern: `-json` stream (instrumentation only; gate flags and
+// deterministic order unchanged) into tools/testinventory bound
+// to $GITHUB_SHA, published to the job summary inside the step
+// and uploaded as race-inventory-<sha> (inventory file only,
+// never raw race-events.json). The step exits with the race
+// status; an inventory-tool failure on a green race run also
+// fails it, so classification tooling cannot silently die.
 package orion_test
 
 import (
@@ -134,8 +148,27 @@ func TestCIWorkflow(t *testing.T) {
 			"          go-version-file: go.mod\n" +
 			"          cache: false\n" +
 			"      - name: go test -race\n" +
-			"        run: go test -race -count=1 -timeout 75m ./...\n",
-			"the race job must be an independent mandatory job running the full suite under the race detector, uncached, with cgo explicitly enabled (the detector requires it) and a timeout sized for race instrumentation (P0 ciracevuln702)"},
+			"        run: |\n" +
+			"          set +e\n" +
+			"          go test -race -count=1 -timeout 75m -json ./... > race-events.json\n" +
+			"          status=$?\n" +
+			"          go run ./tools/testinventory -sha \"$GITHUB_SHA\" race-events.json > race-inventory.md\n" +
+			"          inv_status=$?\n" +
+			"          cat race-inventory.md\n" +
+			"          cat race-inventory.md >> \"$GITHUB_STEP_SUMMARY\"\n" +
+			"          if [ $status -ne 0 ]; then\n" +
+			"            exit $status\n" +
+			"          fi\n" +
+			"          exit $inv_status\n" +
+			"      - name: upload race inventory\n" +
+			"        if: always()\n" +
+			"        uses: actions/upload-artifact@v4\n" +
+			"        with:\n" +
+			"          name: race-inventory-${{ github.sha }}\n" +
+			"          path: race-inventory.md\n" +
+			"          if-no-files-found: ignore\n" +
+			"          retention-days: 14\n",
+			"the race job must be an independent mandatory job running the full suite under the race detector, uncached, with cgo explicitly enabled (the detector requires it) and a timeout sized for race instrumentation, publishing the SHA-bound failure inventory to the job summary and as a retained SHA-named artifact even on failure, exiting with the race status (P0 ciracevuln702, ciraceinv704)"},
 		{"  vulncheck:\n" +
 			"    runs-on: ubuntu-latest\n" +
 			"    timeout-minutes: 20\n" +
@@ -256,7 +289,7 @@ func TestCIWorkflow(t *testing.T) {
 		return rest[:end]
 	}
 	for _, job := range []struct{ name, gate string }{
-		{"race", "run: go test -race -count=1 -timeout 75m ./..."},
+		{"race", "go test -race -count=1 -timeout 75m -json ./... > race-events.json"},
 		{"vulncheck", "go install golang.org/x/vuln/cmd/govulncheck@v1.11.0"},
 	} {
 		section := jobSection(job.name)
@@ -292,6 +325,7 @@ func TestCIWorkflow(t *testing.T) {
 		{"paths:", "triggers must not be narrowed to specific paths"},
 		{"secrets.", "minimal CI needs no secrets (zero external deps) — keep it secret-free"},
 		{"path: test-events.json", "raw full test output must never be uploaded; only the published inventory artifact (P0 ciartifact700)"},
+		{"path: race-events.json", "raw full race output must never be uploaded; only the published race inventory artifact (P0 ciraceinv704)"},
 		{"needs:", "jobs must be independent; a job dependency lets a formatting failure suppress vet/build/test diagnostics again (P0-01)"},
 		{"@latest", "the govulncheck scanner version must stay pinned; @latest makes vulnerability results non-reproducible (P0 ciracevuln702)"},
 	}
@@ -300,22 +334,22 @@ func TestCIWorkflow(t *testing.T) {
 			t.Errorf("ci.yml contains forbidden %q: %s", f.needle, f.why)
 		}
 	}
-	// No conditional steps except the one pinned upload step: any
+	// No conditional steps except the two pinned upload steps: any
 	// other `if:` can skip a gate. `if: always()` cannot skip
-	// anything — it only forces the inventory upload to run after a
-	// red test step — and it must appear exactly once, on that step
-	// (exact block above). (The gofmt shell `if [ … ]` is not a
-	// YAML `if:` key and does not match.)
+	// anything — it only forces an inventory upload to run after a
+	// red gate step — and it must appear exactly twice, on those
+	// steps (exact blocks above). (The gofmt shell `if [ … ]` is
+	// not a YAML `if:` key and does not match.)
 	alwaysCount := 0
 	for _, line := range strings.Split(text, "\n") {
 		trimmed := strings.TrimSpace(line)
 		if trimmed == "if: always()" {
 			alwaysCount++
 		} else if strings.HasPrefix(trimmed, "if:") {
-			t.Errorf("ci.yml has a conditional step %q: only the pinned inventory upload may be conditional, with if: always() (P0 ciartifact700)", trimmed)
+			t.Errorf("ci.yml has a conditional step %q: only the pinned inventory uploads may be conditional, with if: always() (P0 ciartifact700, ciraceinv704)", trimmed)
 		}
 	}
-	if alwaysCount != 1 {
-		t.Errorf("ci.yml has %d `if: always()` lines, want exactly 1 on the inventory upload step (P0 ciartifact700)", alwaysCount)
+	if alwaysCount != 2 {
+		t.Errorf("ci.yml has %d `if: always()` lines, want exactly 2 on the inventory upload steps (P0 ciartifact700, ciraceinv704)", alwaysCount)
 	}
 }
