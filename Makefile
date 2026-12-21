@@ -10,7 +10,9 @@
 #   make ci        local mirror of .github/workflows/ci.yml:
 #                  /tmp ENOSPC preflight, then gofmt check, vet,
 #                  build, test — same gates, same order, same
-#                  flags, reference env
+#                  flags, reference env; every gate runs even
+#                  when an earlier one fails (makecisplit709),
+#                  test leg publishes the SHA-bound inventory
 #   make race      local mirror of the CI race job
 #                  (ciracevuln702): full suite under the race
 #                  detector, same flags, reference env
@@ -285,11 +287,37 @@ tmp-preflight:
 	if [ "$$free_kb" -lt "$(ORION_TMP_MIN_FREE_KB)" ]; then echo "harness: /tmp ENOSPC preflight FAIL — /tmp has $$free_kb KiB free, need at least $(ORION_TMP_MIN_FREE_KB) KiB (census entry 10: 512M tmpfs fills mid-suite); free space or set ORION_TMP_MIN_FREE_KB"; exit 1; fi; \
 	echo "harness: /tmp preflight ok — $$free_kb KiB free (floor $(ORION_TMP_MIN_FREE_KB) KiB)"
 
+# P0 (makecisplit709): make ci gates are independent, mirroring
+# the split CI jobs (cisplit694/civetsplit708). Four sequential
+# recipes let make stop at the first failure, so a local gofmt
+# failure suppressed vet, build and test — the same blackout
+# upgrade/audit/CI.md P0 recorded for 15 CI runs, and RELEASE.md
+# P0.1 requires independent formatting/build/vet/suite results.
+# One recipe now runs every gate, collects each status under a
+# named header, and exits nonzero if any gate failed. The test
+# leg also mirrors make test's SHA-bound inventory (makeinv707):
+# -json is instrumentation only, gate flags unchanged, and an
+# inventory-tool failure on a green suite fails the target.
+# race/vulncheck stay separate targets (Atlas's owed decision,
+# cimirror703 — not taken here).
 ci: tmp-preflight
-	@test -z "$$(gofmt -l .)" || { echo "gofmt: these files need formatting:"; gofmt -l .; exit 1; }
-	$(GO) vet ./...
-	$(GO) build ./...
-	env -u DISPLAY -u WAYLAND_DISPLAY TMPDIR=/tmp $(GO) test -timeout 20m -shuffle=on -count=1 ./...
+	@status=0; \
+	echo "== gofmt"; \
+	unformatted="$$(gofmt -l .)"; \
+	if [ -n "$$unformatted" ]; then echo "gofmt: these files need formatting:"; echo "$$unformatted"; status=1; fi; \
+	echo "== vet"; \
+	$(GO) vet ./... || status=1; \
+	echo "== build"; \
+	$(GO) build ./... || status=1; \
+	echo "== test"; \
+	env -u DISPLAY -u WAYLAND_DISPLAY TMPDIR=/tmp $(GO) test -timeout 20m -shuffle=on -count=1 -json ./... > test-events.json; \
+	tstatus=$$?; \
+	$(GO) run ./tools/testinventory -sha "$$(git rev-parse HEAD)" test-events.json > test-inventory.md; \
+	inv_status=$$?; \
+	cat test-inventory.md; \
+	if [ $$tstatus -ne 0 ] || [ $$inv_status -ne 0 ]; then status=1; fi; \
+	if [ $$status -ne 0 ]; then echo "make ci: FAIL — one or more gates failed (every gate ran; see above)"; exit 1; fi; \
+	echo "make ci: PASS — gofmt, vet, build, test"
 
 # P0 (cimirror703): local mirrors of the ciracevuln702 CI jobs
 # (RELEASE.md P0.1 independent race + vulnerability results), so

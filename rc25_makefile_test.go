@@ -104,9 +104,11 @@ func TestMakefileCIParity(t *testing.T) {
 		lineSet[l] = true
 	}
 	for _, want := range []string{
-		"\tenv -u DISPLAY -u WAYLAND_DISPLAY TMPDIR=/tmp $(GO) test -timeout 20m -shuffle=on -count=1 ./...",
-		"\t$(GO) vet ./...",
-		"\t$(GO) build ./...",
+		// P0 (makecisplit709): make ci gates run in one recipe
+		// collecting each status (|| status=1), so no gate
+		// suppresses a later one; exact lines anchored.
+		"\t$(GO) vet ./... || status=1; \\",
+		"\t$(GO) build ./... || status=1; \\",
 		// S6 (census entry 10, D8): /tmp ENOSPC preflight —
 		// exact recipe, named harness error, floor variable.
 		"ORION_TMP_MIN_FREE_KB ?= 262144",
@@ -132,7 +134,7 @@ func TestMakefileCIParity(t *testing.T) {
 	if ciAt < 0 {
 		t.Fatal("Makefile has no ci: tmp-preflight target (S3 mirror + S6 preflight first)")
 	}
-	order := []string{"gofmt -l .", "$(GO) vet ./...", "$(GO) build ./...", "$(GO) test -timeout 20m -shuffle=on -count=1 ./..."}
+	order := []string{"gofmt -l .", "$(GO) vet ./...", "$(GO) build ./...", "$(GO) test -timeout 20m -shuffle=on -count=1 -json ./..."}
 	pos := ciAt
 	for _, needle := range order {
 		found := -1
@@ -192,5 +194,68 @@ func TestMakefileCIParity(t *testing.T) {
 	}
 	if strings.Contains(string(raw), "@latest") {
 		t.Error("Makefile uses @latest: the govulncheck scanner version must stay pinned; @latest makes vulnerability results non-reproducible (P0 cimirror703)")
+	}
+}
+
+// TestMakefileCIGatesIndependent pins P0 (makecisplit709): make ci
+// must run every gate even when an earlier gate fails, the local
+// mirror of the independent CI jobs (cisplit694/civetsplit708).
+// Sequential recipes let a gofmt failure suppress vet, build and
+// test locally — the exact blackout upgrade/audit/CI.md P0
+// recorded for 15 CI runs — and make ci's raw test leg published
+// no SHA-bound inventory, unlike make test (makeinv707) and CI
+// (ciinv696). Behavioural: scratch dir, unformatted .go file
+// (gofmt gate red), stub GO whose vet fails; build, test and the
+// inventory render must still run, and the exit must be nonzero.
+func TestMakefileCIGatesIndependent(t *testing.T) {
+	if _, err := exec.LookPath("gofmt"); err != nil {
+		t.Skip("gofmt not on PATH; make ci gofmt gate cannot run here")
+	}
+	repoRoot := installTestRepoRoot(t)
+	raw, err := os.ReadFile(filepath.Join(repoRoot, "Makefile"))
+	if err != nil {
+		t.Fatalf("read Makefile: %v", err)
+	}
+	dir := t.TempDir()
+	makefile := filepath.Join(dir, "Makefile")
+	if err := os.WriteFile(makefile, raw, 0o644); err != nil {
+		t.Fatalf("copy Makefile: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "bad.go"), []byte("package bad\n\nfunc  F( ) {}\n"), 0o644); err != nil {
+		t.Fatalf("write unformatted file: %v", err)
+	}
+	logPath := filepath.Join(dir, "stub.log")
+	stub := "#!/bin/sh\n" +
+		"echo \"$@\" >> \"" + logPath + "\"\n" +
+		"case \"$1\" in\n" +
+		"version) echo \"go version go1.27.4 linux/amd64\" ;;\n" +
+		"vet) echo \"vet stub failure\" >&2; exit 3 ;;\n" +
+		"test) echo '{\"Action\":\"pass\",\"Package\":\"stub\"}' ;;\n" +
+		"run) echo \"# stub inventory\" ;;\n" +
+		"esac\n" +
+		"exit 0\n"
+	stubPath := filepath.Join(dir, "go-stub")
+	if err := os.WriteFile(stubPath, []byte(stub), 0o755); err != nil {
+		t.Fatalf("write stub go: %v", err)
+	}
+	out, code := makeTestRun(t, dir, makefile, "GO="+stubPath, "ci")
+	if code == 0 {
+		t.Errorf("make ci with red gofmt+vet gates: exit 0, want nonzero:\n%s", out)
+	}
+	logRaw, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatalf("read stub log: %v (make ci output:\n%s)", err, out)
+	}
+	log := string(logRaw)
+	for _, want := range []string{"vet ./...", "build ./...", "test -timeout 20m -shuffle=on -count=1 -json ./...", "run ./tools/testinventory"} {
+		if !strings.Contains(log, want) {
+			t.Errorf("make ci never ran %q after earlier gate failures (gates must be independent, P0 makecisplit709); stub log:\n%s\nmake ci output:\n%s", want, log, out)
+		}
+	}
+	if !strings.Contains(out, "bad.go") {
+		t.Errorf("make ci output does not name the unformatted file bad.go:\n%s", out)
+	}
+	if !strings.Contains(out, "stub inventory") {
+		t.Errorf("make ci did not print the SHA-bound test inventory (makeinv707 mirror):\n%s", out)
 	}
 }
