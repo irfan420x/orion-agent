@@ -71,6 +71,49 @@ func TestParseInventoryClassifiesEveryOutcome(t *testing.T) {
 	if !inv.HasFailures() {
 		t.Error("HasFailures = false, want true (one test fail + one build fail)")
 	}
+
+	// invtruth705: real streams emit harness lines first, race
+	// warnings arrive as output, and a killed stream leaves a
+	// package with no terminal event. None of that may read green
+	// or bury the failure signature.
+	const truthFixture = `{"Action":"run","Package":"example.com/r","Test":"TestRacy"}
+{"Action":"output","Package":"example.com/r","Test":"TestRacy","Output":"=== RUN   TestRacy\n"}
+{"Action":"output","Package":"example.com/r","Test":"TestRacy","Output":"WARNING: DATA RACE\n"}
+{"Action":"output","Package":"example.com/r","Test":"TestRacy","Output":"    racy_test.go:7: counter = 1, want 2\n"}
+{"Action":"output","Package":"example.com/r","Test":"TestRacy","Output":"--- FAIL: TestRacy (0.00s)\n"}
+{"Action":"fail","Package":"example.com/r","Test":"TestRacy","Elapsed":0.01}
+{"Action":"fail","Package":"example.com/r","Elapsed":0.02}
+{"Action":"run","Package":"example.com/t","Test":"TestTruncated"}
+`
+	tinv, err := Parse(strings.NewReader(truthFixture), Header{
+		SHA: "29f05ee178a6cdd00f35303783f2d1f89ca61a7e", Compiler: "go1.27.4", Platform: "linux/amd64",
+	})
+	if err != nil {
+		t.Fatalf("Parse truth fixture: %v", err)
+	}
+	if len(tinv.Failures) != 1 {
+		t.Fatalf("truth failures = %d, want 1: %+v", len(tinv.Failures), tinv.Failures)
+	}
+	if sig := tinv.Failures[0].Signature; strings.Contains(sig, "=== RUN") || !strings.Contains(sig, "DATA RACE") {
+		t.Errorf("signature = %q, want first real failure line (data race), not the === RUN harness line", sig)
+	}
+	if tinv.DataRaces != 1 {
+		t.Errorf("data races = %d, want 1", tinv.DataRaces)
+	}
+	if out := tinv.Render(); !strings.Contains(out, "Data races: 1") {
+		t.Errorf("render missing data-race count:\n%s", out)
+	}
+	// Truncated package alone: unknown outcome must fail the
+	// inventory, never exit green.
+	uinv, err := Parse(strings.NewReader(
+		"{\"Action\":\"run\",\"Package\":\"example.com/t\",\"Test\":\"TestTruncated\"}\n"),
+		Header{SHA: "29f05ee178a6cdd00f35303783f2d1f89ca61a7e"})
+	if err != nil {
+		t.Fatalf("Parse truncated fixture: %v", err)
+	}
+	if !uinv.HasFailures() {
+		t.Error("HasFailures = false for unknown/truncated package, want true (incomplete stream is not green)")
+	}
 }
 
 func TestParseRequiresSHABinding(t *testing.T) {

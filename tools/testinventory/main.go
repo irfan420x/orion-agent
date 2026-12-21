@@ -64,15 +64,21 @@ type Inventory struct {
 	SubPass      int
 	SubFail      int
 	SubSkip      int
+	// DataRaces counts `WARNING: DATA RACE` reports in the stream
+	// (invtruth705): race truth must be classified, not buried in
+	// generic failure output, for the race-job inventory.
+	DataRaces int
 }
 
 // HasFailures reports whether any test or build failed.
 func (inv Inventory) HasFailures() bool {
-	if len(inv.Failures) > 0 {
+	if len(inv.Failures) > 0 || inv.DataRaces > 0 {
 		return true
 	}
 	for _, p := range inv.Packages {
-		if p.Outcome == "build-fail" || p.Outcome == "fail" {
+		// "unknown" (stream ended before a terminal event) is an
+		// incomplete inventory, never green (invtruth705).
+		if p.Outcome == "build-fail" || p.Outcome == "fail" || p.Outcome == "unknown" {
 			return true
 		}
 	}
@@ -156,12 +162,31 @@ func Parse(r io.Reader, hdr Header) (Inventory, error) {
 	return inv, nil
 }
 
+// harnessLine reports go-test bookkeeping output (=== RUN/PAUSE/
+// CONT/NAME, --- PASS/FAIL/SKIP/BENCH) that precedes real failure
+// output in a -json stream and must not become a signature.
+func harnessLine(s string) bool {
+	for _, prefix := range []string{
+		"=== RUN", "=== PAUSE", "=== CONT", "=== NAME",
+		"--- PASS", "--- FAIL", "--- SKIP", "--- BENCH",
+		"-test.shuffle",
+	} {
+		if strings.HasPrefix(s, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
 func (inv *Inventory) noteOutput(ev event, outcomes map[string]string, firstOutput map[string]string, seedSeen map[string]bool) {
 	out := ev.Output
+	if strings.Contains(out, "WARNING: DATA RACE") {
+		inv.DataRaces++
+	}
 	if ev.Test != "" {
 		key := ev.Package + "\x00" + ev.Test
 		if _, ok := firstOutput[key]; !ok {
-			if s := strings.TrimSpace(out); s != "" && !strings.HasPrefix(s, "-test.shuffle") {
+			if s := strings.TrimSpace(out); s != "" && !harnessLine(s) {
 				firstOutput[key] = truncate(s, 200)
 			}
 		}
@@ -236,6 +261,9 @@ func (inv Inventory) Render() string {
 	counts := map[string]int{}
 	for _, p := range inv.Packages {
 		counts[p.Outcome]++
+	}
+	if inv.DataRaces > 0 {
+		fmt.Fprintf(&b, "\nData races: %d\n", inv.DataRaces)
 	}
 	fmt.Fprintf(&b, "\nPackages: %d pass, %d fail, %d build-fail, %d no-tests, %d unknown (of %d).\n",
 		counts["pass"], counts["fail"], counts["build-fail"], counts["no-tests"], counts["unknown"], len(inv.Packages))
