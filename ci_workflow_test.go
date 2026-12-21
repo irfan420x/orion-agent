@@ -405,9 +405,11 @@ func TestCIWorkflow(t *testing.T) {
 			"            case \"$toolchain\" in *[A-Za-z0-9]*) ;; *) exit 1;; esac\n" +
 			"            checked=$(date -u +%Y-%m-%dT%H:%M:%SZ)\n" +
 			"            case \"$checked\" in *[A-Za-z0-9]*) ;; *) exit 1;; esac\n" +
+			"            commit=$GITHUB_SHA\n" +
+			"            case \"$commit\" in *[A-Za-z0-9]*) ;; *) exit 1;; esac\n" +
 			"            echo \"# gofmt inventory\"\n" +
 			"            echo\n" +
-			"            echo \"- commit: $GITHUB_SHA\"\n" +
+			"            echo \"- commit: $commit\"\n" +
 			"            echo \"- toolchain: $toolchain\"\n" +
 			"            echo \"- checked (UTC): $checked\"\n" +
 			"            echo \"- exit status: $status\"\n" +
@@ -448,9 +450,11 @@ func TestCIWorkflow(t *testing.T) {
 			"              case \"$toolchain\" in *[A-Za-z0-9]*) ;; *) exit 1;; esac\n" +
 			"              checked=$(date -u +%Y-%m-%dT%H:%M:%SZ)\n" +
 			"              case \"$checked\" in *[A-Za-z0-9]*) ;; *) exit 1;; esac\n" +
+			"              commit=$GITHUB_SHA\n" +
+			"              case \"$commit\" in *[A-Za-z0-9]*) ;; *) exit 1;; esac\n" +
 			"              echo \"# test failure inventory (render failed)\"\n" +
 			"              echo\n" +
-			"              echo \"- commit: $GITHUB_SHA\"\n" +
+			"              echo \"- commit: $commit\"\n" +
 			"              echo \"- toolchain: $toolchain\"\n" +
 			"              echo \"- checked (UTC): $checked\"\n" +
 			"              echo \"- test exit status: $status\"\n" +
@@ -505,9 +509,11 @@ func TestCIWorkflow(t *testing.T) {
 			"            case \"$toolchain\" in *[A-Za-z0-9]*) ;; *) exit 1;; esac\n" +
 			"            checked=$(date -u +%Y-%m-%dT%H:%M:%SZ)\n" +
 			"            case \"$checked\" in *[A-Za-z0-9]*) ;; *) exit 1;; esac\n" +
+			"            commit=$GITHUB_SHA\n" +
+			"            case \"$commit\" in *[A-Za-z0-9]*) ;; *) exit 1;; esac\n" +
 			"            echo \"# go vet inventory\"\n" +
 			"            echo\n" +
-			"            echo \"- commit: $GITHUB_SHA\"\n" +
+			"            echo \"- commit: $commit\"\n" +
 			"            echo \"- toolchain: $toolchain\"\n" +
 			"            echo \"- checked (UTC): $checked\"\n" +
 			"            echo \"- exit status: $status\"\n" +
@@ -554,9 +560,11 @@ func TestCIWorkflow(t *testing.T) {
 			"            case \"$toolchain\" in *[A-Za-z0-9]*) ;; *) exit 1;; esac\n" +
 			"            checked=$(date -u +%Y-%m-%dT%H:%M:%SZ)\n" +
 			"            case \"$checked\" in *[A-Za-z0-9]*) ;; *) exit 1;; esac\n" +
+			"            commit=$GITHUB_SHA\n" +
+			"            case \"$commit\" in *[A-Za-z0-9]*) ;; *) exit 1;; esac\n" +
 			"            echo \"# go build inventory\"\n" +
 			"            echo\n" +
-			"            echo \"- commit: $GITHUB_SHA\"\n" +
+			"            echo \"- commit: $commit\"\n" +
 			"            echo \"- toolchain: $toolchain\"\n" +
 			"            echo \"- checked (UTC): $checked\"\n" +
 			"            echo \"- exit status: $status\"\n" +
@@ -610,9 +618,11 @@ func TestCIWorkflow(t *testing.T) {
 			"              case \"$toolchain\" in *[A-Za-z0-9]*) ;; *) exit 1;; esac\n" +
 			"              checked=$(date -u +%Y-%m-%dT%H:%M:%SZ)\n" +
 			"              case \"$checked\" in *[A-Za-z0-9]*) ;; *) exit 1;; esac\n" +
+			"              commit=$GITHUB_SHA\n" +
+			"              case \"$commit\" in *[A-Za-z0-9]*) ;; *) exit 1;; esac\n" +
 			"              echo \"# race failure inventory (render failed)\"\n" +
 			"              echo\n" +
-			"              echo \"- commit: $GITHUB_SHA\"\n" +
+			"              echo \"- commit: $commit\"\n" +
 			"              echo \"- toolchain: $toolchain\"\n" +
 			"              echo \"- checked (UTC): $checked\"\n" +
 			"              echo \"- race exit status: $status\"\n" +
@@ -673,9 +683,11 @@ func TestCIWorkflow(t *testing.T) {
 			"            case \"$toolchain\" in *[A-Za-z0-9]*) ;; *) exit 1;; esac\n" +
 			"            scanned=$(date -u +%Y-%m-%dT%H:%M:%SZ)\n" +
 			"            case \"$scanned\" in *[A-Za-z0-9]*) ;; *) exit 1;; esac\n" +
+			"            commit=$GITHUB_SHA\n" +
+			"            case \"$commit\" in *[A-Za-z0-9]*) ;; *) exit 1;; esac\n" +
 			"            echo \"# govulncheck inventory\"\n" +
 			"            echo\n" +
-			"            echo \"- commit: $GITHUB_SHA\"\n" +
+			"            echo \"- commit: $commit\"\n" +
 			"            echo \"- scanner: golang.org/x/vuln/cmd/govulncheck@v1.11.0\"\n" +
 			"            echo \"- toolchain: $toolchain\"\n" +
 			"            echo \"- scanned (UTC): $scanned\"\n" +
@@ -1025,6 +1037,33 @@ func TestCIWorkflow(t *testing.T) {
 	}
 	if toolchainGuardCount != 6 || dateGuardCount != 6 {
 		t.Errorf("ci.yml has %d toolchain non-blank guards and %d timestamp non-blank guards, want exactly 6 each (one per P0.1 job): an exit-0 empty/whitespace/invisible-only capture renders blank provenance and exits green (P0 ciprov794/ciws796/ciinvis798)", toolchainGuardCount, dateGuardCount)
+	}
+
+	// P0 (cicommit804, makecommit803 mirror): the commit
+	// line was the one provenance field never captured or
+	// guarded -- every block echoed $GITHUB_SHA directly,
+	// so an empty/punctuation/whitespace/invisible-only
+	// value published near-blank commit provenance in the
+	// SHA-bound inventory and the green gate exited 0.
+	// Each block must capture commit=$GITHUB_SHA and guard
+	// it with the ASCII-alphanumeric case under set -e
+	// (fail-red, ciprov794 form: CI SHA is mandatory, no
+	// unknown fallback). Generic like the guards above.
+	commitCaptureCount, commitGuardCount := 0, 0
+	for _, line := range ciLines {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "commit=$GITHUB_SHA" {
+			commitCaptureCount++
+		}
+		if trimmed == `case "$commit" in *[A-Za-z0-9]*) ;; *) exit 1;; esac` {
+			commitGuardCount++
+		}
+		if strings.Contains(trimmed, `echo "- commit: $GITHUB_SHA"`) {
+			t.Errorf("ci.yml inventory line %q echoes $GITHUB_SHA unguarded: a near-blank value renders blank commit provenance and exits green (P0 cicommit804)", line)
+		}
+	}
+	if commitCaptureCount != 6 || commitGuardCount != 6 {
+		t.Errorf("ci.yml has %d commit captures and %d commit non-blank guards, want exactly 6 each (one per P0.1 job) (P0 cicommit804)", commitCaptureCount, commitGuardCount)
 	}
 
 	// P0 (cilink779): every gate step must remove its

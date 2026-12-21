@@ -290,6 +290,19 @@
 # still renders near-blank provenance; Makefile mirror
 # blocks carry the same empty-output class — the named
 # follow-up leg. ci_workflow_test.go guards every guard.
+# P0 (cicommit804, makecommit803 mirror): the commit
+# line was the one provenance field never captured or
+# guarded -- every block echoed $GITHUB_SHA directly, so
+# an empty/punctuation/whitespace/invisible-only value
+# published near-blank commit provenance in the SHA-bound
+# inventory and the green gate exited 0. Each block now
+# captures commit=$GITHUB_SHA and guards it with the
+# ASCII-alphanumeric case under set -e (fail-red: CI SHA
+# is mandatory provenance, no unknown fallback), echoing
+# the variable; inventory bytes for a real SHA unchanged.
+# Gate commands, statuses, names, uploads and exit
+# semantics otherwise unchanged. ci_workflow_test.go
+# guards every block.
 name: CI
 
 on:
@@ -330,9 +343,11 @@ jobs:
             case "$toolchain" in *[A-Za-z0-9]*) ;; *) exit 1;; esac
             checked=$(date -u +%Y-%m-%dT%H:%M:%SZ)
             case "$checked" in *[A-Za-z0-9]*) ;; *) exit 1;; esac
+            commit=$GITHUB_SHA
+            case "$commit" in *[A-Za-z0-9]*) ;; *) exit 1;; esac
             echo "# gofmt inventory"
             echo
-            echo "- commit: $GITHUB_SHA"
+            echo "- commit: $commit"
             echo "- toolchain: $toolchain"
             echo "- checked (UTC): $checked"
             echo "- exit status: $status"
@@ -378,9 +393,11 @@ jobs:
             case "$toolchain" in *[A-Za-z0-9]*) ;; *) exit 1;; esac
             checked=$(date -u +%Y-%m-%dT%H:%M:%SZ)
             case "$checked" in *[A-Za-z0-9]*) ;; *) exit 1;; esac
+            commit=$GITHUB_SHA
+            case "$commit" in *[A-Za-z0-9]*) ;; *) exit 1;; esac
             echo "# go vet inventory"
             echo
-            echo "- commit: $GITHUB_SHA"
+            echo "- commit: $commit"
             echo "- toolchain: $toolchain"
             echo "- checked (UTC): $checked"
             echo "- exit status: $status"
@@ -426,9 +443,11 @@ jobs:
             case "$toolchain" in *[A-Za-z0-9]*) ;; *) exit 1;; esac
             checked=$(date -u +%Y-%m-%dT%H:%M:%SZ)
             case "$checked" in *[A-Za-z0-9]*) ;; *) exit 1;; esac
+            commit=$GITHUB_SHA
+            case "$commit" in *[A-Za-z0-9]*) ;; *) exit 1;; esac
             echo "# go build inventory"
             echo
-            echo "- commit: $GITHUB_SHA"
+            echo "- commit: $commit"
             echo "- toolchain: $toolchain"
             echo "- checked (UTC): $checked"
             echo "- exit status: $status"
@@ -479,9 +498,11 @@ jobs:
               case "$toolchain" in *[A-Za-z0-9]*) ;; *) exit 1;; esac
               checked=$(date -u +%Y-%m-%dT%H:%M:%SZ)
               case "$checked" in *[A-Za-z0-9]*) ;; *) exit 1;; esac
+              commit=$GITHUB_SHA
+              case "$commit" in *[A-Za-z0-9]*) ;; *) exit 1;; esac
               echo "# test failure inventory (render failed)"
               echo
-              echo "- commit: $GITHUB_SHA"
+              echo "- commit: $commit"
               echo "- toolchain: $toolchain"
               echo "- checked (UTC): $checked"
               echo "- test exit status: $status"
@@ -541,9 +562,11 @@ jobs:
               case "$toolchain" in *[A-Za-z0-9]*) ;; *) exit 1;; esac
               checked=$(date -u +%Y-%m-%dT%H:%M:%SZ)
               case "$checked" in *[A-Za-z0-9]*) ;; *) exit 1;; esac
+              commit=$GITHUB_SHA
+              case "$commit" in *[A-Za-z0-9]*) ;; *) exit 1;; esac
               echo "# race failure inventory (render failed)"
               echo
-              echo "- commit: $GITHUB_SHA"
+              echo "- commit: $commit"
               echo "- toolchain: $toolchain"
               echo "- checked (UTC): $checked"
               echo "- race exit status: $status"
@@ -603,9 +626,11 @@ jobs:
             case "$toolchain" in *[A-Za-z0-9]*) ;; *) exit 1;; esac
             scanned=$(date -u +%Y-%m-%dT%H:%M:%SZ)
             case "$scanned" in *[A-Za-z0-9]*) ;; *) exit 1;; esac
+            commit=$GITHUB_SHA
+            case "$commit" in *[A-Za-z0-9]*) ;; *) exit 1;; esac
             echo "# govulncheck inventory"
             echo
-            echo "- commit: $GITHUB_SHA"
+            echo "- commit: $commit"
             echo "- scanner: golang.org/x/vuln/cmd/govulncheck@v1.11.0"
             echo "- toolchain: $toolchain"
             echo "- scanned (UTC): $scanned"
