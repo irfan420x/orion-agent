@@ -351,3 +351,56 @@ func TestCreateRefusesNonRegularOut(t *testing.T) {
 		t.Fatalf("verify after regular -out exit %d stderr %s", code, stderr.String())
 	}
 }
+
+// depread737: verify must refuse a non-regular or oversized manifest
+// instead of following a symlink, blocking on a FIFO, or reading an
+// unbounded file into memory. The manifest is untrusted input to the
+// deploy/rollback gate; depsym726/deplink732 closed the digest and
+// create-write sides, this pins the read side.
+func TestVerifyRefusesNonRegularOrOversizedManifest(t *testing.T) {
+	dir := t.TempDir()
+	d := writeFile(t, dir, "oriond.prev-"+testSHA, "daemon-bytes")
+	c := writeFile(t, dir, "orion.prev-"+testSHA, "cli-bytes")
+	man := filepath.Join(dir, "PREV.manifest")
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"create", "-sha", testSHA, "-out", man, d, c}, &stdout, &stderr); code != 0 {
+		t.Fatalf("create exit %d stderr %s", code, stderr.String())
+	}
+
+	link := filepath.Join(dir, "LINK.manifest")
+	if err := os.Symlink(man, link); err != nil {
+		t.Fatal(err)
+	}
+	fifo := filepath.Join(dir, "FIFO.manifest")
+	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	big := writeFile(t, dir, "BIG.manifest", strings.Repeat(" ", (1<<20)+1))
+
+	for name, path := range map[string]string{
+		"symlink to valid manifest": link,
+		"fifo":                      fifo,
+		"oversized regular":         big,
+	} {
+		done := make(chan int, 1)
+		go func(path string) {
+			var out, errb bytes.Buffer
+			done <- run([]string{"verify", "-manifest", path, "-dir", dir, "-sha", testSHA}, &out, &errb)
+		}(path)
+		select {
+		case code := <-done:
+			if code != 2 {
+				t.Errorf("%s: verify exit %d, want 2 (refused, not verified/failed)", name, code)
+			}
+		case <-time.After(5 * time.Second):
+			t.Errorf("%s: verify blocked on manifest read", name)
+		}
+	}
+
+	// The regular manifest still verifies.
+	stdout.Reset()
+	stderr.Reset()
+	if code := run([]string{"verify", "-manifest", man, "-dir", dir, "-sha", testSHA}, &stdout, &stderr); code != 0 {
+		t.Fatalf("regular manifest verify exit %d stderr %s", code, stderr.String())
+	}
+}

@@ -25,8 +25,11 @@
 // just digested; deplink732: create also refuses a
 // non-regular -out — symlink to a non-bound file, dangling
 // symlink or FIFO — instead of writing through the link and
-// truncating/creating its target). Exit status is 1 on a
-// verification
+// truncating/creating its target; depread737: verify also
+// refuses a non-regular or oversized -manifest instead of
+// following a symlink, blocking on a FIFO, or reading an
+// unbounded file — the read-side residual of depsym726/
+// deplink732). Exit status is 1 on a verification
 // failure, 2 on usage/input errors, 0 only when every named
 // file matches.
 package main
@@ -180,6 +183,54 @@ func (m Manifest) verify(dir, expectSHA string) error {
 	return nil
 }
 
+// maxManifestBytes caps the manifest read. A manifest binds a
+// binary pair, so its JSON is a few hundred bytes; 1 MiB is
+// generous headroom, not a format limit create can approach.
+const maxManifestBytes = 1 << 20
+
+// readManifest reads the untrusted manifest fail-closed
+// (depread737). A bare os.ReadFile followed symlinks (verify
+// green through a link to a manifest elsewhere), blocked
+// forever opening a FIFO, and read unbounded input (/dev/zero
+// symlink, huge file) into memory — the deploy/rollback gate
+// hung or OOMed instead of refusing. Mirror digestFile:
+// Lstat + regular check, O_NOFOLLOW|O_NONBLOCK open, SameFile
+// against the handle so a swap between check and open is
+// refused, and a size-capped read so growth after the stat
+// cannot exceed the cap either.
+func readManifest(path string) ([]byte, error) {
+	linfo, err := os.Lstat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !linfo.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s is not a regular file (mode %s); refusing to read a manifest through a link or special file", path, linfo.Mode())
+	}
+	if linfo.Size() > maxManifestBytes {
+		return nil, fmt.Errorf("%s is %d bytes, over the %d-byte manifest cap; refusing to read it", path, linfo.Size(), maxManifestBytes)
+	}
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	finfo, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !finfo.Mode().IsRegular() || !os.SameFile(linfo, finfo) {
+		return nil, fmt.Errorf("%s changed between check and open; refusing to read", path)
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxManifestBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > maxManifestBytes {
+		return nil, fmt.Errorf("%s grew over the %d-byte manifest cap while reading; refusing it", path, maxManifestBytes)
+	}
+	return data, nil
+}
+
 func run(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		fmt.Fprintln(stderr, "usage: deploymanifest create|verify ...")
@@ -277,7 +328,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stderr, "verify: -manifest is required")
 			return 2
 		}
-		data, err := os.ReadFile(*man)
+		data, err := readManifest(*man)
 		if err != nil {
 			fmt.Fprintln(stderr, "verify:", err)
 			return 2
