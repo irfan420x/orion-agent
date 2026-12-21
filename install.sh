@@ -354,7 +354,44 @@ fi
 
 # Sanity check: the installed binary must at least report its version
 # (needs no config, so a broken config cannot fail the install).
-"$BIN_DIR/orion" version
+# P0 (instsanver827, makeverstat772 deploy-side mirror residual):
+# only the exit status mattered — the output was never compared
+# against the provenance claimed in the building echo and baked
+# via ldflags, so a binary reporting a fake version/commit/date
+# (ldflags -X drift, stale pair) installed green. Capture the
+# output, print it unchanged, and die on a nonzero status,
+# non-single-line output, a wrong program/version field, or a
+# missing commit/built token. Each comparison is skipped only
+# when this script's own value is the intentional unknown
+# fallback (the binary then reports the source default, the
+# embedded vcs revision, or no date). Genuine lines, dirty
+# marker included, pass byte-identical.
+# install_ldprov813_test.go guards the check.
+VERSION_OUT="$("$BIN_DIR/orion" version)" && VERSION_STATUS=0 || VERSION_STATUS=$?
+[ -n "$VERSION_OUT" ] && printf '%s\n' "$VERSION_OUT"
+[ "$VERSION_STATUS" -eq 0 ] || die "version sanity check failed: $BIN_DIR/orion version exited $VERSION_STATUS — the installed binary does not report its version cleanly; do not use this install"
+case "$VERSION_OUT" in
+*$'\n'*) die "version sanity check failed: $BIN_DIR/orion version printed multiple lines ('$VERSION_OUT') — expected one 'orion <version> ...' line; do not use this install" ;;
+esac
+VERSION_PROG="${VERSION_OUT%% *}"
+VERSION_REST="${VERSION_OUT#* }"
+VERSION_GOT="${VERSION_REST%% *}"
+[ "$VERSION_PROG" = "orion" ] || die "version sanity check failed: $BIN_DIR/orion version reports '$VERSION_OUT', not an 'orion <version> ...' line; do not use this install"
+if [ "$DISPLAY_VERSION" != "unknown" ] && [ "$VERSION_GOT" != "$DISPLAY_VERSION" ]; then
+	die "version sanity check failed: $BIN_DIR/orion version reports version '$VERSION_GOT' but this install claimed '$DISPLAY_VERSION' — ldflags provenance did not land or the pair is stale; do not use this install"
+fi
+if [ "$COMMIT" != "unknown" ]; then
+	case " $VERSION_OUT " in
+	*" commit $COMMIT "*) ;;
+	*) die "version sanity check failed: $BIN_DIR/orion version reports '$VERSION_OUT' without 'commit $COMMIT' — ldflags provenance did not land or the pair is stale; do not use this install" ;;
+	esac
+fi
+if [ "$BUILD_DATE" != "unknown" ]; then
+	case " $VERSION_OUT " in
+	*" built $BUILD_DATE "*) ;;
+	*) die "version sanity check failed: $BIN_DIR/orion version reports '$VERSION_OUT' without 'built $BUILD_DATE' — ldflags provenance did not land or the pair is stale; do not use this install" ;;
+	esac
+fi
 if ! "$BIN_DIR/orion" config show >/dev/null 2>&1; then
 	# A config that is not valid JSON at all cannot hold usable keys
 	# — it is almost certainly a torn write from an interrupted
