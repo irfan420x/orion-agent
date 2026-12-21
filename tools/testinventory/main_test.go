@@ -1452,3 +1452,61 @@ func TestCaseVariantBuildMarkerIsNotSilentlyDropped(t *testing.T) {
 		t.Errorf("test-quoted case-variant marker: passed=%d HasFailures=%v, want 1/false", inv.PassedTests(), inv.HasFailures())
 	}
 }
+
+// invzwsp790 (Vega invtestws765 residual): ghostTestName
+// rejected whitespace (unicode.IsSpace) in the top-level
+// segment, but U+200B ZERO WIDTH SPACE is category Cf, not
+// IsSpace, so "Test\u200bGhost" pass + package pass counted
+// a real top-level pass — SHA-bound green with zero real
+// tests, the invtestws765 shape one rune class over. Same
+// class: other Cf (U+FEFF, U+00AD) and Cc runes in the top
+// segment (Go identifiers admit neither), a subtest segment
+// of only such runes, and a Package containing Cf/Cc (real
+// import paths admit neither; invspace760 checked IsSpace
+// only). Ghost pass/skip uncounted, ghost fail refused.
+func TestInvisibleFormatTestNameIsNotEvidence(t *testing.T) {
+	hdr := Header{SHA: "db9086dffe7299c1648d7ab791487ecb5d7686c9", Compiler: "go1.27.4", Platform: "linux/amd64"}
+	pkgPass := "{\"Action\":\"pass\",\"Package\":\"example.com/a\",\"Elapsed\":0.02}\n"
+	for _, test := range []string{"Test\u200bGhost", "Test\ufeffGhost", "Test\u00adGhost", "Test\\u0007Ghost", "TestAlpha/\u200b", "TestAlpha/\u200b\ufeff"} {
+		ghost := "{\"Action\":\"pass\",\"Package\":\"example.com/a\",\"Test\":\"" + test + "\",\"Elapsed\":0.01}\n" + pkgPass
+		inv, err := Parse(strings.NewReader(ghost), hdr)
+		if err != nil {
+			t.Fatalf("test %q ghost stream: Parse: %v", test, err)
+		}
+		if inv.ExecutedTests() != 0 || inv.PassedTests() != 0 {
+			t.Errorf("test %q ghost stream: executed/passed = %d/%d, want 0/0 (invisible-format test name must not count)", test, inv.ExecutedTests(), inv.PassedTests())
+		}
+		if !inv.HasFailures() {
+			t.Errorf("test %q ghost stream: HasFailures = false, want true (zero real tests is never green)", test)
+		}
+	}
+	// Ghost package: Cf in Package is unattributed, so its
+	// test+package passes count nothing.
+	ghostPkg := "{\"Action\":\"pass\",\"Package\":\"example.com/\u200ba\",\"Test\":\"TestAlpha\",\"Elapsed\":0.01}\n" +
+		"{\"Action\":\"pass\",\"Package\":\"example.com/\u200ba\",\"Elapsed\":0.02}\n"
+	inv, err := Parse(strings.NewReader(ghostPkg), hdr)
+	if err != nil {
+		t.Fatalf("ghost package stream: Parse: %v", err)
+	}
+	if inv.ExecutedTests() != 0 || !inv.HasFailures() {
+		t.Errorf("ghost package stream: executed=%d HasFailures=%v, want 0/true", inv.ExecutedTests(), inv.HasFailures())
+	}
+	good := "{\"Action\":\"pass\",\"Package\":\"example.com/a\",\"Test\":\"TestAlpha\",\"Elapsed\":0.01}\n" + pkgPass
+	// Invisible-format fail beside a real pass is
+	// unclassifiable failure evidence, refused.
+	zwFail := "{\"Action\":\"fail\",\"Package\":\"example.com/a\",\"Test\":\"Test\u200bGhost\",\"Elapsed\":0.01}\n"
+	if _, err := Parse(strings.NewReader(good+zwFail), hdr); err == nil {
+		t.Error("invisible-format test-name fail beside real pass: Parse error = nil, want refusal")
+	}
+	// Real shapes preserved: non-ASCII identifier top-level
+	// name and a non-blank subtest segment still count.
+	real := "{\"Action\":\"pass\",\"Package\":\"example.com/a\",\"Test\":\"TestÄlpha\",\"Elapsed\":0.01}\n" +
+		"{\"Action\":\"pass\",\"Package\":\"example.com/a\",\"Test\":\"TestAlpha/sub name\",\"Elapsed\":0.01}\n" + pkgPass
+	inv, err = Parse(strings.NewReader(real), hdr)
+	if err != nil {
+		t.Fatalf("real shapes stream: Parse: %v", err)
+	}
+	if inv.PassedTests() != 2 || inv.SubPass != 1 || inv.HasFailures() {
+		t.Errorf("real shapes stream: passed/subpass/HasFailures = %d/%d/%v, want 2/1/false", inv.PassedTests(), inv.SubPass, inv.HasFailures())
+	}
+}

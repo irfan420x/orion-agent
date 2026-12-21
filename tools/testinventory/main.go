@@ -333,7 +333,7 @@ func Parse(r io.Reader, hdr Header) (Inventory, error) {
 			// as unclassified (ciinvfail714).
 			return Inventory{}, fmt.Errorf("testinventory: unknown event action %q for package %q (stream is unclassifiable)", ev.Action, ev.Package)
 		}
-		if strings.IndexFunc(ev.Package, unicode.IsSpace) >= 0 {
+		if strings.IndexFunc(ev.Package, invisibleRune) >= 0 {
 			// A Package containing whitespace is
 			// unattributed (invblank755, widened by
 			// invspace760): the guard matched only ""
@@ -342,7 +342,10 @@ func Parse(r io.Reader, hdr Header) (Inventory, error) {
 			// and rendered a SHA-bound green inventory
 			// for a package that does not exist — real
 			// import paths never contain whitespace
-			// (Vega invpkg722 verdict residual). Clear
+			// (Vega invpkg722 verdict residual), nor
+			// invisible format/control runes (Cf/Cc,
+			// invzwsp790: "example.com/\u200ba" counted
+			// a ghost package pass the same way). Clear
 			// the name so every check below sees the
 			// same unattributed event.
 			ev.Package = ""
@@ -560,19 +563,30 @@ func eventKeyProblem(line string) string {
 	return ""
 }
 
+// invisibleRune reports a rune that renders as nothing and
+// appears in no Go identifier or import path (invzwsp790,
+// Vega invtestws765 residual): whitespace, format runes
+// (category Cf — U+200B ZERO WIDTH SPACE, U+FEFF, U+00AD;
+// none is unicode.IsSpace, so the invtestws765 guard counted
+// "Test\u200bGhost" as a real pass) and control runes (Cc).
+func invisibleRune(r rune) bool {
+	return unicode.IsSpace(r) || unicode.In(r, unicode.Cf, unicode.Cc)
+}
+
 // ghostTestName reports a Test name no real `go test -json`
-// stream emits (invtestws765): whitespace or empty in the
-// top-level segment (before the first "/") — top-level names
-// are Go identifiers — or an empty/whitespace-only subtest
-// segment. Spaces inside a non-blank subtest segment
+// stream emits (invtestws765, widened by invzwsp790):
+// whitespace/invisible-format or empty in the top-level
+// segment (before the first "/") — top-level names are Go
+// identifiers — or a subtest segment with no visible rune.
+// Spaces inside a non-blank subtest segment
 // ("TestAlpha/sub name") are ordinary evidence.
 func ghostTestName(name string) bool {
 	segments := strings.Split(name, "/")
-	if segments[0] == "" || strings.IndexFunc(segments[0], unicode.IsSpace) >= 0 {
+	if segments[0] == "" || strings.IndexFunc(segments[0], invisibleRune) >= 0 {
 		return true
 	}
 	for _, seg := range segments[1:] {
-		if strings.TrimSpace(seg) == "" {
+		if strings.IndexFunc(seg, func(r rune) bool { return !invisibleRune(r) }) < 0 {
 			return true
 		}
 	}
