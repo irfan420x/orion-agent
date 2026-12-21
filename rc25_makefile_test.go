@@ -2288,8 +2288,9 @@ func TestMakefileToolchainGuardExactShape(t *testing.T) {
 // line anchor). Behavioural: extract each guard line and
 // execute it under sh against impossible and genuine
 // values, plus stub-date make vulncheck/version cases.
-// Residual: range-valid forged date, Feb-31/leap, year
-// 0000, install.sh date mirror, explicit DATE= override.
+// Residual: range-valid forged date, install.sh date
+// mirror, explicit DATE= override. (Feb-31/leap/year-0000
+// closed by makedatecal821 below.)
 func TestMakefileDateGuardRangeValid(t *testing.T) {
 	repoRoot := installTestRepoRoot(t)
 	raw, err := os.ReadFile(filepath.Join(repoRoot, "Makefile"))
@@ -2479,4 +2480,136 @@ func TestMakefileTagVersionGuardExactShape(t *testing.T) {
 			t.Errorf("make check-version exit 0 on junk tag with matching junk binary, want fail-closed (P0 maketagver819):\n%s", out)
 		}
 	})
+}
+
+// P0 (makedatecal821, cidatecal820 Makefile-mirror residual):
+// the 7 Makefile inventory blocks and the parse-time DATE
+// capture guarded checked/scanned/BuildDate range-valid only
+// (makedaterange817), so a wrapper date exiting 0 with
+// 2026-02-31 / 2026-02-29 (non-leap) / 2026-04-31 /
+// 0000-01-01 published an impossible timestamp in the
+// SHA-bound inventory and baked it into ldflags BuildDate,
+// green (probe-verified on main 008b5c8e: make version built
+// 2026-02-31T04:36:00Z exit 0, make vulncheck scanned
+// 2026-02-31T04:36:00Z exit 0). Every block and the DATE
+// capture now guard calendar-valid dates (year >= 1, 30-day
+// months, Feb leap rule 4/100/400), same semantics as
+// cidatecal820, in POSIX sh (Makefile has no SHELL=; awk
+// fail-closed, length pinned so a multiline first-line-valid
+// value cannot slip the grep line anchor). Behavioural:
+// extract each guard line and execute it under sh against
+// impossible and genuine values, plus stub-date make
+// vulncheck/version cases. Residual: calendar-valid forged
+// date, install.sh date mirror, explicit DATE= override.
+func TestMakefileDateGuardCalendarValid(t *testing.T) {
+	repoRoot := installTestRepoRoot(t)
+	raw, err := os.ReadFile(filepath.Join(repoRoot, "Makefile"))
+	if err != nil {
+		t.Fatalf("read Makefile: %v", err)
+	}
+	var guards []string
+	for _, line := range strings.Split(string(raw), "\n") {
+		trimmed := strings.TrimSpace(line)
+		if (strings.Contains(trimmed, "$$checked") || strings.Contains(trimmed, "$$scanned")) && strings.Contains(trimmed, "exit 1") {
+			guard := strings.ReplaceAll(trimmed, "$$", "$")
+			guard = strings.TrimSuffix(guard, `\`)
+			guards = append(guards, strings.TrimSpace(guard))
+		}
+	}
+	if len(guards) != 7 {
+		t.Fatalf("Makefile has %d timestamp guard lines, want exactly 7 (P0 makedatecal821)", len(guards))
+	}
+	for _, tc := range []struct {
+		value string
+		want  bool
+	}{
+		{"2026-12-22T04:55:00Z", true},
+		{"2024-02-29T00:00:00Z", true},
+		{"2000-02-29T00:00:00Z", true},
+		{"2026-02-28T23:59:59Z", true},
+		{"2026-04-30T00:00:00Z", true},
+		{"2026-01-31T00:00:00Z", true},
+		{"0001-01-01T00:00:00Z", true},
+		{"2026-02-31T00:00:00Z", false},
+		{"2026-02-30T00:00:00Z", false},
+		{"2026-02-29T00:00:00Z", false},
+		{"1900-02-29T00:00:00Z", false},
+		{"2026-04-31T00:00:00Z", false},
+		{"2026-06-31T00:00:00Z", false},
+		{"2026-09-31T00:00:00Z", false},
+		{"2026-11-31T00:00:00Z", false},
+		{"0000-01-01T00:00:00Z", false},
+		{"9999-99-99T99:99:99Z", false},
+		{"not-a-date", false},
+		{"", false},
+	} {
+		for i, guard := range guards {
+			cmd := exec.Command("sh", "-c", guard)
+			cmd.Env = append(os.Environ(), "checked="+tc.value, "scanned="+tc.value)
+			err := cmd.Run()
+			if tc.want && err != nil {
+				t.Errorf("guard %d rejected genuine timestamp %q: %v (P0 makedatecal821)", i, tc.value, err)
+			}
+			if !tc.want && err == nil {
+				t.Errorf("guard %d accepted impossible timestamp %q (P0 makedatecal821)", i, tc.value)
+			}
+		}
+	}
+	for _, tc := range []struct {
+		name     string
+		dateBody string
+		wantOK   bool
+		wantDate string
+	}{
+		{"feb 31 date", "echo 2026-02-31T04:55:00Z", false, "unknown"},
+		{"non-leap feb 29 date", "echo 2026-02-29T04:55:00Z", false, "unknown"},
+		{"apr 31 date", "echo 2026-04-31T04:55:00Z", false, "unknown"},
+		{"year 0000 date", "echo 0000-01-01T00:00:00Z", false, "unknown"},
+		{"leap feb 29 date", "echo 2024-02-29T04:55:00Z", true, "2024-02-29T04:55:00Z"},
+		{"genuine date", "echo 2026-12-22T04:55:00Z", true, "2026-12-22T04:55:00Z"},
+	} {
+		dir := t.TempDir()
+		makefile := filepath.Join(dir, "Makefile")
+		if err := os.WriteFile(makefile, raw, 0o644); err != nil {
+			t.Fatalf("%s: copy Makefile: %v", tc.name, err)
+		}
+		goStub := "#!/bin/sh\ncase \"$1\" in\nversion) echo \"go version go1.27.4 linux/amd64\" ;;\nrun) echo \"scan ok\" ;;\nesac\nexit 0\n"
+		stubPath := filepath.Join(dir, "go-stub")
+		if err := os.WriteFile(stubPath, []byte(goStub), 0o755); err != nil {
+			t.Fatalf("%s: write stub go: %v", tc.name, err)
+		}
+		dateStub := "#!/bin/sh\n" + tc.dateBody + "\n"
+		if err := os.WriteFile(filepath.Join(dir, "date"), []byte(dateStub), 0o755); err != nil {
+			t.Fatalf("%s: write stub date: %v", tc.name, err)
+		}
+		run := func(args ...string) (string, int) {
+			cmd := exec.Command("make", append([]string{"-f", makefile}, args...)...)
+			cmd.Dir = dir
+			cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"))
+			outBytes, runErr := cmd.CombinedOutput()
+			code := 0
+			if runErr != nil {
+				if exitErr, ok := runErr.(*exec.ExitError); ok {
+					code = exitErr.ExitCode()
+				} else {
+					t.Fatalf("%s: run make %v: %v", tc.name, args, runErr)
+				}
+			}
+			return string(outBytes), code
+		}
+		out, code := run("GO="+stubPath, "vulncheck")
+		if tc.wantOK && code != 0 {
+			t.Errorf("%s: make vulncheck exit %d, want 0:\n%s", tc.name, code, out)
+		}
+		if !tc.wantOK && code == 0 {
+			t.Errorf("%s: make vulncheck exit 0, want nonzero (impossible timestamp provenance published green) (P0 makedatecal821):\n%s", tc.name, out)
+		}
+		out, code = run("version")
+		if code != 0 {
+			t.Errorf("%s: make version exit %d, want 0:\n%s", tc.name, code, out)
+		}
+		if want := " built " + tc.wantDate + "\n"; !strings.HasSuffix(out, want) {
+			t.Errorf("%s: make version output %q lacks suffix %q, impossible ldflags BuildDate published green (P0 makedatecal821)", tc.name, out, want)
+		}
+	}
 }
