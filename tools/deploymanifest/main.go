@@ -123,7 +123,16 @@
 // ASCII alphanumeric — create -out $'\u200b' wrote deploy
 // truth under a near-blank name exit 0 and verify
 // -manifest $'\u200b' verified green against it, the
-// invinvis800 class in this sibling tool.
+// invinvis800 class in this sibling tool; deppath805:
+// create and verify also refuse Cf/Cc runes or invalid
+// UTF-8 anywhere in the -out/-manifest/-dir path —
+// depinvis801 guarded only the base name, but create's
+// success line prints the full -out path raw, so a newline
+// in a directory component forged a second success line
+// binding a fake manifest to a fake SHA in retained
+// evidence, exit 0. A plain space stays legitimate in
+// paths, and directory components carry no alphanumeric
+// demand (".", "/" are genuine).
 // Exit status is 1 on a verification
 // failure, 2 on usage/input errors, 0 only when every named
 // file matches.
@@ -368,6 +377,27 @@ func ghostName(name string) bool {
 	}
 	return strings.IndexFunc(name, func(r rune) bool {
 		return unicode.IsSpace(r) || unicode.In(r, unicode.Cf, unicode.Cc)
+	}) >= 0
+}
+
+// ghostPath reports a header-provenance path (-out,
+// -manifest, -dir) carrying a rune that is not the path it
+// renders as (deppath805): invisible format/control runes
+// (Cf/Cc — U+200B, newline, tab) or invalid UTF-8 anywhere
+// in the path, directory components included. Create's
+// success line prints the full -out path raw, so a newline
+// in a directory component forged a second success line in
+// retained evidence; depinvis801 guarded only the base
+// name. Unlike ghostName, a plain space stays allowed — it
+// is legitimate in real paths and cannot forge a line —
+// and no alphanumeric is demanded of directory components
+// (".", "..", "/" are genuine dirs).
+func ghostPath(path string) bool {
+	if !utf8.ValidString(path) {
+		return true
+	}
+	return strings.IndexFunc(path, func(r rune) bool {
+		return unicode.In(r, unicode.Cf, unicode.Cc)
 	}) >= 0
 }
 
@@ -967,6 +997,16 @@ func run(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stderr, "create: -out %q has no alphanumeric base name (unset variable?); refusing to write deploy truth under a blank-provenance name\n", *out)
 			return 2
 		}
+		// deppath805: the full -out path is printed raw in
+		// the success line, so a Cf/Cc rune or invalid
+		// UTF-8 in a directory component (a newline above
+		// all) forges a second success line in retained
+		// evidence. Refuse before digesting, so nothing
+		// is written.
+		if ghostPath(*out) {
+			fmt.Fprintf(stderr, "create: -out %q is a ghost path (invisible format/control rune or invalid UTF-8 in a path component); refusing to print deploy truth under a name that is not the name it renders as\n", *out)
+			return 2
+		}
 		// depout729: -out must not be one of the bound
 		// files. Without this, create digested the pair
 		// and then os.WriteFile truncated a bound binary
@@ -1100,6 +1140,20 @@ func run(args []string, stdout, stderr io.Writer) int {
 		// an ASCII alphanumeric; refuse before reading.
 		if !hasASCIIAlnum(filepath.Base(*man)) {
 			fmt.Fprintf(stderr, "verify: -manifest %q has no alphanumeric base name (unset variable?); refusing to verify blank-provenance evidence\n", *man)
+			return 2
+		}
+		// deppath805: the -manifest/-dir paths are header
+		// provenance like create's -out — a Cf/Cc rune or
+		// invalid UTF-8 in a directory component verified
+		// green against evidence the operator cannot name
+		// from the gate output, and error lines print
+		// these paths raw. Refuse before reading.
+		if ghostPath(*man) {
+			fmt.Fprintf(stderr, "verify: -manifest %q is a ghost path (invisible format/control rune or invalid UTF-8 in a path component); refusing to verify evidence under a name that is not the name it renders as\n", *man)
+			return 2
+		}
+		if ghostPath(*dir) {
+			fmt.Fprintf(stderr, "verify: -dir %q is a ghost path (invisible format/control rune or invalid UTF-8 in a path component); refusing to verify a pair under a name that is not the name it renders as\n", *dir)
 			return 2
 		}
 		data, err := readManifest(*man)

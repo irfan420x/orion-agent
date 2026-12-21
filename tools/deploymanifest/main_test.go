@@ -1589,3 +1589,89 @@ func TestInvisibleOrPunctuationOnlyProvenanceIsNeverGreen(t *testing.T) {
 		t.Errorf("verify legit exit %d stderr %s, want 0", code, stderr.String())
 	}
 }
+
+// deppath805: depinvis801 guards only the base name of
+// -out/-manifest, but create's success line prints the full
+// -out path raw, so a newline in a directory component
+// forged a second success line in retained evidence, exit 0
+// (probe on main fe64f0d7: -out under
+// "x<LF>manifest /tmp/FAKE.manifest sha bbbb...(40) files 2<LF>z"
+// printed that fake binding as its own evidence line).
+// Cf/Cc/invalid-UTF-8 anywhere in the -out/-manifest/-dir
+// path refuses; a plain space stays legitimate in paths.
+func TestGhostPathComponentIsNeverGreen(t *testing.T) {
+	ghostDirs := []string{
+		"x\nmanifest /tmp/FAKE.manifest sha " + strings.Repeat("b", 40) + " files 2\nz",
+		"bin\u200b",  // zero-width space (Cf) directory
+		"bin\tprev",  // tab (Cc) directory
+		"bin\xffbin", // invalid UTF-8 directory
+	}
+	for _, gd := range ghostDirs {
+		dir := t.TempDir()
+		d := writeFile(t, dir, "oriond.prev-"+testSHA, "daemon-bytes")
+		c := writeFile(t, dir, "orion.prev-"+testSHA, "cli-bytes")
+		ghostDir := filepath.Join(dir, gd)
+		if err := os.MkdirAll(ghostDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		out := filepath.Join(ghostDir, "PREV.manifest")
+		var stdout, stderr bytes.Buffer
+		if code := run([]string{"create", "-sha", testSHA, "-out", out, d, c}, &stdout, &stderr); code != 2 || !strings.Contains(stderr.String(), "ghost") {
+			t.Errorf("create -out under ghost dir %q: exit %d stdout %q stderr %q, want exit 2 ghost refusal", gd, code, stdout.String(), stderr.String())
+		}
+		if stdout.Len() != 0 {
+			t.Errorf("create -out under ghost dir %q: stdout %q, want no success line", gd, stdout.String())
+		}
+		if _, err := os.Lstat(out); !os.IsNotExist(err) {
+			t.Errorf("create -out under ghost dir %q: file exists after refusal (err %v)", gd, err)
+		}
+		// Verify side: genuine manifest bytes under the ghost
+		// directory, and the pair itself under a ghost -dir,
+		// both refuse as usage errors.
+		man := filepath.Join(dir, "PREV.manifest")
+		stdout.Reset()
+		stderr.Reset()
+		if code := run([]string{"create", "-sha", testSHA, "-out", man, d, c}, &stdout, &stderr); code != 0 {
+			t.Fatalf("create legit manifest exit %d stderr %s", code, stderr.String())
+		}
+		data, err := os.ReadFile(man)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ghostMan := filepath.Join(ghostDir, "PREV.manifest")
+		if err := os.WriteFile(ghostMan, data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		stdout.Reset()
+		stderr.Reset()
+		if code := run([]string{"verify", "-manifest", ghostMan, "-dir", dir, "-sha", testSHA}, &stdout, &stderr); code != 2 || !strings.Contains(stderr.String(), "ghost") {
+			t.Errorf("verify -manifest under ghost dir %q: exit %d stdout %q stderr %q, want exit 2 ghost refusal", gd, code, stdout.String(), stderr.String())
+		}
+		writeFile(t, ghostDir, "oriond.prev-"+testSHA, "daemon-bytes")
+		writeFile(t, ghostDir, "orion.prev-"+testSHA, "cli-bytes")
+		stdout.Reset()
+		stderr.Reset()
+		if code := run([]string{"verify", "-manifest", man, "-dir", ghostDir, "-sha", testSHA}, &stdout, &stderr); code != 2 || !strings.Contains(stderr.String(), "ghost") {
+			t.Errorf("verify -dir ghost dir %q: exit %d stdout %q stderr %q, want exit 2 ghost refusal", gd, code, stdout.String(), stderr.String())
+		}
+	}
+	// Control: a plain space in a directory component is a
+	// legitimate path and still creates/verifies green.
+	dir := t.TempDir()
+	spaceDir := filepath.Join(dir, "my bin")
+	if err := os.MkdirAll(spaceDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	d := writeFile(t, spaceDir, "oriond.prev-"+testSHA, "daemon-bytes")
+	c := writeFile(t, spaceDir, "orion.prev-"+testSHA, "cli-bytes")
+	man := filepath.Join(spaceDir, "PREV.manifest")
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"create", "-sha", testSHA, "-out", man, d, c}, &stdout, &stderr); code != 0 {
+		t.Errorf("create space-dir exit %d stderr %s, want 0", code, stderr.String())
+	}
+	stdout.Reset()
+	stderr.Reset()
+	if code := run([]string{"verify", "-manifest", man, "-dir", spaceDir, "-sha", testSHA}, &stdout, &stderr); code != 0 {
+		t.Errorf("verify space-dir exit %d stderr %s, want 0", code, stderr.String())
+	}
+}
