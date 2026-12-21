@@ -105,6 +105,25 @@
 // independent mandatory jobs with the same exact gate commands;
 // the test job keeps only the suite and its inventory upload, so
 // no gate's failure can suppress another gate's evidence.
+//
+// P0 (cigateinv710): format, vet and build were the last P0.1
+// jobs whose results were raw log text only — no SHA binding, no
+// retained artifact, no recorded provenance (exact toolchain,
+// check time, exit status) — while test/race/vulncheck publish
+// SHA-bound inventories (ciinv696/700, ciraceinv704,
+// civulninv706). After log expiry a red or green format/vet/
+// build on a promoted SHA could not be classified
+// base-vs-candidate (RELEASE.md P0.1 "classify each failure"),
+// and a toolchain change between runs was indistinguishable
+// from a code change. Each step now mirrors the vuln pattern:
+// capture the gate output, head the inventory with commit,
+// toolchain, UTC check time and exit status, publish it to the
+// job summary inside the step, upload it as
+// <gate>-inventory-<sha> (inventory file only, never raw logs),
+// and exit with the gate status so publishing can never mask
+// the gate. Gate commands and scope unchanged: gofmt -l . (any
+// listed file, or a gofmt error, fails), go vet ./...,
+// go build ./..., mandatory independent jobs.
 package orion_test
 
 import (
@@ -133,14 +152,51 @@ func TestCIWorkflow(t *testing.T) {
 			"CI must run on every push and pull request, with no branch/path filter narrowing the triggers"},
 		{"permissions:\n  contents: read\n",
 			"permissions must be exactly least-privilege contents: read, nothing more"},
-		{"        run: |\n" +
-			"          unformatted=\"$(gofmt -l .)\"\n" +
-			"          if [ -n \"$unformatted\" ]; then\n" +
-			"            echo \"gofmt: these files need formatting:\"\n" +
-			"            echo \"$unformatted\"\n" +
-			"            exit 1\n" +
-			"          fi\n",
-			"the gofmt step must list unformatted files and fail (exit 1) when any exist"},
+		{"  format:\n" +
+			"    runs-on: ubuntu-latest\n" +
+			"    timeout-minutes: 10\n" +
+			"    steps:\n" +
+			"      - uses: actions/checkout@v4\n" +
+			"      - uses: actions/setup-go@v5\n" +
+			"        with:\n" +
+			"          go-version-file: go.mod\n" +
+			"          cache: false\n" +
+			"      - name: gofmt\n" +
+			"        run: |\n" +
+			"          set +e\n" +
+			"          gofmt -l . > format.log 2>&1\n" +
+			"          gofmt_status=$?\n" +
+			"          if [ $gofmt_status -ne 0 ]; then\n" +
+			"            status=$gofmt_status\n" +
+			"          elif [ -s format.log ]; then\n" +
+			"            status=1\n" +
+			"          else\n" +
+			"            status=0\n" +
+			"          fi\n" +
+			"          {\n" +
+			"            echo \"# gofmt inventory\"\n" +
+			"            echo\n" +
+			"            echo \"- commit: $GITHUB_SHA\"\n" +
+			"            echo \"- toolchain: $(go version)\"\n" +
+			"            echo \"- checked (UTC): $(date -u +%Y-%m-%dT%H:%M:%SZ)\"\n" +
+			"            echo \"- exit status: $status\"\n" +
+			"            echo\n" +
+			"            echo '```'\n" +
+			"            cat format.log\n" +
+			"            echo '```'\n" +
+			"          } > format-inventory.md\n" +
+			"          cat format-inventory.md\n" +
+			"          cat format-inventory.md >> \"$GITHUB_STEP_SUMMARY\"\n" +
+			"          exit $status\n" +
+			"      - name: upload format inventory\n" +
+			"        if: always()\n" +
+			"        uses: actions/upload-artifact@v4\n" +
+			"        with:\n" +
+			"          name: format-inventory-${{ github.sha }}\n" +
+			"          path: format-inventory.md\n" +
+			"          if-no-files-found: ignore\n" +
+			"          retention-days: 14\n",
+			"format must be its own independent mandatory job failing when gofmt lists any file (or errors), publishing the SHA-bound inventory with toolchain/check-time/exit-status provenance to the job summary and as a retained SHA-named artifact even on failure, exiting with the gate status (P0-01 cisplit694, cigateinv710)"},
 		{"      - name: go test\n" +
 			"        run: |\n" +
 			"          set +e\n" +
@@ -174,8 +230,34 @@ func TestCIWorkflow(t *testing.T) {
 			"          go-version-file: go.mod\n" +
 			"          cache: false\n" +
 			"      - name: go vet\n" +
-			"        run: go vet ./...\n",
-			"vet must be its own independent mandatory job with the exact gate command, so a vet failure cannot suppress build or the shuffled suite and its inventory (P0 civetsplit708)"},
+			"        run: |\n" +
+			"          set +e\n" +
+			"          go vet ./... > vet.log 2>&1\n" +
+			"          status=$?\n" +
+			"          {\n" +
+			"            echo \"# go vet inventory\"\n" +
+			"            echo\n" +
+			"            echo \"- commit: $GITHUB_SHA\"\n" +
+			"            echo \"- toolchain: $(go version)\"\n" +
+			"            echo \"- checked (UTC): $(date -u +%Y-%m-%dT%H:%M:%SZ)\"\n" +
+			"            echo \"- exit status: $status\"\n" +
+			"            echo\n" +
+			"            echo '```'\n" +
+			"            cat vet.log\n" +
+			"            echo '```'\n" +
+			"          } > vet-inventory.md\n" +
+			"          cat vet-inventory.md\n" +
+			"          cat vet-inventory.md >> \"$GITHUB_STEP_SUMMARY\"\n" +
+			"          exit $status\n" +
+			"      - name: upload vet inventory\n" +
+			"        if: always()\n" +
+			"        uses: actions/upload-artifact@v4\n" +
+			"        with:\n" +
+			"          name: vet-inventory-${{ github.sha }}\n" +
+			"          path: vet-inventory.md\n" +
+			"          if-no-files-found: ignore\n" +
+			"          retention-days: 14\n",
+			"vet must be its own independent mandatory job with the exact gate command, publishing the SHA-bound inventory with toolchain/check-time/exit-status provenance to the job summary and as a retained SHA-named artifact even on failure, exiting with the gate status, so a vet failure cannot suppress build or the shuffled suite and its evidence stays classifiable (P0 civetsplit708, cigateinv710)"},
 		{"  build:\n" +
 			"    runs-on: ubuntu-latest\n" +
 			"    timeout-minutes: 10\n" +
@@ -186,8 +268,34 @@ func TestCIWorkflow(t *testing.T) {
 			"          go-version-file: go.mod\n" +
 			"          cache: false\n" +
 			"      - name: go build\n" +
-			"        run: go build ./...\n",
-			"build must be its own independent mandatory job with the exact gate command, so a build failure cannot suppress the shuffled suite and its inventory (P0 civetsplit708)"},
+			"        run: |\n" +
+			"          set +e\n" +
+			"          go build ./... > build.log 2>&1\n" +
+			"          status=$?\n" +
+			"          {\n" +
+			"            echo \"# go build inventory\"\n" +
+			"            echo\n" +
+			"            echo \"- commit: $GITHUB_SHA\"\n" +
+			"            echo \"- toolchain: $(go version)\"\n" +
+			"            echo \"- checked (UTC): $(date -u +%Y-%m-%dT%H:%M:%SZ)\"\n" +
+			"            echo \"- exit status: $status\"\n" +
+			"            echo\n" +
+			"            echo '```'\n" +
+			"            cat build.log\n" +
+			"            echo '```'\n" +
+			"          } > build-inventory.md\n" +
+			"          cat build-inventory.md\n" +
+			"          cat build-inventory.md >> \"$GITHUB_STEP_SUMMARY\"\n" +
+			"          exit $status\n" +
+			"      - name: upload build inventory\n" +
+			"        if: always()\n" +
+			"        uses: actions/upload-artifact@v4\n" +
+			"        with:\n" +
+			"          name: build-inventory-${{ github.sha }}\n" +
+			"          path: build-inventory.md\n" +
+			"          if-no-files-found: ignore\n" +
+			"          retention-days: 14\n",
+			"build must be its own independent mandatory job with the exact gate command, publishing the SHA-bound inventory with toolchain/check-time/exit-status provenance to the job summary and as a retained SHA-named artifact even on failure, exiting with the gate status, so a build failure cannot suppress the shuffled suite and its evidence stays classifiable (P0 civetsplit708, cigateinv710)"},
 		{"  race:\n" +
 			"    runs-on: ubuntu-latest\n" +
 			"    timeout-minutes: 90\n" +
@@ -286,8 +394,8 @@ func TestCIWorkflow(t *testing.T) {
 		why  string
 	}{
 		{"          go-version-file: go.mod", "Go version must come from go.mod so CI cannot drift from the module"},
-		{"        run: go vet ./...", "CI must run go vet over all packages, as the whole step command"},
-		{"        run: go build ./...", "CI must build all packages, as the whole step command"},
+		{"          go vet ./... > vet.log 2>&1", "CI must run go vet over all packages, captured for the SHA-bound inventory, as the whole gate command (P0 cigateinv710)"},
+		{"          go build ./... > build.log 2>&1", "CI must build all packages, captured for the SHA-bound inventory, as the whole gate command (P0 cigateinv710)"},
 		{"          go test -timeout 20m -shuffle=on -count=1 -json ./... > test-events.json", "CI must run the full suite shuffled and uncached with a generous timeout (tools package is slow) as a -json event stream for the SHA-bound inventory, as the whole test command (S4, P0-01 ciinv696)"},
 		{"          go run ./tools/testinventory -sha \"$GITHUB_SHA\" test-events.json > test-inventory.md", "CI must render the failure inventory bound to the exact commit SHA (P0-01 ciinv696)"},
 	}
@@ -341,9 +449,9 @@ func TestCIWorkflow(t *testing.T) {
 		return rest[:end]
 	}
 	for _, job := range []struct{ name, gate string }{
-		{"format", "unformatted=\"$(gofmt -l .)\""},
-		{"vet", "run: go vet ./..."},
-		{"build", "run: go build ./..."},
+		{"format", "gofmt -l . > format.log 2>&1"},
+		{"vet", "go vet ./... > vet.log 2>&1"},
+		{"build", "go build ./... > build.log 2>&1"},
 		{"test", "go test -timeout 20m -shuffle=on -count=1 -json ./... > test-events.json"},
 		{"race", "go test -race -count=1 -timeout 75m -json ./... > race-events.json"},
 		{"vulncheck", "go install golang.org/x/vuln/cmd/govulncheck@v1.11.0"},
@@ -384,6 +492,9 @@ func TestCIWorkflow(t *testing.T) {
 		{"path: race-events.json", "raw full race output must never be uploaded; only the published race inventory artifact (P0 ciraceinv704)"},
 		{"path: vuln-scan.log", "raw govulncheck output must never be uploaded; only the published vuln inventory artifact (P0 civulninv706)"},
 		{"path: vuln-install.log", "raw scanner install output must never be uploaded; only the published vuln inventory artifact (P0 civulninv706)"},
+		{"path: format.log", "raw gofmt output must never be uploaded; only the published format inventory artifact (P0 cigateinv710)"},
+		{"path: vet.log", "raw go vet output must never be uploaded; only the published vet inventory artifact (P0 cigateinv710)"},
+		{"path: build.log", "raw go build output must never be uploaded; only the published build inventory artifact (P0 cigateinv710)"},
 		{"needs:", "jobs must be independent; a job dependency lets a formatting failure suppress vet/build/test diagnostics again (P0-01)"},
 		{"@latest", "the govulncheck scanner version must stay pinned; @latest makes vulnerability results non-reproducible (P0 ciracevuln702)"},
 	}
@@ -392,11 +503,11 @@ func TestCIWorkflow(t *testing.T) {
 			t.Errorf("ci.yml contains forbidden %q: %s", f.needle, f.why)
 		}
 	}
-	// No conditional steps except the three pinned upload steps:
+	// No conditional steps except the six pinned upload steps:
 	// any other `if:` can skip a gate. `if: always()` cannot skip
 	// anything — it only forces an inventory upload to run after a
-	// red gate step — and it must appear exactly three times, on
-	// those steps (exact blocks above). (The gofmt/vulncheck shell
+	// red gate step — and it must appear exactly six times, on
+	// those steps (exact blocks above). (The format/vulncheck shell
 	// `if [ … ]` is not a YAML `if:` key and does not match.)
 	alwaysCount := 0
 	for _, line := range strings.Split(text, "\n") {
@@ -404,10 +515,10 @@ func TestCIWorkflow(t *testing.T) {
 		if trimmed == "if: always()" {
 			alwaysCount++
 		} else if strings.HasPrefix(trimmed, "if:") {
-			t.Errorf("ci.yml has a conditional step %q: only the pinned inventory uploads may be conditional, with if: always() (P0 ciartifact700, ciraceinv704, civulninv706)", trimmed)
+			t.Errorf("ci.yml has a conditional step %q: only the pinned inventory uploads may be conditional, with if: always() (P0 ciartifact700, ciraceinv704, civulninv706, cigateinv710)", trimmed)
 		}
 	}
-	if alwaysCount != 3 {
-		t.Errorf("ci.yml has %d `if: always()` lines, want exactly 3 on the inventory upload steps (P0 ciartifact700, ciraceinv704, civulninv706)", alwaysCount)
+	if alwaysCount != 6 {
+		t.Errorf("ci.yml has %d `if: always()` lines, want exactly 6 on the inventory upload steps (P0 ciartifact700, ciraceinv704, civulninv706, cigateinv710)", alwaysCount)
 	}
 }

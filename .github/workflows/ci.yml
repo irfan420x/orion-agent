@@ -77,6 +77,21 @@
 # results). Vet and build are now their own independent
 # mandatory jobs with the same exact gate commands; the test
 # job keeps only the suite and its inventory upload.
+# P0 (cigateinv710): format, vet and build were the last P0.1
+# jobs whose results were raw log text only — no SHA binding,
+# no retained artifact, no recorded provenance (exact
+# toolchain, check time, exit status) — while test/race/
+# vulncheck publish SHA-bound inventories (ciinv696/700,
+# ciraceinv704, civulninv706). After log expiry a red or green
+# format/vet/build on a promoted SHA could not be classified
+# base-vs-candidate (RELEASE.md P0.1 "classify each failure"),
+# and a toolchain change between runs was indistinguishable
+# from a code change. Each step mirrors the vuln pattern:
+# capture the gate output, head the inventory with commit,
+# toolchain, UTC check time and exit status, publish it to
+# the job summary inside the step, upload it as a SHA-named
+# retained artifact (inventory file only, never raw logs),
+# and exit with the gate status. Gate commands unchanged.
 name: CI
 
 on:
@@ -98,12 +113,39 @@ jobs:
           cache: false
       - name: gofmt
         run: |
-          unformatted="$(gofmt -l .)"
-          if [ -n "$unformatted" ]; then
-            echo "gofmt: these files need formatting:"
-            echo "$unformatted"
-            exit 1
+          set +e
+          gofmt -l . > format.log 2>&1
+          gofmt_status=$?
+          if [ $gofmt_status -ne 0 ]; then
+            status=$gofmt_status
+          elif [ -s format.log ]; then
+            status=1
+          else
+            status=0
           fi
+          {
+            echo "# gofmt inventory"
+            echo
+            echo "- commit: $GITHUB_SHA"
+            echo "- toolchain: $(go version)"
+            echo "- checked (UTC): $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            echo "- exit status: $status"
+            echo
+            echo '```'
+            cat format.log
+            echo '```'
+          } > format-inventory.md
+          cat format-inventory.md
+          cat format-inventory.md >> "$GITHUB_STEP_SUMMARY"
+          exit $status
+      - name: upload format inventory
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: format-inventory-${{ github.sha }}
+          path: format-inventory.md
+          if-no-files-found: ignore
+          retention-days: 14
   vet:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -114,7 +156,33 @@ jobs:
           go-version-file: go.mod
           cache: false
       - name: go vet
-        run: go vet ./...
+        run: |
+          set +e
+          go vet ./... > vet.log 2>&1
+          status=$?
+          {
+            echo "# go vet inventory"
+            echo
+            echo "- commit: $GITHUB_SHA"
+            echo "- toolchain: $(go version)"
+            echo "- checked (UTC): $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            echo "- exit status: $status"
+            echo
+            echo '```'
+            cat vet.log
+            echo '```'
+          } > vet-inventory.md
+          cat vet-inventory.md
+          cat vet-inventory.md >> "$GITHUB_STEP_SUMMARY"
+          exit $status
+      - name: upload vet inventory
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: vet-inventory-${{ github.sha }}
+          path: vet-inventory.md
+          if-no-files-found: ignore
+          retention-days: 14
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -125,7 +193,33 @@ jobs:
           go-version-file: go.mod
           cache: false
       - name: go build
-        run: go build ./...
+        run: |
+          set +e
+          go build ./... > build.log 2>&1
+          status=$?
+          {
+            echo "# go build inventory"
+            echo
+            echo "- commit: $GITHUB_SHA"
+            echo "- toolchain: $(go version)"
+            echo "- checked (UTC): $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            echo "- exit status: $status"
+            echo
+            echo '```'
+            cat build.log
+            echo '```'
+          } > build-inventory.md
+          cat build-inventory.md
+          cat build-inventory.md >> "$GITHUB_STEP_SUMMARY"
+          exit $status
+      - name: upload build inventory
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-inventory-${{ github.sha }}
+          path: build-inventory.md
+          if-no-files-found: ignore
+          retention-days: 14
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 30
