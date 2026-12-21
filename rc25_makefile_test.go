@@ -167,10 +167,20 @@ func TestMakefileCIParity(t *testing.T) {
 	for _, want := range []string{
 		"race:",
 		"vulncheck:",
-		"\t$(GO) run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...",
+		// P0 (makevulninv712): the scan output is captured for
+		// the SHA-bound inventory below; gate unchanged (same
+		// pinned scanner, same ./... scope).
+		"\t$(GO) run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./... > vuln-scan.log 2>&1; \\",
+		"\techo \"- commit: $$(git rev-parse HEAD 2>/dev/null || echo unknown)\"; \\",
+		"\techo \"- scanner: golang.org/x/vuln/cmd/govulncheck@v1.11.0\"; \\",
+		"\techo \"- toolchain: $$($(GO) version)\"; \\",
+		"\techo \"- exit status: $$status\"; \\",
+		"\t} > vuln-inventory.md; \\",
+		"\tcat vuln-inventory.md; \\",
+		"\texit $$status",
 	} {
 		if !lineSet[want] {
-			t.Errorf("Makefile is missing exact line %q (make race/vulncheck must mirror the ciracevuln702 CI jobs: same flags, pinned scanner) (P0 cimirror703)", want)
+			t.Errorf("Makefile is missing exact line %q (make race/vulncheck must mirror the ciracevuln702 CI jobs: same flags, pinned scanner, SHA-bound vuln inventory) (P0 cimirror703, makevulninv712)", want)
 		}
 	}
 	// P0 (makeinv707): make test and make race must publish the
@@ -257,5 +267,86 @@ func TestMakefileCIGatesIndependent(t *testing.T) {
 	}
 	if !strings.Contains(out, "stub inventory") {
 		t.Errorf("make ci did not print the SHA-bound test inventory (makeinv707 mirror):\n%s", out)
+	}
+}
+
+// TestMakefileVulncheckInventory pins P0 (makevulninv712): make
+// vulncheck must publish the same SHA-bound inventory shape CI
+// publishes (civulninv706) — commit, pinned scanner, toolchain,
+// UTC scan time, exit status, captured scan output — and exit
+// with the scan status. It was the last local P0.1 mirror still
+// raw-only, so a local reproduction of a red vuln job left no
+// classifiable evidence (RELEASE.md P0.1 classify each failure,
+// Deployment truth #1 exact compiler/scanner). Behavioural:
+// scratch dir (not a git checkout, so commit degrades to
+// "unknown", never a fabricated SHA), stub GO whose scan prints
+// a finding and exits 3 (reachable vulnerability), then a green
+// stub exiting 0.
+func TestMakefileVulncheckInventory(t *testing.T) {
+	repoRoot := installTestRepoRoot(t)
+	raw, err := os.ReadFile(filepath.Join(repoRoot, "Makefile"))
+	if err != nil {
+		t.Fatalf("read Makefile: %v", err)
+	}
+	for _, tc := range []struct {
+		name     string
+		scanExit string
+		wantCode bool // true: nonzero
+	}{
+		{"red scan", "3", true},
+		{"green scan", "0", false},
+	} {
+		dir := t.TempDir()
+		makefile := filepath.Join(dir, "Makefile")
+		if err := os.WriteFile(makefile, raw, 0o644); err != nil {
+			t.Fatalf("%s: copy Makefile: %v", tc.name, err)
+		}
+		logPath := filepath.Join(dir, "stub.log")
+		stub := "#!/bin/sh\n" +
+			"echo \"$@\" >> \"" + logPath + "\"\n" +
+			"case \"$1\" in\n" +
+			"version) echo \"go version go1.27.4 linux/amd64\" ;;\n" +
+			"run) echo \"stub vulnerability finding\"; exit " + tc.scanExit + " ;;\n" +
+			"esac\n" +
+			"exit 0\n"
+		stubPath := filepath.Join(dir, "go-stub")
+		if err := os.WriteFile(stubPath, []byte(stub), 0o755); err != nil {
+			t.Fatalf("%s: write stub go: %v", tc.name, err)
+		}
+		out, code := makeTestRun(t, dir, makefile, "GO="+stubPath, "vulncheck")
+		if tc.wantCode && code == 0 {
+			t.Errorf("%s: make vulncheck exit 0, want nonzero (scan status must propagate):\n%s", tc.name, out)
+		}
+		if !tc.wantCode && code != 0 {
+			t.Errorf("%s: make vulncheck exit %d, want 0:\n%s", tc.name, code, out)
+		}
+		invRaw, err := os.ReadFile(filepath.Join(dir, "vuln-inventory.md"))
+		if err != nil {
+			t.Fatalf("%s: read vuln-inventory.md: %v (make vulncheck output:\n%s)", tc.name, err, out)
+		}
+		inv := string(invRaw)
+		for _, want := range []string{
+			"# govulncheck inventory",
+			"- commit: unknown",
+			"- scanner: golang.org/x/vuln/cmd/govulncheck@v1.11.0",
+			"- toolchain: go version go1.27.4 linux/amd64",
+			"- scanned (UTC): ",
+			"- exit status: " + tc.scanExit,
+			"stub vulnerability finding",
+		} {
+			if !strings.Contains(inv, want) {
+				t.Errorf("%s: vuln-inventory.md missing %q:\n%s", tc.name, want, inv)
+			}
+		}
+		if !strings.Contains(out, "# govulncheck inventory") {
+			t.Errorf("%s: make vulncheck did not print the inventory:\n%s", tc.name, out)
+		}
+		logRaw, err := os.ReadFile(logPath)
+		if err != nil {
+			t.Fatalf("%s: read stub log: %v", tc.name, err)
+		}
+		if !strings.Contains(string(logRaw), "run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...") {
+			t.Errorf("%s: pinned scanner gate never ran; stub log:\n%s", tc.name, logRaw)
+		}
 	}
 }

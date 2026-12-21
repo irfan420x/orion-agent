@@ -18,7 +18,9 @@
 #                  detector, same flags, reference env
 #   make vulncheck local mirror of the CI vulncheck job
 #                  (ciracevuln702): pinned govulncheck over
-#                  ./... (needs network for module + vuln DB)
+#                  ./... (needs network for module + vuln DB),
+#                  publishes the SHA-bound vuln-inventory.md
+#                  with provenance (makevulninv712)
 #   make golden    run the M-G1 golden set (offline, recorded turns)
 #   make vet       go vet ./...
 #   make fmt       gofmt -l (fails if any file needs formatting)
@@ -346,8 +348,36 @@ race:
 	if [ $$status -ne 0 ]; then exit $$status; fi; \
 	exit $$inv_status
 
+# P0 (makevulninv712): vulncheck mirrors the CI vuln job's
+# SHA-bound inventory too (civulninv706), same shape as make
+# test/race above: capture the scan output, head
+# vuln-inventory.md with commit (unknown outside a checkout,
+# never a fabricated SHA), pinned scanner, toolchain, UTC scan
+# time and exit status, print it, and exit with the scan
+# status. It was the last local P0.1 mirror still raw-only, so
+# a local reproduction of a red vuln job left no classifiable
+# evidence (RELEASE.md P0.1 classify each failure, Deployment
+# truth #1 exact compiler/scanner). Gate unchanged: same
+# pinned scanner, same ./... scope.
 vulncheck:
-	$(GO) run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+	@set +e; \
+	$(GO) run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./... > vuln-scan.log 2>&1; \
+	status=$$?; \
+	{ \
+	echo "# govulncheck inventory"; \
+	echo; \
+	echo "- commit: $$(git rev-parse HEAD 2>/dev/null || echo unknown)"; \
+	echo "- scanner: golang.org/x/vuln/cmd/govulncheck@v1.11.0"; \
+	echo "- toolchain: $$($(GO) version)"; \
+	echo "- scanned (UTC): $$(date -u +%Y-%m-%dT%H:%M:%SZ)"; \
+	echo "- exit status: $$status"; \
+	echo; \
+	echo '```'; \
+	cat vuln-scan.log; \
+	echo '```'; \
+	} > vuln-inventory.md; \
+	cat vuln-inventory.md; \
+	exit $$status
 
 # Golden set (M-G1): recorded turn cases, offline scripted provider,
 # code-based checks. Non-zero exit on regression.
