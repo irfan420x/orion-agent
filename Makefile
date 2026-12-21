@@ -118,6 +118,27 @@ endif
 # P0 (makerelovr832): override, so a command-line
 # VERSION_PKG= cannot redirect the -X provenance stamps.
 override VERSION_PKG := github.com/irfan/orion/internal/version
+# P0 (makegoflags834, makerelovr832 residual): the captures
+# and overrides below are guarded, but the environment still
+# reached the go tool itself. GOFLAGS=-ldflags=-X=.../version.
+# Version=9.9.9-fake stamps any go build passing no -ldflags
+# of its own (probe-verified on main 70d24523: release-check
+# plain-build leg reported `orion 9.9.9-fake` exit 0; forging
+# to the CHANGELOG want masks the stale source-default drift
+# that leg exists to catch), and GOFLAGS=-run/-skip/-tags
+# silently reshapes the test legs the inventory certifies.
+# The GOENV file is a second source: empty env GOFLAGS does
+# not override GOENV GOFLAGS, GOENV=off + GOFLAGS= empty
+# does. Pin both, exported, so env, GOENV file and
+# command-line make GOFLAGS=/GOENV= are neutralised for
+# every recipe (hermetic go config; no GOFLAGS/GOENV use in
+# CI/scripts/docs/install.sh). Residual: install.sh mirror,
+# CHECK_BIN seam; GOENV-reliant hosts (private GOPROXY in
+# GOENV) fail closed red, never green.
+# rc25_makefile_test.go guards every source.
+override GOFLAGS :=
+override GOENV := off
+export GOFLAGS GOENV
 # P0 (makeldprov812, makeprov811 residual): these parse-time
 # captures feed LDFLAGS -X Commit/BuildDate below and were
 # unvalidated — a wrapper git/date exiting 0 with
@@ -236,7 +257,8 @@ endif
 # validated values, ignoring any command-line value; genuine
 # VERSION_DEFAULT honoured byte-identical, no LDFLAGS= use in
 # CI/docs/scripts. Residual: shape-valid forged values,
-# GOFLAGS=-ldflags, install.sh mirror.
+# install.sh mirror (GOFLAGS=-ldflags closed by
+# makegoflags834 above).
 # rc25_makefile_test.go guards the legs.
 ifeq ($(shell t='$(VERSION_DEFAULT)'; if [ "$$(printf '%s' "$$t" | grep -c .)" = 1 ] && printf '%s' "$$t" | grep -Eq '^([0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?|unknown)$$' 2>/dev/null; then echo ok; fi),)
 override VERSION_DEFAULT := unknown

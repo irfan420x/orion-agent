@@ -2951,3 +2951,103 @@ func TestMakefileReleaseOverrideNeverFalseGreen(t *testing.T) {
 		})
 	}
 }
+
+// P0 (makegoflags834, makerelovr832 residual): every Makefile
+// provenance capture/override was guarded, but the environment
+// still reached the go tool itself. GOFLAGS=-ldflags=-X=.../
+// version.Version=9.9.9-fake stamps any go build that passes no
+// -ldflags of its own — probe-verified on main 70d24523: the
+// release-check plain-build leg (no -ldflags) reported
+// `orion 9.9.9-fake` exit 0, so forging to the CHANGELOG want
+// masks the stale source-default drift (F-A6-P2-16) that leg
+// exists to catch, and GOFLAGS=-run/-skip/-tags silently
+// reshapes the test legs the inventory then certifies. The
+// GOENV file is a second source (empty env GOFLAGS does not
+// override GOENV GOFLAGS; GOENV=off + GOFLAGS= empty does).
+// The Makefile now pins override GOFLAGS empty + GOENV=off,
+// both exported, neutralising env, GOENV file and command-line
+// make GOFLAGS=/GOENV= for every recipe. Residual: install.sh
+// mirror, CHECK_BIN seam; GOENV-reliant hosts (private GOPROXY
+// in GOENV) fail closed red, never green.
+func TestMakefileGoflagsGoenvNeverFalseGreen(t *testing.T) {
+	repoRoot := installTestRepoRoot(t)
+	raw, err := os.ReadFile(filepath.Join(repoRoot, "Makefile"))
+	if err != nil {
+		t.Fatalf("read Makefile: %v", err)
+	}
+	setup := func(t *testing.T) (string, string) {
+		t.Helper()
+		dir := t.TempDir()
+		if err := os.Chmod(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		makefile := filepath.Join(dir, "Makefile")
+		if err := os.WriteFile(makefile, raw, 0o644); err != nil {
+			t.Fatalf("copy Makefile: %v", err)
+		}
+		if err := os.MkdirAll(filepath.Join(dir, "internal", "version"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "internal", "version", "version.go"), []byte("package version\n\nvar Version = \"0.2.0-rc25\"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		gitStub := "#!/bin/sh\ncase \"$1\" in\nrev-parse) echo d85f458a ;;\n*) exit 1 ;;\nesac\nexit 0\n"
+		if err := os.WriteFile(filepath.Join(dir, "git"), []byte(gitStub), 0o755); err != nil {
+			t.Fatalf("write stub git: %v", err)
+		}
+		return dir, makefile
+	}
+	// probe834 prints the recipe-shell GOFLAGS/GOENV the go tool
+	// would inherit; want is the hermetic pair in every case.
+	const probe = `probe834:;@echo "GOFLAGS=[$${GOFLAGS-unset}] GOENV=[$${GOENV-unset}]"`
+	const want = "GOFLAGS=[] GOENV=[off]\n"
+	forged := "-ldflags=-X=github.com/irfan/orion/internal/version.Version=9.9.9-fake"
+	for _, tc := range []struct {
+		name string
+		env  func(dir string) []string
+		args func(dir string) []string
+	}{
+		{"clean env hermetic", func(string) []string { return nil }, nil},
+		{"env GOFLAGS forged", func(string) []string { return []string{"GOFLAGS=" + forged} }, nil},
+		{"env GOFLAGS run-filter", func(string) []string { return []string{"GOFLAGS=-run=^$"} }, nil},
+		{"env GOENV forged file", func(dir string) []string {
+			return []string{"GOENV=" + filepath.Join(dir, "goenv-forged")}
+		}, nil},
+		{"command-line GOFLAGS GOENV forged", func(string) []string { return nil },
+			func(dir string) []string {
+				return []string{"GOFLAGS=" + forged, "GOENV=" + filepath.Join(dir, "goenv-forged")}
+			}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir, makefile := setup(t)
+			if err := os.WriteFile(filepath.Join(dir, "goenv-forged"),
+				[]byte("GOFLAGS="+forged+"\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			var extra []string
+			if tc.args != nil {
+				extra = tc.args(dir)
+			}
+			args := append([]string{"-f", makefile, "--eval", probe}, extra...)
+			args = append(args, "probe834")
+			cmd := exec.Command("make", args...)
+			cmd.Dir = dir
+			env := []string{"PATH=" + dir + ":" + os.Getenv("PATH"), "HOME=" + dir}
+			for _, e := range os.Environ() {
+				if strings.HasPrefix(e, "GOFLAGS=") || strings.HasPrefix(e, "GOENV=") ||
+					strings.HasPrefix(e, "PATH=") || strings.HasPrefix(e, "HOME=") {
+					continue
+				}
+				env = append(env, e)
+			}
+			cmd.Env = append(env, tc.env(dir)...)
+			out, runErr := cmd.CombinedOutput()
+			if runErr != nil {
+				t.Fatalf("make probe834: %v\n%s", runErr, out)
+			}
+			if string(out) != want {
+				t.Errorf("recipe env %q, want %q, forged GOFLAGS/GOENV reaches go tool green (P0 makegoflags834)", out, want)
+			}
+		})
+	}
+}
