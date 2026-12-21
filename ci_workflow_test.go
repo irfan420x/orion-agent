@@ -413,7 +413,7 @@ func TestCIWorkflow(t *testing.T) {
 			"            toolchain=$(go version)\n" +
 			"            [[ $toolchain =~ ^go\\ version\\ (go[0-9]+\\.[0-9]+(\\.[0-9]+)?([a-z]+[0-9]*)?|devel\\ go[0-9]+\\.[0-9]+-[0-9a-f]+)\\ [a-z0-9]+/[a-z0-9]+$ ]] || exit 1\n" +
 			"            checked=$(date -u +%Y-%m-%dT%H:%M:%SZ)\n" +
-			"            case \"$checked\" in [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z) ;; *) exit 1;; esac\n" +
+			"            [[ $checked =~ ^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]Z$ ]] || exit 1\n" +
 			"            commit=$GITHUB_SHA\n" +
 			"            case \"$commit\" in *[!0-9a-f]*) exit 1;; esac; [ \"${#commit}\" -eq 40 ] || exit 1\n" +
 			"            echo \"# gofmt inventory\"\n" +
@@ -458,7 +458,7 @@ func TestCIWorkflow(t *testing.T) {
 			"              toolchain=$(go version)\n" +
 			"              [[ $toolchain =~ ^go\\ version\\ (go[0-9]+\\.[0-9]+(\\.[0-9]+)?([a-z]+[0-9]*)?|devel\\ go[0-9]+\\.[0-9]+-[0-9a-f]+)\\ [a-z0-9]+/[a-z0-9]+$ ]] || exit 1\n" +
 			"              checked=$(date -u +%Y-%m-%dT%H:%M:%SZ)\n" +
-			"              case \"$checked\" in [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z) ;; *) exit 1;; esac\n" +
+			"              [[ $checked =~ ^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]Z$ ]] || exit 1\n" +
 			"              commit=$GITHUB_SHA\n" +
 			"              case \"$commit\" in *[!0-9a-f]*) exit 1;; esac; [ \"${#commit}\" -eq 40 ] || exit 1\n" +
 			"              echo \"# test failure inventory (render failed)\"\n" +
@@ -517,7 +517,7 @@ func TestCIWorkflow(t *testing.T) {
 			"            toolchain=$(go version)\n" +
 			"            [[ $toolchain =~ ^go\\ version\\ (go[0-9]+\\.[0-9]+(\\.[0-9]+)?([a-z]+[0-9]*)?|devel\\ go[0-9]+\\.[0-9]+-[0-9a-f]+)\\ [a-z0-9]+/[a-z0-9]+$ ]] || exit 1\n" +
 			"            checked=$(date -u +%Y-%m-%dT%H:%M:%SZ)\n" +
-			"            case \"$checked\" in [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z) ;; *) exit 1;; esac\n" +
+			"            [[ $checked =~ ^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]Z$ ]] || exit 1\n" +
 			"            commit=$GITHUB_SHA\n" +
 			"            case \"$commit\" in *[!0-9a-f]*) exit 1;; esac; [ \"${#commit}\" -eq 40 ] || exit 1\n" +
 			"            echo \"# go vet inventory\"\n" +
@@ -568,7 +568,7 @@ func TestCIWorkflow(t *testing.T) {
 			"            toolchain=$(go version)\n" +
 			"            [[ $toolchain =~ ^go\\ version\\ (go[0-9]+\\.[0-9]+(\\.[0-9]+)?([a-z]+[0-9]*)?|devel\\ go[0-9]+\\.[0-9]+-[0-9a-f]+)\\ [a-z0-9]+/[a-z0-9]+$ ]] || exit 1\n" +
 			"            checked=$(date -u +%Y-%m-%dT%H:%M:%SZ)\n" +
-			"            case \"$checked\" in [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z) ;; *) exit 1;; esac\n" +
+			"            [[ $checked =~ ^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]Z$ ]] || exit 1\n" +
 			"            commit=$GITHUB_SHA\n" +
 			"            case \"$commit\" in *[!0-9a-f]*) exit 1;; esac; [ \"${#commit}\" -eq 40 ] || exit 1\n" +
 			"            echo \"# go build inventory\"\n" +
@@ -626,7 +626,7 @@ func TestCIWorkflow(t *testing.T) {
 			"              toolchain=$(go version)\n" +
 			"              [[ $toolchain =~ ^go\\ version\\ (go[0-9]+\\.[0-9]+(\\.[0-9]+)?([a-z]+[0-9]*)?|devel\\ go[0-9]+\\.[0-9]+-[0-9a-f]+)\\ [a-z0-9]+/[a-z0-9]+$ ]] || exit 1\n" +
 			"              checked=$(date -u +%Y-%m-%dT%H:%M:%SZ)\n" +
-			"              case \"$checked\" in [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z) ;; *) exit 1;; esac\n" +
+			"              [[ $checked =~ ^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]Z$ ]] || exit 1\n" +
 			"              commit=$GITHUB_SHA\n" +
 			"              case \"$commit\" in *[!0-9a-f]*) exit 1;; esac; [ \"${#commit}\" -eq 40 ] || exit 1\n" +
 			"              echo \"# race failure inventory (render failed)\"\n" +
@@ -691,7 +691,7 @@ func TestCIWorkflow(t *testing.T) {
 			"            toolchain=$(go version)\n" +
 			"            [[ $toolchain =~ ^go\\ version\\ (go[0-9]+\\.[0-9]+(\\.[0-9]+)?([a-z]+[0-9]*)?|devel\\ go[0-9]+\\.[0-9]+-[0-9a-f]+)\\ [a-z0-9]+/[a-z0-9]+$ ]] || exit 1\n" +
 			"            scanned=$(date -u +%Y-%m-%dT%H:%M:%SZ)\n" +
-			"            case \"$scanned\" in [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z) ;; *) exit 1;; esac\n" +
+			"            [[ $scanned =~ ^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]Z$ ]] || exit 1\n" +
 			"            commit=$GITHUB_SHA\n" +
 			"            case \"$commit\" in *[!0-9a-f]*) exit 1;; esac; [ \"${#commit}\" -eq 40 ] || exit 1\n" +
 			"            echo \"# govulncheck inventory\"\n" +
@@ -1040,12 +1040,12 @@ func TestCIWorkflow(t *testing.T) {
 		if trimmed == `[[ $toolchain =~ ^go\ version\ (go[0-9]+\.[0-9]+(\.[0-9]+)?([a-z]+[0-9]*)?|devel\ go[0-9]+\.[0-9]+-[0-9a-f]+)\ [a-z0-9]+/[a-z0-9]+$ ]] || exit 1` {
 			toolchainGuardCount++
 		}
-		if trimmed == `case "$checked" in [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z) ;; *) exit 1;; esac` || trimmed == `case "$scanned" in [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z) ;; *) exit 1;; esac` {
+		if trimmed == `[[ $checked =~ ^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]Z$ ]] || exit 1` || trimmed == `[[ $scanned =~ ^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]Z$ ]] || exit 1` {
 			dateGuardCount++
 		}
 	}
 	if toolchainGuardCount != 6 || dateGuardCount != 6 {
-		t.Errorf("ci.yml has %d toolchain exact-shape guards and %d timestamp exact-shape guards, want exactly 6 each (one per P0.1 job): an exit-0 junk or version-less/forged capture (a/unknown/go version go/goevil) renders fake provenance and exits green (P0 ciprov810/citool814)", toolchainGuardCount, dateGuardCount)
+		t.Errorf("ci.yml has %d toolchain exact-shape guards and %d timestamp exact-shape guards, want exactly 6 each (one per P0.1 job): an exit-0 junk or version-less/forged capture (a/unknown/go version go/goevil) renders fake provenance and exits green (P0 ciprov810/citool814/cidaterange816)", toolchainGuardCount, dateGuardCount)
 	}
 
 	// P0 (cicommit804, makecommit803 mirror): the commit
@@ -1269,6 +1269,67 @@ func TestCIToolchainGuardExactShape(t *testing.T) {
 			}
 			if !tc.want && err == nil {
 				t.Errorf("guard %d accepted forged toolchain %q (P0 citool814)", i, tc.value)
+			}
+		}
+	}
+}
+
+// P0 (cidaterange816, citool814/maketool815 date
+// range-validity residual): the timestamp guard was
+// digit-shape-only, so a wrapper date exiting 0 with
+// 9999-99-99T99:99:99Z published an impossible timestamp
+// in the SHA-bound inventory, green. Every block's guard
+// must accept only range-valid month/day/hour/minute/
+// second; genuine date output is unchanged. Residual:
+// range-valid forged date, Feb-31/leap, year 0000,
+// Makefile/install.sh date mirrors.
+func TestCIDateGuardRangeValid(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("CI run steps are bash on ubuntu-24.04")
+	}
+	repoRoot := installTestRepoRoot(t)
+	raw, err := os.ReadFile(filepath.Join(repoRoot, ".github", "workflows", "ci.yml"))
+	if err != nil {
+		t.Fatalf("read ci.yml: %v", err)
+	}
+	var guards []string
+	for _, line := range strings.Split(string(raw), "\n") {
+		trimmed := strings.TrimSpace(line)
+		if (strings.Contains(trimmed, "$checked") || strings.Contains(trimmed, "$scanned")) && strings.Contains(trimmed, "exit 1") {
+			guards = append(guards, trimmed)
+		}
+	}
+	if len(guards) != 6 {
+		t.Fatalf("ci.yml has %d timestamp guard lines, want exactly 6 (P0 cidaterange816)", len(guards))
+	}
+	for _, tc := range []struct {
+		value string
+		want  bool
+	}{
+		{"2026-12-22T04:12:39Z", true},
+		{"2026-01-01T00:00:00Z", true},
+		{"2026-12-31T23:59:59Z", true},
+		{"9999-99-99T99:99:99Z", false},
+		{"2026-13-01T00:00:00Z", false},
+		{"2026-00-01T00:00:00Z", false},
+		{"2026-01-32T00:00:00Z", false},
+		{"2026-01-00T00:00:00Z", false},
+		{"2026-01-01T24:00:00Z", false},
+		{"2026-01-01T00:60:00Z", false},
+		{"2026-01-01T00:00:60Z", false},
+		{"not-a-date", false},
+		{"unknown", false},
+		{"", false},
+	} {
+		for i, guard := range guards {
+			cmd := exec.Command("bash", "-c", guard)
+			cmd.Env = append(os.Environ(), "checked="+tc.value, "scanned="+tc.value)
+			err := cmd.Run()
+			if tc.want && err != nil {
+				t.Errorf("guard %d rejected genuine timestamp %q: %v (P0 cidaterange816)", i, tc.value, err)
+			}
+			if !tc.want && err == nil {
+				t.Errorf("guard %d accepted impossible timestamp %q (P0 cidaterange816)", i, tc.value)
 			}
 		}
 	}
