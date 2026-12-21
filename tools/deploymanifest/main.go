@@ -29,7 +29,11 @@
 // refuses a non-regular or oversized -manifest instead of
 // following a symlink, blocking on a FIFO, or reading an
 // unbounded file — the read-side residual of depsym726/
-// deplink732). Exit status is 1 on a verification
+// deplink732; depdup739: create and verify also refuse two
+// entries that are the same file - a hardlinked pair is one
+// inode under two names, so the manifest certified daemon
+// bytes as the CLI too and replacing either name replaced
+// both). Exit status is 1 on a verification
 // failure, 2 on usage/input errors, 0 only when every named
 // file matches.
 package main
@@ -72,7 +76,10 @@ func validFullSHA(s string) bool {
 	return true
 }
 
-func digestFile(path string) (FileEntry, error) {
+// digestFile digests one regular file and also returns the
+// FileInfo it identity-checked, so callers can refuse a set
+// whose entries collapse to one inode (depdup739).
+func digestFile(path string) (FileEntry, os.FileInfo, error) {
 	// depsym726: refuse anything that is not a regular file.
 	// A bare os.Open follows symlinks, so a verify entry
 	// inside -dir could be a link to bytes outside -dir and
@@ -86,33 +93,56 @@ func digestFile(path string) (FileEntry, error) {
 	// digest binding still holds for it.
 	linfo, err := os.Lstat(path)
 	if err != nil {
-		return FileEntry{}, err
+		return FileEntry{}, nil, err
 	}
 	if !linfo.Mode().IsRegular() {
-		return FileEntry{}, fmt.Errorf("%s is not a regular file (mode %s); refusing to digest through a link or special file", path, linfo.Mode())
+		return FileEntry{}, nil, fmt.Errorf("%s is not a regular file (mode %s); refusing to digest through a link or special file", path, linfo.Mode())
 	}
-	f, err := os.Open(path)
+	// O_NOFOLLOW|O_NONBLOCK like readManifest and the -out
+	// write (depdup739): a bare os.Open after the Lstat
+	// followed a swapped-in symlink and blocked forever on
+	// a swapped-in FIFO, before the SameFile check below
+	// could refuse either.
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
-		return FileEntry{}, err
+		return FileEntry{}, nil, err
 	}
 	defer f.Close()
 	finfo, err := f.Stat()
 	if err != nil {
-		return FileEntry{}, err
+		return FileEntry{}, nil, err
 	}
-	if !os.SameFile(linfo, finfo) {
-		return FileEntry{}, fmt.Errorf("%s changed between check and open; refusing to digest", path)
+	if !finfo.Mode().IsRegular() || !os.SameFile(linfo, finfo) {
+		return FileEntry{}, nil, fmt.Errorf("%s changed between check and open; refusing to digest", path)
 	}
 	h := sha256.New()
 	size, err := io.Copy(h, f)
 	if err != nil {
-		return FileEntry{}, err
+		return FileEntry{}, nil, err
 	}
 	return FileEntry{
 		Name:   filepath.Base(path),
 		Size:   size,
 		SHA256: hex.EncodeToString(h.Sum(nil)),
-	}, nil
+	}, finfo, nil
+}
+
+// refuseDuplicateIdentity fails when two bound entries are
+// the same file (depdup739). Name dedup alone let a
+// hardlinked oriond/orion pair - one inode, daemon bytes
+// under both names - create and verify green as a two-file
+// deploy truth, and replacing either name replaced both.
+// Distinct files with identical bytes are a real pair and
+// pass; only identity collapses the set.
+func refuseDuplicateIdentity(names []string, infos []os.FileInfo) error {
+	for i := range infos {
+		for j := i + 1; j < len(infos); j++ {
+			if os.SameFile(infos[i], infos[j]) {
+				return fmt.Errorf("%s and %s are the same file; refusing to bind one inode as two deploy files", names[i], names[j])
+			}
+		}
+	}
+	return nil
 }
 
 // createManifest digests paths and binds them to sha. Entries are
@@ -126,8 +156,10 @@ func createManifest(sha string, paths []string) (Manifest, error) {
 	}
 	seen := map[string]bool{}
 	m := Manifest{SHA: sha}
+	var names []string
+	var infos []os.FileInfo
 	for _, p := range paths {
-		e, err := digestFile(p)
+		e, info, err := digestFile(p)
 		if err != nil {
 			return Manifest{}, err
 		}
@@ -135,7 +167,12 @@ func createManifest(sha string, paths []string) (Manifest, error) {
 			return Manifest{}, fmt.Errorf("duplicate file name %q", e.Name)
 		}
 		seen[e.Name] = true
+		names = append(names, e.Name)
+		infos = append(infos, info)
 		m.Files = append(m.Files, e)
+	}
+	if err := refuseDuplicateIdentity(names, infos); err != nil {
+		return Manifest{}, err
 	}
 	sort.Slice(m.Files, func(i, j int) bool { return m.Files[i].Name < m.Files[j].Name })
 	return m, nil
@@ -170,8 +207,10 @@ func (m Manifest) verify(dir, expectSHA string) error {
 		}
 		seen[want.Name] = true
 	}
+	var names []string
+	var infos []os.FileInfo
 	for _, want := range m.Files {
-		got, err := digestFile(filepath.Join(dir, want.Name))
+		got, info, err := digestFile(filepath.Join(dir, want.Name))
 		if err != nil {
 			return fmt.Errorf("%s: %w", want.Name, err)
 		}
@@ -179,8 +218,13 @@ func (m Manifest) verify(dir, expectSHA string) error {
 			return fmt.Errorf("%s: digest mismatch (manifest size %d sha256 %s, on disk size %d sha256 %s)",
 				want.Name, want.Size, want.SHA256, got.Size, got.SHA256)
 		}
+		names = append(names, want.Name)
+		infos = append(infos, info)
 	}
-	return nil
+	// depdup739: re-check the identity invariant create
+	// guarantees, like depname723 re-checks names - a pair
+	// collapsed to a hardlink after create must not verify.
+	return refuseDuplicateIdentity(names, infos)
 }
 
 // maxManifestBytes caps the manifest read. A manifest binds a

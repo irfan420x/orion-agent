@@ -404,3 +404,49 @@ func TestVerifyRefusesNonRegularOrOversizedManifest(t *testing.T) {
 		t.Fatalf("regular manifest verify exit %d stderr %s", code, stderr.String())
 	}
 }
+
+// depdup739: bound files were deduped by name only, never by
+// identity, so a hardlinked pair (daemon bytes under both the
+// oriond and orion names) created and verified green as a
+// two-file deploy truth.
+func TestCreateVerifyRefuseDuplicateIdentity(t *testing.T) {
+	t.Run("create refuses a hardlinked pair", func(t *testing.T) {
+		dir := t.TempDir()
+		d := writeFile(t, dir, "oriond.prev-"+testSHA, "daemon-bytes")
+		c := filepath.Join(dir, "orion.prev-"+testSHA)
+		if err := os.Link(d, c); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := createManifest(testSHA, []string{d, c}); err == nil ||
+			!strings.Contains(err.Error(), "oriond.prev-") ||
+			!strings.Contains(err.Error(), "orion.prev-") ||
+			!strings.Contains(err.Error(), "same file") {
+			t.Fatalf("create hardlinked pair err = %v, want refusal naming both", err)
+		}
+	})
+
+	t.Run("verify refuses a pair collapsed to one inode", func(t *testing.T) {
+		dir := t.TempDir()
+		d := writeFile(t, dir, "oriond", "same-bytes")
+		c := writeFile(t, dir, "orion", "same-bytes")
+		m, err := createManifest(testSHA, []string{d, c})
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Distinct files with identical bytes are a real pair.
+		if err := m.verify(dir, testSHA); err != nil {
+			t.Fatalf("verify distinct identical pair: %v", err)
+		}
+		if err := os.Remove(c); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Link(d, c); err != nil {
+			t.Fatal(err)
+		}
+		if err := m.verify(dir, testSHA); err == nil ||
+			!strings.Contains(err.Error(), "oriond") ||
+			!strings.Contains(err.Error(), "same file") {
+			t.Fatalf("verify collapsed pair err = %v, want refusal naming both", err)
+		}
+	})
+}
