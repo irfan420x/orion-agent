@@ -179,7 +179,7 @@ func TestMakefileCIParity(t *testing.T) {
 		// pinned scanner, same ./... scope).
 		"\t$(GO) run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./... > vuln-scan.log 2>&1; \\",
 		"\tcommit=$$(git rev-parse HEAD 2>/dev/null || echo unknown); \\",
-		"\tcase \"$$commit\" in *[A-Za-z0-9]*) ;; *) commit=unknown;; esac; \\",
+		"\tcase \"$$commit\" in *[!0-9a-f]*) commit=unknown;; esac; [ \"$${#commit}\" -eq 40 ] || commit=unknown; \\",
 		"\techo \"- commit: $$commit\"; \\",
 		"\techo \"- scanner: golang.org/x/vuln/cmd/govulncheck@v1.11.0\"; \\",
 		"\ttoolchain=$$($(GO) version); \\",
@@ -1359,18 +1359,18 @@ func TestMakefileInventoryProvenanceSubstitution(t *testing.T) {
 		counts[line]++
 	}
 	for want, n := range map[string]int{
-		"\ttoolchain=$$($(GO) version); \\":                                     7,
-		"\tchecked=$$(date -u +%Y-%m-%dT%H:%M:%SZ); \\":                         6,
-		"\tscanned=$$(date -u +%Y-%m-%dT%H:%M:%SZ); \\":                         1,
-		"\techo \"- toolchain: $$toolchain\"; \\":                               7,
-		"\techo \"- checked (UTC): $$checked\"; \\":                             6,
-		"\techo \"- scanned (UTC): $$scanned\"; \\":                             1,
-		"\tcase \"$$toolchain\" in *[A-Za-z0-9]*) ;; *) exit 1;; esac; \\":      7,
-		"\tcase \"$$checked\" in *[A-Za-z0-9]*) ;; *) exit 1;; esac; \\":        6,
-		"\tcase \"$$scanned\" in *[A-Za-z0-9]*) ;; *) exit 1;; esac; \\":        1,
-		"\tcommit=$$(git rev-parse HEAD 2>/dev/null || echo unknown); \\":       7,
-		"\tcase \"$$commit\" in *[A-Za-z0-9]*) ;; *) commit=unknown;; esac; \\": 7,
-		"\techo \"- commit: $$commit\"; \\":                                     7,
+		"\ttoolchain=$$($(GO) version); \\":                                                                           7,
+		"\tchecked=$$(date -u +%Y-%m-%dT%H:%M:%SZ); \\":                                                               6,
+		"\tscanned=$$(date -u +%Y-%m-%dT%H:%M:%SZ); \\":                                                               1,
+		"\techo \"- toolchain: $$toolchain\"; \\":                                                                     7,
+		"\techo \"- checked (UTC): $$checked\"; \\":                                                                   6,
+		"\techo \"- scanned (UTC): $$scanned\"; \\":                                                                   1,
+		"\tcase \"$$toolchain\" in *[A-Za-z0-9]*) ;; *) exit 1;; esac; \\":                                            7,
+		"\tcase \"$$checked\" in *[A-Za-z0-9]*) ;; *) exit 1;; esac; \\":                                              6,
+		"\tcase \"$$scanned\" in *[A-Za-z0-9]*) ;; *) exit 1;; esac; \\":                                              1,
+		"\tcommit=$$(git rev-parse HEAD 2>/dev/null || echo unknown); \\":                                             7,
+		"\tcase \"$$commit\" in *[!0-9a-f]*) commit=unknown;; esac; [ \"$${#commit}\" -eq 40 ] || commit=unknown; \\": 7,
+		"\techo \"- commit: $$commit\"; \\":                                                                           7,
 	} {
 		if counts[want] != n {
 			t.Errorf("Makefile has %d exact lines %q, want %d (P0 makesub770)", counts[want], want, n)
@@ -1422,6 +1422,10 @@ func TestMakefileInventoryProvenanceSubstitution(t *testing.T) {
 		}
 	}
 
+	// P0 (makesha808, cisha807 Makefile mirror): the
+	// makecommit803 any-alnum case also published
+	// commit=a/deadbeef/uppercase-40 green; exactly 40
+	// lower-hex or the intentional unknown fallback.
 	// P0 (makecommit803): a git exiting 0 with near-blank
 	// rev-parse output must publish `- commit: unknown`
 	// (the intentional fallback), never near-blank commit
@@ -1436,6 +1440,12 @@ func TestMakefileInventoryProvenanceSubstitution(t *testing.T) {
 		{"vulncheck green scan git empty exit0", "exit 0", "- commit: unknown"},
 		{"vulncheck green scan git invisible exit0", "printf '\\342\\200\\213\\n'", "- commit: unknown"},
 		{"vulncheck green scan git whitespace exit0", "printf '   \\n'", "- commit: unknown"},
+		{"vulncheck green scan git short alnum exit0", "echo a", "- commit: unknown"},
+		{"vulncheck green scan git deadbeef exit0", "echo deadbeef", "- commit: unknown"},
+		{"vulncheck green scan git uppercase sha exit0", "echo ABCDEF0123456789ABCDEF0123456789ABCDEF01", "- commit: unknown"},
+		{"vulncheck green scan git 39 hex exit0", "echo 7090fb0df46ebc8b5575339c4aa26d53dbdfeba", "- commit: unknown"},
+		{"vulncheck green scan git 41 hex exit0", "echo 7090fb0df46ebc8b5575339c4aa26d53dbdfebad0", "- commit: unknown"},
+		{"vulncheck green scan git nonhex 40 exit0", "echo g090fb0df46ebc8b5575339c4aa26d53dbdfebad", "- commit: unknown"},
 		{"vulncheck green scan git real sha", "echo 7090fb0df46ebc8b5575339c4aa26d53dbdfebad", "- commit: 7090fb0df46ebc8b5575339c4aa26d53dbdfebad"},
 	} {
 		dir := t.TempDir()

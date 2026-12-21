@@ -420,6 +420,14 @@ install:
 # gate exit semantics unchanged), and echoes the variable;
 # inventory bytes on success are unchanged for a real SHA.
 # rc25_makefile_test.go guards every block.
+# P0 (makesha808, cisha807 Makefile mirror): the
+# any-alnum case accepted commit=a / deadbeef /
+# uppercase-40, publishing a "SHA-bound" inventory
+# whose commit line was not a SHA. Each block now
+# requires exactly 40 lower-hex, else the intentional
+# unknown fallback (local, no GITHUB_SHA; never a
+# fabricated SHA, gate semantics unchanged); bytes
+# for a real SHA unchanged.
 # P0 (makelink780, cilink779 Makefile mirror): every gate
 # recipe below (test, ci, race, vulncheck, golden, fmt)
 # writes its log/inventory with a shell redirect, which
@@ -468,7 +476,7 @@ test:
 	echo "# test failure inventory (render failed)"; \
 	echo; \
 	commit=$$(git rev-parse HEAD 2>/dev/null || echo unknown); \
-	case "$$commit" in *[A-Za-z0-9]*) ;; *) commit=unknown;; esac; \
+	case "$$commit" in *[!0-9a-f]*) commit=unknown;; esac; [ "$${#commit}" -eq 40 ] || commit=unknown; \
 	echo "- commit: $$commit"; \
 	echo "- toolchain: $$toolchain"; \
 	echo "- checked (UTC): $$checked"; \
@@ -562,7 +570,7 @@ ci: tmp-preflight
 	echo "# gofmt inventory"; \
 	echo; \
 	commit=$$(git rev-parse HEAD 2>/dev/null || echo unknown); \
-	case "$$commit" in *[A-Za-z0-9]*) ;; *) commit=unknown;; esac; \
+	case "$$commit" in *[!0-9a-f]*) commit=unknown;; esac; [ "$${#commit}" -eq 40 ] || commit=unknown; \
 	echo "- commit: $$commit"; \
 	echo "- toolchain: $$toolchain"; \
 	echo "- checked (UTC): $$checked"; \
@@ -585,7 +593,7 @@ ci: tmp-preflight
 	echo "# go vet inventory"; \
 	echo; \
 	commit=$$(git rev-parse HEAD 2>/dev/null || echo unknown); \
-	case "$$commit" in *[A-Za-z0-9]*) ;; *) commit=unknown;; esac; \
+	case "$$commit" in *[!0-9a-f]*) commit=unknown;; esac; [ "$${#commit}" -eq 40 ] || commit=unknown; \
 	echo "- commit: $$commit"; \
 	echo "- toolchain: $$toolchain"; \
 	echo "- checked (UTC): $$checked"; \
@@ -608,7 +616,7 @@ ci: tmp-preflight
 	echo "# go build inventory"; \
 	echo; \
 	commit=$$(git rev-parse HEAD 2>/dev/null || echo unknown); \
-	case "$$commit" in *[A-Za-z0-9]*) ;; *) commit=unknown;; esac; \
+	case "$$commit" in *[!0-9a-f]*) commit=unknown;; esac; [ "$${#commit}" -eq 40 ] || commit=unknown; \
 	echo "- commit: $$commit"; \
 	echo "- toolchain: $$toolchain"; \
 	echo "- checked (UTC): $$checked"; \
@@ -635,7 +643,7 @@ ci: tmp-preflight
 	echo "# test failure inventory (render failed)"; \
 	echo; \
 	commit=$$(git rev-parse HEAD 2>/dev/null || echo unknown); \
-	case "$$commit" in *[A-Za-z0-9]*) ;; *) commit=unknown;; esac; \
+	case "$$commit" in *[!0-9a-f]*) commit=unknown;; esac; [ "$${#commit}" -eq 40 ] || commit=unknown; \
 	echo "- commit: $$commit"; \
 	echo "- toolchain: $$toolchain"; \
 	echo "- checked (UTC): $$checked"; \
@@ -689,7 +697,7 @@ race:
 	echo "# race failure inventory (render failed)"; \
 	echo; \
 	commit=$$(git rev-parse HEAD 2>/dev/null || echo unknown); \
-	case "$$commit" in *[A-Za-z0-9]*) ;; *) commit=unknown;; esac; \
+	case "$$commit" in *[!0-9a-f]*) commit=unknown;; esac; [ "$${#commit}" -eq 40 ] || commit=unknown; \
 	echo "- commit: $$commit"; \
 	echo "- toolchain: $$toolchain"; \
 	echo "- checked (UTC): $$checked"; \
@@ -732,7 +740,7 @@ vulncheck:
 	echo "# govulncheck inventory"; \
 	echo; \
 	commit=$$(git rev-parse HEAD 2>/dev/null || echo unknown); \
-	case "$$commit" in *[A-Za-z0-9]*) ;; *) commit=unknown;; esac; \
+	case "$$commit" in *[!0-9a-f]*) commit=unknown;; esac; [ "$${#commit}" -eq 40 ] || commit=unknown; \
 	echo "- commit: $$commit"; \
 	echo "- scanner: golang.org/x/vuln/cmd/govulncheck@v1.11.0"; \
 	echo "- toolchain: $$toolchain"; \
