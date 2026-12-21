@@ -63,6 +63,9 @@
 // (invseed753): test-attributed or embedded "-test.shuffle"
 // text is arbitrary printing and must not forge
 // reproducibility provenance in the SHA-bound inventory.
+// A whitespace-only Package is unattributed (invblank755):
+// import paths never contain whitespace, so a blank name is
+// the invpkg722 ghost with padding, never a real package.
 package main
 
 import (
@@ -281,6 +284,18 @@ func Parse(r io.Reader, hdr Header) (Inventory, error) {
 			// render-failure fallback publishes it
 			// as unclassified (ciinvfail714).
 			return Inventory{}, fmt.Errorf("testinventory: unknown event action %q for package %q (stream is unclassifiable)", ev.Action, ev.Package)
+		}
+		if strings.TrimSpace(ev.Package) == "" {
+			// A whitespace-only Package is unattributed
+			// too (invblank755): the guard matched only
+			// "", so Package " " counted a ghost pass
+			// and rendered a SHA-bound green inventory
+			// for a package that does not exist — real
+			// import paths never contain whitespace
+			// (Vega invpkg722 verdict residual). Clear
+			// the blank name so every check below sees
+			// the same unattributed event.
+			ev.Package = ""
 		}
 		if ev.Package == "" {
 			// Unattributed events are not evidence

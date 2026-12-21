@@ -909,3 +909,59 @@ func TestShuffleSeedOnlyFromPackageLevelSeedLine(t *testing.T) {
 		t.Errorf("render carries a forged seed:\n%s", out)
 	}
 }
+
+// invblank755: the invpkg722 unattributed guard matched only
+// Package == "", so a whitespace-only Package (" ", "\t") was
+// treated as attributed. Real `go test -json` import paths
+// never contain whitespace; a ghost stream of pass test +
+// pass package terminal under Package " " counted a passed
+// test and rendered a SHA-bound green inventory for a package
+// that does not exist (Vega invpkg722 verdict residual),
+// evading the invempty711/invskip713 guards exactly as the
+// empty-Package ghost did. A blank name is unattributed: pass
+// ghosts stay uncounted, failure-class ghosts hit the
+// invghost730 refusal, and blank noise beside a real pass
+// neither inflates counts nor reddens the inventory.
+func TestWhitespaceOnlyPackageIsNotEvidence(t *testing.T) {
+	hdr := Header{SHA: "531c1a682f7306fdb236e85ebce3fdaf786649c1", Compiler: "go1.27.4", Platform: "linux/amd64"}
+	for _, blank := range []string{" ", `\t`, `  \t `} {
+		ghost := "{\"Action\":\"pass\",\"Package\":\"" + blank + "\",\"Test\":\"TestGhost\",\"Elapsed\":0.01}\n" +
+			"{\"Action\":\"pass\",\"Package\":\"" + blank + "\",\"Elapsed\":0.02}\n"
+		inv, err := Parse(strings.NewReader(ghost), hdr)
+		if err != nil {
+			t.Fatalf("blank %q ghost stream: Parse: %v", blank, err)
+		}
+		if inv.ExecutedTests() != 0 || inv.PassedTests() != 0 {
+			t.Errorf("blank %q ghost stream: executed/passed = %d/%d, want 0/0 (blank-name events must not count)", blank, inv.ExecutedTests(), inv.PassedTests())
+		}
+		if len(inv.Packages) != 0 {
+			t.Errorf("blank %q ghost stream: packages = %+v, want none (no blank package)", blank, inv.Packages)
+		}
+		if !inv.HasFailures() {
+			t.Errorf("blank %q ghost stream: HasFailures = false, want true (no package evidence is never green)", blank)
+		}
+	}
+	// A blank-name failure beside a real pass is unclassifiable
+	// evidence, refused like the empty-Package ghost
+	// (invghost730), never filed under a nameless package.
+	good := "{\"Action\":\"pass\",\"Package\":\"example.com/a\",\"Test\":\"TestAlpha\",\"Elapsed\":0.01}\n" +
+		"{\"Action\":\"pass\",\"Package\":\"example.com/a\",\"Elapsed\":0.02}\n"
+	blankFail := "{\"Action\":\"fail\",\"Package\":\" \",\"Test\":\"TestGhost\",\"Elapsed\":0.01}\n"
+	if _, err := Parse(strings.NewReader(good+blankFail), hdr); err == nil {
+		t.Error("blank-name fail beside real pass: Parse error = nil, want refusal (unattributed failure is unclassifiable)")
+	}
+	// Blank-name pass noise beside a real passing package
+	// neither inflates the counts nor turns the inventory red.
+	mixed := "{\"Action\":\"pass\",\"Package\":\" \",\"Test\":\"TestGhost\",\"Elapsed\":0.01}\n" +
+		"{\"Action\":\"pass\",\"Package\":\" \",\"Elapsed\":0.02}\n" + good
+	minv, err := Parse(strings.NewReader(mixed), hdr)
+	if err != nil {
+		t.Fatalf("mixed stream: Parse: %v", err)
+	}
+	if minv.PassedTests() != 1 || len(minv.Packages) != 1 {
+		t.Errorf("mixed stream: passed/packages = %d/%d, want 1/1", minv.PassedTests(), len(minv.Packages))
+	}
+	if minv.HasFailures() {
+		t.Error("mixed stream: HasFailures = true, want false (real pass, blank-name events ignored)")
+	}
+}
