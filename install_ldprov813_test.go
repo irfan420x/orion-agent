@@ -241,7 +241,7 @@ func TestInstallLdflagsProvenanceExactShape(t *testing.T) {
 			}
 			write("git", "#!/bin/sh\ncase \"$*\" in *rev-parse*) printf '%s\\n' '"+tc.commit+"';; *describe*) printf '%s\\n' '"+tc.describe+"';; esac\nexit 0\n")
 			write("date", "#!/bin/sh\nprintf '%s\\n' '"+tc.date+"'\n")
-			write("go", "#!/bin/sh\necho \"$*\" >> \""+log+"\"\nwhile [ $# -gt 0 ]; do if [ \"$1\" = \"-o\" ]; then shift; printf '#!/bin/sh\\nexit 0\\n' > \"$1\"; chmod +x \"$1\"; fi; shift; done\nexit 0\n")
+			write("go", installStubGoScript(log))
 			cmd := exec.Command("bash", filepath.Join(root, "install.sh"), "--prefix", filepath.Join(dir, "prefix"))
 			cmd.Dir = root
 			cmd.Env = append(os.Environ(),
@@ -333,7 +333,7 @@ func TestInstallVersionDefaultGuardExactShape(t *testing.T) {
 			}
 			write("git", "#!/bin/sh\ncase \"$*\" in *rev-parse*) echo abc1234;; *describe*) exit 1;; esac\nexit 0\n")
 			write("date", "#!/bin/sh\necho 2026-12-22T04:12:39Z\n")
-			write("go", "#!/bin/sh\nwhile [ $# -gt 0 ]; do if [ \"$1\" = \"-o\" ]; then shift; printf '#!/bin/sh\\nexit 0\\n' > \"$1\"; chmod +x \"$1\"; fi; shift; done\nexit 0\n")
+			write("go", installStubGoScript(""))
 			cmd := exec.Command("bash", filepath.Join(tree, "install.sh"), "--prefix", filepath.Join(dir, "prefix"))
 			cmd.Dir = tree
 			cmd.Env = append(os.Environ(), "HOME="+filepath.Join(dir, "home"), "PATH="+stub+":/usr/bin:/bin")
@@ -343,6 +343,159 @@ func TestInstallVersionDefaultGuardExactShape(t *testing.T) {
 			}
 			if want := "(version " + tc.want + ", commit abc1234,"; !strings.Contains(string(out), want) {
 				t.Errorf("install output lacks %q, fake default version published green (P0 instverdef825)\n%s", want, out)
+			}
+		})
+	}
+}
+
+// installStubGoScript is a stub `go` for the install.sh tests
+// above: it records its arguments (when log is non-empty) and
+// writes a fake binary whose `version` line is derived from the
+// -ldflags it received (Version/Commit/BuildDate), falling back
+// to the source default in internal/version/version.go — the
+// same provenance a genuine build reports, which the
+// instsanver827 sanity check below binds. (The stub used to
+// print nothing on `version`, which that check must reject.)
+func installStubGoScript(log string) string {
+	logLine := ""
+	if log != "" {
+		logLine = "echo \"$*\" >> \"" + log + "\"\n"
+	}
+	return "#!/bin/sh\n" + logLine + `ld=""; out=""
+while [ $# -gt 0 ]; do case "$1" in -ldflags) shift; ld="$1";; -o) shift; out="$1";; esac; shift; done
+ver=$(printf '%s' "$ld" | sed -n 's/.*version\.Version=\([^ ]*\).*/\1/p')
+[ -n "$ver" ] || ver=$(sed -n 's/^var Version = "\([^"]*\)".*/\1/p' internal/version/version.go 2>/dev/null | head -n 1)
+[ -n "$ver" ] || ver=0.2.0-rc25
+commit=$(printf '%s' "$ld" | sed -n 's/.*version\.Commit=\([^ ]*\).*/\1/p')
+bdate=$(printf '%s' "$ld" | sed -n 's/.*version\.BuildDate=\([^ ]*\).*/\1/p')
+line="orion $ver"
+[ -n "$commit" ] && [ "$commit" != unknown ] && line="$line commit $commit"
+[ -n "$bdate" ] && [ "$bdate" != unknown ] && line="$line built $bdate"
+printf '#!/bin/sh\nif [ "$1" = version ]; then echo "%s (go)"; fi\nexit 0\n' "$line" > "$out"
+chmod +x "$out"
+exit 0
+`
+}
+
+// P0 (instsanver827, makeverstat772 deploy-side mirror
+// residual): the install.sh sanity check ran
+// `"$BIN_DIR/orion" version` and only its exit status mattered
+// — the output was never compared against the provenance the
+// script claimed in its building echo and baked via ldflags
+// (DISPLAY_VERSION / COMMIT / BUILD_DATE, exact-shape guarded
+// by instldprov813/instdatecal822/instverdef825). Probe on
+// main d16e7a04: building echo claimed 0.2.0-rc25 / abc1234 /
+// 2026-12-22T04:12:39Z, the installed binary reported
+// `orion 9.9.9-fake commit deadbee built 2000-01-01T00:00:00Z`,
+// and the install exited 0 with the installed list — an
+// ldflags -X drift or stale pair installs green with fake
+// provenance. The sanity check now captures the output, prints
+// it unchanged, and dies on a nonzero status, non-single-line
+// output, a wrong program/version field, or a missing
+// commit/built token; each comparison is skipped only when
+// the script's own value is the intentional unknown fallback
+// (binary then reports the source default / vcs revision /
+// no date). Genuine lines, dirty marker included, pass.
+func TestInstallVersionSanityBindsProvenance(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("install.sh is POSIX-only")
+	}
+	root := installTestRepoRoot(t)
+	raw, err := os.ReadFile(filepath.Join(root, "install.sh"))
+	if err != nil {
+		t.Fatalf("read install.sh: %v", err)
+	}
+	const genuine = "orion 0.2.0-rc25 commit abc1234 built 2026-12-22T04:12:39Z (go, model-agnostic, telegram + opt-in discord)"
+	for _, tc := range []struct {
+		name, versionLine, commit, describe, date, versionGo string
+		versionExit                                          int
+		wantErr                                              bool
+	}{
+		{name: "genuine line passes", versionLine: genuine},
+		{name: "dirty marker passes", versionLine: "orion 0.2.0-rc25 commit abc1234 dirty built 2026-12-22T04:12:39Z (go)"},
+		{name: "unknown commit and date skipped", versionLine: "orion 0.2.0-rc25 commit abc1234def5678 (go)", commit: "GARBAGE", describe: "FAIL", date: "GARBAGE"},
+		{name: "unknown display version skipped", versionLine: "orion not-a-version commit abc1234 built 2026-12-22T04:12:39Z (go)", describe: "FAIL", versionGo: "package version\n\nvar Version = \"not-a-version\"\n"},
+		{name: "wrong version dies", versionLine: "orion 9.9.9-fake commit abc1234 built 2026-12-22T04:12:39Z (go)", wantErr: true},
+		{name: "wrong commit dies", versionLine: "orion 0.2.0-rc25 commit deadbee built 2026-12-22T04:12:39Z (go)", wantErr: true},
+		{name: "wrong build date dies", versionLine: "orion 0.2.0-rc25 commit abc1234 built 2000-01-01T00:00:00Z (go)", wantErr: true},
+		{name: "missing commit token dies", versionLine: "orion 0.2.0-rc25 built 2026-12-22T04:12:39Z (go)", wantErr: true},
+		{name: "missing built token dies", versionLine: "orion 0.2.0-rc25 commit abc1234 (go)", wantErr: true},
+		{name: "empty version output dies", versionLine: "", wantErr: true},
+		{name: "multiline version output dies", versionLine: genuine + "\norion 9.9.9-fake", wantErr: true},
+		{name: "wrong program field dies", versionLine: "notorion 0.2.0-rc25 commit abc1234 built 2026-12-22T04:12:39Z (go)", wantErr: true},
+		{name: "nonzero version exit dies", versionLine: genuine, versionExit: 3, wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			commit, describe, date, versionGo := tc.commit, tc.describe, tc.date, tc.versionGo
+			if commit == "" {
+				commit = "abc1234"
+			}
+			if describe == "" {
+				describe = "v0.2.0-rc25"
+			}
+			if date == "" {
+				date = "2026-12-22T04:12:39Z"
+			}
+			if versionGo == "" {
+				versionGo = "package version\n\nvar Version = \"0.2.0-rc25\"\n"
+			}
+			dir := t.TempDir()
+			tree := filepath.Join(dir, "tree")
+			for _, d := range []string{"cmd/orion", "internal/version", "internal/sandbox/cmd/launcher"} {
+				if err := os.MkdirAll(filepath.Join(tree, d), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.WriteFile(filepath.Join(tree, "install.sh"), raw, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(tree, "go.mod"), []byte("module example.com/x\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(tree, "internal/version/version.go"), []byte(versionGo), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			stub := filepath.Join(dir, "bin")
+			if err := os.MkdirAll(stub, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			write := func(name, body string) {
+				if err := os.WriteFile(filepath.Join(stub, name), []byte(body), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			describeCmd := "printf '%s\\n' '" + describe + "'"
+			if describe == "FAIL" {
+				describeCmd = "exit 1"
+			}
+			write("git", "#!/bin/sh\ncase \"$*\" in *rev-parse*) printf '%s\\n' '"+commit+"';; *describe*) "+describeCmd+";; esac\nexit 0\n")
+			write("date", "#!/bin/sh\nprintf '%s\\n' '"+date+"'\n")
+			exit := "0"
+			if tc.versionExit != 0 {
+				exit = "3"
+			}
+			write("go", "#!/bin/sh\nwhile [ $# -gt 0 ]; do if [ \"$1\" = \"-o\" ]; then shift; cat > \"$1\" <<'EOS'\n#!/bin/sh\nif [ \"$1\" = version ]; then printf '%s\\n' '"+tc.versionLine+"'; exit "+exit+"; fi\nexit 0\nEOS\nchmod +x \"$1\"; fi; shift; done\nexit 0\n")
+			cmd := exec.Command("bash", filepath.Join(tree, "install.sh"), "--prefix", filepath.Join(dir, "prefix"))
+			cmd.Dir = tree
+			cmd.Env = append(os.Environ(), "HOME="+filepath.Join(dir, "home"), "PATH="+stub+":/usr/bin:/bin")
+			out, runErr := cmd.CombinedOutput()
+			if tc.wantErr {
+				if runErr == nil {
+					t.Errorf("install.sh exited 0 with version line %q, want sanity failure (P0 instsanver827)\n%s", tc.versionLine, out)
+				}
+				if !strings.Contains(string(out), "version sanity") {
+					t.Errorf("install.sh failure does not name the version sanity check (P0 instsanver827)\n%s", out)
+				}
+				if strings.Contains(string(out), "\ninstalled:") {
+					t.Errorf("install.sh printed the installed list despite version sanity failure (P0 instsanver827)\n%s", out)
+				}
+			} else {
+				if runErr != nil {
+					t.Fatalf("install.sh failed: %v\n%s", runErr, out)
+				}
+				if !strings.Contains(string(out), tc.versionLine) {
+					t.Errorf("install output lacks the version line %q\n%s", tc.versionLine, out)
+				}
 			}
 		})
 	}
