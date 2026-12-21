@@ -232,7 +232,23 @@
 // no bare brace-group inventory block. Residual:
 // `$(go version)` / `$(date ...)` substitution failures
 // inside an echo still render blank provenance; the
-// Makefile mirror blocks are the named follow-up leg.
+// Makefile mirror blocks are the named follow-up leg
+// (makeblock763).
+//
+// P0 (cifbor764): ciblock762's two test/race fallback
+// blocks closed with `) > X-inventory.md || inv_status=1`,
+// putting the subshell in an AND-OR list — where errexit
+// is suppressed inside it in dash and bash both. Header/
+// provenance echo failures were discarded again, the block
+// ran on to sed, and with an empty inventory-error file
+// sed exited 0, so the fold never fired and a green gate
+// could publish a truncated headerless SHA-bound
+// inventory. The fallbacks now close plain, capture
+// block_status, and fold it into inv_status (the
+// makeblock763 form); the generic guard requires that
+// capture-fold and forbids an or-list close on either
+// fallback write. Residual: substitution failures inside
+// an echo still render blank provenance.
 package orion_test
 
 import (
@@ -332,7 +348,11 @@ func TestCIWorkflow(t *testing.T) {
 			"              echo \"testinventory produced no inventory; this result is unclassified (ciinvfail714). Inventory error:\"\n" +
 			"              echo\n" +
 			"              sed 's/^/    /' test-inventory.err\n" +
-			"            ) > test-inventory.md || inv_status=1\n" +
+			"            ) > test-inventory.md\n" +
+			"            block_status=$?\n" +
+			"            if [ $block_status -ne 0 ]; then\n" +
+			"              inv_status=1\n" +
+			"            fi\n" +
 			"          fi\n" +
 			"          cat test-inventory.md || inv_status=1\n" +
 			"          cat test-inventory.md >> \"$GITHUB_STEP_SUMMARY\" || inv_status=1\n" +
@@ -470,7 +490,11 @@ func TestCIWorkflow(t *testing.T) {
 			"              echo \"testinventory produced no inventory; this result is unclassified (ciinvfail714). Inventory error:\"\n" +
 			"              echo\n" +
 			"              sed 's/^/    /' race-inventory.err\n" +
-			"            ) > race-inventory.md || inv_status=1\n" +
+			"            ) > race-inventory.md\n" +
+			"            block_status=$?\n" +
+			"            if [ $block_status -ne 0 ]; then\n" +
+			"              inv_status=1\n" +
+			"            fi\n" +
 			"          fi\n" +
 			"          cat race-inventory.md || inv_status=1\n" +
 			"          cat race-inventory.md >> \"$GITHUB_STEP_SUMMARY\" || inv_status=1\n" +
@@ -731,8 +755,19 @@ func TestCIWorkflow(t *testing.T) {
 	// as if the evidence had been shown. Generic like the
 	// cipub743 guard: a new job printing or writing bare
 	// fails here.
+	//
+	// P0 (cifbor764): the fallback fold must NOT be an
+	// or-list close (`) > X-inventory.md || inv_status=1`):
+	// errexit is suppressed inside a subshell that is part
+	// of an AND-OR list (dash and bash), so header echo
+	// failures inside the `( set -e; ... )` block are
+	// discarded and an empty-error sed exits 0 — the fold
+	// never fires. Each fallback instead closes plain and
+	// capture-folds block_status into inv_status on the
+	// next lines, so the first failed write exits the
+	// subshell nonzero and the fold fires.
 	catCount, fallbackCount := 0, 0
-	for _, line := range ciLines {
+	for i, line := range ciLines {
 		trimmed := strings.TrimSpace(line)
 		if strings.HasPrefix(trimmed, "cat ") && strings.Contains(trimmed, "-inventory.md") {
 			catCount++
@@ -745,8 +780,20 @@ func TestCIWorkflow(t *testing.T) {
 		// blocks, which capture inv_status on the next line.
 		if strings.HasPrefix(line, "            ) > ") && strings.Contains(trimmed, "-inventory.md") {
 			fallbackCount++
-			if !strings.HasSuffix(trimmed, "|| inv_status=1") {
-				t.Errorf("ci.yml fallback inventory write %q discards its failure: a failed write leaves blank retained SHA-bound evidence with no signal (P0 cifbpub759)", line)
+			if strings.Contains(trimmed, "||") {
+				t.Errorf("ci.yml fallback inventory write %q closes with an or-list: errexit is suppressed inside the subshell, so header echo failures are discarded and a truncated SHA-bound inventory exits green (P0 cifbor764)", line)
+			}
+			fold := []string{
+				"            block_status=$?",
+				"            if [ $block_status -ne 0 ]; then",
+				"              inv_status=1",
+				"            fi",
+			}
+			for j, want := range fold {
+				if i+1+j >= len(ciLines) || ciLines[i+1+j] != want {
+					t.Errorf("ci.yml fallback inventory write %q is not followed by the block_status capture-fold %q: a failed write leaves blank retained SHA-bound evidence with no signal (P0 cifbpub759, cifbor764)", line, want)
+					break
+				}
 			}
 		}
 	}

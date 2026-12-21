@@ -207,8 +207,21 @@
 # exit semantics otherwise unchanged. Residual:
 # substitution failures inside an echo still render
 # blank provenance; Makefile mirror blocks are the
-# named follow-up leg. ci_workflow_test.go guards every
-# inventory block.
+# named follow-up leg (makeblock763). ci_workflow_test.go
+# guards every inventory block.
+# P0 (cifbor764): ciblock762's test/race fallback blocks
+# closed with an or-list fold, which suppresses errexit
+# inside the subshell (dash and bash): header echo
+# failures were discarded again, sed on an empty error
+# file succeeded, and the fold never fired — a green
+# gate could publish a truncated headerless SHA-bound
+# inventory. Both fallbacks now close plain, capture
+# block_status, and fold it into inv_status (the
+# makeblock763 form). Inventory content, gate commands,
+# names, uploads and exit semantics otherwise unchanged.
+# Residual: substitution failures inside an echo still
+# render blank provenance. ci_workflow_test.go guards
+# both fallback closes.
 name: CI
 
 on:
@@ -383,7 +396,11 @@ jobs:
               echo "testinventory produced no inventory; this result is unclassified (ciinvfail714). Inventory error:"
               echo
               sed 's/^/    /' test-inventory.err
-            ) > test-inventory.md || inv_status=1
+            ) > test-inventory.md
+            block_status=$?
+            if [ $block_status -ne 0 ]; then
+              inv_status=1
+            fi
           fi
           cat test-inventory.md || inv_status=1
           cat test-inventory.md >> "$GITHUB_STEP_SUMMARY" || inv_status=1
@@ -433,7 +450,11 @@ jobs:
               echo "testinventory produced no inventory; this result is unclassified (ciinvfail714). Inventory error:"
               echo
               sed 's/^/    /' race-inventory.err
-            ) > race-inventory.md || inv_status=1
+            ) > race-inventory.md
+            block_status=$?
+            if [ $block_status -ne 0 ]; then
+              inv_status=1
+            fi
           fi
           cat race-inventory.md || inv_status=1
           cat race-inventory.md >> "$GITHUB_STEP_SUMMARY" || inv_status=1
