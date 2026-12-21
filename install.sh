@@ -150,6 +150,22 @@ LDFLAGS="-X github.com/irfan/orion/internal/version.Commit=${COMMIT} -X github.c
 if [ -n "$TAG_VERSION" ]; then
 	LDFLAGS="$LDFLAGS -X github.com/irfan/orion/internal/version.Version=${TAG_VERSION}"
 fi
+# P0 (instverdef825, makeverdef824 install.sh mirror): the
+# "building orion ... (version ...)" echo fallback captured the
+# source default with an unvalidated greedy sed (LAST quoted
+# string, no shape/single-line pin), so valid Go
+# `var Version = "0.2.0-rc25" // pinned "not-a-version"` made the
+# install log publish a fake version green while the binary
+# reports 0.2.0-rc25. DISPLAY_VERSION is TAG_VERSION, else the
+# FIRST quoted string exact-shape-or-unknown (single-line
+# pinned, makeverdef824 pattern); genuine default byte-
+# identical. Residual: shape-valid wrong default in version.go.
+# install_ldprov813_test.go guards the capture.
+DISPLAY_VERSION="$TAG_VERSION"
+if [ -z "$DISPLAY_VERSION" ]; then
+	DISPLAY_VERSION="$(grep -E '^var Version' internal/version/version.go 2>/dev/null | sed -E 's/^[^"]*"([^"]+)".*/\1/' 2>/dev/null)" || DISPLAY_VERSION=""
+	[[ $DISPLAY_VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || DISPLAY_VERSION="unknown"
+fi
 
 # Install target: an explicit --prefix wins; otherwise /usr/local/bin
 # when writable, else ~/.local/bin (no sudo needed, on PATH in most
@@ -216,7 +232,7 @@ build_one() {
 	STAGE_TMP="${STAGE_TMP% $tmp}"
 }
 
-echo "building orion, oriond and orion-seccomp (version ${TAG_VERSION:-$(grep -E '^var Version' internal/version/version.go | sed -E 's/.*"([^"]+)".*/\1/')}, commit ${COMMIT}, built ${BUILD_DATE})..."
+echo "building orion, oriond and orion-seccomp (version ${DISPLAY_VERSION}, commit ${COMMIT}, built ${BUILD_DATE})..."
 build_one ./cmd/orion orion
 if [ -d cmd/oriond ]; then
 	build_one ./cmd/oriond oriond
