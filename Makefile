@@ -383,10 +383,30 @@ install:
 # Commit keeps its intentional unknown fallback. Gate
 # commands, statuses and names unchanged.
 # rc25_makefile_test.go guards every capture and echo.
+# P0 (makelink780, cilink779 Makefile mirror): every gate
+# recipe below (test, ci, race, vulncheck, golden, fmt)
+# writes its log/inventory with a shell redirect, which
+# follows a pre-existing symlink at that path. A planted
+# format.log -> /dev/null discards the gofmt listing, so
+# the -s checks read empty and the gate exits 0 over
+# unformatted files; the same link at *-inventory.md
+# publishes blank SHA-bound evidence green, and at
+# test/race-events.json renders an empty-events inventory
+# over an unclassified suite (ciinvfail714/cipub743
+# class, path-identity side). Each recipe removes its
+# output paths before writing them — test/ci-test/race
+# again after the suite, before rendering, since repo
+# code executes in between — so redirects always create
+# real files; a planted directory still fails the
+# redirect and folds red via the existing status folds.
+# Gate commands, statuses, names and exit semantics
+# unchanged. rc25_makefile_test.go guards every removal.
 test:
 	@set +e; \
+	rm -f test-events.json test-inventory.md test-inventory.err; \
 	env -u DISPLAY -u WAYLAND_DISPLAY TMPDIR=/tmp $(GO) test -timeout 20m -shuffle=on -count=1 -json ./... > test-events.json; \
 	status=$$?; \
+	rm -f test-inventory.md test-inventory.err; \
 	$(GO) run ./tools/testinventory -sha "$$(git rev-parse HEAD)" test-events.json > test-inventory.md 2> test-inventory.err; \
 	inv_status=$$?; \
 	if [ ! -s test-inventory.md ]; then \
@@ -475,6 +495,7 @@ tmp-preflight:
 ci: tmp-preflight
 	@status=0; \
 	echo "== gofmt"; \
+	rm -f format.log format-inventory.md; \
 	$(GOFMT) -l . > format.log 2>&1; \
 	gofmt_status=$$?; \
 	if [ $$gofmt_status -ne 0 ]; then fstatus=$$gofmt_status; elif [ -s format.log ]; then fstatus=1; else fstatus=0; fi; \
@@ -494,6 +515,7 @@ ci: tmp-preflight
 	cat format-inventory.md || status=1; \
 	if [ $$fstatus -ne 0 ]; then status=1; fi; \
 	echo "== vet"; \
+	rm -f vet.log vet-inventory.md; \
 	$(GO) vet ./... > vet.log 2>&1; \
 	vstatus=$$?; \
 	( set -e; \
@@ -512,6 +534,7 @@ ci: tmp-preflight
 	cat vet-inventory.md || status=1; \
 	if [ $$vstatus -ne 0 ]; then status=1; fi; \
 	echo "== build"; \
+	rm -f build.log build-inventory.md; \
 	$(GO) build ./... > build.log 2>&1; \
 	bstatus=$$?; \
 	( set -e; \
@@ -530,8 +553,10 @@ ci: tmp-preflight
 	cat build-inventory.md || status=1; \
 	if [ $$bstatus -ne 0 ]; then status=1; fi; \
 	echo "== test"; \
+	rm -f test-events.json test-inventory.md test-inventory.err; \
 	env -u DISPLAY -u WAYLAND_DISPLAY TMPDIR=/tmp $(GO) test -timeout 20m -shuffle=on -count=1 -json ./... > test-events.json; \
 	tstatus=$$?; \
+	rm -f test-inventory.md test-inventory.err; \
 	$(GO) run ./tools/testinventory -sha "$$(git rev-parse HEAD)" test-events.json > test-inventory.md 2> test-inventory.err; \
 	inv_status=$$?; \
 	if [ ! -s test-inventory.md ]; then \
@@ -577,8 +602,10 @@ ci: tmp-preflight
 # makeinvfail718 (see make test above).
 race:
 	@set +e; \
+	rm -f race-events.json race-inventory.md race-inventory.err; \
 	env -u DISPLAY -u WAYLAND_DISPLAY TMPDIR=/tmp CGO_ENABLED=1 $(GO) test -race -count=1 -timeout 75m -json ./... > race-events.json; \
 	status=$$?; \
+	rm -f race-inventory.md race-inventory.err; \
 	$(GO) run ./tools/testinventory -sha "$$(git rev-parse HEAD)" race-events.json > race-inventory.md 2> race-inventory.err; \
 	inv_status=$$?; \
 	if [ ! -s race-inventory.md ]; then \
@@ -616,6 +643,7 @@ race:
 # pinned scanner, same ./... scope.
 vulncheck:
 	@set +e; \
+	rm -f vuln-scan.log vuln-inventory.md; \
 	$(GO) run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./... > vuln-scan.log 2>&1; \
 	status=$$?; \
 	inv_status=0; \
@@ -653,6 +681,7 @@ vulncheck:
 # rc25_makefile_test.go guards every shape.
 golden:
 	@set +e; \
+	rm -f golden.log; \
 	$(GO) test ./internal/core/ -run TestGoldenSet -count=1 -v > golden.log 2>&1; \
 	status=$$?; \
 	cat_status=0; \
@@ -683,6 +712,7 @@ vet:
 # unchanged. rc25_makefile_test.go guards the print.
 fmt:
 	@set +e; \
+	rm -f format.log; \
 	$(GOFMT) -l . > format.log 2>&1; \
 	gofmt_status=$$?; \
 	cat_status=0; \

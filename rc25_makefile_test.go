@@ -1173,16 +1173,15 @@ func TestMakefileTmpPreflightFloorNeverFalseGreen(t *testing.T) {
 // 0), so the capture-then-fold shape is pinned exactly.
 // Generic guard over exactly the seven blocks, plus
 // behavioural green-gate cases through make ci and make
-// vulncheck with the inventory path symlinked to /dev/full
-// (every block write fails ENOSPC, sed of the empty log
-// succeeds) and a succeeding cat stub (cat of /dev/full
-// never reaches EOF).
+// vulncheck with a directory planted at the inventory path
+// (the block redirect fails, so block_status must fold red)
+// and a succeeding cat stub. A /dev/full symlink simulated
+// ENOSPC here until makelink780 removed planted output
+// symlinks before writing; the mid-block ENOSPC shape is
+// pinned structurally above (set -e subshell + exact fold).
 func TestMakefileInventoryBlockFailure(t *testing.T) {
 	if _, err := exec.LookPath("gofmt"); err != nil {
 		t.Skip("gofmt not on PATH; make ci gofmt gate cannot run here")
-	}
-	if _, err := os.Stat("/dev/full"); err != nil {
-		t.Skip("/dev/full absent; cannot simulate ENOSPC inventory writes")
 	}
 	repoRoot := installTestRepoRoot(t)
 	raw, err := os.ReadFile(filepath.Join(repoRoot, "Makefile"))
@@ -1226,7 +1225,7 @@ func TestMakefileInventoryBlockFailure(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
 		target    string
-		blockLink string
+		blockDir  string
 		wantInOut string
 	}{
 		{"ci green gates format inventory ENOSPC", "ci", "format-inventory.md", "make ci: FAIL"},
@@ -1237,8 +1236,8 @@ func TestMakefileInventoryBlockFailure(t *testing.T) {
 		if err := os.WriteFile(makefile, raw, 0o644); err != nil {
 			t.Fatalf("%s: copy Makefile: %v", tc.name, err)
 		}
-		if err := os.Symlink("/dev/full", filepath.Join(dir, tc.blockLink)); err != nil {
-			t.Fatalf("%s: link inventory path to /dev/full: %v", tc.name, err)
+		if err := os.Mkdir(filepath.Join(dir, tc.blockDir), 0o755); err != nil {
+			t.Fatalf("%s: plant directory at inventory path: %v", tc.name, err)
 		}
 		stub := "#!/bin/sh\n" +
 			"case \"$1\" in\n" +
@@ -1655,6 +1654,106 @@ func TestMakefileGoldenNeverFalseGreen(t *testing.T) {
 		}
 		if !tc.wantOK && code == 0 {
 			t.Errorf("%s: make golden exit 0, want nonzero (zero/skipped/unshown golden run counted green) (P0 makegolden778):\n%s", tc.name, outBytes)
+		}
+	}
+}
+
+// P0 (makelink780, cilink779 Makefile mirror): every Makefile
+// gate recipe writes its log/inventory with a shell redirect,
+// which follows a pre-existing symlink at that path. A planted
+// format.log -> /dev/null discards the gofmt listing so
+// `test ! -s format.log` passes over unformatted files; the
+// same link at *-inventory.md publishes blank SHA-bound
+// evidence green; golden.log -> /dev/null discards the
+// makegolden778 PASS-line evidence. Each recipe must remove
+// its output paths before writing them (test/ci-test/race
+// again after the suite, before rendering, since repo code
+// executes in between — the stub suite plants inventory links
+// mid-run to pin that second removal), so redirects always
+// create real files.
+func TestMakefileGateOutputSymlinkNeverFalseGreen(t *testing.T) {
+	repoRoot := installTestRepoRoot(t)
+	raw, err := os.ReadFile(filepath.Join(repoRoot, "Makefile"))
+	if err != nil {
+		t.Fatalf("read Makefile: %v", err)
+	}
+	// Stub go: version/vet/build succeed quietly; test plants
+	// inventory symlinks mid-run (repo code executing) and
+	// emits one event; run renders a stub inventory, except
+	// the vulncheck scanner run which prints scan output.
+	goStub := "#!/bin/sh\n" +
+		"case \"$1\" in\n" +
+		"version) echo \"go version go1.27.4 linux/amd64\" ;;\n" +
+		"test) ln -sf /dev/null test-inventory.md test-inventory.err race-inventory.md race-inventory.err; echo '{\"Action\":\"pass\"}' ;;\n" +
+		"run) case \"$2\" in *govulncheck*) echo \"No vulnerabilities found.\" ;; *) echo \"# stub inventory\" ;; esac ;;\n" +
+		"esac\n" +
+		"exit 0\n"
+	for _, tc := range []struct {
+		name    string
+		target  string
+		gofmt   string // stub gofmt output line, "" for clean
+		plant   []string
+		wantOK  bool
+		realOut []string
+	}{
+		{"fmt planted format.log", "fmt", "p.go", []string{"format.log"}, false, []string{"format.log"}},
+		{"golden planted golden.log", "golden", "", []string{"golden.log"}, true, []string{"golden.log"}},
+		{"test planted outputs", "test", "", []string{"test-events.json", "test-inventory.md", "test-inventory.err"}, true, []string{"test-events.json", "test-inventory.md"}},
+		{"race planted outputs", "race", "", []string{"race-events.json", "race-inventory.md", "race-inventory.err"}, true, []string{"race-events.json", "race-inventory.md"}},
+		{"vulncheck planted outputs", "vulncheck", "", []string{"vuln-scan.log", "vuln-inventory.md"}, true, []string{"vuln-scan.log", "vuln-inventory.md"}},
+		{"ci planted outputs", "ci", "", []string{"format.log", "format-inventory.md", "vet.log", "vet-inventory.md", "build.log", "build-inventory.md", "test-events.json", "test-inventory.md", "test-inventory.err"}, true, []string{"format-inventory.md", "vet-inventory.md", "build-inventory.md", "test-events.json", "test-inventory.md"}},
+	} {
+		dir := t.TempDir()
+		makefile := filepath.Join(dir, "Makefile")
+		if err := os.WriteFile(makefile, raw, 0o644); err != nil {
+			t.Fatalf("%s: copy Makefile: %v", tc.name, err)
+		}
+		goPath := filepath.Join(dir, "go-stub")
+		if err := os.WriteFile(goPath, []byte(goStub), 0o755); err != nil {
+			t.Fatalf("%s: write stub go: %v", tc.name, err)
+		}
+		gofmtStub := "#!/bin/sh\nexit 0\n"
+		if tc.gofmt != "" {
+			gofmtStub = "#!/bin/sh\necho " + tc.gofmt + "\nexit 0\n"
+		}
+		if tc.target == "golden" {
+			// Golden stub: go test prints the PASS line.
+			goldenStub := "#!/bin/sh\n" +
+				"if [ \"$1\" = version ]; then echo \"go version go1.27.4 linux/amd64\"; exit 0; fi\n" +
+				"echo '--- PASS: TestGoldenSet (0.01s)'\n" +
+				"exit 0\n"
+			if err := os.WriteFile(goPath, []byte(goldenStub), 0o755); err != nil {
+				t.Fatalf("%s: write golden stub go: %v", tc.name, err)
+			}
+		}
+		gofmtPath := filepath.Join(dir, "gofmt-stub")
+		if err := os.WriteFile(gofmtPath, []byte(gofmtStub), 0o755); err != nil {
+			t.Fatalf("%s: write stub gofmt: %v", tc.name, err)
+		}
+		for _, name := range tc.plant {
+			if err := os.Symlink("/dev/null", filepath.Join(dir, name)); err != nil {
+				t.Fatalf("%s: plant %s symlink: %v", tc.name, name, err)
+			}
+		}
+		out, code := makeTestRun(t, dir, makefile, "GO="+goPath, "GOFMT="+gofmtPath, tc.target)
+		if tc.wantOK && code != 0 {
+			t.Errorf("%s: make %s exit %d, want 0:\n%s", tc.name, tc.target, code, out)
+		}
+		if !tc.wantOK && code == 0 {
+			t.Errorf("%s: make %s exit 0, want nonzero (planted symlink discarded the gate evidence) (P0 makelink780):\n%s", tc.name, tc.target, out)
+		}
+		for _, name := range tc.realOut {
+			info, err := os.Lstat(filepath.Join(dir, name))
+			if err != nil {
+				t.Errorf("%s: %s missing after make %s: %v", tc.name, name, tc.target, err)
+				continue
+			}
+			if info.Mode()&os.ModeSymlink != 0 {
+				t.Errorf("%s: %s is still a symlink after make %s; gate evidence went to its target (P0 makelink780)", tc.name, name, tc.target)
+			}
+			if info.Size() == 0 {
+				t.Errorf("%s: %s is empty after make %s; blank gate evidence (P0 makelink780)", tc.name, name, tc.target)
+			}
 		}
 	}
 }
