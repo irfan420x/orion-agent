@@ -450,3 +450,50 @@ func TestCreateVerifyRefuseDuplicateIdentity(t *testing.T) {
 		}
 	})
 }
+
+// depzero741: nothing refused a zero-byte bound file, so a
+// truncated-to-zero daemon/CLI created and verified green -
+// the manifest certified the exact corruption it exists to
+// catch as verified deploy truth.
+func TestCreateVerifyRefuseZeroByteFile(t *testing.T) {
+	t.Run("create refuses an empty bound file", func(t *testing.T) {
+		dir := t.TempDir()
+		d := writeFile(t, dir, "oriond.prev-"+testSHA, "")
+		c := writeFile(t, dir, "orion.prev-"+testSHA, "cli-bytes")
+		if _, err := createManifest(testSHA, []string{d, c}); err == nil ||
+			!strings.Contains(err.Error(), "oriond.prev-") ||
+			!strings.Contains(err.Error(), "empty") {
+			t.Fatalf("create empty bound file err = %v, want refusal naming it", err)
+		}
+	})
+
+	t.Run("verify refuses a zero-size entry against an empty file", func(t *testing.T) {
+		dir := t.TempDir()
+		writeFile(t, dir, "oriond", "")
+		m := Manifest{SHA: testSHA, Files: []FileEntry{{
+			Name:   "oriond",
+			Size:   0,
+			SHA256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+		}}}
+		if err := m.verify(dir, testSHA); err == nil ||
+			!strings.Contains(err.Error(), "oriond") ||
+			!strings.Contains(err.Error(), "empty") {
+			t.Fatalf("verify zero-size entry err = %v, want refusal naming it", err)
+		}
+	})
+
+	t.Run("verify refuses a negative-size entry", func(t *testing.T) {
+		dir := t.TempDir()
+		writeFile(t, dir, "oriond", "daemon-bytes")
+		m := Manifest{SHA: testSHA, Files: []FileEntry{{
+			Name:   "oriond",
+			Size:   -1,
+			SHA256: strings.Repeat("0", 64),
+		}}}
+		if err := m.verify(dir, testSHA); err == nil ||
+			!strings.Contains(err.Error(), "oriond") ||
+			!strings.Contains(err.Error(), "empty") {
+			t.Fatalf("verify negative-size entry err = %v, want refusal naming it", err)
+		}
+	})
+}

@@ -33,7 +33,11 @@
 // entries that are the same file - a hardlinked pair is one
 // inode under two names, so the manifest certified daemon
 // bytes as the CLI too and replacing either name replaced
-// both). Exit status is 1 on a verification
+// both; depzero741: create and verify also refuse a
+// zero-byte bound file / non-positive entry size - a
+// truncated-to-zero daemon or CLI is never a deployable
+// pair, yet size 0 plus the empty-input digest verified
+// green). Exit status is 1 on a verification
 // failure, 2 on usage/input errors, 0 only when every named
 // file matches.
 package main
@@ -166,6 +170,12 @@ func createManifest(sha string, paths []string) (Manifest, error) {
 		if seen[e.Name] {
 			return Manifest{}, fmt.Errorf("duplicate file name %q", e.Name)
 		}
+		// depzero741: a zero-byte file is a truncated
+		// binary, never a deployable pair member; binding
+		// it would certify the corruption as deploy truth.
+		if e.Size == 0 {
+			return Manifest{}, fmt.Errorf("%s is empty (0 bytes); refusing to bind a truncated file", e.Name)
+		}
 		seen[e.Name] = true
 		names = append(names, e.Name)
 		infos = append(infos, info)
@@ -206,6 +216,14 @@ func (m Manifest) verify(dir, expectSHA string) error {
 			return fmt.Errorf("duplicate manifest entry %q", want.Name)
 		}
 		seen[want.Name] = true
+		// depzero741: re-check the non-empty invariant
+		// create guarantees, like depname723 re-checks
+		// names - a hand-written size-0 entry with the
+		// empty-input digest verified green against a
+		// truncated-to-zero file.
+		if want.Size <= 0 {
+			return fmt.Errorf("manifest entry %q is empty (size %d); refusing to verify a truncated file", want.Name, want.Size)
+		}
 	}
 	var names []string
 	var infos []os.FileInfo
