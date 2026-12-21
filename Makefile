@@ -450,7 +450,9 @@ test:
 	if [ ! -s test-inventory.md ]; then \
 	( set -e; \
 	toolchain=$$($(GO) version); \
+	test -n "$$toolchain"; \
 	checked=$$(date -u +%Y-%m-%dT%H:%M:%SZ); \
+	test -n "$$checked"; \
 	echo "# test failure inventory (render failed)"; \
 	echo; \
 	echo "- commit: $$(git rev-parse HEAD 2>/dev/null || echo unknown)"; \
@@ -540,7 +542,9 @@ ci: tmp-preflight
 	if [ $$gofmt_status -ne 0 ]; then fstatus=$$gofmt_status; elif [ -s format.log ]; then fstatus=1; else fstatus=0; fi; \
 	( set -e; \
 	toolchain=$$($(GO) version); \
+	test -n "$$toolchain"; \
 	checked=$$(date -u +%Y-%m-%dT%H:%M:%SZ); \
+	test -n "$$checked"; \
 	echo "# gofmt inventory"; \
 	echo; \
 	echo "- commit: $$(git rev-parse HEAD 2>/dev/null || echo unknown)"; \
@@ -559,7 +563,9 @@ ci: tmp-preflight
 	vstatus=$$?; \
 	( set -e; \
 	toolchain=$$($(GO) version); \
+	test -n "$$toolchain"; \
 	checked=$$(date -u +%Y-%m-%dT%H:%M:%SZ); \
+	test -n "$$checked"; \
 	echo "# go vet inventory"; \
 	echo; \
 	echo "- commit: $$(git rev-parse HEAD 2>/dev/null || echo unknown)"; \
@@ -578,7 +584,9 @@ ci: tmp-preflight
 	bstatus=$$?; \
 	( set -e; \
 	toolchain=$$($(GO) version); \
+	test -n "$$toolchain"; \
 	checked=$$(date -u +%Y-%m-%dT%H:%M:%SZ); \
+	test -n "$$checked"; \
 	echo "# go build inventory"; \
 	echo; \
 	echo "- commit: $$(git rev-parse HEAD 2>/dev/null || echo unknown)"; \
@@ -601,7 +609,9 @@ ci: tmp-preflight
 	if [ ! -s test-inventory.md ]; then \
 	( set -e; \
 	toolchain=$$($(GO) version); \
+	test -n "$$toolchain"; \
 	checked=$$(date -u +%Y-%m-%dT%H:%M:%SZ); \
+	test -n "$$checked"; \
 	echo "# test failure inventory (render failed)"; \
 	echo; \
 	echo "- commit: $$(git rev-parse HEAD 2>/dev/null || echo unknown)"; \
@@ -651,7 +661,9 @@ race:
 	if [ ! -s race-inventory.md ]; then \
 	( set -e; \
 	toolchain=$$($(GO) version); \
+	test -n "$$toolchain"; \
 	checked=$$(date -u +%Y-%m-%dT%H:%M:%SZ); \
+	test -n "$$checked"; \
 	echo "# race failure inventory (render failed)"; \
 	echo; \
 	echo "- commit: $$(git rev-parse HEAD 2>/dev/null || echo unknown)"; \
@@ -690,7 +702,9 @@ vulncheck:
 	inv_status=0; \
 	( set -e; \
 	toolchain=$$($(GO) version); \
+	test -n "$$toolchain"; \
 	scanned=$$(date -u +%Y-%m-%dT%H:%M:%SZ); \
+	test -n "$$scanned"; \
 	echo "# govulncheck inventory"; \
 	echo; \
 	echo "- commit: $$(git rev-parse HEAD 2>/dev/null || echo unknown)"; \

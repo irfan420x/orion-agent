@@ -1290,6 +1290,13 @@ func TestMakefileInventoryBlockFailure(t *testing.T) {
 // keeps its intentional `|| echo unknown` fallback. Generic
 // guard over all seven blocks plus behavioural vulncheck
 // cases with a failing `go version` and a failing `date`.
+//
+// P0 (makeprov795, Vega makesub770 residual): a substitution
+// exiting 0 with empty output assigns empty, errexit never
+// fires, and the block publishes blank toolchain/time
+// provenance green. Each capture is now followed by
+// `test -n` under the same set -e (mirror of ciprov794);
+// behavioural cases cover empty-output go version and date.
 func TestMakefileInventoryProvenanceSubstitution(t *testing.T) {
 	repoRoot := installTestRepoRoot(t)
 	raw, err := os.ReadFile(filepath.Join(repoRoot, "Makefile"))
@@ -1312,6 +1319,9 @@ func TestMakefileInventoryProvenanceSubstitution(t *testing.T) {
 		"\techo \"- toolchain: $$toolchain\"; \\":       7,
 		"\techo \"- checked (UTC): $$checked\"; \\":     6,
 		"\techo \"- scanned (UTC): $$scanned\"; \\":     1,
+		"\ttest -n \"$$toolchain\"; \\":                 7,
+		"\ttest -n \"$$checked\"; \\":                   6,
+		"\ttest -n \"$$scanned\"; \\":                   1,
 	} {
 		if counts[want] != n {
 			t.Errorf("Makefile has %d exact lines %q, want %d (P0 makesub770)", counts[want], want, n)
@@ -1319,12 +1329,14 @@ func TestMakefileInventoryProvenanceSubstitution(t *testing.T) {
 	}
 
 	for _, tc := range []struct {
-		name    string
-		goStub  string
-		dateBad bool
+		name     string
+		goStub   string
+		dateStub string
 	}{
-		{"vulncheck green scan go version fails", "#!/bin/sh\ncase \"$1\" in\nversion) exit 1 ;;\nrun) echo \"scan ok\" ;;\nesac\nexit 0\n", false},
-		{"vulncheck green scan date fails", "#!/bin/sh\ncase \"$1\" in\nversion) echo \"go version go1.27.4 linux/amd64\" ;;\nrun) echo \"scan ok\" ;;\nesac\nexit 0\n", true},
+		{"vulncheck green scan go version fails", "#!/bin/sh\ncase \"$1\" in\nversion) exit 1 ;;\nrun) echo \"scan ok\" ;;\nesac\nexit 0\n", ""},
+		{"vulncheck green scan date fails", "#!/bin/sh\ncase \"$1\" in\nversion) echo \"go version go1.27.4 linux/amd64\" ;;\nrun) echo \"scan ok\" ;;\nesac\nexit 0\n", "#!/bin/sh\nexit 1\n"},
+		{"vulncheck green scan go version empty exit0", "#!/bin/sh\ncase \"$1\" in\nversion) exit 0 ;;\nrun) echo \"scan ok\" ;;\nesac\nexit 0\n", ""},
+		{"vulncheck green scan date empty exit0", "#!/bin/sh\ncase \"$1\" in\nversion) echo \"go version go1.27.4 linux/amd64\" ;;\nrun) echo \"scan ok\" ;;\nesac\nexit 0\n", "#!/bin/sh\nexit 0\n"},
 	} {
 		dir := t.TempDir()
 		makefile := filepath.Join(dir, "Makefile")
@@ -1335,8 +1347,8 @@ func TestMakefileInventoryProvenanceSubstitution(t *testing.T) {
 		if err := os.WriteFile(stubPath, []byte(tc.goStub), 0o755); err != nil {
 			t.Fatalf("%s: write stub go: %v", tc.name, err)
 		}
-		if tc.dateBad {
-			if err := os.WriteFile(filepath.Join(dir, "date"), []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+		if tc.dateStub != "" {
+			if err := os.WriteFile(filepath.Join(dir, "date"), []byte(tc.dateStub), 0o755); err != nil {
 				t.Fatalf("%s: write stub date: %v", tc.name, err)
 			}
 		}
@@ -1353,7 +1365,7 @@ func TestMakefileInventoryProvenanceSubstitution(t *testing.T) {
 			}
 		}
 		if code == 0 {
-			t.Errorf("%s: make vulncheck exit 0, want nonzero (green scan, provenance substitution failure discarded, blank SHA-bound inventory) (P0 makesub770):\n%s", tc.name, outBytes)
+			t.Errorf("%s: make vulncheck exit 0, want nonzero (green scan, provenance substitution failure discarded, blank SHA-bound inventory) (P0 makesub770/makeprov795):\n%s", tc.name, outBytes)
 		}
 	}
 }
