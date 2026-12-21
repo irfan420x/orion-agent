@@ -1502,3 +1502,90 @@ func TestGhostNameIsNeverGreen(t *testing.T) {
 		t.Fatalf("verify legit pair: %v", err)
 	}
 }
+
+// depinvis801: depghost791 refuses whitespace/Cf/Cc entry
+// names and depempty749 refuses explicit empty verify
+// -sha/-dir, but no ASCII-alphanumeric requirement existed —
+// the invinvis800 class in this sibling tool. Probe on main:
+// create -out $'\u200b' / '   ' / '---' wrote the manifest
+// under a near-blank name exit 0, verify -manifest $'\u200b'
+// verified green against it, and a bound entry named '---'
+// bound punctuation-only deploy truth. Genuine provenance
+// (PREV.manifest, oriond.prev-<sha>, a 40-hex sha) always
+// contains an ASCII alphanumeric.
+func TestInvisibleOrPunctuationOnlyProvenanceIsNeverGreen(t *testing.T) {
+	// Punctuation-only bound/entry names: create and verify refuse.
+	for _, name := range []string{"---", "...", "___"} {
+		dir := t.TempDir()
+		g := writeFile(t, dir, name, "daemon-bytes")
+		c := writeFile(t, dir, "orion.prev-"+testSHA, "cli-bytes")
+		if _, err := createManifest(testSHA, []string{g, c}); err == nil {
+			t.Errorf("create punctuation-only entry %q: nil error, want refusal", name)
+		} else if !strings.Contains(err.Error(), "alphanumeric") {
+			t.Errorf("create punctuation-only entry %q: error %q does not name the alphanumeric refusal", name, err)
+		}
+		sum := sha256.Sum256([]byte("daemon-bytes"))
+		m := Manifest{SHA: testSHA, Files: []FileEntry{
+			{Name: name, Size: int64(len("daemon-bytes")), SHA256: hex.EncodeToString(sum[:])},
+		}}
+		if err := m.verify(dir, testSHA); err == nil {
+			t.Errorf("verify punctuation-only entry %q: nil error, want refusal", name)
+		} else if !strings.Contains(err.Error(), "alphanumeric") {
+			t.Errorf("verify punctuation-only entry %q: error %q does not name the alphanumeric refusal", name, err)
+		}
+	}
+	// Invisible/whitespace/punctuation-only -out base name:
+	// refused before writing, nothing created.
+	for _, base := range []string{"\u200b", "\ufeff", "   ", "---"} {
+		dir := t.TempDir()
+		d := writeFile(t, dir, "oriond.prev-"+testSHA, "daemon-bytes")
+		c := writeFile(t, dir, "orion.prev-"+testSHA, "cli-bytes")
+		out := filepath.Join(dir, base)
+		var stdout, stderr bytes.Buffer
+		if code := run([]string{"create", "-sha", testSHA, "-out", out, d, c}, &stdout, &stderr); code != 2 || !strings.Contains(stderr.String(), "alphanumeric") {
+			t.Errorf("create -out base %q: exit %d stderr %q, want exit 2 refusing the blank-provenance name", base, code, stderr.String())
+		}
+		if _, err := os.Lstat(out); !os.IsNotExist(err) {
+			t.Errorf("create -out base %q: file exists after refusal (err %v)", base, err)
+		}
+	}
+	// Invisible/whitespace/punctuation-only -manifest base
+	// name and explicit -sha: verify refuses as usage error
+	// even when the manifest bytes themselves are genuine.
+	dir := t.TempDir()
+	d := writeFile(t, dir, "oriond.prev-"+testSHA, "daemon-bytes")
+	c := writeFile(t, dir, "orion.prev-"+testSHA, "cli-bytes")
+	man := filepath.Join(dir, "PREV.manifest")
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"create", "-sha", testSHA, "-out", man, d, c}, &stdout, &stderr); code != 0 {
+		t.Fatalf("create legit manifest exit %d stderr %s", code, stderr.String())
+	}
+	data, err := os.ReadFile(man)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, base := range []string{"\u200b", "   ", "---"} {
+		ghostMan := filepath.Join(dir, base)
+		if err := os.WriteFile(ghostMan, data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		stdout.Reset()
+		stderr.Reset()
+		if code := run([]string{"verify", "-manifest", ghostMan, "-dir", dir, "-sha", testSHA}, &stdout, &stderr); code != 2 || !strings.Contains(stderr.String(), "alphanumeric") {
+			t.Errorf("verify -manifest base %q: exit %d stderr %q, want exit 2 refusing the blank-provenance name", base, code, stderr.String())
+		}
+	}
+	for _, sha := range []string{"\u200b", "   ", "---"} {
+		stdout.Reset()
+		stderr.Reset()
+		if code := run([]string{"verify", "-manifest", man, "-dir", dir, "-sha", sha}, &stdout, &stderr); code != 2 || !strings.Contains(stderr.String(), "alphanumeric") {
+			t.Errorf("verify -sha %q: exit %d stderr %q, want exit 2 refusing the blank-provenance sha", sha, code, stderr.String())
+		}
+	}
+	// Control: genuine names and sha still verify green.
+	stdout.Reset()
+	stderr.Reset()
+	if code := run([]string{"verify", "-manifest", man, "-dir", dir, "-sha", testSHA}, &stdout, &stderr); code != 0 {
+		t.Errorf("verify legit exit %d stderr %s, want 0", code, stderr.String())
+	}
+}

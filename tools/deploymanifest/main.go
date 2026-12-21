@@ -116,7 +116,14 @@
 // created/verified green while the real oriond was absent,
 // and an invalid-UTF-8 name JSON-marshals to U+FFFD,
 // certifying a name not on disk, the invzwsp790 ghost
-// class in this sibling tool.
+// class in this sibling tool; depinvis801: create and
+// verify also refuse invisible/whitespace/punctuation-only
+// header provenance — a bound/entry name, the -out /
+// -manifest base name, or an explicit verify -sha with no
+// ASCII alphanumeric — create -out $'\u200b' wrote deploy
+// truth under a near-blank name exit 0 and verify
+// -manifest $'\u200b' verified green against it, the
+// invinvis800 class in this sibling tool.
 // Exit status is 1 on a verification
 // failure, 2 on usage/input errors, 0 only when every named
 // file matches.
@@ -332,14 +339,31 @@ func refuseHardlinkedBound(names []string, infos []os.FileInfo) error {
 
 // createManifest digests paths and binds them to sha. Entries are
 // sorted by base name so the manifest is deterministic.
+// hasASCIIAlnum reports whether s contains an ASCII letter
+// or digit (depinvis801: genuine header provenance —
+// PREV.manifest, oriond.prev-<sha>, a 40-hex sha — always
+// does; empty, whitespace, invisible format/control and
+// punctuation-only values never do, the invinvis800 rule).
+func hasASCIIAlnum(s string) bool {
+	for _, r := range s {
+		if (r >= '0' && r <= '9') || (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') {
+			return true
+		}
+	}
+	return false
+}
+
 // ghostName reports a bound/entry name that is not the
 // name it renders as (depghost791): whitespace, invisible
 // format/control runes (Cf/Cc — U+200B, U+FEFF, newline;
 // none of Cf is unicode.IsSpace) or invalid UTF-8, which
-// JSON would marshal to U+FFFD. Real pair names
-// (oriond.prev-<sha>) contain none of these.
+// JSON would marshal to U+FFFD. depinvis801 widens it to
+// names with no ASCII alphanumeric at all: a bound entry
+// named "---" bound punctuation-only deploy truth green.
+// Real pair names (oriond.prev-<sha>) contain none of
+// these and always carry an alphanumeric.
 func ghostName(name string) bool {
-	if !utf8.ValidString(name) {
+	if !utf8.ValidString(name) || !hasASCIIAlnum(name) {
 		return true
 	}
 	return strings.IndexFunc(name, func(r rune) bool {
@@ -364,7 +388,7 @@ func createManifest(sha string, paths []string) (Manifest, error) {
 			return Manifest{}, err
 		}
 		if ghostName(e.Name) {
-			return Manifest{}, fmt.Errorf("file name %q is a ghost name (whitespace, invisible format/control rune or invalid UTF-8); refusing to bind a name that is not the name it renders as", e.Name)
+			return Manifest{}, fmt.Errorf("file name %q is a ghost name (whitespace, invisible format/control rune, invalid UTF-8 or no alphanumeric); refusing to bind a name that is not the name it renders as", e.Name)
 		}
 		if seen[e.Name] {
 			return Manifest{}, fmt.Errorf("duplicate file name %q", e.Name)
@@ -435,7 +459,7 @@ func (m Manifest) verify(dir, expectSHA string) error {
 			return fmt.Errorf("manifest entry name %q is not a plain base name", want.Name)
 		}
 		if ghostName(want.Name) {
-			return fmt.Errorf("manifest entry name %q is a ghost name (whitespace, invisible format/control rune or invalid UTF-8); refusing to verify a name that is not the name it renders as", want.Name)
+			return fmt.Errorf("manifest entry name %q is a ghost name (whitespace, invisible format/control rune, invalid UTF-8 or no alphanumeric); refusing to verify a name that is not the name it renders as", want.Name)
 		}
 		if seen[want.Name] {
 			return fmt.Errorf("duplicate manifest entry %q", want.Name)
@@ -928,6 +952,21 @@ func run(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stderr, "create: -out is required")
 			return 2
 		}
+		// depinvis801: the -out base name is header
+		// provenance too. `-out $'\u200b'` (or whitespace/
+		// punctuation-only, an unset-variable fragment)
+		// wrote deploy truth under a near-blank name and
+		// printed a near-blank success line, exit 0 — the
+		// retained evidence could not be named or found
+		// by the operator reading the gate output, the
+		// invinvis800 class. Genuine PREV.manifest always
+		// contains an ASCII alphanumeric; directory
+		// components are untouched. Refuse before
+		// digesting, so nothing is written.
+		if !hasASCIIAlnum(filepath.Base(*out)) {
+			fmt.Fprintf(stderr, "create: -out %q has no alphanumeric base name (unset variable?); refusing to write deploy truth under a blank-provenance name\n", *out)
+			return 2
+		}
 		// depout729: -out must not be one of the bound
 		// files. Without this, create digested the pair
 		// and then os.WriteFile truncated a bound binary
@@ -1030,18 +1069,37 @@ func run(args []string, stdout, stderr io.Writer) int {
 		// operator asked, the deparg747 class. Visit
 		// distinguishes given-empty from omitted: omitted
 		// -sha stays optional, omitted -dir stays ".".
+		// depinvis801 widens the -sha half: an explicit
+		// invisible/whitespace/punctuation-only -sha (no
+		// ASCII alphanumeric) is the same unset-variable
+		// fragment and refuses as usage, not a sha
+		// mismatch — the invinvis800 rule. -dir keeps the
+		// empty-only refusal: ".", ".." and "/" are
+		// legitimate no-alphanumeric dirs and a near-blank
+		// dir already fails closed on Lstat.
 		emptyFlag := ""
 		fs.Visit(func(f *flag.Flag) {
-			if (f.Name == "sha" && *sha == "") || (f.Name == "dir" && *dir == "") {
+			if (f.Name == "sha" && !hasASCIIAlnum(*sha)) || (f.Name == "dir" && *dir == "") {
 				emptyFlag = f.Name
 			}
 		})
 		if emptyFlag != "" {
-			fmt.Fprintf(stderr, "verify: -%s is empty (unset variable?); refusing to verify a weaker question\n", emptyFlag)
+			fmt.Fprintf(stderr, "verify: -%s is empty of alphanumeric provenance (unset variable?); refusing to verify a weaker question\n", emptyFlag)
 			return 2
 		}
 		if *man == "" {
 			fmt.Fprintln(stderr, "verify: -manifest is required")
+			return 2
+		}
+		// depinvis801: the -manifest base name is header
+		// provenance like create's -out — verify against
+		// an invisible/whitespace/punctuation-only-named
+		// manifest verified green while the retained
+		// evidence could not be named from the gate
+		// output. Genuine PREV.manifest always contains
+		// an ASCII alphanumeric; refuse before reading.
+		if !hasASCIIAlnum(filepath.Base(*man)) {
+			fmt.Fprintf(stderr, "verify: -manifest %q has no alphanumeric base name (unset variable?); refusing to verify blank-provenance evidence\n", *man)
 			return 2
 		}
 		data, err := readManifest(*man)
