@@ -1530,8 +1530,9 @@ func TestMakefileCheckVersionStatusNotDiscarded(t *testing.T) {
 	}
 
 	// check-version: scratch git repo tagged v9.9.9 so
-	// RELEASE_TAG/RELEASE_VERSION resolve, CHECK_BIN is the
-	// fake binary.
+	// RELEASE_TAG/RELEASE_VERSION resolve; the fake binary
+	// sits at bin/orion, the only path check-version runs
+	// (checkbin836).
 	for _, tc := range []struct {
 		name string
 		exit string
@@ -1565,8 +1566,11 @@ func TestMakefileCheckVersionStatusNotDiscarded(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: git rev-parse --short HEAD: %v\n%s", tc.name, err, shortOut)
 		}
-		writeFake(t, dir, "fake-orion", versionBin(tc.exit, strings.TrimSpace(string(shortOut))))
-		out, code := makeTestRun(t, dir, makefile, "check-version", "CHECK_BIN=fake-orion")
+		if err := os.MkdirAll(filepath.Join(dir, "bin"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeFake(t, dir, filepath.Join("bin", "orion"), versionBin(tc.exit, strings.TrimSpace(string(shortOut))))
+		out, code := makeTestRun(t, dir, makefile, "check-version")
 		if tc.want == 0 && code != 0 {
 			t.Errorf("%s: make check-version exit %d, want 0:\n%s", tc.name, code, out)
 		}
@@ -2479,10 +2483,13 @@ func TestMakefileTagVersionGuardExactShape(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(dir, "git"), []byte(gitStub), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(dir, "orion"), []byte("#!/bin/sh\necho 'orion not-a-version'\n"), 0o755); err != nil {
+		if err := os.MkdirAll(filepath.Join(dir, "bin"), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		cmd := exec.Command("make", "-f", makefile, "CHECK_BIN="+filepath.Join(dir, "orion"), "check-version")
+		if err := os.WriteFile(filepath.Join(dir, "bin", "orion"), []byte("#!/bin/sh\necho 'orion not-a-version'\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command("make", "-f", makefile, "check-version")
 		cmd.Dir = dir
 		cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"))
 		out, runErr := cmd.CombinedOutput()
@@ -2817,10 +2824,13 @@ func TestMakefileCheckVersionBindsProvenance(t *testing.T) {
 		{"multiline junk fails", "orion 9.9.9 commit " + short + "\njunk", 1},
 	} {
 		body := "#!/bin/sh\nprintf '%s\\n' '" + tc.line + "'\nexit 0\n"
-		if err := os.WriteFile(filepath.Join(dir, "fake-orion"), []byte(body), 0o755); err != nil {
-			t.Fatalf("%s: write fake-orion: %v", tc.name, err)
+		if err := os.MkdirAll(filepath.Join(dir, "bin"), 0o755); err != nil {
+			t.Fatal(err)
 		}
-		out, code := makeTestRun(t, dir, makefile, "check-version", "CHECK_BIN=fake-orion")
+		if err := os.WriteFile(filepath.Join(dir, "bin", "orion"), []byte(body), 0o755); err != nil {
+			t.Fatalf("%s: write bin/orion: %v", tc.name, err)
+		}
+		out, code := makeTestRun(t, dir, makefile, "check-version")
 		if tc.want == 0 && code != 0 {
 			t.Errorf("%s: make check-version exit %d, want 0:\n%s", tc.name, code, out)
 		}
@@ -2940,10 +2950,13 @@ func TestMakefileReleaseOverrideNeverFalseGreen(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			dir, makefile := setup(t)
 			fake := "#!/bin/sh\necho \"orion 9.9.9 commit d85f458a built 2026-12-21T20:08:44Z\"\n"
-			if err := os.WriteFile(filepath.Join(dir, "fake-orion"), []byte(fake), 0o755); err != nil {
+			if err := os.MkdirAll(filepath.Join(dir, "bin"), 0o755); err != nil {
 				t.Fatal(err)
 			}
-			args := append(append([]string{}, tc.args...), "CHECK_BIN=fake-orion", "check-version")
+			if err := os.WriteFile(filepath.Join(dir, "bin", "orion"), []byte(fake), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			args := append(append([]string{}, tc.args...), "check-version")
 			out, code := run(t, dir, makefile, args...)
 			if code == 0 {
 				t.Errorf("make check-version exit 0 on untagged HEAD with forged tag override, want nonzero (P0 makerelovr832):\n%s", out)
@@ -3047,6 +3060,108 @@ func TestMakefileGoflagsGoenvNeverFalseGreen(t *testing.T) {
 			}
 			if string(out) != want {
 				t.Errorf("recipe env %q, want %q, forged GOFLAGS/GOENV reaches go tool green (P0 makegoflags834)", out, want)
+			}
+		})
+	}
+}
+
+// P0 (checkbin836, makegoflags834/makerelovr832 residual):
+// CHECK_BIN ?= $(BIN_DIR)/orion let check-version certify a
+// binary release-check never built. Probe on main ed2d7499
+// (scratch repo tagged v9.9.9, stale bin/orion reporting
+// 0.0.0-stale): default check-version failed, but
+// CHECK_BIN=fake-orion — command-line AND environment —
+// printing the exact tag line + HEAD commit exited 0 green,
+// so the release gate passed while the built pair was
+// stale. CHECK_BIN is now re-derived with override from
+// BIN_DIR (makerelovr832 pattern); env/command-line values
+// are ignored and check-version always runs the built pair.
+// No CHECK_BIN use in CI/docs/scripts. Residual: BIN_DIR
+// pointing elsewhere (build writes there too, so
+// release-check stays consistent; standalone check-version
+// is not the full gate), shape-valid forged version line.
+func TestMakefileCheckBinNeverFalseGreen(t *testing.T) {
+	repoRoot := installTestRepoRoot(t)
+	raw, err := os.ReadFile(filepath.Join(repoRoot, "Makefile"))
+	if err != nil {
+		t.Fatalf("read Makefile: %v", err)
+	}
+	setup := func(t *testing.T, binLine string) (string, string) {
+		t.Helper()
+		dir := t.TempDir()
+		if err := os.Chmod(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		makefile := filepath.Join(dir, "Makefile")
+		if err := os.WriteFile(makefile, raw, 0o644); err != nil {
+			t.Fatalf("copy Makefile: %v", err)
+		}
+		for _, args := range [][]string{
+			{"init", "-q"},
+			{"add", "Makefile"},
+			{"-c", "user.email=nova@orion.local", "-c", "user.name=Nova", "commit", "-qm", "x"},
+			{"tag", "v9.9.9"},
+		} {
+			cmd := exec.Command("git", args...)
+			cmd.Dir = dir
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("git %v: %v\n%s", args, err, out)
+			}
+		}
+		shortCmd := exec.Command("git", "rev-parse", "--short", "HEAD")
+		shortCmd.Dir = dir
+		shortOut, err := shortCmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git rev-parse --short HEAD: %v\n%s", err, shortOut)
+		}
+		short := strings.TrimSpace(string(shortOut))
+		if err := os.MkdirAll(filepath.Join(dir, "bin"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		stale := "#!/bin/sh\necho \"orion 0.0.0-stale commit deadbee\"\n"
+		if binLine != "" {
+			stale = "#!/bin/sh\necho \"orion 9.9.9 commit " + short + " built 2026-12-21T00:00:00Z\"\n"
+		}
+		if err := os.WriteFile(filepath.Join(dir, "bin", "orion"), []byte(stale), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		fake := "#!/bin/sh\necho \"orion 9.9.9 commit " + short + " built 2026-12-21T00:00:00Z\"\n"
+		if err := os.WriteFile(filepath.Join(dir, "fake-orion"), []byte(fake), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return dir, makefile
+	}
+	for _, tc := range []struct {
+		name    string
+		binLine string
+		args    []string
+		env     []string
+		want    int // 0 = gate must pass, 1 = gate must fail
+	}{
+		{"command-line CHECK_BIN cannot rescue stale pair", "", []string{"CHECK_BIN=fake-orion", "check-version"}, nil, 1},
+		{"environment CHECK_BIN cannot rescue stale pair", "", []string{"check-version"}, []string{"CHECK_BIN=fake-orion"}, 1},
+		{"empty CHECK_BIN cannot rescue stale pair", "", []string{"CHECK_BIN=", "check-version"}, nil, 1},
+		{"genuine pair passes, CHECK_BIN ignored", "genuine", []string{"CHECK_BIN=fake-orion", "check-version"}, nil, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir, makefile := setup(t, tc.binLine)
+			cmd := exec.Command("make", append([]string{"-f", makefile}, tc.args...)...)
+			cmd.Dir = dir
+			cmd.Env = append(os.Environ(), tc.env...)
+			out, runErr := cmd.CombinedOutput()
+			code := 0
+			if runErr != nil {
+				if exitErr, ok := runErr.(*exec.ExitError); ok {
+					code = exitErr.ExitCode()
+				} else {
+					t.Fatalf("run make %v: %v", tc.args, runErr)
+				}
+			}
+			if tc.want == 0 && code != 0 {
+				t.Errorf("make check-version exit %d, want 0:\n%s", code, out)
+			}
+			if tc.want != 0 && code == 0 {
+				t.Errorf("make check-version exit 0, want nonzero (CHECK_BIN certified a binary release-check never built while bin/orion was stale) (P0 checkbin836):\n%s", out)
 			}
 		})
 	}

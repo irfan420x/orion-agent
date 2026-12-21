@@ -133,7 +133,7 @@ override VERSION_PKG := github.com/irfan/orion/internal/version
 # command-line make GOFLAGS=/GOENV= are neutralised for
 # every recipe (hermetic go config; no GOFLAGS/GOENV use in
 # CI/scripts/docs/install.sh). Residual: install.sh mirror,
-# CHECK_BIN seam; GOENV-reliant hosts (private GOPROXY in
+# GOENV-reliant hosts (private GOPROXY in
 # GOENV) fail closed red, never green.
 # rc25_makefile_test.go guards every source.
 override GOFLAGS :=
@@ -306,10 +306,8 @@ endif
 # the tag (check-changelog enforces a heading for the tag), so the
 # two comparisons coincide. It does NOT check: -race, gofmt, go
 # vet, or the live DeepSeek proof — those stay manual checklist
-# items in CHANGELOG.md. CHECK_BIN overrides which binary
-# check-version runs against (default: the freshly built
-# ./bin/orion); it exists so the check can be proven to fail on a
-# deliberately mismatched binary.
+# items in CHANGELOG.md. check-version always runs the
+# freshly built $(BIN_DIR)/orion (checkbin836 below).
 RELEASE_TAG := $(shell t=$$(git describe --tags --exact-match 2>/dev/null); if [ "$$(printf '%s' "$$t" | grep -c .)" = 1 ] && printf '%s' "$$t" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$$' 2>/dev/null; then echo "$$t"; fi)
 # P0 (makerelovr832, makeldovr830 residual): RELEASE_TAG/
 # RELEASE_VERSION stayed plain `:=`, so RELEASE_TAG=9.9.9 (no v)
@@ -318,13 +316,26 @@ RELEASE_TAG := $(shell t=$$(git describe --tags --exact-match 2>/dev/null); if [
 # RELEASE_TAG exact v+shape-or-empty (check-version/check-changelog
 # then fail closed) and re-derive RELEASE_VERSION with override.
 # Residual: shape-valid forged RELEASE_TAG (same class as
-# shape-valid COMMIT=), CHECK_BIN seam.
+# shape-valid COMMIT=) (CHECK_BIN seam closed by
+# checkbin836 below).
 # rc25_makefile_test.go guards the legs.
 ifeq ($(shell t='$(RELEASE_TAG)'; if [ -z "$$t" ] || { [ "$$(printf '%s' "$$t" | grep -c .)" = 1 ] && printf '%s' "$$t" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$$' 2>/dev/null; }; then echo ok; fi),)
 override RELEASE_TAG :=
 endif
 override RELEASE_VERSION := $(RELEASE_TAG:v%=%)
-CHECK_BIN ?= $(BIN_DIR)/orion
+# P0 (checkbin836, makegoflags834/makerelovr832 residual):
+# CHECK_BIN ?= $(BIN_DIR)/orion let check-version certify a
+# binary release-check never built — probe on main ed2d7499:
+# stale bin/orion failed by default, but CHECK_BIN=fake-orion
+# (command-line and environment) printing the exact tag line
+# + HEAD commit passed green. Re-derive with override from
+# BIN_DIR (makerelovr832 pattern) so env/command-line values
+# are ignored; no CHECK_BIN use in CI/docs/scripts. Residual:
+# BIN_DIR pointing elsewhere (build writes there too, so
+# release-check stays consistent; standalone check-version
+# is not the full gate), shape-valid forged version line.
+# rc25_makefile_test.go guards the leg.
+override CHECK_BIN := $(BIN_DIR)/orion
 
 release-check: build check-version check-version-fallback check-changelog check-readme-counts
 	@echo "release-check: PASS — orion version matches $(RELEASE_TAG), plain build reports the fallback release, CHANGELOG has the tag heading, doc counts match the suite"
