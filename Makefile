@@ -262,6 +262,19 @@ release-check: build check-version check-version-fallback check-changelog check-
 # output, whose failure still mismatches and fails.
 # Comparisons and PASS lines unchanged.
 # rc25_makefile_test.go guards both legs.
+# P0 (makechkver828, instsanver827 Makefile mirror residual):
+# check-version compared only field $2, so a stale binary from
+# another commit carrying the tag version, any program printing
+# the right second field, or a correct line plus junk passed
+# release-check green (probe: notorion/deadbee/multiline all
+# exit 0). It now also fails on non-single-line output,
+# field1 != orion, and (COMMIT known) a commit token that
+# neither equals COMMIT nor extends it with lower-hex only
+# (full vcs.revision fallback), length <= 40. Built date not
+# bound: standalone check-version re-derives DATE at parse
+# time, legitimately unlike the build-time date. Residual:
+# explicit COMMIT= override, shape-valid forged extension.
+# rc25_makefile_test.go guards the leg.
 check-version:
 	@perm=$$(ls -ld . 2>/dev/null | awk '{print $$1}'); case "$$perm" in ''|????????w[!t]*) echo "harness: FAIL — gate cwd is world-writable and non-sticky (mode '$$perm'); anyone can replace bin/orion by name; chmod 0755 or 1777 the repo dir (makebuildperm789)"; exit 1;; esac
 	@test -n "$(RELEASE_TAG)" || { echo "release-check: FAIL — HEAD is not exactly on a git tag (git describe --tags --exact-match failed); tag the commit before release-check"; exit 1; }
@@ -269,8 +282,14 @@ check-version:
 	test -x "$$bin" || { echo "release-check: FAIL — no executable binary at $$bin (run make build first)"; exit 1; }; \
 	raw="$$($$bin version)"; vstatus=$$?; \
 	test $$vstatus -eq 0 || { echo "release-check: FAIL — $$bin version exited $$vstatus (output: '$$raw'); a binary that cannot report its version cleanly is not releasable; do not push"; exit 1; }; \
+	lines="$$(printf '%s\n' "$$raw" | grep -c .)"; \
+	test "$$lines" = 1 || { echo "release-check: FAIL — $$bin version printed $$lines lines (output: '$$raw'), expected one 'orion <version> ...' line; do not push"; exit 1; }; \
+	prog="$$(printf '%s\n' "$$raw" | awk '{print $$1}')"; \
+	test "$$prog" = orion || { echo "release-check: FAIL — $$bin version reports '$$raw', not an 'orion <version> ...' line; do not push"; exit 1; }; \
 	got="$$(printf '%s\n' "$$raw" | awk '{print $$2}')"; \
 	test "$$got" = "$(RELEASE_VERSION)" || { echo "release-check: FAIL — orion version reports '$$got' but the tag is '$(RELEASE_TAG)' (expected '$(RELEASE_VERSION)'); do not push"; exit 1; }; \
+	commit_tok="$$(printf '%s\n' "$$raw" | awk '{for(i=1;i<NF;i++) if($$i=="commit"){print $$(i+1); exit}}')"; \
+	if [ "$(COMMIT)" != unknown ]; then case "$$commit_tok" in "$(COMMIT)"*) rest="$${commit_tok#$(COMMIT)}"; case "$$rest" in *[!0-9a-f]*) echo "release-check: FAIL — orion version reports commit '$$commit_tok' but HEAD is '$(COMMIT)' (stale pair or ldflags drift); do not push"; exit 1;; esac; test "$${#commit_tok}" -le 40 || { echo "release-check: FAIL — orion version reports commit '$$commit_tok' but HEAD is '$(COMMIT)' (stale pair or ldflags drift); do not push"; exit 1; };; *) echo "release-check: FAIL — orion version reports '$$raw' without commit '$(COMMIT)' (stale pair or ldflags drift); do not push"; exit 1;; esac; fi; \
 	echo "release-check: orion version '$$got' matches tag '$(RELEASE_TAG)'"
 
 # check-version-fallback (Audit 8, F-A8-P2-4): the fallback in

@@ -1525,8 +1525,8 @@ func TestMakefileCheckVersionStatusNotDiscarded(t *testing.T) {
 		}
 		return p
 	}
-	versionBin := func(exit string) string {
-		return "#!/bin/sh\necho \"orion 9.9.9 commit abc1234 built 2026-12-21T00:00:00Z\"\nexit " + exit + "\n"
+	versionBin := func(exit, commit string) string {
+		return "#!/bin/sh\necho \"orion 9.9.9 commit " + commit + " built 2026-12-21T00:00:00Z\"\nexit " + exit + "\n"
 	}
 
 	// check-version: scratch git repo tagged v9.9.9 so
@@ -1545,7 +1545,6 @@ func TestMakefileCheckVersionStatusNotDiscarded(t *testing.T) {
 		if err := os.WriteFile(makefile, raw, 0o644); err != nil {
 			t.Fatalf("%s: copy Makefile: %v", tc.name, err)
 		}
-		writeFake(t, dir, "fake-orion", versionBin(tc.exit))
 		for _, args := range [][]string{
 			{"init", "-q"},
 			{"add", "Makefile"},
@@ -1558,6 +1557,15 @@ func TestMakefileCheckVersionStatusNotDiscarded(t *testing.T) {
 				t.Fatalf("%s: git %v: %v\n%s", tc.name, args, err, out)
 			}
 		}
+		// makechkver828: the fake must report the scratch
+		// repo's real short HEAD, which check-version now binds.
+		shortCmd := exec.Command("git", "rev-parse", "--short", "HEAD")
+		shortCmd.Dir = dir
+		shortOut, err := shortCmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("%s: git rev-parse --short HEAD: %v\n%s", tc.name, err, shortOut)
+		}
+		writeFake(t, dir, "fake-orion", versionBin(tc.exit, strings.TrimSpace(string(shortOut))))
 		out, code := makeTestRun(t, dir, makefile, "check-version", "CHECK_BIN=fake-orion")
 		if tc.want == 0 && code != 0 {
 			t.Errorf("%s: make check-version exit %d, want 0:\n%s", tc.name, code, out)
@@ -2676,5 +2684,79 @@ func TestMakefileVersionDefaultGuardExactShape(t *testing.T) {
 				t.Errorf("make version output %q lacks prefix %q, fake default version published green (P0 makeverdef824)", out, want)
 			}
 		})
+	}
+}
+
+// P0 (makechkver828, instsanver827 Makefile mirror residual):
+// check-version compared only awk field $2 against
+// RELEASE_VERSION (makeverstat772 bound the exit status), so a
+// stale binary from another commit carrying the tag version —
+// or any program printing the right second field, or a correct
+// line followed by junk — passed release-check green. Probe on
+// main 647e03d4 (scratch repo tagged v9.9.9, HEAD c1676ba):
+// `notorion 9.9.9 commit deadbee built 2000-01-01T00:00:00Z`,
+// `orion 9.9.9 commit deadbee ...` and `orion 9.9.9` + junk line
+// all exited 0 "matches tag". check-version now also fails on
+// non-single-line output, field1 != orion, and (COMMIT known) a
+// commit token that neither equals COMMIT (ldflags short) nor
+// extends it with lower-hex only (full vcs.revision fallback).
+// Built date is not bound: standalone check-version re-derives
+// DATE at parse time, legitimately unlike the build-time date.
+func TestMakefileCheckVersionBindsProvenance(t *testing.T) {
+	repoRoot := installTestRepoRoot(t)
+	raw, err := os.ReadFile(filepath.Join(repoRoot, "Makefile"))
+	if err != nil {
+		t.Fatalf("read Makefile: %v", err)
+	}
+	dir := t.TempDir()
+	makefile := filepath.Join(dir, "Makefile")
+	if err := os.WriteFile(makefile, raw, 0o644); err != nil {
+		t.Fatalf("copy Makefile: %v", err)
+	}
+	for _, args := range [][]string{
+		{"init", "-q"},
+		{"add", "Makefile"},
+		{"-c", "user.email=nova@orion.local", "-c", "user.name=Nova", "commit", "-qm", "x"},
+		{"tag", "v9.9.9"},
+	} {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	shortCmd := exec.Command("git", "rev-parse", "--short", "HEAD")
+	shortCmd.Dir = dir
+	shortOut, err := shortCmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git rev-parse --short HEAD: %v\n%s", err, shortOut)
+	}
+	short := strings.TrimSpace(string(shortOut))
+	full := short + strings.Repeat("0", 40-len(short))
+	for _, tc := range []struct {
+		name string
+		line string
+		want int // 0 = gate must pass, 1 = gate must fail
+	}{
+		{"genuine short commit passes", "orion 9.9.9 commit " + short + " built 2026-12-21T00:00:00Z", 0},
+		{"dirty marker passes", "orion 9.9.9 commit " + short + " dirty built 2026-12-21T00:00:00Z", 0},
+		{"full vcs revision passes", "orion 9.9.9 commit " + full, 0},
+		{"wrong program fails", "notorion 9.9.9 commit " + short + " built 2026-12-21T00:00:00Z", 1},
+		{"wrong commit fails", "orion 9.9.9 commit deadbee built 2000-01-01T00:00:00Z", 1},
+		{"commit token with junk suffix fails", "orion 9.9.9 commit " + short + "junk built 2026-12-21T00:00:00Z", 1},
+		{"missing commit token fails", "orion 9.9.9 built 2026-12-21T00:00:00Z", 1},
+		{"multiline junk fails", "orion 9.9.9 commit " + short + "\njunk", 1},
+	} {
+		body := "#!/bin/sh\nprintf '%s\\n' '" + tc.line + "'\nexit 0\n"
+		if err := os.WriteFile(filepath.Join(dir, "fake-orion"), []byte(body), 0o755); err != nil {
+			t.Fatalf("%s: write fake-orion: %v", tc.name, err)
+		}
+		out, code := makeTestRun(t, dir, makefile, "check-version", "CHECK_BIN=fake-orion")
+		if tc.want == 0 && code != 0 {
+			t.Errorf("%s: make check-version exit %d, want 0:\n%s", tc.name, code, out)
+		}
+		if tc.want != 0 && code == 0 {
+			t.Errorf("%s: make check-version exit 0, want nonzero (version field matched but provenance did not) (P0 makechkver828):\n%s", tc.name, out)
+		}
 	}
 }
