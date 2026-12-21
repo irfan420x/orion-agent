@@ -450,9 +450,9 @@ test:
 	if [ ! -s test-inventory.md ]; then \
 	( set -e; \
 	toolchain=$$($(GO) version); \
-	case "$$toolchain" in *[![:space:]]*) ;; *) exit 1;; esac; \
+	case "$$toolchain" in *[A-Za-z0-9]*) ;; *) exit 1;; esac; \
 	checked=$$(date -u +%Y-%m-%dT%H:%M:%SZ); \
-	case "$$checked" in *[![:space:]]*) ;; *) exit 1;; esac; \
+	case "$$checked" in *[A-Za-z0-9]*) ;; *) exit 1;; esac; \
 	echo "# test failure inventory (render failed)"; \
 	echo; \
 	echo "- commit: $$(git rev-parse HEAD 2>/dev/null || echo unknown)"; \
@@ -542,9 +542,9 @@ ci: tmp-preflight
 	if [ $$gofmt_status -ne 0 ]; then fstatus=$$gofmt_status; elif [ -s format.log ]; then fstatus=1; else fstatus=0; fi; \
 	( set -e; \
 	toolchain=$$($(GO) version); \
-	case "$$toolchain" in *[![:space:]]*) ;; *) exit 1;; esac; \
+	case "$$toolchain" in *[A-Za-z0-9]*) ;; *) exit 1;; esac; \
 	checked=$$(date -u +%Y-%m-%dT%H:%M:%SZ); \
-	case "$$checked" in *[![:space:]]*) ;; *) exit 1;; esac; \
+	case "$$checked" in *[A-Za-z0-9]*) ;; *) exit 1;; esac; \
 	echo "# gofmt inventory"; \
 	echo; \
 	echo "- commit: $$(git rev-parse HEAD 2>/dev/null || echo unknown)"; \
@@ -563,9 +563,9 @@ ci: tmp-preflight
 	vstatus=$$?; \
 	( set -e; \
 	toolchain=$$($(GO) version); \
-	case "$$toolchain" in *[![:space:]]*) ;; *) exit 1;; esac; \
+	case "$$toolchain" in *[A-Za-z0-9]*) ;; *) exit 1;; esac; \
 	checked=$$(date -u +%Y-%m-%dT%H:%M:%SZ); \
-	case "$$checked" in *[![:space:]]*) ;; *) exit 1;; esac; \
+	case "$$checked" in *[A-Za-z0-9]*) ;; *) exit 1;; esac; \
 	echo "# go vet inventory"; \
 	echo; \
 	echo "- commit: $$(git rev-parse HEAD 2>/dev/null || echo unknown)"; \
@@ -584,9 +584,9 @@ ci: tmp-preflight
 	bstatus=$$?; \
 	( set -e; \
 	toolchain=$$($(GO) version); \
-	case "$$toolchain" in *[![:space:]]*) ;; *) exit 1;; esac; \
+	case "$$toolchain" in *[A-Za-z0-9]*) ;; *) exit 1;; esac; \
 	checked=$$(date -u +%Y-%m-%dT%H:%M:%SZ); \
-	case "$$checked" in *[![:space:]]*) ;; *) exit 1;; esac; \
+	case "$$checked" in *[A-Za-z0-9]*) ;; *) exit 1;; esac; \
 	echo "# go build inventory"; \
 	echo; \
 	echo "- commit: $$(git rev-parse HEAD 2>/dev/null || echo unknown)"; \
@@ -609,9 +609,9 @@ ci: tmp-preflight
 	if [ ! -s test-inventory.md ]; then \
 	( set -e; \
 	toolchain=$$($(GO) version); \
-	case "$$toolchain" in *[![:space:]]*) ;; *) exit 1;; esac; \
+	case "$$toolchain" in *[A-Za-z0-9]*) ;; *) exit 1;; esac; \
 	checked=$$(date -u +%Y-%m-%dT%H:%M:%SZ); \
-	case "$$checked" in *[![:space:]]*) ;; *) exit 1;; esac; \
+	case "$$checked" in *[A-Za-z0-9]*) ;; *) exit 1;; esac; \
 	echo "# test failure inventory (render failed)"; \
 	echo; \
 	echo "- commit: $$(git rev-parse HEAD 2>/dev/null || echo unknown)"; \
@@ -661,9 +661,9 @@ race:
 	if [ ! -s race-inventory.md ]; then \
 	( set -e; \
 	toolchain=$$($(GO) version); \
-	case "$$toolchain" in *[![:space:]]*) ;; *) exit 1;; esac; \
+	case "$$toolchain" in *[A-Za-z0-9]*) ;; *) exit 1;; esac; \
 	checked=$$(date -u +%Y-%m-%dT%H:%M:%SZ); \
-	case "$$checked" in *[![:space:]]*) ;; *) exit 1;; esac; \
+	case "$$checked" in *[A-Za-z0-9]*) ;; *) exit 1;; esac; \
 	echo "# race failure inventory (render failed)"; \
 	echo; \
 	echo "- commit: $$(git rev-parse HEAD 2>/dev/null || echo unknown)"; \
@@ -702,9 +702,9 @@ vulncheck:
 	inv_status=0; \
 	( set -e; \
 	toolchain=$$($(GO) version); \
-	case "$$toolchain" in *[![:space:]]*) ;; *) exit 1;; esac; \
+	case "$$toolchain" in *[A-Za-z0-9]*) ;; *) exit 1;; esac; \
 	scanned=$$(date -u +%Y-%m-%dT%H:%M:%SZ); \
-	case "$$scanned" in *[![:space:]]*) ;; *) exit 1;; esac; \
+	case "$$scanned" in *[A-Za-z0-9]*) ;; *) exit 1;; esac; \
 	echo "# govulncheck inventory"; \
 	echo; \
 	echo "- commit: $$(git rev-parse HEAD 2>/dev/null || echo unknown)"; \

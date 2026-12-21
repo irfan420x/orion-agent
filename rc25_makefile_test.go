@@ -1308,6 +1308,21 @@ func TestMakefileInventoryBlockFailure(t *testing.T) {
 // (recipes run /bin/sh), inventory bytes on success
 // unchanged; behavioural cases cover whitespace-only go
 // version and date. Residual: invisible-format-only output.
+//
+// P0 (makeinvis799, ciinvis798 residual): the non-space
+// case passes invisible-format-only output — a wrapper
+// go/date exiting 0 printing only U+200B/U+FEFF-class
+// runes (or NBSP/control-only) publishes near-blank
+// provenance green, the makews797 harm one character
+// class over. Genuine `go version`/ISO-date provenance
+// always contains ASCII alphanumerics, so each guard now
+// requires one (*[A-Za-z0-9]*), refusing empty/
+// whitespace/invisible/control-only captures and
+// subsuming makews797, no external command, inventory
+// bytes on success unchanged; behavioural cases cover
+// invisible-only go version and date. Residual:
+// punctuation-only forged provenance (visible, different
+// class).
 func TestMakefileInventoryProvenanceSubstitution(t *testing.T) {
 	repoRoot := installTestRepoRoot(t)
 	raw, err := os.ReadFile(filepath.Join(repoRoot, "Makefile"))
@@ -1324,15 +1339,15 @@ func TestMakefileInventoryProvenanceSubstitution(t *testing.T) {
 		counts[line]++
 	}
 	for want, n := range map[string]int{
-		"\ttoolchain=$$($(GO) version); \\":                                 7,
-		"\tchecked=$$(date -u +%Y-%m-%dT%H:%M:%SZ); \\":                     6,
-		"\tscanned=$$(date -u +%Y-%m-%dT%H:%M:%SZ); \\":                     1,
-		"\techo \"- toolchain: $$toolchain\"; \\":                           7,
-		"\techo \"- checked (UTC): $$checked\"; \\":                         6,
-		"\techo \"- scanned (UTC): $$scanned\"; \\":                         1,
-		"\tcase \"$$toolchain\" in *[![:space:]]*) ;; *) exit 1;; esac; \\": 7,
-		"\tcase \"$$checked\" in *[![:space:]]*) ;; *) exit 1;; esac; \\":   6,
-		"\tcase \"$$scanned\" in *[![:space:]]*) ;; *) exit 1;; esac; \\":   1,
+		"\ttoolchain=$$($(GO) version); \\":                                7,
+		"\tchecked=$$(date -u +%Y-%m-%dT%H:%M:%SZ); \\":                    6,
+		"\tscanned=$$(date -u +%Y-%m-%dT%H:%M:%SZ); \\":                    1,
+		"\techo \"- toolchain: $$toolchain\"; \\":                          7,
+		"\techo \"- checked (UTC): $$checked\"; \\":                        6,
+		"\techo \"- scanned (UTC): $$scanned\"; \\":                        1,
+		"\tcase \"$$toolchain\" in *[A-Za-z0-9]*) ;; *) exit 1;; esac; \\": 7,
+		"\tcase \"$$checked\" in *[A-Za-z0-9]*) ;; *) exit 1;; esac; \\":   6,
+		"\tcase \"$$scanned\" in *[A-Za-z0-9]*) ;; *) exit 1;; esac; \\":   1,
 	} {
 		if counts[want] != n {
 			t.Errorf("Makefile has %d exact lines %q, want %d (P0 makesub770)", counts[want], want, n)
@@ -1350,6 +1365,8 @@ func TestMakefileInventoryProvenanceSubstitution(t *testing.T) {
 		{"vulncheck green scan date empty exit0", "#!/bin/sh\ncase \"$1\" in\nversion) echo \"go version go1.27.4 linux/amd64\" ;;\nrun) echo \"scan ok\" ;;\nesac\nexit 0\n", "#!/bin/sh\nexit 0\n"},
 		{"vulncheck green scan go version whitespace exit0", "#!/bin/sh\ncase \"$1\" in\nversion) printf '   \\n' ;;\nrun) echo \"scan ok\" ;;\nesac\nexit 0\n", ""},
 		{"vulncheck green scan date whitespace exit0", "#!/bin/sh\ncase \"$1\" in\nversion) echo \"go version go1.27.4 linux/amd64\" ;;\nrun) echo \"scan ok\" ;;\nesac\nexit 0\n", "#!/bin/sh\nprintf ' \\t \\n'\nexit 0\n"},
+		{"vulncheck green scan go version invisible exit0", "#!/bin/sh\ncase \"$1\" in\nversion) printf '\\342\\200\\213\\357\\273\\277\\n' ;;\nrun) echo \"scan ok\" ;;\nesac\nexit 0\n", ""},
+		{"vulncheck green scan date invisible exit0", "#!/bin/sh\ncase \"$1\" in\nversion) echo \"go version go1.27.4 linux/amd64\" ;;\nrun) echo \"scan ok\" ;;\nesac\nexit 0\n", "#!/bin/sh\nprintf '\\342\\200\\213\\302\\240\\n'\nexit 0\n"},
 	} {
 		dir := t.TempDir()
 		makefile := filepath.Join(dir, "Makefile")
