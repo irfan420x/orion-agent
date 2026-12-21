@@ -218,13 +218,41 @@ func TestParseRequiresSHABinding(t *testing.T) {
 	}
 }
 
+// invsha717: a non-empty string is not a SHA binding. A short
+// prefix, branch name, uppercase or whitespace-padded label
+// ties the inventory to no immutable tree, so Parse must
+// refuse anything that is not exactly 40 lowercase hex — the
+// same rule deploymanifest (698) enforces for deploy bytes.
+// Every production caller already passes a full SHA
+// ($GITHUB_SHA, git rev-parse HEAD).
+func TestParseRefusesNonFullSHA(t *testing.T) {
+	const full = "dbb2a683f927d5e5469b340cb6a3272245a44e98"
+	for _, sha := range []string{
+		"abc123", // short prefix
+		"main",   // branch name
+		"DBB2A683F927D5E5469B340CB6A3272245A44E98", // uppercase
+		" " + full, // whitespace-padded
+		full + " ", // whitespace-padded
+		full[:39],  // 39 hex
+		full + "0", // 41 hex
+		"dbb2a683f927d5e5469b340cb6a3272245a44e9g", // non-hex
+	} {
+		if _, err := Parse(strings.NewReader(fixture), Header{SHA: sha}); err == nil {
+			t.Errorf("Parse with SHA %q succeeded; want refusal (not a full 40-hex commit)", sha)
+		}
+	}
+	if _, err := Parse(strings.NewReader(fixture), Header{SHA: full}); err != nil {
+		t.Errorf("Parse with full SHA %q: %v; want success", full, err)
+	}
+}
+
 func TestRenderIsDeterministicAndSHABound(t *testing.T) {
-	inv, err := Parse(strings.NewReader(fixture), Header{SHA: "abc123", Compiler: "go1.27.4", Platform: "linux/amd64"})
+	inv, err := Parse(strings.NewReader(fixture), Header{SHA: "dbb2a683f927d5e5469b340cb6a3272245a44e98", Compiler: "go1.27.4", Platform: "linux/amd64"})
 	if err != nil {
 		t.Fatalf("Parse: %v", err)
 	}
 	out := inv.Render()
-	for _, needle := range []string{"abc123", "go1.27.4", "linux/amd64", "example.com/c", "build-fail", "TestBroken", "12345"} {
+	for _, needle := range []string{"dbb2a683f927d5e5469b340cb6a3272245a44e98", "go1.27.4", "linux/amd64", "example.com/c", "build-fail", "TestBroken", "12345"} {
 		if !strings.Contains(out, needle) {
 			t.Errorf("render missing %q:\n%s", needle, out)
 		}

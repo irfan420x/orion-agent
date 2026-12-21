@@ -15,7 +15,8 @@
 // Exit status is 1 when the inventory contains any test failure,
 // build failure, zero executed tests (empty/incomplete stream,
 // invempty711) or zero passed tests (all-skip stream,
-// invskip713), 0 otherwise, 2 on usage/input errors. The inventory
+// invskip713), 0 otherwise, 2 on usage/input errors — including a
+// SHA that is not a full 40-hex commit (invsha717). The inventory
 // is always printed before exiting so CI can publish it either way.
 package main
 
@@ -118,11 +119,32 @@ type event struct {
 	Output  string
 }
 
-// Parse classifies a `go test -json` stream. A missing SHA is an
-// error: publish only SHA-bound counts.
+// validFullSHA reports whether s is exactly a full 40-hex
+// commit, the same rule deploymanifest (698) enforces for
+// deploy bytes (invsha717).
+func validFullSHA(s string) bool {
+	if len(s) != 40 {
+		return false
+	}
+	for _, r := range s {
+		if (r < '0' || r > '9') && (r < 'a' || r > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+// Parse classifies a `go test -json` stream. A missing or
+// non-full SHA is an error: publish only SHA-bound counts. A
+// short prefix, branch name or padded label ties the
+// inventory to no immutable tree (invsha717); every caller
+// already passes a full SHA ($GITHUB_SHA, git rev-parse HEAD).
 func Parse(r io.Reader, hdr Header) (Inventory, error) {
 	if strings.TrimSpace(hdr.SHA) == "" {
 		return Inventory{}, fmt.Errorf("testinventory: SHA is required (counts must be SHA-bound)")
+	}
+	if !validFullSHA(hdr.SHA) {
+		return Inventory{}, fmt.Errorf("testinventory: SHA %q is not a full 40-hex commit (counts must be bound to an immutable tree)", hdr.SHA)
 	}
 	inv := Inventory{Header: hdr}
 	outcomes := map[string]string{}
@@ -337,7 +359,7 @@ func main() {
 		defer f.Close()
 		in = f
 	} else if flag.NArg() > 1 {
-		fmt.Fprintln(os.Stderr, "usage: testinventory -sha <sha> [events.json]")
+		fmt.Fprintln(os.Stderr, "usage: testinventory -sha <full-sha> [events.json]")
 		os.Exit(2)
 	}
 	inv, err := Parse(in, Header{SHA: *sha, Compiler: *compiler, Platform: *platform})
