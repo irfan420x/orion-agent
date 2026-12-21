@@ -3065,6 +3065,110 @@ func TestMakefileGoflagsGoenvNeverFalseGreen(t *testing.T) {
 	}
 }
 
+// P0 (gotoolchain838, makegoflags834 residual): GOFLAGS/GOENV
+// are pinned, but GOTOOLCHAIN reached the go tool itself.
+// Probe on main 0edb5346 (scratch module, local go1.27.4,
+// GOFLAGS= GOENV=off GOWORK=off): GOTOOLCHAIN=go1.27.5+path
+// with a forged go1.27.5 first on PATH made the real go tool
+// exec the forged binary as its toolchain — `go list` and
+// `go test ./...` exited 0 printing forged output, so every
+// Makefile gate (and the inventory certifying it) can be
+// forged green wholesale. Same-version +path does not switch;
+// a higher version does. Env GOTOOLCHAIN also reaches the
+// parse-time `go version` GO-resolution shells above the
+// GOFLAGS pin. GOWORK source-reshape probed red/by-design on
+// this zero-dependency module (replace-all red, versioned
+// replace ignored, use-copy-only red, duplicate module red),
+// but workspace mode itself is unpinned hermeticity debt:
+// stray go.work discovery, future-dependency replace, and
+// go.work go/toolchain lines feeding the switch. The Makefile
+// now pins override GOTOOLCHAIN=local + GOWORK=off, exported,
+// before GO resolution, neutralising env and command-line
+// make GOTOOLCHAIN=/GOWORK= for every recipe; $(shell)
+// inherits make's original environment, so the GO-resolution
+// shells carry the pair as an explicit prefix. Residual:
+// install.sh mirror; forged `go` on PATH /
+// explicit GO= (operator seam); local go older than go.mod
+// fails closed red, never green.
+func TestMakefileGotoolchainGoworkNeverFalseGreen(t *testing.T) {
+	repoRoot := installTestRepoRoot(t)
+	raw, err := os.ReadFile(filepath.Join(repoRoot, "Makefile"))
+	if err != nil {
+		t.Fatalf("read Makefile: %v", err)
+	}
+	setup := func(t *testing.T) (string, string) {
+		t.Helper()
+		dir := t.TempDir()
+		if err := os.Chmod(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		makefile := filepath.Join(dir, "Makefile")
+		if err := os.WriteFile(makefile, raw, 0o644); err != nil {
+			t.Fatalf("copy Makefile: %v", err)
+		}
+		if err := os.MkdirAll(filepath.Join(dir, "internal", "version"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "internal", "version", "version.go"), []byte("package version\n\nvar Version = \"0.2.0-rc25\"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		gitStub := "#!/bin/sh\ncase \"$1\" in\nrev-parse) echo d85f458a ;;\n*) exit 1 ;;\nesac\nexit 0\n"
+		if err := os.WriteFile(filepath.Join(dir, "git"), []byte(gitStub), 0o755); err != nil {
+			t.Fatalf("write stub git: %v", err)
+		}
+		return dir, makefile
+	}
+	// probe838 prints the recipe-shell GOTOOLCHAIN/GOWORK the go
+	// tool would inherit; want is the hermetic pair in every case.
+	const probe = `probe838:;@echo "GOTOOLCHAIN=[$${GOTOOLCHAIN-unset}] GOWORK=[$${GOWORK-unset}]"`
+	const want = "GOTOOLCHAIN=[local] GOWORK=[off]\n"
+	for _, tc := range []struct {
+		name string
+		env  func(dir string) []string
+		args func(dir string) []string
+	}{
+		{"clean env hermetic", func(string) []string { return nil }, nil},
+		{"env GOTOOLCHAIN forged path switch", func(string) []string {
+			return []string{"GOTOOLCHAIN=go1.27.5+path"}
+		}, nil},
+		{"env GOWORK forged file", func(dir string) []string {
+			return []string{"GOWORK=" + filepath.Join(dir, "go.work-forged")}
+		}, nil},
+		{"command-line GOTOOLCHAIN GOWORK forged", func(string) []string { return nil },
+			func(dir string) []string {
+				return []string{"GOTOOLCHAIN=go1.27.5+path", "GOWORK=" + filepath.Join(dir, "go.work-forged")}
+			}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir, makefile := setup(t)
+			var extra []string
+			if tc.args != nil {
+				extra = tc.args(dir)
+			}
+			args := append([]string{"-f", makefile, "--eval", probe}, extra...)
+			args = append(args, "probe838")
+			cmd := exec.Command("make", args...)
+			cmd.Dir = dir
+			env := []string{"PATH=" + dir + ":" + os.Getenv("PATH"), "HOME=" + dir}
+			for _, e := range os.Environ() {
+				if strings.HasPrefix(e, "GOTOOLCHAIN=") || strings.HasPrefix(e, "GOWORK=") ||
+					strings.HasPrefix(e, "PATH=") || strings.HasPrefix(e, "HOME=") {
+					continue
+				}
+				env = append(env, e)
+			}
+			cmd.Env = append(env, tc.env(dir)...)
+			out, runErr := cmd.CombinedOutput()
+			if runErr != nil {
+				t.Fatalf("make probe838: %v\n%s", runErr, out)
+			}
+			if string(out) != want {
+				t.Errorf("recipe env %q, want %q, forged GOTOOLCHAIN/GOWORK reaches go tool green (P0 gotoolchain838)", out, want)
+			}
+		})
+	}
+}
+
 // P0 (checkbin836, makegoflags834/makerelovr832 residual):
 // CHECK_BIN ?= $(BIN_DIR)/orion let check-version certify a
 // binary release-check never built. Probe on main ed2d7499

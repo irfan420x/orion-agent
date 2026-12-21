@@ -43,6 +43,37 @@
 # internal/version/version.go (never "dev", never a stale tag).
 
 GO ?= go
+# P0 (gotoolchain838, makegoflags834 residual): GOFLAGS/GOENV
+# are pinned below, but GOTOOLCHAIN still reached the go tool
+# itself. Probe on main 0edb5346 (scratch module, local
+# go1.27.4): GOTOOLCHAIN=go1.27.5+path with a forged go1.27.5
+# first on PATH made the real go tool exec the forged binary
+# as its toolchain — go list and go test ./... exited 0
+# printing forged output, so every gate (and the inventory
+# certifying it) can be forged green wholesale. Same-version
+# +path does not switch; a higher version does. Env
+# GOTOOLCHAIN also reaches the parse-time `go version`
+# GO-resolution shells below, so this pin sits ahead of them,
+# not beside the GOFLAGS pin. GOWORK source-reshape probed
+# red/by-design on this zero-dependency module (workspace
+# replace-all red, versioned replace ignored, use-copy-only
+# red, duplicate module red), but workspace mode is unpinned
+# hermeticity debt: stray go.work discovery, a future
+# dependency's replace, go.work go/toolchain lines feeding
+# the switch. Pin both, exported, so env and command-line
+# make GOTOOLCHAIN=/GOWORK= are neutralised for every recipe;
+# $(shell) inherits make's original environment (export does
+# not reach it — probe-verified), so the GO-resolution
+# shells below carry the same pair as an explicit prefix
+# (hermetic go config; no
+# GOTOOLCHAIN/GOWORK use in CI/scripts/docs). Residual:
+# install.sh mirror; forged `go` on PATH / explicit GO=
+# (operator seam); local go older than go.mod fails closed
+# red, never green. rc25_makefile_test.go guards every
+# source.
+override GOTOOLCHAIN := local
+override GOWORK := off
+export GOTOOLCHAIN GOWORK
 # Go toolchain resolution (rc24, Audit 18 §10 step 6; rc25 F-A19-7
 # adds the audit toolchain): fall back to the per-user Go installs
 # this VM/container setup is known to use when `go` is not on PATH
@@ -73,16 +104,16 @@ _NEEDS_GO := yes
 else
 _NEEDS_GO := $(filter-out $(GO_FREE_GOALS),$(MAKECMDGOALS))
 endif
-ifeq ($(shell $(GO) version >/dev/null 2>&1 && echo ok),)
+ifeq ($(shell GOTOOLCHAIN=local GOWORK=off $(GO) version >/dev/null 2>&1 && echo ok),)
 GO := $(HOME)/go1.27.4/bin/go
 endif
-ifeq ($(shell $(GO) version >/dev/null 2>&1 && echo ok),)
+ifeq ($(shell GOTOOLCHAIN=local GOWORK=off $(GO) version >/dev/null 2>&1 && echo ok),)
 GO := /usr/local/go/bin/go
 endif
-ifeq ($(shell $(GO) version >/dev/null 2>&1 && echo ok),)
+ifeq ($(shell GOTOOLCHAIN=local GOWORK=off $(GO) version >/dev/null 2>&1 && echo ok),)
 GO := $(HOME)/workspace/orion-audit/toolchain/go/bin/go
 endif
-ifeq ($(shell $(GO) version >/dev/null 2>&1 && echo ok),)
+ifeq ($(shell GOTOOLCHAIN=local GOWORK=off $(GO) version >/dev/null 2>&1 && echo ok),)
 ifneq ($(_NEEDS_GO),)
 $(error Go toolchain not found or not runnable: checked 'go' on PATH, $(HOME)/go1.27.4/bin/go, /usr/local/go/bin/go and $(HOME)/workspace/orion-audit/toolchain/go/bin/go (need Go 1.27+); install Go from https://go.dev/dl or pass a working toolchain with make GO=/path/to/go)
 endif
