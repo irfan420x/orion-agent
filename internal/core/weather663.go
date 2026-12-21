@@ -64,7 +64,7 @@ var (
 	// r679 (Vega ff523312 FIX4): no/never-tell/no-thanks,
 	// how-can/why/explain/meaning/under-the-weather and
 	// temperature-of-<domain> variants added.
-	weatherFalseArm671 = regexp.MustCompile(`\b(?:don't|dont|do not|never mind|never (?:tell|check|show|give|send)|no need|no thanks|please no (?:weather|forecast)|no (?:weather|forecast),? please|no (?:weather|forecast|rain) (?:please|updates|news)|not interested|stop telling|how to|how does|how do|how can (?:i|we|you) (?:check|know|see|find)|why (?:is )?(?:the )?weather|explain (?:the )?(?:weather|forecast|forecasting)|what does .{0,30} mean|meaning|define|under the weather|weather the storm|rain check|(?:cpu|gpu|room|indoor|phone|laptop|sales|stock|revenue|market|business|engine|body|water|oven|fridge) (?:temperature|forecast)|temperature (?:in|of) (?:my |the )?(?:room|cpu|gpu|engine|body|water|oven|phone|laptop))\b`)
+	weatherFalseArm671 = regexp.MustCompile(`\b(?:don't|dont|do not|never mind|never (?:tell|check|show|give|send)|no need|no thanks|please,? no (?:weather|forecast|rain)|no (?:weather|forecast|rain),? please|no (?:weather|forecast|rain) (?:please|updates|news)|not interested|stop telling|how to|how does|how do|how can (?:i|we|you) (?:check|know|see|find)|why (?:is )?(?:the )?weather|explain (?:the )?(?:weather|forecast|forecasting)|what does .{0,30} mean|meaning|define|under the weather|weather the storm|rain check|(?:cpu|gpu|room|indoor|phone|laptop|sales|stock|revenue|market|business|engine|body|water|oven|fridge) (?:temperature|forecast)|temperature (?:in|of) (?:my |the )?(?:room|cpu|gpu|engine|body|water|oven|phone|laptop))\b`)
 	// r671: innocent words word-boundaried — gan in organize /
 	// play in display no longer false-block a real ask.
 	weatherInnocent671 = regexp.MustCompile(`\b(?:news|headline|price|cost|song|gan|music|play|download|install|browser|firefox|chromium|website|cancel|subscription|movie|cinema)\b`)
@@ -93,10 +93,13 @@ func weatherTomorrow666(input string) bool {
 func weatherDay679(input string) (queryDay, labelBN string) {
 	s := strings.ToLower(input)
 	switch {
+	case containsAny379(s, "weekend", "সপ্তাহান্ত"):
+		return "weekend", "সপ্তাহান্তে "
 	case containsAny379(s, "parshu", "পরশু", "day after tomorrow"):
 		return "day after tomorrow", "পরশু "
-	case containsAny379(s, "next week", "agami soptaho", "agami shoptaho",
-		"আগামী সপ্তাহ", "সামনের সপ্তাহ"):
+	case weatherNextWeek699.MatchString(s) ||
+		containsAny379(s, "agami soptaho", "agami shoptaho",
+			"আগামী সপ্তাহ", "সামনের সপ্তাহ"):
 		return "next week", "আগামী সপ্তাহে "
 	}
 	return "", ""
@@ -683,6 +686,12 @@ func weatherRainPct671(text string) (string, bool) {
 			}
 		}
 		pct := low[m[2]:m[3]]
+		// r699 (Vega 0520f2a2 residual 5): space-grouped tail
+		// "1 000%" — the 000% match is not a real percent.
+		if m[0] >= 2 && low[m[0]-1] == ' ' &&
+			low[m[0]-2] >= '0' && low[m[0]-2] <= '9' && len(pct) == 3 {
+			continue
+		}
 		if n, err := strconv.ParseFloat(pct, 64); err != nil || n > 100 || n < 0 {
 			continue
 		}
@@ -787,12 +796,6 @@ func weatherEvidenceLines663(result, location, askedDay string) []string {
 		if days := weatherLineDays691(low); len(days) > 0 && !days[askedDay] {
 			continue
 		}
-		askedNamed := false
-		for _, part := range askedParts {
-			if weatherPlaceNamed679(low, part) {
-				askedNamed = true
-			}
-		}
 		// Any other known city in the line drops it, even when
 		// the asked city is also named ("Singapore 31°C rain
 		// 10%, Dhaka flights delayed" stated Singapore's 10%).
@@ -817,7 +820,11 @@ func weatherEvidenceLines663(result, location, askedDay string) []string {
 		// generalised beyond capitalised-first-word —
 		// "today in Paris…", "paris today…", "today paris…"
 		// all quoted Paris's percent under Dhaka before.
-		if !askedNamed && weatherUnknownCity691(line, low, askedParts) {
+		// r699 (Vega 0520f2a2 residual 8): runs even when the
+		// asked place is named — "Dhaka today rain chance
+		// 70% in paris" quoted Paris's percent before; asked
+		// tokens are allowlisted inside the check.
+		if weatherUnknownCity691(line, low, askedParts) {
 			continue
 		}
 		// r671: an impossible percent is never quoted either
@@ -828,8 +835,8 @@ func weatherEvidenceLines663(result, location, askedDay string) []string {
 		// number — "1,000%" stripped whole, never quoted
 		// verbatim via its valid-looking "000%" tail.
 		line = weatherPctAny691.ReplaceAllStringFunc(line, func(m string) string {
-			num := strings.ReplaceAll(
-				weatherNormalizeDigits679(weatherPctAny691.FindStringSubmatch(m)[1]), ",", "")
+			num := strings.NewReplacer(",", "", " ", "").Replace(
+				weatherNormalizeDigits679(weatherPctAny691.FindStringSubmatch(m)[1]))
 			n, err := strconv.ParseFloat(num, 64)
 			if err == nil && (n > 100 || n < 0) {
 				return ""
@@ -858,7 +865,10 @@ func weatherEvidenceLines663(result, location, askedDay string) []string {
 // r691 helpers (Vega weather679 FIX-NEEDED 5ff25802). Pure
 // strings/regexp, Windows-ready.
 
-var weatherPctAny691 = regexp.MustCompile(`([-+]?[0-9০-৯][0-9০-৯,]*(?:\.[0-9০-৯]+)?)\s*%`)
+// r699 (Vega 0520f2a2 residual 5): space/comma-grouped
+// numbers ("1 000%", "1,000%") capture whole so the impossible
+// value strips instead of quoting via its 000% tail.
+var weatherPctAny691 = regexp.MustCompile(`([-+]?(?:[0-9০-৯]{1,3}(?:[ ,][0-9০-৯]{3})+|[0-9০-৯][0-9০-৯,]*)(?:\.[0-9০-৯]+)?)\s*%`)
 
 var weatherPrepPlace691 = regexp.MustCompile(`\b(?:in|at|for|over|near|across)\s+([a-z][a-z'-]{2,})`)
 
@@ -867,6 +877,8 @@ var weatherPrepPlace691 = regexp.MustCompile(`\b(?:in|at|for|over|near|across)\s
 // and label precedence in arm/record.
 func weatherAskedDay691(w *weatherState663) string {
 	switch w.dayQuery {
+	case "weekend":
+		return "weekend"
 	case "day after tomorrow":
 		return "parshu"
 	case "next week":
@@ -877,6 +889,11 @@ func weatherAskedDay691(w *weatherState663) string {
 	}
 	return "today"
 }
+
+// r699 (Vega 0520f2a2 residual 6): word-boundary week —
+// "next week" is a substring of "next weekend", which quoted
+// as next-week evidence before.
+var weatherNextWeek699 = regexp.MustCompile(`\b(?:next|coming) week\b`)
 
 // weatherLineDays691 returns every day class a line names.
 // "day after tomorrow" is parshu only, never tomorrow.
@@ -892,9 +909,15 @@ func weatherLineDays691(low string) map[string]bool {
 	if containsAny379(low, "parshu", "পরশু") {
 		days["parshu"] = true
 	}
-	if containsAny379(low, "next week", "coming week", "agami soptaho",
-		"agami shoptaho", "আগামী সপ্তাহ", "সামনের সপ্তাহ") {
+	if weatherNextWeek699.MatchString(low) ||
+		containsAny379(low, "agami soptaho",
+			"agami shoptaho", "আগামী সপ্তাহ", "সামনের সপ্তাহ") {
 		days["nextweek"] = true
+	}
+	// r699 residual 6: weekend is its own day class, never
+	// next-week and never undated.
+	if containsAny379(low, "weekend", "সপ্তাহান্ত") {
+		days["weekend"] = true
 	}
 	return days
 }
@@ -957,6 +980,16 @@ var weatherEvidenceWord691 = map[string]bool{
 	"june": true, "july": true, "august": true,
 	"september": true, "october": true, "november": true,
 	"december": true,
+	// r699: condition/region/function words the trailing /
+	// before-numeric unknown-token checks must never drop.
+	"gusty": true, "winds": true, "gust": true, "gusts": true,
+	"depression": true, "bay": true, "bengal": true,
+	"bangladesh": true, "maybe": true, "like": true,
+	"about": true, "almost": true, "nearly": true,
+	"rising": true, "falling": true, "reaching": true,
+	"overnight": true, "midday": true, "noon": true,
+	"midnight": true, "weekend": true, "km": true,
+	"mph": true, "knots": true, "after": true, "before": true,
 }
 
 // weatherUnknownCity691 reports whether an evidence line that
@@ -976,8 +1009,13 @@ func weatherUnknownCity691(line, low string, askedParts []string) bool {
 		stripped := strings.TrimRight(tok, "0123456789")
 		return len(stripped) > 2 && !weatherEvidenceWord691[stripped] && !askedTok[tok]
 	}
-	if m := weatherPrepPlace691.FindStringSubmatch(low); m != nil && unknown(m[1]) {
-		return true
+	// r699 (Vega 0520f2a2 residual 1): scan ALL prep matches —
+	// first-match only stopped at allowlisted "in the" and
+	// never reached "in paris" later in the line.
+	for _, m := range weatherPrepPlace691.FindAllStringSubmatch(low, -1) {
+		if unknown(m[1]) {
+			return true
+		}
 	}
 	fields := strings.Fields(line)
 	toks := make([]string, len(fields))
@@ -1004,7 +1042,18 @@ func weatherUnknownCity691(line, low string, askedParts []string) bool {
 		return true
 	}
 	for i, tok := range toks {
-		if !alpha(tok) || !unknown(tok) {
+		// r699 (Vega 0520f2a2 residual 3): digit-prefixed
+		// tokens ("2dhaka") are candidates too — alpha()
+		// rejected them, so they neither resolved nor
+		// dropped. Asked-place still needs the exact raw
+		// token, so "2dhaka" is not the asked Dhaka.
+		cand := strings.TrimLeft(tok, "0123456789")
+		if cand == "" || !alpha(cand) {
+			continue
+		}
+		stripped := strings.TrimRight(cand, "0123456789")
+		if len(stripped) <= 2 || weatherEvidenceWord691[stripped] ||
+			askedTok[tok] {
 			continue
 		}
 		if i == 0 {
@@ -1016,6 +1065,15 @@ func weatherUnknownCity691(line, low string, askedParts []string) bool {
 		}
 		if prev == "today" || prev == "tomorrow" || prev == "tonight" ||
 			next == "today" || next == "tomorrow" {
+			return true
+		}
+		// r699 (Vega 0520f2a2 residual 2): trailing unknown
+		// city ("rain chance 70%, paris"), unknown token
+		// right after a percent, or right before a numeric
+		// fact ("paris 12°C") — none is lead/day-adjacent,
+		// all quoted the other city's percent before.
+		if i == len(toks)-1 || strings.Contains(fields[i-1], "%") ||
+			(next != "" && next[0] >= '0' && next[0] <= '9') {
 			return true
 		}
 	}
