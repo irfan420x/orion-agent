@@ -1,0 +1,199 @@
+// Command deploymanifest binds a deployed or rollback binary pair to
+// the exact commit and bytes that were verified, so deploy/rollback
+// identity is a checked digest manifest instead of a filename plus a
+// marker line (ChatGPT audit FINDINGS #19, RELEASE.md deployment
+// truth §2/§5; docs/staged-update-runbook.md §1/§3/§9).
+//
+// Usage:
+//
+//	deploymanifest create -sha <full-sha> -out PREV.manifest \
+//	    ~/.orion/bin/oriond.prev-<sha> ~/.orion/bin/orion.prev-<sha>
+//	deploymanifest verify -manifest PREV.manifest -dir ~/.orion/bin \
+//	    -sha <full-sha>
+//
+// create refuses a non-full-length SHA and an empty or duplicate
+// file set; verify fails closed on a missing or digest-mismatched
+// file, a weakened (short-SHA/empty) manifest, or an expected-SHA
+// mismatch. Exit status is 1 on a verification failure, 2 on
+// usage/input errors, 0 only when every named file matches.
+package main
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"sort"
+)
+
+// FileEntry is one manifest-bound file: base name, size and digest.
+type FileEntry struct {
+	Name   string `json:"name"`
+	Size   int64  `json:"size"`
+	SHA256 string `json:"sha256"`
+}
+
+// Manifest binds a file set to the full commit it was built from.
+type Manifest struct {
+	SHA   string      `json:"sha"`
+	Files []FileEntry `json:"files"`
+}
+
+func validFullSHA(s string) bool {
+	if len(s) != 40 {
+		return false
+	}
+	for _, r := range s {
+		if (r < '0' || r > '9') && (r < 'a' || r > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+func digestFile(path string) (FileEntry, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return FileEntry{}, err
+	}
+	defer f.Close()
+	h := sha256.New()
+	size, err := io.Copy(h, f)
+	if err != nil {
+		return FileEntry{}, err
+	}
+	return FileEntry{
+		Name:   filepath.Base(path),
+		Size:   size,
+		SHA256: hex.EncodeToString(h.Sum(nil)),
+	}, nil
+}
+
+// createManifest digests paths and binds them to sha. Entries are
+// sorted by base name so the manifest is deterministic.
+func createManifest(sha string, paths []string) (Manifest, error) {
+	if !validFullSHA(sha) {
+		return Manifest{}, fmt.Errorf("sha %q is not a full 40-hex commit", sha)
+	}
+	if len(paths) == 0 {
+		return Manifest{}, fmt.Errorf("no files to bind")
+	}
+	seen := map[string]bool{}
+	m := Manifest{SHA: sha}
+	for _, p := range paths {
+		e, err := digestFile(p)
+		if err != nil {
+			return Manifest{}, err
+		}
+		if seen[e.Name] {
+			return Manifest{}, fmt.Errorf("duplicate file name %q", e.Name)
+		}
+		seen[e.Name] = true
+		m.Files = append(m.Files, e)
+	}
+	sort.Slice(m.Files, func(i, j int) bool { return m.Files[i].Name < m.Files[j].Name })
+	return m, nil
+}
+
+// verify recomputes every entry under dir. expectSHA, when given,
+// must equal the manifest SHA. Any mismatch is an error naming the
+// file; nothing is treated as verified by name alone.
+func (m Manifest) verify(dir, expectSHA string) error {
+	if !validFullSHA(m.SHA) {
+		return fmt.Errorf("manifest sha %q is not a full 40-hex commit", m.SHA)
+	}
+	if len(m.Files) == 0 {
+		return fmt.Errorf("manifest binds no files")
+	}
+	if expectSHA != "" && expectSHA != m.SHA {
+		return fmt.Errorf("manifest sha %s does not match expected %s", m.SHA, expectSHA)
+	}
+	for _, want := range m.Files {
+		got, err := digestFile(filepath.Join(dir, want.Name))
+		if err != nil {
+			return fmt.Errorf("%s: %w", want.Name, err)
+		}
+		if got.Size != want.Size || got.SHA256 != want.SHA256 {
+			return fmt.Errorf("%s: digest mismatch (manifest size %d sha256 %s, on disk size %d sha256 %s)",
+				want.Name, want.Size, want.SHA256, got.Size, got.SHA256)
+		}
+	}
+	return nil
+}
+
+func run(args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 {
+		fmt.Fprintln(stderr, "usage: deploymanifest create|verify ...")
+		return 2
+	}
+	switch args[0] {
+	case "create":
+		fs := flag.NewFlagSet("create", flag.ContinueOnError)
+		fs.SetOutput(stderr)
+		sha := fs.String("sha", "", "full 40-hex commit the files were built from")
+		out := fs.String("out", "", "manifest path to write")
+		if err := fs.Parse(args[1:]); err != nil {
+			return 2
+		}
+		if *out == "" {
+			fmt.Fprintln(stderr, "create: -out is required")
+			return 2
+		}
+		m, err := createManifest(*sha, fs.Args())
+		if err != nil {
+			fmt.Fprintln(stderr, "create:", err)
+			return 2
+		}
+		data, err := json.MarshalIndent(m, "", "  ")
+		if err != nil {
+			fmt.Fprintln(stderr, "create:", err)
+			return 2
+		}
+		if err := os.WriteFile(*out, append(data, '\n'), 0o644); err != nil {
+			fmt.Fprintln(stderr, "create:", err)
+			return 2
+		}
+		fmt.Fprintf(stdout, "manifest %s sha %s files %d\n", *out, m.SHA, len(m.Files))
+		return 0
+	case "verify":
+		fs := flag.NewFlagSet("verify", flag.ContinueOnError)
+		fs.SetOutput(stderr)
+		man := fs.String("manifest", "", "manifest path to check")
+		dir := fs.String("dir", ".", "directory holding the named files")
+		sha := fs.String("sha", "", "expected full commit (optional)")
+		if err := fs.Parse(args[1:]); err != nil {
+			return 2
+		}
+		if *man == "" {
+			fmt.Fprintln(stderr, "verify: -manifest is required")
+			return 2
+		}
+		data, err := os.ReadFile(*man)
+		if err != nil {
+			fmt.Fprintln(stderr, "verify:", err)
+			return 2
+		}
+		var m Manifest
+		if err := json.Unmarshal(data, &m); err != nil {
+			fmt.Fprintln(stderr, "verify:", err)
+			return 2
+		}
+		if err := m.verify(*dir, *sha); err != nil {
+			fmt.Fprintln(stderr, "verify FAILED:", err)
+			return 1
+		}
+		fmt.Fprintf(stdout, "verified sha %s files %d\n", m.SHA, len(m.Files))
+		return 0
+	default:
+		fmt.Fprintf(stderr, "unknown subcommand %q (want create|verify)\n", args[0])
+		return 2
+	}
+}
+
+func main() {
+	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+}

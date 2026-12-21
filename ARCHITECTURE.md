@@ -7,7 +7,7 @@ CI-status claim; current CI state is the live CI badge in the
 README / GitHub Actions, and CI failures are recorded in
 `docs/test-flake-census.md`.
 
-40 packages (`go list ./...`):
+42 packages (`go list ./...`):
 
 ```
 .              Root package (test-only, orion_test): repo-level
@@ -157,6 +157,11 @@ internal/tools   Registry + 45 classified tools (shell, files, web, calculator,
 internal/version Single shared version string (var, set from the git
                tag at build time; source default is the release the
                tree is working towards). Reported by `orion version`.
+tools/deploymanifest  Deploy/rollback identity: create/verify a
+               SHA-bound digest manifest for a binary pair, so a
+               .prev fallback is checked bytes, not a filename.
+tools/testinventory  SHA-bound failure inventory from a
+               `go test -json` stream (CI evidence, P0-01).
 ```
 
 ## Data flow

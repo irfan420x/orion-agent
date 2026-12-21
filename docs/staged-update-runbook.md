@@ -31,6 +31,7 @@ Variants: binary update (§3–§6), config-only change (§7), unit-file change
 | Binaries | `/home/irfan/.orion/bin/oriond` (daemon) and `/home/irfan/.orion/bin/orion` (CLI) |
 | Fallbacks | previous binaries kept beside them as `oriond.prev-<prev-sha>` / `orion.prev-<prev-sha>`; previous installed unit as `~/.config/systemd/user/orion.service.prev-<prev-sha>` (§8) |
 | Deployed-sha marker | `~/.orion/bin/DEPLOYED` — written at staging (§3), completed in §6.4, read in §1. **Does not exist yet** (checked 2026-12-11, M-B5b): the first deploy following this version of the runbook creates it, and it is the source of truth for `<prev-sha>` from then on |
+| Digest manifests | `~/.orion/bin/DEPLOYED.manifest` (live pair) and `~/.orion/bin/PREV.manifest` (`.prev-<prev-sha>` pair) — SHA-bound sha256+size per binary, created/verified with `tools/deploymanifest` (§1/§3/§9). A filename or marker line alone never proves identity; a manifest mismatch aborts the deploy/rollback |
 | Config | `/home/irfan/.orion/config.json`, mode `0600`; backups `config.json.bak-<milestone>-<yyyymmdd>` beside it |
 | Logs | journal only: `journalctl --user -u orion`. oriond writes all log lines to stderr; under systemd there is **no log file** |
 | Linger | enabled (`loginctl show-user irfan -p Linger` → `Linger=yes`), so the unit starts at boot and survives logout |
@@ -88,7 +89,11 @@ ssh -F /home/hatch/.ssh/config irfan-x 'cat ~/.orion/bin/DEPLOYED; ls ~/.orion/b
 
   The marker's `sha=` line is `<prev-sha>`; cross-check it against the
   fallback filenames beside it (the newest `*.prev-<sha>` pair should be
-  the deploy before the live one). **First deploy under this runbook
+  the deploy before the live one). When `DEPLOYED.manifest` exists,
+  verify the live pair against it before trusting `<prev-sha>` —
+  `go run ./tools/deploymanifest verify -manifest ~/.orion/bin/DEPLOYED.manifest -dir ~/.orion/bin -sha <prev-sha>`
+  must exit 0; a mismatch means the live bytes are not the recorded
+  build, so stop and record that instead of deploying over it. **First deploy under this runbook
   version only:** the marker does not exist yet (checked 2026-12-11), so
   take `<prev-sha>` from the most recent deploy record (§6.4 of the last
   deploy) and cross-check it against the `*.prev-*` fallback chain and
@@ -142,7 +147,7 @@ ssh -F /home/hatch/.ssh/config irfan-x \
    env -u TMPDIR GOTMPDIR=/tmp/gotmp-<tag>-laptop ~/go-sdk/go/bin/go test ./... -count=1 -v'
 ```
 
-Pass bar on **both** hosts: exit 0, **40/40 packages ok, 0 FAIL**. Record the
+Pass bar on **both** hosts: exit 0, **42/42 packages ok, 0 FAIL**. Record the
 exact PASS / FAIL / SKIP counts from the `-v` output; skip counts differ by
 host environment, so record them rather than expecting a fixed number. Do
 not stage anything on a red suite. Doc counts are
@@ -193,8 +198,14 @@ Keep the fallbacks **before** replacing anything, then swap:
 ```sh
 cp -p ~/.orion/bin/oriond ~/.orion/bin/oriond.prev-<prev-sha>
 cp -p ~/.orion/bin/orion  ~/.orion/bin/orion.prev-<prev-sha>
+~/go-sdk/go/bin/go run ./tools/deploymanifest create -sha '<prev-sha>' \
+  -out ~/.orion/bin/PREV.manifest \
+  ~/.orion/bin/oriond.prev-<prev-sha> ~/.orion/bin/orion.prev-<prev-sha>
 mv -f ~/.orion/bin/.stage-oriond-<new-sha> ~/.orion/bin/oriond
 mv -f ~/.orion/bin/.stage-orion-<new-sha>  ~/.orion/bin/orion
+~/go-sdk/go/bin/go run ./tools/deploymanifest create -sha '<new-sha>' \
+  -out ~/.orion/bin/DEPLOYED.manifest \
+  ~/.orion/bin/oriond ~/.orion/bin/orion
 printf 'sha=%s\nstaged_at=%s\n' '<new-sha>' "$(date -Is)" > ~/.orion/bin/DEPLOYED
 ls -l ~/.orion/bin/oriond ~/.orion/bin/orion \
       ~/.orion/bin/oriond.prev-<prev-sha> ~/.orion/bin/orion.prev-<prev-sha>
@@ -458,9 +469,14 @@ answers (a `getMe` control check returning ok, done without printing the
 token), the binary is at fault — roll back, do not debug forward on the
 live bot.
 
-Binary rollback:
+Binary rollback — verify the fallback bytes first; a
+`PREV.manifest` mismatch (wrong/corrupted/dirty `.prev` pair) aborts
+the rollback, it never restores unverified bytes:
 
 ```sh
+ssh -F /home/hatch/.ssh/config irfan-x \
+  'cd ~/orion-fix-hermes-gaps && ~/go-sdk/go/bin/go run ./tools/deploymanifest verify \
+     -manifest ~/.orion/bin/PREV.manifest -dir ~/.orion/bin -sha <prev-sha>'
 ssh -F /home/hatch/.ssh/config irfan-x \
   'cp -p ~/.orion/bin/oriond.prev-<prev-sha> ~/.orion/bin/.stage-oriond-rollback &&
    mv -f ~/.orion/bin/.stage-oriond-rollback ~/.orion/bin/oriond &&
@@ -503,9 +519,9 @@ section is the standing procedure, exercised only if a check fails.)
 ## Checklist (tear-off)
 
 - [ ] §1 baseline recorded; VM 0 / laptop 1; unit enabled/active/running; config `600`; `<prev-sha>` read from `~/.orion/bin/DEPLOYED` (first runbook deploy: derived per §1)
-- [ ] Suites green VM + laptop (40/40 pkgs, 0 FAIL; the 3 disabled-endpoint tests skip on the laptop while pprof is live, run+pass on the VM); exact top-level counts recorded
+- [ ] Suites green VM + laptop (42/42 pkgs, 0 FAIL; the 3 disabled-endpoint tests skip on the laptop while pprof is live, run+pass on the VM); exact top-level counts recorded
 - [ ] Tree rsynced (`--exclude=.git`, `-F` ssh); binaries built on laptop to staging names
-- [ ] Fallbacks `*.prev-<prev-sha>` kept **before** swap (or config backup `*.bak-…`, or preserved unit `orion.service.prev-<prev-sha>`); `DEPLOYED` marker written at staging (binary variant)
+- [ ] Fallbacks `*.prev-<prev-sha>` kept **before** swap (or config backup `*.bak-…`, or preserved unit `orion.service.prev-<prev-sha>`); `PREV.manifest` + `DEPLOYED.manifest` created at staging and `DEPLOYED` marker written (binary variant)
 - [ ] Counts re-checked immediately before restart
 - [ ] `systemctl --user restart orion`; restart time noted from the laptop clock
 - [ ] New pid, exe `/home/irfan/.orion/bin/oriond`, unit enabled/active/running, `NRestarts` sane

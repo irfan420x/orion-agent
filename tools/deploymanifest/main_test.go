@@ -1,0 +1,143 @@
+package main
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+const testSHA = "66c6ff7408ee0bf58b073b622e39152cd67a20e1"
+
+func writeFile(t *testing.T, dir, name, body string) string {
+	t.Helper()
+	p := filepath.Join(dir, name)
+	if err := os.WriteFile(p, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func TestDeployManifestCreateVerify(t *testing.T) {
+	t.Run("roundtrip is deterministic and digest-bound", func(t *testing.T) {
+		dir := t.TempDir()
+		d := writeFile(t, dir, "oriond.prev-"+testSHA, "daemon-bytes")
+		c := writeFile(t, dir, "orion.prev-"+testSHA, "cli-bytes")
+		m, err := createManifest(testSHA, []string{d, c})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if m.SHA != testSHA || len(m.Files) != 2 {
+			t.Fatalf("manifest = %+v", m)
+		}
+		// Sorted by name regardless of input order.
+		if m.Files[0].Name != "orion.prev-"+testSHA || m.Files[1].Name != "oriond.prev-"+testSHA {
+			t.Fatalf("files not sorted: %+v", m.Files)
+		}
+		for _, f := range m.Files {
+			if len(f.SHA256) != 64 || f.Size == 0 {
+				t.Fatalf("entry lacks digest/size: %+v", f)
+			}
+		}
+		if err := m.verify(dir, testSHA); err != nil {
+			t.Fatalf("verify clean pair: %v", err)
+		}
+		if err := m.verify(dir, ""); err != nil {
+			t.Fatalf("verify without expected sha: %v", err)
+		}
+	})
+
+	t.Run("tampered or missing prev bytes fail closed", func(t *testing.T) {
+		dir := t.TempDir()
+		d := writeFile(t, dir, "oriond.prev-x", "daemon-bytes")
+		m, err := createManifest(testSHA, []string{d})
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, dir, "oriond.prev-x", "daemon-bytes!")
+		if err := m.verify(dir, testSHA); err == nil || !strings.Contains(err.Error(), "oriond.prev-x") {
+			t.Fatalf("tampered verify err = %v, want named mismatch", err)
+		}
+		if err := os.Remove(d); err != nil {
+			t.Fatal(err)
+		}
+		if err := m.verify(dir, testSHA); err == nil {
+			t.Fatal("missing file verified ok")
+		}
+	})
+
+	t.Run("sha binding is full-length and enforced", func(t *testing.T) {
+		dir := t.TempDir()
+		d := writeFile(t, dir, "oriond", "bytes")
+		for _, bad := range []string{"", "66c6ff74", testSHA + "00", strings.ToUpper(testSHA), "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz"} {
+			if _, err := createManifest(bad, []string{d}); err == nil {
+				t.Fatalf("createManifest(%q) ok, want refusal", bad)
+			}
+		}
+		m, err := createManifest(testSHA, []string{d})
+		if err != nil {
+			t.Fatal(err)
+		}
+		other := "45ef1672d8d75b4c7a4df1a317402f6f4b3123a3"
+		if err := m.verify(dir, other); err == nil {
+			t.Fatal("verify with wrong expected sha ok")
+		}
+		// A hand-edited manifest cannot weaken the binding.
+		weak := Manifest{SHA: "66c6ff74", Files: m.Files}
+		if err := weak.verify(dir, ""); err == nil {
+			t.Fatal("verify of short-sha manifest ok")
+		}
+		empty := Manifest{SHA: testSHA}
+		if err := empty.verify(dir, ""); err == nil {
+			t.Fatal("verify of empty manifest ok")
+		}
+	})
+
+	t.Run("create refuses empty and duplicate file sets", func(t *testing.T) {
+		dir := t.TempDir()
+		a := writeFile(t, dir, "oriond", "a")
+		sub := filepath.Join(dir, "sub")
+		if err := os.Mkdir(sub, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		b := writeFile(t, sub, "oriond", "b")
+		if _, err := createManifest(testSHA, nil); err == nil {
+			t.Fatal("create with no files ok")
+		}
+		if _, err := createManifest(testSHA, []string{a, b}); err == nil {
+			t.Fatal("create with duplicate basenames ok")
+		}
+		if _, err := createManifest(testSHA, []string{filepath.Join(dir, "nope")}); err == nil {
+			t.Fatal("create with missing file ok")
+		}
+	})
+
+	t.Run("cli create then verify, tamper exits nonzero", func(t *testing.T) {
+		dir := t.TempDir()
+		d := writeFile(t, dir, "oriond.prev-"+testSHA, "daemon-bytes")
+		c := writeFile(t, dir, "orion.prev-"+testSHA, "cli-bytes")
+		man := filepath.Join(dir, "PREV.manifest")
+		var out, errb bytes.Buffer
+		if code := run([]string{"create", "-sha", testSHA, "-out", man, d, c}, &out, &errb); code != 0 {
+			t.Fatalf("create exit %d stderr %s", code, errb.String())
+		}
+		out.Reset()
+		errb.Reset()
+		if code := run([]string{"verify", "-manifest", man, "-dir", dir, "-sha", testSHA}, &out, &errb); code != 0 {
+			t.Fatalf("verify exit %d stderr %s", code, errb.String())
+		}
+		if !strings.Contains(out.String(), testSHA) {
+			t.Fatalf("verify output lacks sha: %q", out.String())
+		}
+		writeFile(t, dir, "orion.prev-"+testSHA, "cli-bytes-corrupted")
+		out.Reset()
+		errb.Reset()
+		if code := run([]string{"verify", "-manifest", man, "-dir", dir, "-sha", testSHA}, &out, &errb); code == 0 {
+			t.Fatal("verify of corrupted prev pair exited 0")
+		}
+		if code := run([]string{"bogus"}, &out, &errb); code != 2 {
+			t.Fatalf("bogus subcommand exit %d, want 2", code)
+		}
+	})
+}
