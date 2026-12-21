@@ -105,6 +105,16 @@
 # statuses, inventory error text, never raw events) before
 # publishing. Exit semantics unchanged: suite/race status
 # wins, inventory status only on a green run.
+# P0 (cipin716): every third-party action is pinned to a full
+# 40-hex commit SHA (trailing "# vN" = the major tag it was
+# resolved from, no upgrade). Mutable major tags would let
+# the code that checks out the tree, installs the toolchain
+# and uploads the retained inventories change without a
+# commit here, so same-SHA runs could execute different
+# action code and stop being classifiable base-vs-candidate
+# (RELEASE.md P0.1 immutable tree; ROADMAP P0 "locked exact
+# tooling"). A bump is a deliberate reviewed SHA change;
+# ci_workflow_test.go guards every action line.
 name: CI
 
 on:
@@ -119,8 +129,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version-file: go.mod
           cache: false
@@ -153,7 +163,7 @@ jobs:
           exit $status
       - name: upload format inventory
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: format-inventory-${{ github.sha }}
           path: format-inventory.md
@@ -163,8 +173,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version-file: go.mod
           cache: false
@@ -190,7 +200,7 @@ jobs:
           exit $status
       - name: upload vet inventory
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: vet-inventory-${{ github.sha }}
           path: vet-inventory.md
@@ -200,8 +210,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version-file: go.mod
           cache: false
@@ -227,7 +237,7 @@ jobs:
           exit $status
       - name: upload build inventory
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: build-inventory-${{ github.sha }}
           path: build-inventory.md
@@ -237,8 +247,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version-file: go.mod
           cache: false
@@ -274,7 +284,7 @@ jobs:
           exit $inv_status
       - name: upload test inventory
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: test-inventory-${{ github.sha }}
           path: test-inventory.md
@@ -286,8 +296,8 @@ jobs:
     env:
       CGO_ENABLED: "1"
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version-file: go.mod
           cache: false
@@ -323,7 +333,7 @@ jobs:
           exit $inv_status
       - name: upload race inventory
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: race-inventory-${{ github.sha }}
           path: race-inventory.md
@@ -333,8 +343,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version-file: go.mod
           cache: false
@@ -368,7 +378,7 @@ jobs:
           exit $status
       - name: upload vuln inventory
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: vuln-inventory-${{ github.sha }}
           path: vuln-inventory.md

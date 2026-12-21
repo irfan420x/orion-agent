@@ -137,11 +137,27 @@
 // suite/race + inventory exit statuses, inventory error text,
 // never raw events) before publishing. Exit semantics and gate
 // commands unchanged.
+//
+// P0 (cipin716): the three third-party actions every job runs
+// were referenced by mutable major tags (checkout@v4,
+// setup-go@v5, upload-artifact@v4). A moved tag changes the
+// code that checks out the tree, installs the toolchain and
+// uploads the retained inventories without any commit here,
+// so two runs of the same SHA could execute different action
+// code and a red/green difference would not be classifiable
+// base-vs-candidate (RELEASE.md P0.1 immutable tree; ROADMAP
+// P0 "locked exact tooling", "Pin action versions
+// appropriately"). Each action is now pinned to the full
+// 40-hex commit its major tag resolved to when pinned (no
+// upgrade), with a trailing "# vN" comment; a generic guard
+// requires EVERY uses: line to carry a 40-hex pin, so a new
+// unpinned action or a tag regression fails the suite.
 package orion_test
 
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -169,8 +185,8 @@ func TestCIWorkflow(t *testing.T) {
 			"    runs-on: ubuntu-latest\n" +
 			"    timeout-minutes: 10\n" +
 			"    steps:\n" +
-			"      - uses: actions/checkout@v4\n" +
-			"      - uses: actions/setup-go@v5\n" +
+			"      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4\n" +
+			"      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5\n" +
 			"        with:\n" +
 			"          go-version-file: go.mod\n" +
 			"          cache: false\n" +
@@ -203,7 +219,7 @@ func TestCIWorkflow(t *testing.T) {
 			"          exit $status\n" +
 			"      - name: upload format inventory\n" +
 			"        if: always()\n" +
-			"        uses: actions/upload-artifact@v4\n" +
+			"        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4\n" +
 			"        with:\n" +
 			"          name: format-inventory-${{ github.sha }}\n" +
 			"          path: format-inventory.md\n" +
@@ -243,7 +259,7 @@ func TestCIWorkflow(t *testing.T) {
 			"the test step must run the full suite shuffled and uncached (-shuffle=on -count=1) as a -json event stream, publish the SHA-bound testinventory failure inventory to the job summary even on failure, and exit with the test status (inventory status only on a green suite) (S4/I8, P0-01 ciinv696)"},
 		{"      - name: upload test inventory\n" +
 			"        if: always()\n" +
-			"        uses: actions/upload-artifact@v4\n" +
+			"        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4\n" +
 			"        with:\n" +
 			"          name: test-inventory-${{ github.sha }}\n" +
 			"          path: test-inventory.md\n" +
@@ -254,8 +270,8 @@ func TestCIWorkflow(t *testing.T) {
 			"    runs-on: ubuntu-latest\n" +
 			"    timeout-minutes: 10\n" +
 			"    steps:\n" +
-			"      - uses: actions/checkout@v4\n" +
-			"      - uses: actions/setup-go@v5\n" +
+			"      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4\n" +
+			"      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5\n" +
 			"        with:\n" +
 			"          go-version-file: go.mod\n" +
 			"          cache: false\n" +
@@ -281,7 +297,7 @@ func TestCIWorkflow(t *testing.T) {
 			"          exit $status\n" +
 			"      - name: upload vet inventory\n" +
 			"        if: always()\n" +
-			"        uses: actions/upload-artifact@v4\n" +
+			"        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4\n" +
 			"        with:\n" +
 			"          name: vet-inventory-${{ github.sha }}\n" +
 			"          path: vet-inventory.md\n" +
@@ -292,8 +308,8 @@ func TestCIWorkflow(t *testing.T) {
 			"    runs-on: ubuntu-latest\n" +
 			"    timeout-minutes: 10\n" +
 			"    steps:\n" +
-			"      - uses: actions/checkout@v4\n" +
-			"      - uses: actions/setup-go@v5\n" +
+			"      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4\n" +
+			"      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5\n" +
 			"        with:\n" +
 			"          go-version-file: go.mod\n" +
 			"          cache: false\n" +
@@ -319,7 +335,7 @@ func TestCIWorkflow(t *testing.T) {
 			"          exit $status\n" +
 			"      - name: upload build inventory\n" +
 			"        if: always()\n" +
-			"        uses: actions/upload-artifact@v4\n" +
+			"        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4\n" +
 			"        with:\n" +
 			"          name: build-inventory-${{ github.sha }}\n" +
 			"          path: build-inventory.md\n" +
@@ -332,8 +348,8 @@ func TestCIWorkflow(t *testing.T) {
 			"    env:\n" +
 			"      CGO_ENABLED: \"1\"\n" +
 			"    steps:\n" +
-			"      - uses: actions/checkout@v4\n" +
-			"      - uses: actions/setup-go@v5\n" +
+			"      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4\n" +
+			"      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5\n" +
 			"        with:\n" +
 			"          go-version-file: go.mod\n" +
 			"          cache: false\n" +
@@ -369,7 +385,7 @@ func TestCIWorkflow(t *testing.T) {
 			"          exit $inv_status\n" +
 			"      - name: upload race inventory\n" +
 			"        if: always()\n" +
-			"        uses: actions/upload-artifact@v4\n" +
+			"        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4\n" +
 			"        with:\n" +
 			"          name: race-inventory-${{ github.sha }}\n" +
 			"          path: race-inventory.md\n" +
@@ -380,8 +396,8 @@ func TestCIWorkflow(t *testing.T) {
 			"    runs-on: ubuntu-latest\n" +
 			"    timeout-minutes: 20\n" +
 			"    steps:\n" +
-			"      - uses: actions/checkout@v4\n" +
-			"      - uses: actions/setup-go@v5\n" +
+			"      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4\n" +
+			"      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5\n" +
 			"        with:\n" +
 			"          go-version-file: go.mod\n" +
 			"          cache: false\n" +
@@ -415,7 +431,7 @@ func TestCIWorkflow(t *testing.T) {
 			"          exit $status\n" +
 			"      - name: upload vuln inventory\n" +
 			"        if: always()\n" +
-			"        uses: actions/upload-artifact@v4\n" +
+			"        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4\n" +
 			"        with:\n" +
 			"          name: vuln-inventory-${{ github.sha }}\n" +
 			"          path: vuln-inventory.md\n" +
@@ -451,8 +467,9 @@ func TestCIWorkflow(t *testing.T) {
 			t.Errorf("ci.yml is missing the exact line %q: %s", r.line, r.why)
 		}
 	}
-	// Action pins keep their version suffix free (a bump is fine)
-	// but must start the step line, not appear in a comment.
+	// Action pins must start the step line, not appear in a
+	// comment (exact pinned spellings are in the blocks above;
+	// the generic 40-hex guard is below, P0 cipin716).
 	for _, prefix := range []string{"      - uses: actions/checkout@", "      - uses: actions/setup-go@"} {
 		found := false
 		for line := range lines {
@@ -464,6 +481,28 @@ func TestCIWorkflow(t *testing.T) {
 		if !found {
 			t.Errorf("ci.yml has no step line starting %q: the workflow must check out the repo and set up Go", prefix)
 		}
+	}
+
+	// P0 (cipin716): every action reference must be pinned to
+	// a full 40-hex commit SHA (optional trailing "# vN"
+	// comment). A mutable tag (@v4) lets the action code that
+	// checks out the tree, installs the toolchain and uploads
+	// the retained inventories change without a commit here,
+	// so same-SHA runs stop being classifiable. This guard is
+	// generic on purpose: a NEW action added unpinned fails
+	// here even though no exact block names it yet.
+	pinnedUses := regexp.MustCompile(`^\s*-?\s*uses: [A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+@[0-9a-f]{40}( # v[0-9]+)?$`)
+	usesCount := 0
+	for _, line := range strings.Split(text, "\n") {
+		if strings.Contains(line, "uses:") {
+			usesCount++
+			if !pinnedUses.MatchString(line) {
+				t.Errorf("ci.yml action line %q is not pinned to a full 40-hex commit SHA: mutable tags make same-SHA runs execute different action code (P0 cipin716)", line)
+			}
+		}
+	}
+	if usesCount == 0 {
+		t.Errorf("ci.yml has no uses: lines: the workflow must check out the repo, set up Go and upload inventories (P0 cipin716)")
 	}
 
 	// P0-01 (cisplit694) + P0 (ciracevuln702, civetsplit708):
