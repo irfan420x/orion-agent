@@ -14,7 +14,7 @@ import (
 // package, and a shuffle seed line. Expected values below are
 // derived by hand from this fixture, not from the parser.
 const fixture = `{"Action":"run","Package":"example.com/a","Test":"TestAlpha"}
-{"Action":"output","Package":"example.com/a","Test":"TestAlpha","Output":"-test.shuffle 12345\n"}
+{"Action":"output","Package":"example.com/a","Output":"-test.shuffle 12345\n"}
 {"Action":"run","Package":"example.com/a","Test":"TestAlpha/sub"}
 {"Action":"pass","Package":"example.com/a","Test":"TestAlpha/sub","Elapsed":0.01}
 {"Action":"pass","Package":"example.com/a","Test":"TestAlpha","Elapsed":0.02}
@@ -872,5 +872,40 @@ func TestRunRefusesEmptyCompilerOrPlatformFlag(t *testing.T) {
 			strings.Contains(out.String(), "- Platform: ``") {
 			t.Errorf("%s: render has blank provenance:\n%s", name, out.String())
 		}
+	}
+}
+
+// invseed753: the genuine shuffle seed line is package-level
+// output (Test empty) of exactly "-test.shuffle <digits>",
+// emitted before any test runs (verified against real
+// `go test -json -shuffle=on`). Seed extraction used to scan
+// ANY output for the substring, so a passing test printing
+// "-test.shuffle 999999" (quoting a log or fixture) injected
+// a forged seed into the SHA-bound inventory beside the real
+// one, exit 0 — reproducibility provenance forged by arbitrary
+// test printing, the invattr719 class left open for seeds.
+func TestShuffleSeedOnlyFromPackageLevelSeedLine(t *testing.T) {
+	const stream = `{"Action":"output","Package":"example.com/a","Output":"-test.shuffle 1797865022253516578\n"}
+{"Action":"run","Package":"example.com/a","Test":"TestAlpha"}
+{"Action":"output","Package":"example.com/a","Test":"TestAlpha","Output":"    a_test.go:3: -test.shuffle 999999 forged\n"}
+{"Action":"output","Package":"example.com/a","Output":"see -test.shuffle 424242 in the docs\n"}
+{"Action":"output","Package":"example.com/a","Output":"-test.shuffle notanumber\n"}
+{"Action":"pass","Package":"example.com/a","Test":"TestAlpha","Elapsed":0.01}
+{"Action":"pass","Package":"example.com/a","Elapsed":0.02}
+`
+	inv, err := Parse(strings.NewReader(stream), Header{
+		SHA: "6aa76a910497c262edc020540c20ea67d0a71f92", Compiler: "go1.27.4", Platform: "linux/amd64",
+	})
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if len(inv.ShuffleSeeds) != 1 || inv.ShuffleSeeds[0] != "1797865022253516578" {
+		t.Errorf("shuffle seeds = %v, want only the real package-level seed [1797865022253516578]", inv.ShuffleSeeds)
+	}
+	if inv.HasFailures() {
+		t.Error("HasFailures = true, want false (green stream; forged seed lines are ordinary output)")
+	}
+	if out := inv.Render(); strings.Contains(out, "999999") || strings.Contains(out, "424242") {
+		t.Errorf("render carries a forged seed:\n%s", out)
 	}
 }

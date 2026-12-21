@@ -58,7 +58,11 @@
 // to the retained evidence file, so discarding the write
 // error exited 0 green over a truncated/empty SHA-bound
 // inventory — the cipub743/makeinvpub746 publish-failure
-// class inside the tool itself.
+// class inside the tool itself. Shuffle seeds are recorded
+// only from the genuine package-level seed line
+// (invseed753): test-attributed or embedded "-test.shuffle"
+// text is arbitrary printing and must not forge
+// reproducibility provenance in the SHA-bound inventory.
 package main
 
 import (
@@ -468,9 +472,22 @@ func (inv *Inventory) noteOutput(ev event, outcomes map[string]string, firstOutp
 			}
 		}
 	}
-	if i := strings.Index(out, "-test.shuffle"); i >= 0 {
-		fields := strings.Fields(out[i:])
-		if len(fields) >= 2 && !seedSeen[fields[1]] {
+	// Shuffle seed provenance comes only from the genuine
+	// seed line (invseed753): package-level output (Test
+	// empty) of exactly "-test.shuffle <digits>", the one
+	// shape cmd/test2json emits before any test runs
+	// (verified against real `go test -json -shuffle=on`).
+	// Scanning any output for the substring let a passing
+	// test printing "-test.shuffle 999999" inject a forged
+	// seed beside the real one into the SHA-bound inventory,
+	// exit 0 — reproducibility provenance forged by arbitrary
+	// test printing, the invattr719 class. Test-attributed,
+	// embedded-in-text and non-numeric shapes are ordinary
+	// output, never provenance.
+	if ev.Test == "" {
+		if fields := strings.Fields(out); len(fields) == 2 &&
+			fields[0] == "-test.shuffle" && isDigits(fields[1]) &&
+			!seedSeen[fields[1]] {
 			seedSeen[fields[1]] = true
 			inv.ShuffleSeeds = append(inv.ShuffleSeeds, fields[1])
 		}
@@ -524,6 +541,20 @@ func (inv *Inventory) countTest(ev event, firstOutput map[string]string) {
 			Signature: firstOutput[ev.Package+"\x00"+ev.Test],
 		})
 	}
+}
+
+// isDigits reports whether s is a non-empty run of ASCII
+// digits (invseed753: a shuffle seed is a decimal integer).
+func isDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 func truncate(s string, n int) string {
