@@ -167,11 +167,27 @@ CHECK_BIN ?= $(BIN_DIR)/orion
 release-check: build check-version check-version-fallback check-changelog check-readme-counts
 	@echo "release-check: PASS — orion version matches $(RELEASE_TAG), plain build reports the fallback release, CHANGELOG has the tag heading, doc counts match the suite"
 
+# P0 (makeverstat772): both version legs extracted the
+# version through `version | awk`, and recipes run /bin/sh
+# (no pipefail), so the pipeline status was awk's and the
+# binary's own exit status was discarded — a binary
+# printing the correct `orion <version>` line and then
+# exiting nonzero (panic after print, broken wrapper,
+# half-installed pair) passed the release gate green, the
+# fmtgate721 discarded-status class on the release-truth
+# side. Each leg now captures the raw output and its
+# status separately and fails naming the nonzero status
+# before comparing; the $2 parse runs on the captured
+# output, whose failure still mismatches and fails.
+# Comparisons and PASS lines unchanged.
+# rc25_makefile_test.go guards both legs.
 check-version:
 	@test -n "$(RELEASE_TAG)" || { echo "release-check: FAIL — HEAD is not exactly on a git tag (git describe --tags --exact-match failed); tag the commit before release-check"; exit 1; }
 	@bin="$(CHECK_BIN)"; case "$$bin" in /*) ;; *) bin="./$$bin";; esac; \
 	test -x "$$bin" || { echo "release-check: FAIL — no executable binary at $$bin (run make build first)"; exit 1; }; \
-	got="$$($$bin version | awk '{print $$2}')"; \
+	raw="$$($$bin version)"; vstatus=$$?; \
+	test $$vstatus -eq 0 || { echo "release-check: FAIL — $$bin version exited $$vstatus (output: '$$raw'); a binary that cannot report its version cleanly is not releasable; do not push"; exit 1; }; \
+	got="$$(printf '%s\n' "$$raw" | awk '{print $$2}')"; \
 	test "$$got" = "$(RELEASE_VERSION)" || { echo "release-check: FAIL — orion version reports '$$got' but the tag is '$(RELEASE_TAG)' (expected '$(RELEASE_VERSION)'); do not push"; exit 1; }; \
 	echo "release-check: orion version '$$got' matches tag '$(RELEASE_TAG)'"
 
@@ -191,7 +207,9 @@ check-version-fallback:
 	@tmp="$$(mktemp -d)"; \
 	trap 'rm -rf "$$tmp"' EXIT INT TERM; \
 	$(GO) build -trimpath -o "$$tmp/orion-plain" ./cmd/orion || { echo "release-check: FAIL — plain build without ldflags failed"; exit 1; }; \
-	got="$$("$$tmp/orion-plain" version | awk '{print $$2}')"; \
+	raw="$$("$$tmp/orion-plain" version)"; vstatus=$$?; \
+	test $$vstatus -eq 0 || { echo "release-check: FAIL — plain build version exited $$vstatus (output: '$$raw'); a binary that cannot report its version cleanly is not releasable; do not push"; exit 1; }; \
+	got="$$(printf '%s\n' "$$raw" | awk '{print $$2}')"; \
 	want="$$(sed -n 's/^## \[\([0-9][^]]*\)\].*/\1/p' CHANGELOG.md | head -1)"; \
 	test -n "$$want" || { echo "release-check: FAIL — no '## [x.y.z]' heading found in CHANGELOG.md"; exit 1; }; \
 	test "$$got" = "$$want" || { echo "release-check: FAIL — plain build (no ldflags) reports '$$got' but the top CHANGELOG heading is '[$$want]'; bump the fallback in internal/version/version.go to $$want; do not push"; exit 1; }; \

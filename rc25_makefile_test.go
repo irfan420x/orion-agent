@@ -1358,3 +1358,120 @@ func TestMakefileInventoryProvenanceSubstitution(t *testing.T) {
 		}
 	}
 }
+
+// P0 (makeverstat772): check-version and
+// check-version-fallback extracted the version through
+// `got="$$($$bin version | awk '{print $$2}')"`. Recipes
+// run /bin/sh (no pipefail), so the pipeline status is
+// awk's and the binary's own exit status was discarded: a
+// binary printing the correct `orion <tag>` line and then
+// exiting nonzero (panic after print, broken wrapper,
+// half-installed pair) passed the release gate green —
+// the fmtgate721 discarded-status class on the
+// release-truth side. Both legs now capture the raw
+// output and status separately and fail naming the
+// nonzero status before comparing.
+func TestMakefileCheckVersionStatusNotDiscarded(t *testing.T) {
+	repoRoot := installTestRepoRoot(t)
+	raw, err := os.ReadFile(filepath.Join(repoRoot, "Makefile"))
+	if err != nil {
+		t.Fatalf("read Makefile: %v", err)
+	}
+	for _, line := range strings.Split(string(raw), "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), "#") {
+			continue // comment prose naming the old shape
+		}
+		if strings.Contains(line, "version | awk") {
+			t.Errorf("Makefile line %q pipes version through awk: the binary's exit status is discarded and a correct-print-then-fail binary passes the release gate (P0 makeverstat772)", line)
+		}
+	}
+
+	writeFake := func(t *testing.T, dir, name, body string) string {
+		t.Helper()
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte(body), 0o755); err != nil {
+			t.Fatalf("write %s: %v", name, err)
+		}
+		return p
+	}
+	versionBin := func(exit string) string {
+		return "#!/bin/sh\necho \"orion 9.9.9 commit abc1234 built 2026-12-21T00:00:00Z\"\nexit " + exit + "\n"
+	}
+
+	// check-version: scratch git repo tagged v9.9.9 so
+	// RELEASE_TAG/RELEASE_VERSION resolve, CHECK_BIN is the
+	// fake binary.
+	for _, tc := range []struct {
+		name string
+		exit string
+		want int // 0 = gate must pass, 1 = gate must fail
+	}{
+		{"check-version correct print then exit 1", "1", 1},
+		{"check-version correct print exit 0", "0", 0},
+	} {
+		dir := t.TempDir()
+		makefile := filepath.Join(dir, "Makefile")
+		if err := os.WriteFile(makefile, raw, 0o644); err != nil {
+			t.Fatalf("%s: copy Makefile: %v", tc.name, err)
+		}
+		writeFake(t, dir, "fake-orion", versionBin(tc.exit))
+		for _, args := range [][]string{
+			{"init", "-q"},
+			{"add", "Makefile"},
+			{"-c", "user.email=nova@orion.local", "-c", "user.name=Nova", "commit", "-qm", "x"},
+			{"tag", "v9.9.9"},
+		} {
+			cmd := exec.Command("git", args...)
+			cmd.Dir = dir
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("%s: git %v: %v\n%s", tc.name, args, err, out)
+			}
+		}
+		out, code := makeTestRun(t, dir, makefile, "check-version", "CHECK_BIN=fake-orion")
+		if tc.want == 0 && code != 0 {
+			t.Errorf("%s: make check-version exit %d, want 0:\n%s", tc.name, code, out)
+		}
+		if tc.want != 0 && code == 0 {
+			t.Errorf("%s: make check-version exit 0, want nonzero (binary printed the tag version then failed; its status was discarded) (P0 makeverstat772):\n%s", tc.name, out)
+		}
+	}
+
+	// check-version-fallback: stub GO whose build writes
+	// the fake plain binary to the -o path; CHANGELOG top
+	// heading is the expected fallback version.
+	for _, tc := range []struct {
+		name string
+		exit string
+		want int
+	}{
+		{"check-version-fallback correct print then exit 1", "1", 1},
+		{"check-version-fallback correct print exit 0", "0", 0},
+	} {
+		dir := t.TempDir()
+		makefile := filepath.Join(dir, "Makefile")
+		if err := os.WriteFile(makefile, raw, 0o644); err != nil {
+			t.Fatalf("%s: copy Makefile: %v", tc.name, err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "CHANGELOG.md"), []byte("# Changelog\n\n## [9.9.9] - 2026-12-21\n"), 0o644); err != nil {
+			t.Fatalf("%s: write CHANGELOG.md: %v", tc.name, err)
+		}
+		stub := "#!/bin/sh\n" +
+			"case \"$1\" in\n" +
+			"version) echo \"go version go1.27.4 linux/amd64\" ;;\n" +
+			"build)\n" +
+			"  out=\"\"\n" +
+			"  while [ $# -gt 0 ]; do if [ \"$1\" = \"-o\" ]; then out=\"$2\"; fi; shift; done\n" +
+			"  printf '#!/bin/sh\\necho \"orion 9.9.9 commit abc1234\"\\nexit " + tc.exit + "\\n' > \"$out\"\n" +
+			"  chmod +x \"$out\" ;;\n" +
+			"esac\n" +
+			"exit 0\n"
+		stubPath := writeFake(t, dir, "go-stub", stub)
+		out, code := makeTestRun(t, dir, makefile, "GO="+stubPath, "check-version-fallback")
+		if tc.want == 0 && code != 0 {
+			t.Errorf("%s: make check-version-fallback exit %d, want 0:\n%s", tc.name, code, out)
+		}
+		if tc.want != 0 && code == 0 {
+			t.Errorf("%s: make check-version-fallback exit 0, want nonzero (plain binary printed the fallback version then failed; its status was discarded) (P0 makeverstat772):\n%s", tc.name, out)
+		}
+	}
+}
