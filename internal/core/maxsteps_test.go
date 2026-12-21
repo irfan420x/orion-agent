@@ -108,7 +108,6 @@ func TestPartialSummaryHugeToolNameBounded(t *testing.T) {
 	}
 }
 
-
 func TestPartialSummaryOnlyCurrentTurn(t *testing.T) {
 	msgs := []model.Message{
 		{Role: "user", Content: "old q"},
