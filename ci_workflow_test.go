@@ -186,6 +186,22 @@
 // as indented code blocks no log line can terminate; a
 // generic guard bars any fixed-fence embed and requires
 // exactly the six indented renders.
+//
+// P0 (cipub743): the inventory write/publish statuses were
+// discarded in all six jobs — steps run under `set +e` and
+// exited with the gate status unconditionally, so a green
+// gate whose inventory block redirect or summary append
+// failed (disk full, unwritable path) still exited 0, and
+// the upload step's if-no-files-found: ignore swallowed the
+// missing file: a green job with zero retained SHA-bound
+// evidence, silently. The ciinvfail714 blank-evidence class
+// on the write/publish side. Format/vet/build/vulncheck now
+// capture the inventory-block status as inv_status, every
+// summary append failure folds into inv_status, and the
+// step exits with the gate status when red, else inv_status
+// (the test/race green-only semantics). A generic guard
+// requires exactly six summary publishes, each folding its
+// failure into inv_status.
 package orion_test
 
 import (
@@ -248,9 +264,13 @@ func TestCIWorkflow(t *testing.T) {
 			"            echo\n" +
 			"            sed 's/^/    /' format.log\n" +
 			"          } > format-inventory.md\n" +
+			"          inv_status=$?\n" +
 			"          cat format-inventory.md\n" +
-			"          cat format-inventory.md >> \"$GITHUB_STEP_SUMMARY\"\n" +
-			"          exit $status\n" +
+			"          cat format-inventory.md >> \"$GITHUB_STEP_SUMMARY\" || inv_status=1\n" +
+			"          if [ $status -ne 0 ]; then\n" +
+			"            exit $status\n" +
+			"          fi\n" +
+			"          exit $inv_status\n" +
 			"      - name: upload format inventory\n" +
 			"        if: always()\n" +
 			"        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4\n" +
@@ -284,7 +304,7 @@ func TestCIWorkflow(t *testing.T) {
 			"            } > test-inventory.md\n" +
 			"          fi\n" +
 			"          cat test-inventory.md\n" +
-			"          cat test-inventory.md >> \"$GITHUB_STEP_SUMMARY\"\n" +
+			"          cat test-inventory.md >> \"$GITHUB_STEP_SUMMARY\" || inv_status=1\n" +
 			"          if [ $status -ne 0 ]; then\n" +
 			"            exit $status\n" +
 			"          fi\n" +
@@ -326,9 +346,13 @@ func TestCIWorkflow(t *testing.T) {
 			"            echo\n" +
 			"            sed 's/^/    /' vet.log\n" +
 			"          } > vet-inventory.md\n" +
+			"          inv_status=$?\n" +
 			"          cat vet-inventory.md\n" +
-			"          cat vet-inventory.md >> \"$GITHUB_STEP_SUMMARY\"\n" +
-			"          exit $status\n" +
+			"          cat vet-inventory.md >> \"$GITHUB_STEP_SUMMARY\" || inv_status=1\n" +
+			"          if [ $status -ne 0 ]; then\n" +
+			"            exit $status\n" +
+			"          fi\n" +
+			"          exit $inv_status\n" +
 			"      - name: upload vet inventory\n" +
 			"        if: always()\n" +
 			"        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4\n" +
@@ -365,9 +389,13 @@ func TestCIWorkflow(t *testing.T) {
 			"            echo\n" +
 			"            sed 's/^/    /' build.log\n" +
 			"          } > build-inventory.md\n" +
+			"          inv_status=$?\n" +
 			"          cat build-inventory.md\n" +
-			"          cat build-inventory.md >> \"$GITHUB_STEP_SUMMARY\"\n" +
-			"          exit $status\n" +
+			"          cat build-inventory.md >> \"$GITHUB_STEP_SUMMARY\" || inv_status=1\n" +
+			"          if [ $status -ne 0 ]; then\n" +
+			"            exit $status\n" +
+			"          fi\n" +
+			"          exit $inv_status\n" +
 			"      - name: upload build inventory\n" +
 			"        if: always()\n" +
 			"        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4\n" +
@@ -414,7 +442,7 @@ func TestCIWorkflow(t *testing.T) {
 			"            } > race-inventory.md\n" +
 			"          fi\n" +
 			"          cat race-inventory.md\n" +
-			"          cat race-inventory.md >> \"$GITHUB_STEP_SUMMARY\"\n" +
+			"          cat race-inventory.md >> \"$GITHUB_STEP_SUMMARY\" || inv_status=1\n" +
 			"          if [ $status -ne 0 ]; then\n" +
 			"            exit $status\n" +
 			"          fi\n" +
@@ -463,9 +491,13 @@ func TestCIWorkflow(t *testing.T) {
 			"            echo\n" +
 			"            sed 's/^/    /' vuln-install.log vuln-scan.log\n" +
 			"          } > vuln-inventory.md\n" +
+			"          inv_status=$?\n" +
 			"          cat vuln-inventory.md\n" +
-			"          cat vuln-inventory.md >> \"$GITHUB_STEP_SUMMARY\"\n" +
-			"          exit $status\n" +
+			"          cat vuln-inventory.md >> \"$GITHUB_STEP_SUMMARY\" || inv_status=1\n" +
+			"          if [ $status -ne 0 ]; then\n" +
+			"            exit $status\n" +
+			"          fi\n" +
+			"          exit $inv_status\n" +
 			"      - name: upload vuln inventory\n" +
 			"        if: always()\n" +
 			"        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4\n" +
@@ -634,6 +666,27 @@ func TestCIWorkflow(t *testing.T) {
 	}
 	if indentCount != 6 {
 		t.Errorf("ci.yml has %d indented-log inventory renders, want exactly 6 (format/vet/build/vuln logs + test/race fallback error text) (P0 cifence734)", indentCount)
+	}
+
+	// P0 (cipub743): every summary publish must fold its
+	// failure into inv_status, which the step exits with on
+	// a green gate. A bare append under `set +e` discards
+	// the failure, and with the upload ignoring missing
+	// files a green job then retains zero SHA-bound
+	// evidence, silently. Generic like the cifence734
+	// guard: a new job publishing bare fails here.
+	summaryCount := 0
+	for _, line := range ciLines {
+		if !strings.Contains(line, ">> \"$GITHUB_STEP_SUMMARY\"") {
+			continue
+		}
+		summaryCount++
+		if !strings.HasSuffix(line, ">> \"$GITHUB_STEP_SUMMARY\" || inv_status=1") {
+			t.Errorf("ci.yml summary publish %q discards its failure: a green gate with a failed inventory publish retains zero SHA-bound evidence (P0 cipub743)", line)
+		}
+	}
+	if summaryCount != 6 {
+		t.Errorf("ci.yml has %d summary publishes, want exactly 6 (one per P0.1 job) (P0 cipub743)", summaryCount)
 	}
 
 	// P0-01 (cisplit694) + P0 (ciracevuln702, civetsplit708):

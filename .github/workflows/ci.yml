@@ -164,6 +164,21 @@
 # which no log line can terminate. Gate commands, statuses,
 # provenance, publishing and exit semantics unchanged.
 # ci_workflow_test.go guards every inventory render.
+# P0 (cipub743): the inventory write/publish statuses were
+# discarded in all six jobs — steps run under `set +e` and
+# exited with the gate status unconditionally, so a green
+# gate whose inventory block redirect or summary append
+# failed (disk full, unwritable path) still exited 0, and
+# the upload's if-no-files-found: ignore swallowed the
+# missing file: a green job with zero retained SHA-bound
+# evidence, silently (the ciinvfail714 blank-evidence class
+# on the write/publish side). Format/vet/build/vulncheck
+# capture the inventory-block status as inv_status, every
+# summary append failure folds into inv_status, and each
+# step exits with the gate status when red, else inv_status
+# — the test/race green-only semantics. Gate commands,
+# inventory content, artifact names and uploads unchanged.
+# ci_workflow_test.go guards every summary publish.
 name: CI
 
 on:
@@ -207,9 +222,13 @@ jobs:
             echo
             sed 's/^/    /' format.log
           } > format-inventory.md
+          inv_status=$?
           cat format-inventory.md
-          cat format-inventory.md >> "$GITHUB_STEP_SUMMARY"
-          exit $status
+          cat format-inventory.md >> "$GITHUB_STEP_SUMMARY" || inv_status=1
+          if [ $status -ne 0 ]; then
+            exit $status
+          fi
+          exit $inv_status
       - name: upload format inventory
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -245,9 +264,13 @@ jobs:
             echo
             sed 's/^/    /' vet.log
           } > vet-inventory.md
+          inv_status=$?
           cat vet-inventory.md
-          cat vet-inventory.md >> "$GITHUB_STEP_SUMMARY"
-          exit $status
+          cat vet-inventory.md >> "$GITHUB_STEP_SUMMARY" || inv_status=1
+          if [ $status -ne 0 ]; then
+            exit $status
+          fi
+          exit $inv_status
       - name: upload vet inventory
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -283,9 +306,13 @@ jobs:
             echo
             sed 's/^/    /' build.log
           } > build-inventory.md
+          inv_status=$?
           cat build-inventory.md
-          cat build-inventory.md >> "$GITHUB_STEP_SUMMARY"
-          exit $status
+          cat build-inventory.md >> "$GITHUB_STEP_SUMMARY" || inv_status=1
+          if [ $status -ne 0 ]; then
+            exit $status
+          fi
+          exit $inv_status
       - name: upload build inventory
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -329,7 +356,7 @@ jobs:
             } > test-inventory.md
           fi
           cat test-inventory.md
-          cat test-inventory.md >> "$GITHUB_STEP_SUMMARY"
+          cat test-inventory.md >> "$GITHUB_STEP_SUMMARY" || inv_status=1
           if [ $status -ne 0 ]; then
             exit $status
           fi
@@ -379,7 +406,7 @@ jobs:
             } > race-inventory.md
           fi
           cat race-inventory.md
-          cat race-inventory.md >> "$GITHUB_STEP_SUMMARY"
+          cat race-inventory.md >> "$GITHUB_STEP_SUMMARY" || inv_status=1
           if [ $status -ne 0 ]; then
             exit $status
           fi
@@ -427,9 +454,13 @@ jobs:
             echo
             sed 's/^/    /' vuln-install.log vuln-scan.log
           } > vuln-inventory.md
+          inv_status=$?
           cat vuln-inventory.md
-          cat vuln-inventory.md >> "$GITHUB_STEP_SUMMARY"
-          exit $status
+          cat vuln-inventory.md >> "$GITHUB_STEP_SUMMARY" || inv_status=1
+          if [ $status -ne 0 ]; then
+            exit $status
+          fi
+          exit $inv_status
       - name: upload vuln inventory
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
