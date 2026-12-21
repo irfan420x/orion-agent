@@ -905,3 +905,60 @@ func TestMakefileInventoryWriteFailure(t *testing.T) {
 		}
 	}
 }
+
+// P0 (tmpfloor751): tmp-preflight compared the df reading with
+// [ "$free_kb" -lt "$(ORION_TMP_MIN_FREE_KB)" ] inside an if,
+// validating only that the reading was non-empty. An explicitly
+// empty, non-numeric, or negative floor (the unset-script-
+// variable shape; an empty environment variable also survives
+// ?= because GNU make imports it as defined) made the test
+// builtin error, the if read that as false, and the recipe fell
+// through to "preflight ok" exit 0 — the S6 ENOSPC gate
+// silently disabled, and make ci depends on it. Behavioural:
+// invalid floors must be the named harness FAIL, never ok;
+// valid floors keep their verdicts.
+func TestMakefileTmpPreflightFloorNeverFalseGreen(t *testing.T) {
+	repoRoot := installTestRepoRoot(t)
+	raw, err := os.ReadFile(filepath.Join(repoRoot, "Makefile"))
+	if err != nil {
+		t.Fatalf("read Makefile: %v", err)
+	}
+	dir := t.TempDir()
+	makefile := filepath.Join(dir, "Makefile")
+	if err := os.WriteFile(makefile, raw, 0o644); err != nil {
+		t.Fatalf("copy Makefile: %v", err)
+	}
+	for _, tc := range []struct {
+		name   string
+		floor  string
+		wantOK bool
+	}{
+		{"empty floor", "", false},
+		{"non-numeric floor", "abc", false},
+		{"negative floor", "-1", false},
+		{"decimal floor", "12.5", false},
+		{"zero floor green", "0", true},
+		{"huge floor red", "999999999999", false},
+		{"overflow floor red", "99999999999999999999", false},
+	} {
+		out, code := makeTestRun(t, dir, makefile, "GO=/nonexistent/go", "ORION_TMP_MIN_FREE_KB="+tc.floor, "tmp-preflight")
+		if tc.wantOK {
+			if code != 0 {
+				t.Errorf("%s: make tmp-preflight exit %d, want 0:\n%s", tc.name, code, out)
+			}
+			if !strings.Contains(out, "preflight ok") {
+				t.Errorf("%s: make tmp-preflight output missing %q:\n%s", tc.name, "preflight ok", out)
+			}
+			continue
+		}
+		if code == 0 {
+			t.Errorf("%s: make tmp-preflight exit 0, want nonzero (false green, ENOSPC gate disabled) (P0 tmpfloor751):\n%s", tc.name, out)
+		}
+		if strings.Contains(out, "preflight ok") {
+			t.Errorf("%s: make tmp-preflight printed %q on a red verdict (P0 tmpfloor751):\n%s", tc.name, "preflight ok", out)
+		}
+		if !strings.Contains(out, "harness: /tmp ENOSPC preflight FAIL") {
+			t.Errorf("%s: make tmp-preflight output missing the named harness FAIL:\n%s", tc.name, out)
+		}
+	}
+}

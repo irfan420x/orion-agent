@@ -350,11 +350,26 @@ test:
 # gate, not a ci.yml gate: in CI an ENOSPC failure is excluded
 # from the flake count only on the verbatim log line (I3).
 ORION_TMP_MIN_FREE_KB ?= 262144
+# P0 (tmpfloor751): the floor was never validated — an
+# explicitly empty, non-numeric, or negative
+# ORION_TMP_MIN_FREE_KB (the unset-script-variable shape; an
+# empty environment variable survives ?= because GNU make
+# imports it as defined) made the -lt test builtin error
+# inside the if, which read as false and fell through to
+# "preflight ok" exit 0: the ENOSPC gate silently disabled,
+# and make ci depends on it. Floor and df reading are now
+# digits-only checked before comparing (a >15-digit floor
+# cannot fit the shell integer test and is red by
+# construction, never an overflowed false ok); anything else
+# is the named harness FAIL. Default and valid overrides
+# unchanged. rc25_makefile_test.go guards every floor shape.
 tmp-preflight:
 	@free_kb=$$(df -Pk /tmp | awk 'NR==2 {print $$4}'); \
-	test -n "$$free_kb" || { echo "harness: /tmp ENOSPC preflight FAIL — could not read free space on /tmp (df -Pk /tmp)"; exit 1; }; \
-	if [ "$$free_kb" -lt "$(ORION_TMP_MIN_FREE_KB)" ]; then echo "harness: /tmp ENOSPC preflight FAIL — /tmp has $$free_kb KiB free, need at least $(ORION_TMP_MIN_FREE_KB) KiB (census entry 10: 512M tmpfs fills mid-suite); free space or set ORION_TMP_MIN_FREE_KB"; exit 1; fi; \
-	echo "harness: /tmp preflight ok — $$free_kb KiB free (floor $(ORION_TMP_MIN_FREE_KB) KiB)"
+	floor="$(ORION_TMP_MIN_FREE_KB)"; \
+	case "$$floor" in ''|*[!0-9]*) echo "harness: /tmp ENOSPC preflight FAIL — ORION_TMP_MIN_FREE_KB '$$floor' is not a non-negative integer KiB floor; refusing to run with the ENOSPC gate disabled (tmpfloor751)"; exit 1;; esac; \
+	case "$$free_kb" in ''|*[!0-9]*) echo "harness: /tmp ENOSPC preflight FAIL — could not read free space on /tmp (df -Pk /tmp gave '$$free_kb')"; exit 1;; esac; \
+	if [ "$${#floor}" -gt 15 ] || [ "$$free_kb" -lt "$$floor" ]; then echo "harness: /tmp ENOSPC preflight FAIL — /tmp has $$free_kb KiB free, need at least $$floor KiB (census entry 10: 512M tmpfs fills mid-suite); free space or set ORION_TMP_MIN_FREE_KB"; exit 1; fi; \
+	echo "harness: /tmp preflight ok — $$free_kb KiB free (floor $$floor KiB)"
 
 # P0 (makecisplit709): make ci gates are independent, mirroring
 # the split CI jobs (cisplit694/civetsplit708). Four sequential
