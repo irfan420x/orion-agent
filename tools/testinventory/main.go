@@ -27,8 +27,13 @@
 // dropped into a green inventory) and a non-JSON
 // event line (invnoise733: producers capture stdout
 // only, so plain-text/array lines are corrupt/mixed
-// capture, refused the same way). The inventory
-// is always printed before exiting so CI can publish it either way.
+// capture, refused the same way). Render escapes
+// repo-controlled text (invsig736: signature/package/test
+// names collapsed and markdown-escaped, never raw, so a
+// failing test cannot forge headings/HTML in the SHA-bound
+// inventory — the cifence734 fence-breakout class). The
+// inventory is always printed before exiting so CI can
+// publish it either way.
 package main
 
 import (
@@ -386,13 +391,46 @@ func truncate(s string, n int) string {
 	return s[:n] + "…"
 }
 
+// mdCodeSpan makes a repo-controlled value safe inside a
+// single-backtick code span (invsig736): whitespace runs —
+// newlines included — collapse to single spaces so the value
+// can never start a forged markdown line, and backticks are
+// stripped so it cannot break out of the span. Inside a code
+// span no other markdown is parsed.
+func mdCodeSpan(s string) string {
+	return strings.ReplaceAll(strings.Join(strings.Fields(s), " "), "`", "")
+}
+
+// mdText makes free repo-controlled text (a failure
+// signature: arbitrary test printing) safe as inline
+// markdown (invsig736): whitespace collapses as in
+// mdCodeSpan, and markdown/HTML-active characters are
+// backslash-escaped so the text cannot forge a heading,
+// link, emphasis or raw HTML in the SHA-bound inventory.
+func mdText(s string) string {
+	s = strings.Join(strings.Fields(s), " ")
+	r := strings.NewReplacer(
+		`\`, `\\`, "`", "\\`", "*", `\*`, "_", `\_`,
+		"[", `\[`, "]", `\]`, "<", `\<`, ">", `\>`,
+		"#", `\#`, "|", `\|`,
+	)
+	return r.Replace(s)
+}
+
 // Render prints the inventory as deterministic Markdown.
+// Every interpolated value is repo-controlled text and goes
+// through mdCodeSpan/mdText (invsig736); only the validated
+// hex SHA is printed verbatim.
 func (inv Inventory) Render() string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# Test failure inventory\n\n")
-	fmt.Fprintf(&b, "- SHA: `%s`\n- Compiler: `%s`\n- Platform: `%s`\n", inv.Header.SHA, inv.Header.Compiler, inv.Header.Platform)
+	fmt.Fprintf(&b, "- SHA: `%s`\n- Compiler: `%s`\n- Platform: `%s`\n", inv.Header.SHA, mdCodeSpan(inv.Header.Compiler), mdCodeSpan(inv.Header.Platform))
 	if len(inv.ShuffleSeeds) > 0 {
-		fmt.Fprintf(&b, "- Shuffle seeds: %s\n", strings.Join(inv.ShuffleSeeds, ", "))
+		seeds := make([]string, len(inv.ShuffleSeeds))
+		for i, s := range inv.ShuffleSeeds {
+			seeds[i] = mdCodeSpan(s)
+		}
+		fmt.Fprintf(&b, "- Shuffle seeds: %s\n", strings.Join(seeds, ", "))
 	}
 	fmt.Fprintf(&b, "\n| Scope | Pass | Fail | Skip |\n|---|---:|---:|---:|\n")
 	fmt.Fprintf(&b, "| Top-level tests | %d | %d | %d |\n", inv.TopPass, inv.TopFail, inv.TopSkip)
@@ -414,7 +452,7 @@ func (inv Inventory) Render() string {
 	if len(inv.Failures) > 0 {
 		fmt.Fprintf(&b, "\n## Failures (%d)\n\n", len(inv.Failures))
 		for _, f := range inv.Failures {
-			fmt.Fprintf(&b, "- `%s` `%s` — %s\n", f.Package, f.Test, f.Signature)
+			fmt.Fprintf(&b, "- `%s` `%s` — %s\n", mdCodeSpan(f.Package), mdCodeSpan(f.Test), mdText(f.Signature))
 		}
 	}
 	for _, outcome := range []string{"fail", "build-fail", "no-tests", "skip", "unknown"} {
@@ -427,7 +465,7 @@ func (inv Inventory) Render() string {
 		if len(names) > 0 {
 			fmt.Fprintf(&b, "\n## Packages: %s (%d)\n\n", outcome, len(names))
 			for _, n := range names {
-				fmt.Fprintf(&b, "- `%s`\n", n)
+				fmt.Fprintf(&b, "- `%s`\n", mdCodeSpan(n))
 			}
 		}
 	}

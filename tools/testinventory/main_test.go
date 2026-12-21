@@ -528,3 +528,40 @@ func TestNonJSONEventLineIsRefused(t *testing.T) {
 		t.Errorf("blank lines beside real pass: passed=%d HasFailures=%v, want 1/false", inv.PassedTests(), inv.HasFailures())
 	}
 }
+
+// invsig736: Render embeds repo-controlled text (failure
+// signature, package/test names) raw into the SHA-bound
+// markdown inventory. A failing test printing a newline plus
+// a forged heading, or a backtick in a test name breaking its
+// code span, forged live markdown/HTML in the published
+// summary/artifact evidence — the cifence734/makefence735
+// fence-breakout class in the renderer itself. Render must
+// collapse whitespace and escape/strip markdown-active
+// characters; Parse and the Signature field stay raw.
+func TestRenderEscapesRepoControlledText(t *testing.T) {
+	hdr := Header{SHA: "806b04ed0af4a21e9e6e9f523be61169578d5107", Compiler: "go1.27.4", Platform: "linux/amd64"}
+	stream := "{\"Action\":\"pass\",\"Package\":\"example.com/a\",\"Test\":\"TestAlpha\",\"Elapsed\":0.01}\n" +
+		"{\"Action\":\"pass\",\"Package\":\"example.com/a\",\"Elapsed\":0.02}\n" +
+		"{\"Action\":\"output\",\"Package\":\"example.com/b\",\"Test\":\"TestBroken`x\",\"Output\":\"boom\\n## Packages: pass (999)\\n- exit status: 0 [click](https://example.invalid) <b>green</b>\\n\"}\n" +
+		"{\"Action\":\"fail\",\"Package\":\"example.com/b\",\"Test\":\"TestBroken`x\",\"Elapsed\":0.01}\n" +
+		"{\"Action\":\"fail\",\"Package\":\"example.com/b\",\"Elapsed\":0.02}\n"
+	inv, err := Parse(strings.NewReader(stream), hdr)
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	out := inv.Render()
+	for _, forged := range []string{
+		"\n## Packages: pass (999)",
+		"\n- exit status: 0",
+		"[click](https://example.invalid)",
+		"<b>green</b>",
+		"`TestBroken`x`",
+	} {
+		if strings.Contains(out, forged) {
+			t.Errorf("render contains forged live markdown %q:\n%s", forged, out)
+		}
+	}
+	if !strings.Contains(out, "boom") || !strings.Contains(out, "Packages: 1 pass, 1 fail") {
+		t.Errorf("render lost the real signature/counts:\n%s", out)
+	}
+}
