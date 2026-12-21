@@ -23,6 +23,25 @@
 # const ldflags could not override).
 set -euo pipefail
 
+# P0 (instgoflags835, makegoflags834 install.sh-mirror
+# residual): the captures below are guarded, but the
+# environment still reached the go tool itself.
+# GOFLAGS=-overlay=<json> replaces source files during every
+# build_one go build (probe-verified go1.27.4: claimed
+# version stamp intact, overlaid code baked), and
+# -tags/-gcflags/-mod reshape the build the same class,
+# while the version sanity check still passes green. The
+# GOENV file is a second source: empty env GOFLAGS does not
+# override GOENV GOFLAGS, GOENV=off + GOFLAGS= empty does.
+# Pin both, exported, before any build (hermetic go config;
+# no GOFLAGS/GOENV use in CI/scripts/docs). Residual:
+# CHECK_BIN seam, shape-valid forged stream; GOENV-reliant
+# hosts (private GOPROXY in GOENV) fail closed red, never
+# green. install_ldprov813_test.go guards every build.
+GOFLAGS=""
+GOENV="off"
+export GOFLAGS GOENV
+
 PROG="install.sh"
 PREFIX=""
 WITH_SYSTEMD=0
