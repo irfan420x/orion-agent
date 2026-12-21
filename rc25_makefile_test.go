@@ -2829,3 +2829,125 @@ func TestMakefileCheckVersionBindsProvenance(t *testing.T) {
 		}
 	}
 }
+
+// P0 (makerelovr832, makeldovr830 residual): makeldovr830
+// post-validated COMMIT/DATE/TAG_VERSION overrides, but
+// VERSION_DEFAULT/EFFECTIVE_VERSION/RELEASE_TAG/RELEASE_VERSION/
+// LDFLAGS/VERSION_PKG stayed plain `:=`, so a command-line
+// assignment overrode them entirely (probe on main 97348d6c:
+// VERSION_DEFAULT=not-a-version and EFFECTIVE_VERSION=not-a-version
+// published `orion not-a-version` exit 0; RELEASE_TAG=9.9.9 (no v)
+// passed check-version on untagged HEAD; LDFLAGS=-X ...Version=
+// 9.9.9-fake baked into build lines). Now VERSION_DEFAULT is
+// exact-shape-or-unknown, RELEASE_TAG exact v+shape-or-empty, and
+// EFFECTIVE_VERSION/RELEASE_VERSION/LDFLAGS/VERSION_PKG are
+// re-derived with `override` from validated values, so the
+// command-line value is ignored. Genuine VERSION_DEFAULT honoured.
+// Residual: shape-valid forged RELEASE_TAG/COMMIT/TAG_VERSION,
+// GOFLAGS=-ldflags, CHECK_BIN seam, install.sh mirror.
+func TestMakefileReleaseOverrideNeverFalseGreen(t *testing.T) {
+	repoRoot := installTestRepoRoot(t)
+	raw, err := os.ReadFile(filepath.Join(repoRoot, "Makefile"))
+	if err != nil {
+		t.Fatalf("read Makefile: %v", err)
+	}
+	setup := func(t *testing.T) (string, string) {
+		t.Helper()
+		dir := t.TempDir()
+		if err := os.Chmod(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		makefile := filepath.Join(dir, "Makefile")
+		if err := os.WriteFile(makefile, raw, 0o644); err != nil {
+			t.Fatalf("copy Makefile: %v", err)
+		}
+		if err := os.MkdirAll(filepath.Join(dir, "internal", "version"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "internal", "version", "version.go"), []byte("package version\n\nvar Version = \"0.2.0-rc25\"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		gitStub := "#!/bin/sh\ncase \"$1\" in\nrev-parse) echo d85f458a ;;\n*) exit 1 ;;\nesac\nexit 0\n"
+		if err := os.WriteFile(filepath.Join(dir, "git"), []byte(gitStub), 0o755); err != nil {
+			t.Fatalf("write stub git: %v", err)
+		}
+		return dir, makefile
+	}
+	run := func(t *testing.T, dir, makefile string, args ...string) (string, int) {
+		t.Helper()
+		cmd := exec.Command("make", append([]string{"-f", makefile}, args...)...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"))
+		out, runErr := cmd.CombinedOutput()
+		code := 0
+		if runErr != nil {
+			if exitErr, ok := runErr.(*exec.ExitError); ok {
+				code = exitErr.ExitCode()
+			} else {
+				t.Fatalf("run make %v: %v", args, runErr)
+			}
+		}
+		return string(out), code
+	}
+	for _, tc := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"junk version default", []string{"VERSION_DEFAULT=not-a-version"}, "orion unknown commit d85f458a built 2026-12-21T20:08:44Z\n"},
+		{"empty version default", []string{"VERSION_DEFAULT="}, "orion unknown commit d85f458a built 2026-12-21T20:08:44Z\n"},
+		{"partial version default", []string{"VERSION_DEFAULT=1.2"}, "orion unknown commit d85f458a built 2026-12-21T20:08:44Z\n"},
+		{"genuine version default honoured", []string{"VERSION_DEFAULT=9.9.9-rc1"}, "orion 9.9.9-rc1 commit d85f458a built 2026-12-21T20:08:44Z\n"},
+		{"junk effective version ignored", []string{"EFFECTIVE_VERSION=not-a-version"}, "orion 0.2.0-rc25 commit d85f458a built 2026-12-21T20:08:44Z\n"},
+		{"shape-valid effective version ignored", []string{"EFFECTIVE_VERSION=9.9.9"}, "orion 0.2.0-rc25 commit d85f458a built 2026-12-21T20:08:44Z\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir, makefile := setup(t)
+			args := append(append([]string{}, tc.args...), "DATE=2026-12-21T20:08:44Z", "version")
+			out, code := run(t, dir, makefile, args...)
+			if code != 0 {
+				t.Fatalf("make version exit %d, want 0:\n%s", code, out)
+			}
+			if out != tc.want {
+				t.Errorf("make version output %q, want %q, explicit override published fake provenance green (P0 makerelovr832)", out, tc.want)
+			}
+		})
+	}
+	t.Run("ldflags and version pkg override ignored", func(t *testing.T) {
+		dir, makefile := setup(t)
+		out, code := run(t, dir, makefile, "-n", "build",
+			"LDFLAGS=-X github.com/irfan/orion/internal/version.Version=9.9.9-fake",
+			"VERSION_PKG=evil.example/pkg", "DATE=2026-12-21T20:08:44Z")
+		if code != 0 {
+			t.Fatalf("make -n build exit %d, want 0:\n%s", code, out)
+		}
+		if strings.Contains(out, "9.9.9-fake") || strings.Contains(out, "evil.example") {
+			t.Errorf("make -n build honoured LDFLAGS/VERSION_PKG override, fake provenance baked green (P0 makerelovr832):\n%s", out)
+		}
+		if !strings.Contains(out, "-X github.com/irfan/orion/internal/version.Commit=d85f458a") {
+			t.Errorf("make -n build lacks derived ldflags provenance (P0 makerelovr832):\n%s", out)
+		}
+	})
+	for _, tc := range []struct {
+		name string
+		args []string
+	}{
+		{"release tag without v fails", []string{"RELEASE_TAG=9.9.9"}},
+		{"junk release tag fails", []string{"RELEASE_TAG=garbage"}},
+		{"partial release tag fails", []string{"RELEASE_TAG=v9.9"}},
+		{"release version override cannot rescue junk tag", []string{"RELEASE_TAG=garbage", "RELEASE_VERSION=9.9.9"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir, makefile := setup(t)
+			fake := "#!/bin/sh\necho \"orion 9.9.9 commit d85f458a built 2026-12-21T20:08:44Z\"\n"
+			if err := os.WriteFile(filepath.Join(dir, "fake-orion"), []byte(fake), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			args := append(append([]string{}, tc.args...), "CHECK_BIN=fake-orion", "check-version")
+			out, code := run(t, dir, makefile, args...)
+			if code == 0 {
+				t.Errorf("make check-version exit 0 on untagged HEAD with forged tag override, want nonzero (P0 makerelovr832):\n%s", out)
+			}
+		})
+	}
+}

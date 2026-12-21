@@ -115,7 +115,9 @@ else
 override GOFMT := $(shell if [ -f "$(dir $(GO))gofmt" ] && [ -x "$(dir $(GO))gofmt" ]; then echo "$(dir $(GO))gofmt"; else echo gofmt; fi)
 endif
 endif
-VERSION_PKG := github.com/irfan/orion/internal/version
+# P0 (makerelovr832): override, so a command-line
+# VERSION_PKG= cannot redirect the -X provenance stamps.
+override VERSION_PKG := github.com/irfan/orion/internal/version
 # P0 (makeldprov812, makeprov811 residual): these parse-time
 # captures feed LDFLAGS -X Commit/BuildDate below and were
 # unvalidated — a wrapper git/date exiting 0 with
@@ -190,8 +192,8 @@ TAG_VERSION := $(shell t=$$(git describe --tags --exact-match 2>/dev/null | sed 
 # string and is exact-shape-or-unknown (single-line pinned,
 # maketagver819 pattern; absent grep/sed degrades to unknown,
 # never a fake version). Genuine default byte-identical.
-# Residual: install.sh echo mirror, shape-valid wrong default,
-# explicit VERSION_DEFAULT=/EFFECTIVE_VERSION= override.
+# Residual: install.sh echo mirror, shape-valid wrong default
+# (explicit override closed by makerelovr832 below).
 # rc25_makefile_test.go guards the capture.
 VERSION_DEFAULT := $(shell t=$$(grep -E '^var Version' internal/version/version.go 2>/dev/null | sed -E 's/^[^"]*"([^"]+)".*/\1/' 2>/dev/null); if [ "$$(printf '%s' "$$t" | grep -c .)" = 1 ] && printf '%s' "$$t" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$$' 2>/dev/null; then echo "$$t"; else echo unknown; fi)
 # P0 (makeldovr830, makeldprov812/makedatecal821/
@@ -211,9 +213,9 @@ VERSION_DEFAULT := $(shell t=$$(grep -E '^var Version' internal/version/version.
 # -X, source default); grep -c pins single-line. Genuine
 # explicit values honoured byte-identical; absent
 # grep/awk degrades to unknown/empty, never fake.
-# Residual: shape-valid forged values, explicit
-# RELEASE_TAG=/VERSION_DEFAULT=/EFFECTIVE_VERSION=/
-# LDFLAGS= override, install.sh mirror.
+# Residual: shape-valid forged values, install.sh mirror
+# (RELEASE_TAG=/VERSION_DEFAULT=/EFFECTIVE_VERSION=/LDFLAGS=
+# override closed by makerelovr832 below).
 # rc25_makefile_test.go guards the trio.
 ifeq ($(shell c='$(COMMIT)'; if [ "$$(printf '%s' "$$c" | grep -c .)" = 1 ] && printf '%s' "$$c" | grep -Eq '^([0-9a-f]{7,40}|unknown)$$' 2>/dev/null; then echo ok; fi),)
 override COMMIT := unknown
@@ -224,8 +226,23 @@ endif
 ifeq ($(shell t='$(TAG_VERSION)'; if [ -z "$$t" ] || { [ "$$(printf '%s' "$$t" | grep -c .)" = 1 ] && printf '%s' "$$t" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$$' 2>/dev/null; }; then echo ok; fi),)
 override TAG_VERSION :=
 endif
-EFFECTIVE_VERSION := $(if $(TAG_VERSION),$(TAG_VERSION),$(VERSION_DEFAULT))
-LDFLAGS := -X $(VERSION_PKG).Commit=$(COMMIT) -X $(VERSION_PKG).BuildDate=$(DATE) $(if $(TAG_VERSION),-X $(VERSION_PKG).Version=$(TAG_VERSION))
+# P0 (makerelovr832, makeldovr830 residual): VERSION_DEFAULT/
+# EFFECTIVE_VERSION/LDFLAGS stayed plain `:=`, so explicit
+# VERSION_DEFAULT=not-a-version / EFFECTIVE_VERSION=not-a-version
+# published `orion not-a-version` exit 0 and LDFLAGS=-X ...Version=
+# 9.9.9-fake baked fake provenance (probe on main 97348d6c).
+# Post-validate VERSION_DEFAULT exact-shape-or-unknown and
+# re-derive EFFECTIVE_VERSION/LDFLAGS with override from the
+# validated values, ignoring any command-line value; genuine
+# VERSION_DEFAULT honoured byte-identical, no LDFLAGS= use in
+# CI/docs/scripts. Residual: shape-valid forged values,
+# GOFLAGS=-ldflags, install.sh mirror.
+# rc25_makefile_test.go guards the legs.
+ifeq ($(shell t='$(VERSION_DEFAULT)'; if [ "$$(printf '%s' "$$t" | grep -c .)" = 1 ] && printf '%s' "$$t" | grep -Eq '^([0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?|unknown)$$' 2>/dev/null; then echo ok; fi),)
+override VERSION_DEFAULT := unknown
+endif
+override EFFECTIVE_VERSION := $(if $(TAG_VERSION),$(TAG_VERSION),$(VERSION_DEFAULT))
+override LDFLAGS := -X $(VERSION_PKG).Commit=$(COMMIT) -X $(VERSION_PKG).BuildDate=$(DATE) $(if $(TAG_VERSION),-X $(VERSION_PKG).Version=$(TAG_VERSION))
 
 BIN_DIR ?= bin
 # P0 (makebindir793, gofmtfb756 empty-variable class):
@@ -272,7 +289,19 @@ endif
 # ./bin/orion); it exists so the check can be proven to fail on a
 # deliberately mismatched binary.
 RELEASE_TAG := $(shell t=$$(git describe --tags --exact-match 2>/dev/null); if [ "$$(printf '%s' "$$t" | grep -c .)" = 1 ] && printf '%s' "$$t" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$$' 2>/dev/null; then echo "$$t"; fi)
-RELEASE_VERSION := $(RELEASE_TAG:v%=%)
+# P0 (makerelovr832, makeldovr830 residual): RELEASE_TAG/
+# RELEASE_VERSION stayed plain `:=`, so RELEASE_TAG=9.9.9 (no v)
+# passed check-version on untagged HEAD and RELEASE_VERSION=
+# could rescue a junk tag (probe on main 97348d6c). Post-validate
+# RELEASE_TAG exact v+shape-or-empty (check-version/check-changelog
+# then fail closed) and re-derive RELEASE_VERSION with override.
+# Residual: shape-valid forged RELEASE_TAG (same class as
+# shape-valid COMMIT=), CHECK_BIN seam.
+# rc25_makefile_test.go guards the legs.
+ifeq ($(shell t='$(RELEASE_TAG)'; if [ -z "$$t" ] || { [ "$$(printf '%s' "$$t" | grep -c .)" = 1 ] && printf '%s' "$$t" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$$' 2>/dev/null; }; then echo ok; fi),)
+override RELEASE_TAG :=
+endif
+override RELEASE_VERSION := $(RELEASE_TAG:v%=%)
 CHECK_BIN ?= $(BIN_DIR)/orion
 
 release-check: build check-version check-version-fallback check-changelog check-readme-counts
