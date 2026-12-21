@@ -321,7 +321,17 @@
 // inventory bytes on success are unchanged. Residual:
 // whitespace-only output still renders near-blank; the
 // Makefile mirror empty-output class is the named
-// follow-up leg.
+// follow-up leg (makeprov795).
+//
+// P0 (ciws796, ciprov794 residual): test -n passes a
+// whitespace-only capture — a wrapper go/date exiting 0
+// printing spaces publishes near-blank toolchain/checked
+// provenance green, the ciprov794 harm one character
+// class over. Each guard is now a case refusing any
+// capture with no non-space character (empty included,
+// subsuming test -n), no external command, inventory
+// bytes on success unchanged. Residual: Makefile mirror
+// whitespace class; invisible-format-only output.
 package orion_test
 
 import (
@@ -378,9 +388,9 @@ func TestCIWorkflow(t *testing.T) {
 			"          fi\n" +
 			"          ( set -e\n" +
 			"            toolchain=$(go version)\n" +
-			"            test -n \"$toolchain\"\n" +
+			"            case \"$toolchain\" in *[![:space:]]*) ;; *) exit 1;; esac\n" +
 			"            checked=$(date -u +%Y-%m-%dT%H:%M:%SZ)\n" +
-			"            test -n \"$checked\"\n" +
+			"            case \"$checked\" in *[![:space:]]*) ;; *) exit 1;; esac\n" +
 			"            echo \"# gofmt inventory\"\n" +
 			"            echo\n" +
 			"            echo \"- commit: $GITHUB_SHA\"\n" +
@@ -421,9 +431,9 @@ func TestCIWorkflow(t *testing.T) {
 			"          if [ ! -s test-inventory.md ]; then\n" +
 			"            ( set -e\n" +
 			"              toolchain=$(go version)\n" +
-			"              test -n \"$toolchain\"\n" +
+			"              case \"$toolchain\" in *[![:space:]]*) ;; *) exit 1;; esac\n" +
 			"              checked=$(date -u +%Y-%m-%dT%H:%M:%SZ)\n" +
-			"              test -n \"$checked\"\n" +
+			"              case \"$checked\" in *[![:space:]]*) ;; *) exit 1;; esac\n" +
 			"              echo \"# test failure inventory (render failed)\"\n" +
 			"              echo\n" +
 			"              echo \"- commit: $GITHUB_SHA\"\n" +
@@ -478,9 +488,9 @@ func TestCIWorkflow(t *testing.T) {
 			"          status=$?\n" +
 			"          ( set -e\n" +
 			"            toolchain=$(go version)\n" +
-			"            test -n \"$toolchain\"\n" +
+			"            case \"$toolchain\" in *[![:space:]]*) ;; *) exit 1;; esac\n" +
 			"            checked=$(date -u +%Y-%m-%dT%H:%M:%SZ)\n" +
-			"            test -n \"$checked\"\n" +
+			"            case \"$checked\" in *[![:space:]]*) ;; *) exit 1;; esac\n" +
 			"            echo \"# go vet inventory\"\n" +
 			"            echo\n" +
 			"            echo \"- commit: $GITHUB_SHA\"\n" +
@@ -527,9 +537,9 @@ func TestCIWorkflow(t *testing.T) {
 			"          status=$?\n" +
 			"          ( set -e\n" +
 			"            toolchain=$(go version)\n" +
-			"            test -n \"$toolchain\"\n" +
+			"            case \"$toolchain\" in *[![:space:]]*) ;; *) exit 1;; esac\n" +
 			"            checked=$(date -u +%Y-%m-%dT%H:%M:%SZ)\n" +
-			"            test -n \"$checked\"\n" +
+			"            case \"$checked\" in *[![:space:]]*) ;; *) exit 1;; esac\n" +
 			"            echo \"# go build inventory\"\n" +
 			"            echo\n" +
 			"            echo \"- commit: $GITHUB_SHA\"\n" +
@@ -583,9 +593,9 @@ func TestCIWorkflow(t *testing.T) {
 			"          if [ ! -s race-inventory.md ]; then\n" +
 			"            ( set -e\n" +
 			"              toolchain=$(go version)\n" +
-			"              test -n \"$toolchain\"\n" +
+			"              case \"$toolchain\" in *[![:space:]]*) ;; *) exit 1;; esac\n" +
 			"              checked=$(date -u +%Y-%m-%dT%H:%M:%SZ)\n" +
-			"              test -n \"$checked\"\n" +
+			"              case \"$checked\" in *[![:space:]]*) ;; *) exit 1;; esac\n" +
 			"              echo \"# race failure inventory (render failed)\"\n" +
 			"              echo\n" +
 			"              echo \"- commit: $GITHUB_SHA\"\n" +
@@ -646,9 +656,9 @@ func TestCIWorkflow(t *testing.T) {
 			"          fi\n" +
 			"          ( set -e\n" +
 			"            toolchain=$(go version)\n" +
-			"            test -n \"$toolchain\"\n" +
+			"            case \"$toolchain\" in *[![:space:]]*) ;; *) exit 1;; esac\n" +
 			"            scanned=$(date -u +%Y-%m-%dT%H:%M:%SZ)\n" +
-			"            test -n \"$scanned\"\n" +
+			"            case \"$scanned\" in *[![:space:]]*) ;; *) exit 1;; esac\n" +
 			"            echo \"# govulncheck inventory\"\n" +
 			"            echo\n" +
 			"            echo \"- commit: $GITHUB_SHA\"\n" +
@@ -979,25 +989,26 @@ func TestCIWorkflow(t *testing.T) {
 		t.Errorf("ci.yml has %d toolchain captures and %d timestamp captures, want exactly 6 each (one per P0.1 job) (P0 cisub768)", toolchainCaptureCount, dateCaptureCount)
 	}
 
-	// P0 (ciprov794, Vega cisub768 residual): a capture
-	// exiting 0 with empty output assigns empty and
-	// errexit never fires, publishing blank provenance
-	// green. Every block must guard both captures
-	// non-empty under its set -e subshell. Generic like
-	// the cisub768 guard: a new job capturing provenance
-	// without the guard fails here.
+	// P0 (ciprov794/ciws796): a capture exiting 0 with
+	// empty or whitespace-only output passes errexit (and
+	// test -n), publishing blank/near-blank provenance
+	// green. Every block must guard both captures with
+	// the case refusing no-non-space output under its
+	// set -e subshell. Generic like the cisub768 guard: a
+	// new job capturing provenance without the guard
+	// fails here.
 	toolchainGuardCount, dateGuardCount := 0, 0
 	for _, line := range ciLines {
 		trimmed := strings.TrimSpace(line)
-		if trimmed == `test -n "$toolchain"` {
+		if trimmed == `case "$toolchain" in *[![:space:]]*) ;; *) exit 1;; esac` {
 			toolchainGuardCount++
 		}
-		if trimmed == `test -n "$checked"` || trimmed == `test -n "$scanned"` {
+		if trimmed == `case "$checked" in *[![:space:]]*) ;; *) exit 1;; esac` || trimmed == `case "$scanned" in *[![:space:]]*) ;; *) exit 1;; esac` {
 			dateGuardCount++
 		}
 	}
 	if toolchainGuardCount != 6 || dateGuardCount != 6 {
-		t.Errorf("ci.yml has %d toolchain non-empty guards and %d timestamp non-empty guards, want exactly 6 each (one per P0.1 job): an exit-0 empty capture renders blank provenance and exits green (P0 ciprov794)", toolchainGuardCount, dateGuardCount)
+		t.Errorf("ci.yml has %d toolchain non-blank guards and %d timestamp non-blank guards, want exactly 6 each (one per P0.1 job): an exit-0 empty/whitespace-only capture renders blank provenance and exits green (P0 ciprov794/ciws796)", toolchainGuardCount, dateGuardCount)
 	}
 
 	// P0 (cilink779): every gate step must remove its

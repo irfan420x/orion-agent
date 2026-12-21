@@ -327,9 +327,9 @@ jobs:
           fi
           ( set -e
             toolchain=$(go version)
-            test -n "$toolchain"
+            case "$toolchain" in *[![:space:]]*) ;; *) exit 1;; esac
             checked=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-            test -n "$checked"
+            case "$checked" in *[![:space:]]*) ;; *) exit 1;; esac
             echo "# gofmt inventory"
             echo
             echo "- commit: $GITHUB_SHA"
@@ -375,9 +375,9 @@ jobs:
           status=$?
           ( set -e
             toolchain=$(go version)
-            test -n "$toolchain"
+            case "$toolchain" in *[![:space:]]*) ;; *) exit 1;; esac
             checked=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-            test -n "$checked"
+            case "$checked" in *[![:space:]]*) ;; *) exit 1;; esac
             echo "# go vet inventory"
             echo
             echo "- commit: $GITHUB_SHA"
@@ -423,9 +423,9 @@ jobs:
           status=$?
           ( set -e
             toolchain=$(go version)
-            test -n "$toolchain"
+            case "$toolchain" in *[![:space:]]*) ;; *) exit 1;; esac
             checked=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-            test -n "$checked"
+            case "$checked" in *[![:space:]]*) ;; *) exit 1;; esac
             echo "# go build inventory"
             echo
             echo "- commit: $GITHUB_SHA"
@@ -476,9 +476,9 @@ jobs:
           if [ ! -s test-inventory.md ]; then
             ( set -e
               toolchain=$(go version)
-              test -n "$toolchain"
+              case "$toolchain" in *[![:space:]]*) ;; *) exit 1;; esac
               checked=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-              test -n "$checked"
+              case "$checked" in *[![:space:]]*) ;; *) exit 1;; esac
               echo "# test failure inventory (render failed)"
               echo
               echo "- commit: $GITHUB_SHA"
@@ -538,9 +538,9 @@ jobs:
           if [ ! -s race-inventory.md ]; then
             ( set -e
               toolchain=$(go version)
-              test -n "$toolchain"
+              case "$toolchain" in *[![:space:]]*) ;; *) exit 1;; esac
               checked=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-              test -n "$checked"
+              case "$checked" in *[![:space:]]*) ;; *) exit 1;; esac
               echo "# race failure inventory (render failed)"
               echo
               echo "- commit: $GITHUB_SHA"
@@ -600,9 +600,9 @@ jobs:
           fi
           ( set -e
             toolchain=$(go version)
-            test -n "$toolchain"
+            case "$toolchain" in *[![:space:]]*) ;; *) exit 1;; esac
             scanned=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-            test -n "$scanned"
+            case "$scanned" in *[![:space:]]*) ;; *) exit 1;; esac
             echo "# govulncheck inventory"
             echo
             echo "- commit: $GITHUB_SHA"
