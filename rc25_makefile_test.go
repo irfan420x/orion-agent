@@ -1884,3 +1884,86 @@ func TestMakefileBuildWorldWritableCwdNeverFalseGreen(t *testing.T) {
 		}
 	}
 }
+
+// P0 (makebindir793, gofmtfb756 empty-variable class):
+// `BIN_DIR ?= bin` keeps an explicitly empty or
+// whitespace-only BIN_DIR (unset script variable), so
+// build expanded `-o $(BIN_DIR)/orion` to `-o /orion` —
+// as root the pair lands at the filesystem root, make
+// exits 0 green, and bin/ keeps a stale/absent pair;
+// clean expanded to bare `rm -rf` and never removed
+// bin/. Empty BIN_DIR must derive bin (override, like
+// GOFMT); an explicit non-empty BIN_DIR is honoured.
+func TestMakefileEmptyBinDirNeverFalseGreen(t *testing.T) {
+	repoRoot := installTestRepoRoot(t)
+	raw, err := os.ReadFile(filepath.Join(repoRoot, "Makefile"))
+	if err != nil {
+		t.Fatalf("read Makefile: %v", err)
+	}
+	// Stub GO records every build -o path instead of
+	// creating it, so the pre-fix `-o /orion` shape is
+	// observed without writing at the filesystem root.
+	goStub := "#!/bin/sh\n" +
+		"case \"$1\" in\n" +
+		"version) echo \"go version go1.27.4 linux/amd64\" ;;\n" +
+		"build) prev=\"\"; for a in \"$@\"; do if [ \"$prev\" = \"-o\" ]; then echo \"$a\" >> build-outs.log; fi; prev=\"$a\"; done ;;\n" +
+		"esac\n" +
+		"exit 0\n"
+	for _, tc := range []struct {
+		name   string
+		binDir string
+		want   string
+	}{
+		{"empty BIN_DIR derives bin", "BIN_DIR=", "bin/orion"},
+		{"whitespace BIN_DIR derives bin", "BIN_DIR=   ", "bin/orion"},
+		{"explicit BIN_DIR honoured", "BIN_DIR=out", "out/orion"},
+	} {
+		dir := t.TempDir()
+		makefile := filepath.Join(dir, "Makefile")
+		if err := os.WriteFile(makefile, raw, 0o644); err != nil {
+			t.Fatalf("%s: copy Makefile: %v", tc.name, err)
+		}
+		goPath := filepath.Join(dir, "go-stub")
+		if err := os.WriteFile(goPath, []byte(goStub), 0o755); err != nil {
+			t.Fatalf("%s: write stub go: %v", tc.name, err)
+		}
+		out, code := makeTestRun(t, dir, makefile, "GO="+goPath, tc.binDir, "build")
+		if code != 0 {
+			t.Errorf("%s: make build exit %d, want 0:\n%s", tc.name, code, out)
+			continue
+		}
+		outs, err := os.ReadFile(filepath.Join(dir, "build-outs.log"))
+		if err != nil {
+			t.Errorf("%s: read build-outs.log: %v\n%s", tc.name, err, out)
+			continue
+		}
+		for _, line := range strings.Split(strings.TrimSpace(string(outs)), "\n") {
+			if !strings.HasPrefix(line, strings.TrimSuffix(tc.want, "orion")) {
+				t.Errorf("%s: build -o %q, want under %s (empty BIN_DIR must never build at the filesystem root) (P0 makebindir793)", tc.name, line, tc.want)
+			}
+		}
+		if !strings.Contains(string(outs), tc.want+"\n") {
+			t.Errorf("%s: build outs %q lack %q (P0 makebindir793)", tc.name, outs, tc.want)
+		}
+	}
+	// clean with an empty BIN_DIR must remove bin/, not
+	// expand to a bare `rm -rf` missing-operand failure.
+	dir := t.TempDir()
+	makefile := filepath.Join(dir, "Makefile")
+	if err := os.WriteFile(makefile, raw, 0o644); err != nil {
+		t.Fatalf("clean: copy Makefile: %v", err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "bin"), 0o755); err != nil {
+		t.Fatalf("clean: mkdir bin: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "bin", "orion"), []byte("stale"), 0o755); err != nil {
+		t.Fatalf("clean: write sentinel: %v", err)
+	}
+	out, code := makeTestRun(t, dir, makefile, "BIN_DIR=", "clean")
+	if code != 0 {
+		t.Errorf("clean BIN_DIR=: exit %d, want 0:\n%s", code, out)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "bin")); !os.IsNotExist(err) {
+		t.Errorf("clean BIN_DIR=: bin/ still present (err %v), want removed (P0 makebindir793)", err)
+	}
+}

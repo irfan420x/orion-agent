@@ -131,6 +131,20 @@ EFFECTIVE_VERSION := $(if $(TAG_VERSION),$(TAG_VERSION),$(VERSION_DEFAULT))
 LDFLAGS := -X $(VERSION_PKG).Commit=$(COMMIT) -X $(VERSION_PKG).BuildDate=$(DATE) $(if $(TAG_VERSION),-X $(VERSION_PKG).Version=$(TAG_VERSION))
 
 BIN_DIR ?= bin
+# P0 (makebindir793, gofmtfb756 empty-variable class):
+# `?=` kept an explicitly empty or whitespace-only
+# BIN_DIR (unset script variable), so build expanded
+# `-o $(BIN_DIR)/orion` to `-o /orion` — as root the
+# pair + seccomp launcher landed at the filesystem
+# root, make exited 0 green, and bin/ kept a stale or
+# absent pair; clean expanded to bare `rm -rf` and
+# never removed bin/. Derive bin whenever BIN_DIR is
+# empty (override, so a command-line BIN_DIR= derives
+# too); an explicit non-empty BIN_DIR is honoured.
+# rc25_makefile_test.go guards every shape.
+ifeq ($(strip $(BIN_DIR)),)
+override BIN_DIR := bin
+endif
 
 .PHONY: build install test ci race vulncheck tmp-preflight vet fmt version clean release-check check-version check-version-fallback check-changelog check-readme-counts golden
 
