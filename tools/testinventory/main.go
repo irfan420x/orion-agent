@@ -81,7 +81,14 @@
 // flags resolve last-wins silently, so `-sha A -sha B`
 // bound the counts to B only and `-compiler go1.27.4
 // -compiler forged` rendered forged provenance, exit 0 —
-// the depdupflag766 class in this tool.
+// the depdupflag766 class in this tool. An unknown or
+// case-variant event key is refused (invfield771):
+// encoding/json ignores unknown fields, so a misspelled
+// "Outpu" dropped DATA RACE evidence and a lone
+// "ACTION":"pass" bound case-insensitively, both rendering
+// green beside real passes — real events carry only the
+// test2json TestEvent keys plus cmd/go's ImportPath, the
+// depfield761 class in this tool.
 package main
 
 import (
@@ -261,7 +268,7 @@ func Parse(r io.Reader, hdr Header) (Inventory, error) {
 			// unclassified (ciinvfail714).
 			return Inventory{}, fmt.Errorf("testinventory: non-JSON event line %q (stream is unclassifiable)", truncate(line, 80))
 		}
-		if dup := duplicateEventKey(line); dup != "" {
+		if problem := eventKeyProblem(line); problem != "" {
 			// Duplicate keys are unclassified evidence
 			// (invdup742): json.Unmarshal resolves them
 			// last-wins and binds case-insensitively, so
@@ -270,12 +277,19 @@ func Parse(r io.Reader, hdr Header) (Inventory, error) {
 			// pass and the SHA-bound inventory rendered
 			// green over failure evidence overwritten
 			// before the invact728/invghost730 guards
-			// could see it. cmd/test2json and cmd/go
-			// build events emit each key exactly once in
-			// exact case; refuse the stream, the
-			// ciinvfail714 fallback publishes it as
+			// could see it. Unknown keys are the same
+			// shape one layer out (invfield771):
+			// Unmarshal ignores them, so a misspelled
+			// "Outpu" dropped DATA RACE evidence, an
+			// extra "Verdict":"fail" was never checked,
+			// and a lone "ACTION":"pass" bound
+			// case-insensitively — all green beside real
+			// passes. cmd/test2json and cmd/go build
+			// events emit each key exactly once in exact
+			// case from a fixed set; refuse the stream,
+			// the ciinvfail714 fallback publishes it as
 			// unclassified.
-			return Inventory{}, fmt.Errorf("testinventory: duplicate event key %q (stream is unclassifiable)", dup)
+			return Inventory{}, fmt.Errorf("testinventory: %s (stream is unclassifiable)", problem)
 		}
 		var ev event
 		if err := json.Unmarshal([]byte(line), &ev); err != nil {
@@ -473,12 +487,29 @@ func Parse(r io.Reader, hdr Header) (Inventory, error) {
 	return inv, nil
 }
 
-// duplicateEventKey returns the first top-level object key
-// that repeats under case-insensitive normalization
-// (invdup742), or "" when every key is unique. A malformed
-// line also returns "": json.Unmarshal right after reports
-// the syntax error with its existing message.
-func duplicateEventKey(line string) string {
+// eventKeys is the exact top-level key set real producers
+// emit (invfield771): cmd/test2json's TestEvent {Time,
+// Action, Package, Test, Elapsed, Output, OutputType,
+// FailedBuild} plus cmd/go's jsonBuildEvent ImportPath
+// (verified against Go 1.27.4 source). Anything else —
+// misspelled, case-variant or extra — is a key no producer
+// wrote, whose value Unmarshal would silently drop or
+// case-fold into a field.
+var eventKeys = map[string]bool{
+	"Time": true, "Action": true, "Package": true,
+	"Test": true, "Elapsed": true, "Output": true,
+	"OutputType": true, "FailedBuild": true,
+	"ImportPath": true,
+}
+
+// eventKeyProblem returns a refusal naming the first
+// top-level object key that repeats under case-insensitive
+// normalization (invdup742) or falls outside the exact
+// producer key set (invfield771), or "" when every key is
+// unique and known. A malformed line also returns "":
+// json.Unmarshal right after reports the syntax error with
+// its existing message.
+func eventKeyProblem(line string) string {
 	dec := json.NewDecoder(strings.NewReader(line))
 	tok, err := dec.Token()
 	if err != nil {
@@ -499,9 +530,12 @@ func duplicateEventKey(line string) string {
 		}
 		norm := strings.ToLower(key)
 		if seen[norm] {
-			return key
+			return fmt.Sprintf("duplicate event key %q", key)
 		}
 		seen[norm] = true
+		if !eventKeys[key] {
+			return fmt.Sprintf("unknown event key %q", key)
+		}
 		var raw json.RawMessage
 		if err := dec.Decode(&raw); err != nil {
 			return ""

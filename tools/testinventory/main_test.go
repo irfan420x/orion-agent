@@ -1176,3 +1176,48 @@ func TestDuplicateFlagsAreNeverGreen(t *testing.T) {
 		}
 	}
 }
+
+// invfield771: invdup742 refused duplicate keys, but
+// json.Unmarshal silently ignores unknown keys, so an event
+// carrying a misspelled/case-variant/extra key classified on
+// the remaining fields — "Outpu":"WARNING: DATA RACE" dropped
+// the race evidence and rendered green beside real passes,
+// and a lone "ACTION":"pass" bound case-insensitively in a
+// form producers never emit. Real events carry only the
+// test2json TestEvent keys {Time, Action, Package, Test,
+// Elapsed, Output, OutputType, FailedBuild} plus cmd/go's
+// build-event ImportPath (verified in Go 1.27.4 source), so
+// any other top-level key is unclassifiable and refused like
+// invdup742 — the depfield761 class in this sibling tool.
+func TestUnknownEventKeysAreRefused(t *testing.T) {
+	hdr := Header{SHA: "ff97be73fa422880b34d79b0cca8e820ec6d4bd4", Compiler: "go1.27.4", Platform: "linux/amd64"}
+	good := "{\"Action\":\"pass\",\"Package\":\"example.com/a\",\"Test\":\"TestAlpha\",\"Elapsed\":0.01}\n" +
+		"{\"Action\":\"pass\",\"Package\":\"example.com/a\",\"Elapsed\":0.02}\n"
+	for name, bad := range map[string]string{
+		"misspelled Output drops race": "{\"Action\":\"output\",\"Package\":\"example.com/a\",\"Outpu\":\"WARNING: DATA RACE\\n\"}\n",
+		"case-variant Action":          "{\"ACTION\":\"pass\",\"Package\":\"example.com/b\",\"Test\":\"TestGhost\",\"Elapsed\":0.01}\n",
+		"extra verdict key":            "{\"Action\":\"pass\",\"Package\":\"example.com/b\",\"Test\":\"TestGhost\",\"Verdict\":\"fail\"}\n",
+		"misspelled Package":           "{\"Action\":\"fail\",\"Packge\":\"example.com/b\",\"Test\":\"TestBroken\",\"Elapsed\":0.01}\n",
+	} {
+		if _, err := Parse(strings.NewReader(good+bad), hdr); err == nil {
+			t.Errorf("%s beside real pass: Parse error = nil, want refusal (unknown key must not drop evidence into a green inventory)", name)
+		}
+		if _, err := Parse(strings.NewReader(bad), hdr); err == nil {
+			t.Errorf("%s only: Parse error = nil, want refusal", name)
+		}
+	}
+	// Controls: every real producer key still classifies —
+	// Time/OutputType test2json fields and an ImportPath
+	// build event beside the good stream.
+	real := "{\"Time\":\"2026-12-21T15:52:52Z\",\"Action\":\"output\",\"Package\":\"example.com/a\",\"Test\":\"TestAlpha\",\"Output\":\"ok\\n\",\"OutputType\":\"frame\"}\n" +
+		good +
+		"{\"ImportPath\":\"example.com/c\",\"Action\":\"build-output\",\"Output\":\"# example.com/c\\n\"}\n" +
+		"{\"ImportPath\":\"example.com/c\",\"Action\":\"build-fail\"}\n"
+	inv, err := Parse(strings.NewReader(real), hdr)
+	if err != nil {
+		t.Fatalf("real-key stream: Parse: %v", err)
+	}
+	if inv.PassedTests() != 1 || !inv.HasFailures() {
+		t.Errorf("real-key stream: passed=%d HasFailures=%v, want 1/true (build-fail classified)", inv.PassedTests(), inv.HasFailures())
+	}
+}
