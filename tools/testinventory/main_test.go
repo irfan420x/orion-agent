@@ -457,3 +457,41 @@ func TestUnknownActionIsNotSilentlyDropped(t *testing.T) {
 		}
 	}
 }
+
+// invghost730: the invpkg722 unattributed-event drop ran before
+// the invact728 action validation and before any failure
+// classification, so an unattributed fail / build-fail /
+// unknown-action / data-race-output event beside real passes
+// was silently dropped and the SHA-bound inventory rendered
+// green over failure evidence it never classified. Real
+// go test -json events always carry Package; failure-class or
+// unclassifiable unattributed events are corrupt/mixed-stream
+// evidence and Parse must refuse the stream. Unattributed
+// pass/skip/non-terminal events keep invpkg722 semantics:
+// never counted, never a package, ghost-only stays red.
+func TestUnattributedFailureIsNotSilentlyDropped(t *testing.T) {
+	hdr := Header{SHA: "d997f775c8bb79b27a8ef22ccba9d65965b03d9f", Compiler: "go1.27.4", Platform: "linux/amd64"}
+	good := "{\"Action\":\"pass\",\"Package\":\"example.com/a\",\"Test\":\"TestAlpha\",\"Elapsed\":0.01}\n" +
+		"{\"Action\":\"pass\",\"Package\":\"example.com/a\",\"Elapsed\":0.02}\n"
+	for name, bad := range map[string]string{
+		"ghost test fail":    "{\"Action\":\"fail\",\"Test\":\"TestBoom\",\"Elapsed\":0.01}\n",
+		"ghost package fail": "{\"Action\":\"fail\",\"Elapsed\":0.01}\n",
+		"ghost build-fail":   "{\"Action\":\"build-fail\"}\n",
+		"ghost unknown":      "{\"Action\":\"fial\",\"Test\":\"TestBoom\",\"Elapsed\":0.01}\n",
+		"ghost empty action": "{\"Action\":\"\",\"Test\":\"TestBoom\"}\n",
+		"ghost data race":    "{\"Action\":\"output\",\"Output\":\"WARNING: DATA RACE\\n\"}\n",
+	} {
+		if _, err := Parse(strings.NewReader(good+bad), hdr); err == nil {
+			t.Errorf("%s: Parse error = nil, want refusal (unattributed failure evidence must not be silently dropped into a green inventory)", name)
+		}
+	}
+	// invpkg722 preserved: unattributed pass beside a real pass
+	// neither counts nor turns the inventory red.
+	inv, err := Parse(strings.NewReader(good+"{\"Action\":\"pass\",\"Test\":\"TestGhost\",\"Elapsed\":0.01}\n"), hdr)
+	if err != nil {
+		t.Fatalf("ghost pass beside real pass: Parse: %v", err)
+	}
+	if inv.PassedTests() != 1 || len(inv.Packages) != 1 || inv.HasFailures() {
+		t.Errorf("ghost pass beside real pass: passed=%d packages=%d HasFailures=%v, want 1/1/false", inv.PassedTests(), len(inv.Packages), inv.HasFailures())
+	}
+}

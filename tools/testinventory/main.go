@@ -19,10 +19,12 @@
 // package fail terminal is never swallowed, invterm725),
 // 0 otherwise, 2 on usage/input errors — including a
 // SHA that is not a full 40-hex commit (invsha717) and an
-// attributed event whose Action is outside the fixed
-// `go test -json` vocabulary (invact728: an unclassifiable
-// event is refused, never silently dropped into a green
-// inventory). The inventory
+// event whose Action is outside the fixed
+// `go test -json` vocabulary (invact728) and an
+// unattributed failure-class event (invghost730:
+// fail/build-fail/data-race output with no Package —
+// unclassifiable evidence is refused, never silently
+// dropped into a green inventory). The inventory
 // is always printed before exiting so CI can publish it either way.
 package main
 
@@ -168,17 +170,6 @@ func Parse(r io.Reader, hdr Header) (Inventory, error) {
 		if err := json.Unmarshal([]byte(line), &ev); err != nil {
 			return Inventory{}, fmt.Errorf("testinventory: bad event line: %w", err)
 		}
-		if ev.Package == "" {
-			// Unattributed events are not evidence
-			// (invpkg722): real go test -json events always
-			// carry Package, but countTest counted a ghost
-			// test pass and a ghost package terminal wrote
-			// outcomes[""]="pass", so a corrupt/mixed stream
-			// of only unattributed passes rendered a SHA-bound
-			// green inventory for no package at all, evading
-			// the invempty711/invskip713 guards.
-			continue
-		}
 		switch ev.Action {
 		case "start", "run", "pause", "cont", "pass", "bench",
 			"fail", "output", "skip", "build-output", "build-fail":
@@ -198,7 +189,30 @@ func Parse(r io.Reader, hdr Header) (Inventory, error) {
 			// Refuse the stream; the caller's
 			// render-failure fallback publishes it
 			// as unclassified (ciinvfail714).
-			return Inventory{}, fmt.Errorf("testinventory: unknown event action %q for package %s (stream is unclassifiable)", ev.Action, ev.Package)
+			return Inventory{}, fmt.Errorf("testinventory: unknown event action %q for package %q (stream is unclassifiable)", ev.Action, ev.Package)
+		}
+		if ev.Package == "" {
+			// Unattributed events are not evidence
+			// (invpkg722): real go test -json events always
+			// carry Package, but countTest counted a ghost
+			// test pass and a ghost package terminal wrote
+			// outcomes[""]="pass", so a corrupt/mixed stream
+			// of only unattributed passes rendered a SHA-bound
+			// green inventory for no package at all, evading
+			// the invempty711/invskip713 guards. Pass/skip/
+			// non-terminal ghosts stay uncounted — but a
+			// failure-class ghost must never be dropped
+			// (invghost730): this check ran before the
+			// invact728 validation, so an unattributed
+			// fail/build-fail/unknown-action/data-race
+			// event beside real passes rendered green over
+			// failure evidence never classified. Refuse
+			// the stream as unclassifiable instead.
+			if ev.Action == "fail" || ev.Action == "build-fail" ||
+				(ev.Action == "output" && strings.Contains(ev.Output, "WARNING: DATA RACE")) {
+				return Inventory{}, fmt.Errorf("testinventory: unattributed %q event (stream is unclassifiable)", ev.Action)
+			}
+			continue
 		}
 		if _, ok := outcomes[ev.Package]; !ok {
 			outcomes[ev.Package] = ""
