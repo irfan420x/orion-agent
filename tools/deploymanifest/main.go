@@ -95,7 +95,14 @@
 // exec bits (cp without -p, archive extraction) created
 // and verified green as deploy/rollback truth for bytes
 // nobody can execute, the depzero741 non-deployable-pair
-// class one attribute over.
+// class one attribute over; depperm781: create and
+// verify also refuse a bound file that is world-writable
+// or carries setuid/setgid — any local user could
+// overwrite the certified bytes in place between verify
+// and exec/rollback, and a setuid/setgid member executes
+// with the owner's/group's privileges, a shape create
+// never certified, the depboundlink769/depexec777
+// exclusive-ownership class one attribute over.
 // Exit status is 1 on a verification
 // failure, 2 on usage/input errors, 0 only when every named
 // file matches.
@@ -221,6 +228,26 @@ func digestFile(path string) (FileEntry, os.FileInfo, error) {
 	// the digested inode's own, not a re-stat of the path.
 	if finfo.Mode().Perm()&0o100 == 0 {
 		return FileEntry{}, nil, fmt.Errorf("%s is not executable (mode %s); refusing to bind a binary nobody can execute", path, finfo.Mode())
+	}
+	// depperm781: the bound pair must stay exclusively
+	// owner-controlled, like its inode (depboundlink769).
+	// A world-writable member can be overwritten in place
+	// by any local user between verify and exec/rollback,
+	// so the digest certified bytes the pair does not
+	// exclusively control; a setuid/setgid member executes
+	// with the owner's/group's privileges, a shape create
+	// never certified. Group-writable stays allowed
+	// (shared deploy groups are a real layout); only the
+	// anyone-writable and privilege bits refuse. The fd
+	// mode is the digested inode's own, like depexec777.
+	if finfo.Mode().Perm()&0o002 != 0 {
+		return FileEntry{}, nil, fmt.Errorf("%s is world-writable (mode %s); refusing to bind a binary anyone can overwrite", path, finfo.Mode())
+	}
+	if finfo.Mode()&os.ModeSetuid != 0 {
+		return FileEntry{}, nil, fmt.Errorf("%s is setuid (mode %s); refusing to bind a binary that executes with the owner's privileges", path, finfo.Mode())
+	}
+	if finfo.Mode()&os.ModeSetgid != 0 {
+		return FileEntry{}, nil, fmt.Errorf("%s is setgid (mode %s); refusing to bind a binary that executes with the group's privileges", path, finfo.Mode())
 	}
 	h := sha256.New()
 	size, err := io.Copy(h, f)

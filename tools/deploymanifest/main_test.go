@@ -1235,3 +1235,69 @@ func TestNonExecutableBoundFileIsNeverGreen(t *testing.T) {
 		t.Errorf("NEW.manifest exists after refused create (err %v)", err)
 	}
 }
+
+// depperm781: a bound pair member that is world-writable
+// or carries setuid/setgid is never deploy truth — any
+// local user could overwrite the certified bytes in place
+// between verify and exec/rollback, and a setuid member
+// executes with the owner's privileges, a shape create
+// never certified (depexec777 class, one attribute over).
+func TestUnsafeModeBoundFileIsNeverGreen(t *testing.T) {
+	dir := t.TempDir()
+	d := writeFile(t, dir, "oriond.prev-"+testSHA, "daemon-bytes")
+	c := writeFile(t, dir, "orion.prev-"+testSHA, "cli-bytes")
+	man := filepath.Join(dir, "PREV.manifest")
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"create", "-sha", testSHA, "-out", man, d, c}, &stdout, &stderr); code != 0 {
+		t.Fatalf("clean create exit %d stderr %s", code, stderr.String())
+	}
+	// Control: 0755 pair verifies green.
+	stdout.Reset()
+	stderr.Reset()
+	if code := run([]string{"verify", "-manifest", man, "-dir", dir, "-sha", testSHA}, &stdout, &stderr); code != 0 {
+		t.Fatalf("verify clean pair exit %d stderr %s", code, stderr.String())
+	}
+
+	for _, tc := range []struct {
+		name string
+		mode os.FileMode
+		want string
+	}{
+		{"world-writable", 0o777, "world-writable"},
+		{"setuid", os.ModeSetuid | 0o755, "setuid"},
+		{"setgid", os.ModeSetgid | 0o755, "setgid"},
+	} {
+		if err := os.Chmod(d, tc.mode); err != nil {
+			t.Fatal(err)
+		}
+		stdout.Reset()
+		stderr.Reset()
+		if code := run([]string{"verify", "-manifest", man, "-dir", dir, "-sha", testSHA}, &stdout, &stderr); code == 0 {
+			t.Errorf("verify %s pair exit 0, want refusal (stdout %s)", tc.name, stdout.String())
+		} else if !strings.Contains(stderr.String(), tc.want) {
+			t.Errorf("verify %s stderr %q does not name the %s refusal", tc.name, stderr.String(), tc.want)
+		}
+		// Create refuses to bind it and writes no manifest.
+		out := filepath.Join(dir, "NEW-"+tc.name+".manifest")
+		stdout.Reset()
+		stderr.Reset()
+		if code := run([]string{"create", "-sha", testSHA, "-out", out, d, c}, &stdout, &stderr); code != 2 {
+			t.Errorf("create %s pair exit %d, want 2 (stdout %s stderr %s)", tc.name, code, stdout.String(), stderr.String())
+		} else if !strings.Contains(stderr.String(), tc.want) {
+			t.Errorf("create %s stderr %q does not name the %s refusal", tc.name, stderr.String(), tc.want)
+		}
+		if _, err := os.Lstat(out); !os.IsNotExist(err) {
+			t.Errorf("NEW-%s.manifest exists after refused create (err %v)", tc.name, err)
+		}
+		if err := os.Chmod(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Control again: restored 0755 pair verifies green.
+	stdout.Reset()
+	stderr.Reset()
+	if code := run([]string{"verify", "-manifest", man, "-dir", dir, "-sha", testSHA}, &stdout, &stderr); code != 0 {
+		t.Fatalf("verify restored pair exit %d stderr %s", code, stderr.String())
+	}
+}
