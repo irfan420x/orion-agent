@@ -266,6 +266,29 @@
 // and counts the six captures. Residual: Makefile
 // mirror blocks carry the same date-in-echo class —
 // the named follow-up leg.
+//
+// P0 (cilink779): every gate step writes its log and
+// inventory with a shell redirect, which follows a
+// pre-existing symlink at that path. A committed symlink
+// format.log -> /dev/null (checkout plants it; test/race
+// repo code can plant inventory links while the suite
+// runs) discards the gofmt listing, so the `[ -s
+// format.log ]` gate signal reads empty and the format
+// job exits 0 over unformatted files; the same link at
+// any *-inventory.md sends the SHA-bound inventory to
+// /dev/null, cat/summary-append of the link succeed
+// empty and the upload ignores it — a green job with
+// blank retained evidence, the ciinvfail714/cipub743
+// class on the path-identity side (invread738 bound the
+// events read path; the write paths were never bound).
+// Each step now removes its output paths before writing
+// them — test/race again after the suite, before
+// rendering, since repo code executes in between — so
+// redirects always create real files; a planted
+// directory still fails the redirect and folds red.
+// Gate commands, statuses, names, uploads and exit
+// semantics otherwise unchanged. Residual: Makefile
+// mirror writes carry the same class — named follow-up.
 package orion_test
 
 import (
@@ -309,6 +332,7 @@ func TestCIWorkflow(t *testing.T) {
 			"      - name: gofmt\n" +
 			"        run: |\n" +
 			"          set +e\n" +
+			"          rm -f format.log format-inventory.md\n" +
 			"          gofmt -l . > format.log 2>&1\n" +
 			"          gofmt_status=$?\n" +
 			"          if [ $gofmt_status -ne 0 ]; then\n" +
@@ -350,8 +374,10 @@ func TestCIWorkflow(t *testing.T) {
 		{"      - name: go test\n" +
 			"        run: |\n" +
 			"          set +e\n" +
+			"          rm -f test-events.json test-inventory.md test-inventory.err\n" +
 			"          go test -timeout 20m -shuffle=on -count=1 -json ./... > test-events.json\n" +
 			"          status=$?\n" +
+			"          rm -f test-inventory.md test-inventory.err\n" +
 			"          go run ./tools/testinventory -sha \"$GITHUB_SHA\" test-events.json > test-inventory.md 2> test-inventory.err\n" +
 			"          inv_status=$?\n" +
 			"          if [ ! -s test-inventory.md ]; then\n" +
@@ -406,6 +432,7 @@ func TestCIWorkflow(t *testing.T) {
 			"      - name: go vet\n" +
 			"        run: |\n" +
 			"          set +e\n" +
+			"          rm -f vet.log vet-inventory.md\n" +
 			"          go vet ./... > vet.log 2>&1\n" +
 			"          status=$?\n" +
 			"          ( set -e\n" +
@@ -451,6 +478,7 @@ func TestCIWorkflow(t *testing.T) {
 			"      - name: go build\n" +
 			"        run: |\n" +
 			"          set +e\n" +
+			"          rm -f build.log build-inventory.md\n" +
 			"          go build ./... > build.log 2>&1\n" +
 			"          status=$?\n" +
 			"          ( set -e\n" +
@@ -498,8 +526,10 @@ func TestCIWorkflow(t *testing.T) {
 			"      - name: go test -race\n" +
 			"        run: |\n" +
 			"          set +e\n" +
+			"          rm -f race-events.json race-inventory.md race-inventory.err\n" +
 			"          go test -race -count=1 -timeout 75m -json ./... > race-events.json\n" +
 			"          status=$?\n" +
+			"          rm -f race-inventory.md race-inventory.err\n" +
 			"          go run ./tools/testinventory -sha \"$GITHUB_SHA\" race-events.json > race-inventory.md 2> race-inventory.err\n" +
 			"          inv_status=$?\n" +
 			"          if [ ! -s race-inventory.md ]; then\n" +
@@ -553,6 +583,7 @@ func TestCIWorkflow(t *testing.T) {
 			"      - name: govulncheck\n" +
 			"        run: |\n" +
 			"          set +e\n" +
+			"          rm -f vuln-install.log vuln-scan.log vuln-inventory.md\n" +
 			"          go install golang.org/x/vuln/cmd/govulncheck@v1.11.0 > vuln-install.log 2>&1\n" +
 			"          install_status=$?\n" +
 			"          if [ $install_status -eq 0 ]; then\n" +
@@ -884,6 +915,30 @@ func TestCIWorkflow(t *testing.T) {
 	}
 	if toolchainCaptureCount != 6 || dateCaptureCount != 6 {
 		t.Errorf("ci.yml has %d toolchain captures and %d timestamp captures, want exactly 6 each (one per P0.1 job) (P0 cisub768)", toolchainCaptureCount, dateCaptureCount)
+	}
+
+	// P0 (cilink779): every gate step must remove its
+	// output paths before writing them, so a planted
+	// symlink (committed in the checkout, or planted by
+	// test/race repo code mid-run) cannot redirect the
+	// log/inventory writes to /dev/null — format.log ->
+	// /dev/null empties the `[ -s format.log ]` gate
+	// signal and exits green over unformatted files, and
+	// *-inventory.md -> /dev/null publishes blank
+	// retained evidence green. Exactly eight removals:
+	// one at each of the six gate steps, plus test/race
+	// again after the suite and before rendering (repo
+	// code executes in between). Placement is pinned by
+	// the exact blocks above; this guard is generic like
+	// the cisub768 guard so a new job writing bare fails.
+	rmCount := 0
+	for _, line := range ciLines {
+		if strings.HasPrefix(strings.TrimSpace(line), "rm -f ") {
+			rmCount++
+		}
+	}
+	if rmCount != 8 {
+		t.Errorf("ci.yml has %d output-path removals, want exactly 8 (six gate steps + test/race post-suite) (P0 cilink779)", rmCount)
 	}
 
 	// P0-01 (cisplit694) + P0 (ciracevuln702, civetsplit708):

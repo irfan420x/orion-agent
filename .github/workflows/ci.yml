@@ -239,6 +239,27 @@
 # carry the same date-in-echo class — the named
 # follow-up leg. ci_workflow_test.go guards every
 # inventory echo and capture.
+# P0 (cilink779): every gate step writes its log and
+# inventory with a shell redirect, which follows a
+# pre-existing symlink at that path. A committed symlink
+# format.log -> /dev/null (checkout plants it; test/race
+# repo code can plant inventory links while the suite
+# runs) discards the gofmt listing, so `[ -s format.log ]`
+# reads empty and the format job exits 0 over unformatted
+# files; the same link at any *-inventory.md sends the
+# SHA-bound inventory to /dev/null — cat/summary-append
+# of the link succeed empty, upload ignores it, green job
+# with blank retained evidence (ciinvfail714/cipub743
+# class, path-identity side; invread738 bound the events
+# read path, the write paths were never bound). Each step
+# removes its output paths before writing them — test/race
+# again after the suite, before rendering, since repo code
+# executes in between — so redirects always create real
+# files; a planted directory still fails the redirect and
+# folds red. Gate commands, statuses, names, uploads and
+# exit semantics otherwise unchanged. Residual: Makefile
+# mirror writes carry the same class — named follow-up leg.
+# ci_workflow_test.go guards every removal.
 name: CI
 
 on:
@@ -263,6 +284,7 @@ jobs:
       - name: gofmt
         run: |
           set +e
+          rm -f format.log format-inventory.md
           gofmt -l . > format.log 2>&1
           gofmt_status=$?
           if [ $gofmt_status -ne 0 ]; then
@@ -314,6 +336,7 @@ jobs:
       - name: go vet
         run: |
           set +e
+          rm -f vet.log vet-inventory.md
           go vet ./... > vet.log 2>&1
           status=$?
           ( set -e
@@ -358,6 +381,7 @@ jobs:
       - name: go build
         run: |
           set +e
+          rm -f build.log build-inventory.md
           go build ./... > build.log 2>&1
           status=$?
           ( set -e
@@ -402,8 +426,10 @@ jobs:
       - name: go test
         run: |
           set +e
+          rm -f test-events.json test-inventory.md test-inventory.err
           go test -timeout 20m -shuffle=on -count=1 -json ./... > test-events.json
           status=$?
+          rm -f test-inventory.md test-inventory.err
           go run ./tools/testinventory -sha "$GITHUB_SHA" test-events.json > test-inventory.md 2> test-inventory.err
           inv_status=$?
           if [ ! -s test-inventory.md ]; then
@@ -458,8 +484,10 @@ jobs:
       - name: go test -race
         run: |
           set +e
+          rm -f race-events.json race-inventory.md race-inventory.err
           go test -race -count=1 -timeout 75m -json ./... > race-events.json
           status=$?
+          rm -f race-inventory.md race-inventory.err
           go run ./tools/testinventory -sha "$GITHUB_SHA" race-events.json > race-inventory.md 2> race-inventory.err
           inv_status=$?
           if [ ! -s race-inventory.md ]; then
@@ -512,6 +540,7 @@ jobs:
       - name: govulncheck
         run: |
           set +e
+          rm -f vuln-install.log vuln-scan.log vuln-inventory.md
           go install golang.org/x/vuln/cmd/govulncheck@v1.11.0 > vuln-install.log 2>&1
           install_status=$?
           if [ $install_status -eq 0 ]; then
