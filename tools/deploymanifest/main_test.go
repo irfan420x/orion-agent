@@ -228,3 +228,52 @@ func TestDeployManifestCreateVerify(t *testing.T) {
 		}
 	})
 }
+
+// depout729: create digested the bound files, then wrote the
+// manifest to -out with no check against that set, so -out
+// naming a bound file (same path, symlink or hardlink to it)
+// truncated the deployed/rollback binary and replaced it with
+// manifest JSON — the manifest bound bytes that no longer
+// existed and the pair it protected was destroyed by the tool.
+// Create must refuse (exit 2, nothing written) and leave every
+// bound file byte-identical; a distinct -out still works.
+func TestCreateRefusesOutOverwritingBoundFile(t *testing.T) {
+	dir := t.TempDir()
+	d := writeFile(t, dir, "oriond.prev-"+testSHA, "daemon-bytes")
+	c := writeFile(t, dir, "orion.prev-"+testSHA, "cli-bytes")
+	link := filepath.Join(dir, "PREV.manifest")
+	if err := os.Symlink(d, link); err != nil {
+		t.Fatal(err)
+	}
+	hard := filepath.Join(dir, "PREV2.manifest")
+	if err := os.Link(c, hard); err != nil {
+		t.Fatal(err)
+	}
+	for name, out := range map[string]string{
+		"same path": d,
+		"symlink":   link,
+		"hardlink":  hard,
+	} {
+		var stdout, stderr bytes.Buffer
+		if code := run([]string{"create", "-sha", testSHA, "-out", out, d, c}, &stdout, &stderr); code != 2 {
+			t.Errorf("%s: create exit %d, want 2 (stderr %s)", name, code, stderr.String())
+		}
+		for path, want := range map[string]string{d: "daemon-bytes", c: "cli-bytes"} {
+			got, err := os.ReadFile(path)
+			if err != nil || string(got) != want {
+				t.Errorf("%s: bound file %s = %q err %v, want %q untouched", name, path, got, err, want)
+			}
+		}
+	}
+	// A distinct -out still creates and verifies.
+	man := filepath.Join(dir, "PREV3.manifest")
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"create", "-sha", testSHA, "-out", man, d, c}, &stdout, &stderr); code != 0 {
+		t.Fatalf("distinct -out create exit %d stderr %s", code, stderr.String())
+	}
+	stdout.Reset()
+	stderr.Reset()
+	if code := run([]string{"verify", "-manifest", man, "-dir", dir, "-sha", testSHA}, &stdout, &stderr); code != 0 {
+		t.Fatalf("verify after distinct -out exit %d stderr %s", code, stderr.String())
+	}
+}

@@ -19,7 +19,10 @@
 // separator-bearing or duplicate names instead of digesting
 // bytes outside -dir; depsym726: create and verify also
 // refuse non-regular files, so a symlink inside -dir cannot
-// digest bytes outside it either). Exit status is 1 on a verification
+// digest bytes outside it either; depout729: create refuses
+// an -out that is one of the bound files — same path, symlink
+// or hardlink — instead of truncating the deployed pair it
+// just digested). Exit status is 1 on a verification
 // failure, 2 on usage/input errors, 0 only when every named
 // file matches.
 package main
@@ -189,6 +192,25 @@ func run(args []string, stdout, stderr io.Writer) int {
 		if *out == "" {
 			fmt.Fprintln(stderr, "create: -out is required")
 			return 2
+		}
+		// depout729: -out must not be one of the bound
+		// files. Without this, create digested the pair
+		// and then os.WriteFile truncated a bound binary
+		// (same path, or a symlink/hardlink to it) and
+		// replaced it with manifest JSON: the manifest
+		// bound bytes that no longer existed and the
+		// deployed/rollback pair was destroyed by the
+		// tool meant to protect it. SameFile covers all
+		// three shapes; a not-yet-existing -out cannot be
+		// a bound file. Refuse before digesting, so
+		// nothing is written and the pair is untouched.
+		if outInfo, err := os.Stat(*out); err == nil {
+			for _, p := range fs.Args() {
+				if inInfo, err := os.Stat(p); err == nil && os.SameFile(outInfo, inInfo) {
+					fmt.Fprintf(stderr, "create: -out %s is the bound file %s; refusing to overwrite it with the manifest\n", *out, p)
+					return 2
+				}
+			}
 		}
 		m, err := createManifest(*sha, fs.Args())
 		if err != nil {
