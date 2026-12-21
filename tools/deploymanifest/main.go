@@ -22,7 +22,11 @@
 // digest bytes outside it either; depout729: create refuses
 // an -out that is one of the bound files — same path, symlink
 // or hardlink — instead of truncating the deployed pair it
-// just digested). Exit status is 1 on a verification
+// just digested; deplink732: create also refuses a
+// non-regular -out — symlink to a non-bound file, dangling
+// symlink or FIFO — instead of writing through the link and
+// truncating/creating its target). Exit status is 1 on a
+// verification
 // failure, 2 on usage/input errors, 0 only when every named
 // file matches.
 package main
@@ -37,6 +41,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"syscall"
 )
 
 // FileEntry is one manifest-bound file: base name, size and digest.
@@ -212,6 +217,22 @@ func run(args []string, stdout, stderr io.Writer) int {
 				}
 			}
 		}
+		// deplink732: -out must be a regular file (or not
+		// exist yet). depout729 covers -out naming a bound
+		// file, but the bare os.WriteFile below followed
+		// symlinks: a link to a non-bound file truncated
+		// that file into manifest JSON, a dangling link
+		// created its target outside the intended path so
+		// no regular manifest existed at -out, and a FIFO
+		// blocked the write open. Refuse before digesting
+		// when Lstat already shows non-regular; the write
+		// itself uses O_NOFOLLOW|O_NONBLOCK + a regular
+		// check so a swap after this check is refused too
+		// (depsym726 pattern, write side).
+		if outInfo, err := os.Lstat(*out); err == nil && !outInfo.Mode().IsRegular() {
+			fmt.Fprintf(stderr, "create: -out %s is not a regular file (mode %s); refusing to write through a link or special file\n", *out, outInfo.Mode())
+			return 2
+		}
 		m, err := createManifest(*sha, fs.Args())
 		if err != nil {
 			fmt.Fprintln(stderr, "create:", err)
@@ -222,7 +243,22 @@ func run(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stderr, "create:", err)
 			return 2
 		}
-		if err := os.WriteFile(*out, append(data, '\n'), 0o644); err != nil {
+		wf, err := os.OpenFile(*out, os.O_WRONLY|os.O_CREATE|os.O_TRUNC|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0o644)
+		if err != nil {
+			fmt.Fprintln(stderr, "create:", err)
+			return 2
+		}
+		if winfo, err := wf.Stat(); err != nil || !winfo.Mode().IsRegular() {
+			wf.Close()
+			fmt.Fprintf(stderr, "create: -out %s is not a regular file; refusing to write through a link or special file\n", *out)
+			return 2
+		}
+		if _, err := wf.Write(append(data, '\n')); err != nil {
+			wf.Close()
+			fmt.Fprintln(stderr, "create:", err)
+			return 2
+		}
+		if err := wf.Close(); err != nil {
 			fmt.Fprintln(stderr, "create:", err)
 			return 2
 		}

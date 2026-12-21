@@ -5,7 +5,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 )
 
 const testSHA = "66c6ff7408ee0bf58b073b622e39152cd67a20e1"
@@ -275,5 +277,77 @@ func TestCreateRefusesOutOverwritingBoundFile(t *testing.T) {
 	stderr.Reset()
 	if code := run([]string{"verify", "-manifest", man, "-dir", dir, "-sha", testSHA}, &stdout, &stderr); code != 0 {
 		t.Fatalf("verify after distinct -out exit %d stderr %s", code, stderr.String())
+	}
+}
+
+// deplink732: depout729 refuses -out only when it SameFile-
+// matches a bound file, but the manifest write was a bare
+// os.WriteFile, which follows symlinks: a -out link to a
+// non-bound file truncated that file and replaced it with
+// manifest JSON, a dangling link created its target outside
+// the intended path (no regular manifest at -out), and a FIFO
+// -out blocked the write open. Create must refuse non-regular
+// -out (exit 2, target byte-identical, nothing created); a new
+// or existing regular -out still creates/overwrites+verifies.
+func TestCreateRefusesNonRegularOut(t *testing.T) {
+	dir := t.TempDir()
+	d := writeFile(t, dir, "oriond.prev-"+testSHA, "daemon-bytes")
+	c := writeFile(t, dir, "orion.prev-"+testSHA, "cli-bytes")
+
+	victim := writeFile(t, dir, "victim.txt", "victim-bytes")
+	link := filepath.Join(dir, "PREV.manifest")
+	if err := os.Symlink(victim, link); err != nil {
+		t.Fatal(err)
+	}
+	danglingTarget := filepath.Join(dir, "elsewhere.manifest")
+	dangling := filepath.Join(dir, "PREV2.manifest")
+	if err := os.Symlink(danglingTarget, dangling); err != nil {
+		t.Fatal(err)
+	}
+	fifo := filepath.Join(dir, "PREV3.manifest")
+	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	for name, out := range map[string]string{
+		"symlink to non-bound": link,
+		"dangling symlink":     dangling,
+		"fifo":                 fifo,
+	} {
+		done := make(chan int, 1)
+		go func(out string) {
+			var stdout, stderr bytes.Buffer
+			done <- run([]string{"create", "-sha", testSHA, "-out", out, d, c}, &stdout, &stderr)
+		}(out)
+		select {
+		case code := <-done:
+			if code != 2 {
+				t.Errorf("%s: create exit %d, want 2", name, code)
+			}
+		case <-time.After(5 * time.Second):
+			t.Errorf("%s: create blocked on non-regular -out", name)
+		}
+	}
+	if got, err := os.ReadFile(victim); err != nil || string(got) != "victim-bytes" {
+		t.Errorf("victim = %q err %v, want untouched", got, err)
+	}
+	if _, err := os.Lstat(danglingTarget); !os.IsNotExist(err) {
+		t.Errorf("dangling target created (err %v), want absent", err)
+	}
+	for path, want := range map[string]string{d: "daemon-bytes", c: "cli-bytes"} {
+		if got, err := os.ReadFile(path); err != nil || string(got) != want {
+			t.Errorf("bound file %s = %q err %v, want %q untouched", path, got, err, want)
+		}
+	}
+	// Existing regular -out still overwrites and verifies.
+	man := writeFile(t, dir, "PREV4.manifest", "stale")
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"create", "-sha", testSHA, "-out", man, d, c}, &stdout, &stderr); code != 0 {
+		t.Fatalf("regular -out create exit %d stderr %s", code, stderr.String())
+	}
+	stdout.Reset()
+	stderr.Reset()
+	if code := run([]string{"verify", "-manifest", man, "-dir", dir, "-sha", testSHA}, &stdout, &stderr); code != 0 {
+		t.Fatalf("verify after regular -out exit %d stderr %s", code, stderr.String())
 	}
 }
