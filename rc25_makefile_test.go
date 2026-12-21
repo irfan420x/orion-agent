@@ -2397,3 +2397,86 @@ func TestMakefileDateGuardRangeValid(t *testing.T) {
 		}
 	}
 }
+
+// P0 (maketagver819, makeldprov812 residual): Makefile
+// TAG_VERSION/RELEASE_TAG captures were unvalidated (install.sh
+// shape-guards its TAG_VERSION since instldprov813), so a wrapper
+// git exiting 0 with describe=not-a-version published
+// `orion not-a-version` and baked -X version.Version=not-a-version
+// into build ldflags, green; check-version compared the binary
+// against the same unvalidated RELEASE_VERSION. Both captures now
+// exact-shape-or-empty (TAG_VERSION release shape, RELEASE_TAG
+// v+shape, single-line pinned), genuine tag byte-identical.
+// Residual: shape-valid forged tag, explicit override.
+func TestMakefileTagVersionGuardExactShape(t *testing.T) {
+	repoRoot := installTestRepoRoot(t)
+	raw, err := os.ReadFile(filepath.Join(repoRoot, "Makefile"))
+	if err != nil {
+		t.Fatalf("read Makefile: %v", err)
+	}
+	for _, tc := range []struct {
+		name        string
+		describe    string
+		wantVersion string
+	}{
+		{"junk tag", "echo not-a-version", "0.2.0-rc25"},
+		{"partial tag", "echo v1.2", "0.2.0-rc25"},
+		{"tag with space", "echo 'v0.2.0-rc25 extra'", "0.2.0-rc25"},
+		{"multiline tag", "printf 'v9.9.9-rc1\\njunk\\n'", "0.2.0-rc25"},
+		{"empty tag", "exit 0", "0.2.0-rc25"},
+		{"describe fails", "exit 1", "0.2.0-rc25"},
+		{"genuine tag", "echo v9.9.9-rc1", "9.9.9-rc1"},
+		{"genuine plain tag", "echo v1.2.3", "1.2.3"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			makefile := filepath.Join(dir, "Makefile")
+			if err := os.WriteFile(makefile, raw, 0o644); err != nil {
+				t.Fatalf("copy Makefile: %v", err)
+			}
+			if err := os.MkdirAll(filepath.Join(dir, "internal", "version"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "internal", "version", "version.go"), []byte("package version\n\nvar Version = \"0.2.0-rc25\"\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			gitStub := "#!/bin/sh\ncase \"$1\" in\ndescribe) " + tc.describe + " ;;\nrev-parse) echo d85f458a ;;\n*) exit 1 ;;\nesac\nexit 0\n"
+			if err := os.WriteFile(filepath.Join(dir, "git"), []byte(gitStub), 0o755); err != nil {
+				t.Fatalf("write stub git: %v", err)
+			}
+			cmd := exec.Command("make", "-f", makefile, "version")
+			cmd.Dir = dir
+			cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"))
+			out, runErr := cmd.CombinedOutput()
+			if runErr != nil {
+				t.Fatalf("make version failed (%v):\n%s", runErr, out)
+			}
+			if want := "orion " + tc.wantVersion + " commit d85f458a built "; !strings.HasPrefix(string(out), want) {
+				t.Errorf("make version output %q lacks prefix %q, fake tag version published green (P0 maketagver819)", out, want)
+			}
+		})
+	}
+	// check-version must fail closed on a junk tag even when the
+	// binary prints the same junk (pre-fix both sides agreed).
+	t.Run("check-version junk tag", func(t *testing.T) {
+		dir := t.TempDir()
+		makefile := filepath.Join(dir, "Makefile")
+		if err := os.WriteFile(makefile, raw, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		gitStub := "#!/bin/sh\ncase \"$1\" in\ndescribe) echo not-a-version ;;\nrev-parse) echo d85f458a ;;\n*) exit 1 ;;\nesac\nexit 0\n"
+		if err := os.WriteFile(filepath.Join(dir, "git"), []byte(gitStub), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "orion"), []byte("#!/bin/sh\necho 'orion not-a-version'\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command("make", "-f", makefile, "CHECK_BIN="+filepath.Join(dir, "orion"), "check-version")
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"))
+		out, runErr := cmd.CombinedOutput()
+		if runErr == nil {
+			t.Errorf("make check-version exit 0 on junk tag with matching junk binary, want fail-closed (P0 maketagver819):\n%s", out)
+		}
+	})
+}

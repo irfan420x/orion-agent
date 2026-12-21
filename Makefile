@@ -155,7 +155,21 @@ DATE := $(shell d=$$(date -u +%Y-%m-%dT%H:%M:%SZ 2>/dev/null); if [ "$${#d}" = 2
 # (the release this tree is working towards) — never "dev" and never
 # a stale tag. See F-A6-P2-16: Version used to be a const stuck at
 # rc9 while the tag was rc10, because ldflags cannot override a const.
-TAG_VERSION := $(shell git describe --tags --exact-match 2>/dev/null | sed -E 's/^v//')
+# P0 (maketagver819, makeldprov812 residual; install.sh mirror
+# instldprov813): TAG_VERSION/RELEASE_TAG captures were
+# unvalidated, so a wrapper git exiting 0 with
+# describe=not-a-version published `orion not-a-version`, baked
+# -X version.Version=not-a-version into build ldflags, and
+# check-version compared against the same unvalidated
+# RELEASE_VERSION — all green. TAG_VERSION is now the exact
+# release shape or empty (no -X, source default), RELEASE_TAG
+# exact v+shape or empty (check-version/check-changelog fail
+# closed); grep -c pins single-line so a multiline
+# first-line-valid value cannot slip the grep anchor. Genuine
+# v0.2.0-rc25 byte-identical. Residual: shape-valid forged
+# tag, explicit TAG_VERSION=/RELEASE_TAG= override.
+# rc25_makefile_test.go guards both captures.
+TAG_VERSION := $(shell t=$$(git describe --tags --exact-match 2>/dev/null | sed -E 's/^v//'); if [ "$$(printf '%s' "$$t" | grep -c .)" = 1 ] && printf '%s' "$$t" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$$' 2>/dev/null; then echo "$$t"; fi)
 VERSION_DEFAULT := $(shell grep -E '^var Version' internal/version/version.go | sed -E 's/.*"([^"]+)".*/\1/')
 EFFECTIVE_VERSION := $(if $(TAG_VERSION),$(TAG_VERSION),$(VERSION_DEFAULT))
 LDFLAGS := -X $(VERSION_PKG).Commit=$(COMMIT) -X $(VERSION_PKG).BuildDate=$(DATE) $(if $(TAG_VERSION),-X $(VERSION_PKG).Version=$(TAG_VERSION))
@@ -204,7 +218,7 @@ endif
 # check-version runs against (default: the freshly built
 # ./bin/orion); it exists so the check can be proven to fail on a
 # deliberately mismatched binary.
-RELEASE_TAG := $(shell git describe --tags --exact-match 2>/dev/null)
+RELEASE_TAG := $(shell t=$$(git describe --tags --exact-match 2>/dev/null); if [ "$$(printf '%s' "$$t" | grep -c .)" = 1 ] && printf '%s' "$$t" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$$' 2>/dev/null; then echo "$$t"; fi)
 RELEASE_VERSION := $(RELEASE_TAG:v%=%)
 CHECK_BIN ?= $(BIN_DIR)/orion
 
