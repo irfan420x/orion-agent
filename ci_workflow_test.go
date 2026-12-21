@@ -177,6 +177,15 @@
 // `overwrite: true` (no failure when absent, so first runs are
 // unchanged); a generic guard requires exactly six upload
 // steps each carrying it, like the cicred727 checkout guard.
+// P0 (cifence734): the format/vet/build/vuln inventories and
+// the test/race render-failure fallbacks embedded raw gate
+// logs between fixed ``` fences; the log is repo-controlled
+// text, so one ``` line in it closed the fence and forged
+// markdown (up to a fake heading/exit-status) in the
+// SHA-bound summary and retained artifact. Logs now render
+// as indented code blocks no log line can terminate; a
+// generic guard bars any fixed-fence embed and requires
+// exactly the six indented renders.
 package orion_test
 
 import (
@@ -237,9 +246,7 @@ func TestCIWorkflow(t *testing.T) {
 			"            echo \"- checked (UTC): $(date -u +%Y-%m-%dT%H:%M:%SZ)\"\n" +
 			"            echo \"- exit status: $status\"\n" +
 			"            echo\n" +
-			"            echo '```'\n" +
-			"            cat format.log\n" +
-			"            echo '```'\n" +
+			"            sed 's/^/    /' format.log\n" +
 			"          } > format-inventory.md\n" +
 			"          cat format-inventory.md\n" +
 			"          cat format-inventory.md >> \"$GITHUB_STEP_SUMMARY\"\n" +
@@ -273,9 +280,7 @@ func TestCIWorkflow(t *testing.T) {
 			"              echo\n" +
 			"              echo \"testinventory produced no inventory; this result is unclassified (ciinvfail714). Inventory error:\"\n" +
 			"              echo\n" +
-			"              echo '```'\n" +
-			"              cat test-inventory.err\n" +
-			"              echo '```'\n" +
+			"              sed 's/^/    /' test-inventory.err\n" +
 			"            } > test-inventory.md\n" +
 			"          fi\n" +
 			"          cat test-inventory.md\n" +
@@ -319,9 +324,7 @@ func TestCIWorkflow(t *testing.T) {
 			"            echo \"- checked (UTC): $(date -u +%Y-%m-%dT%H:%M:%SZ)\"\n" +
 			"            echo \"- exit status: $status\"\n" +
 			"            echo\n" +
-			"            echo '```'\n" +
-			"            cat vet.log\n" +
-			"            echo '```'\n" +
+			"            sed 's/^/    /' vet.log\n" +
 			"          } > vet-inventory.md\n" +
 			"          cat vet-inventory.md\n" +
 			"          cat vet-inventory.md >> \"$GITHUB_STEP_SUMMARY\"\n" +
@@ -360,9 +363,7 @@ func TestCIWorkflow(t *testing.T) {
 			"            echo \"- checked (UTC): $(date -u +%Y-%m-%dT%H:%M:%SZ)\"\n" +
 			"            echo \"- exit status: $status\"\n" +
 			"            echo\n" +
-			"            echo '```'\n" +
-			"            cat build.log\n" +
-			"            echo '```'\n" +
+			"            sed 's/^/    /' build.log\n" +
 			"          } > build-inventory.md\n" +
 			"          cat build-inventory.md\n" +
 			"          cat build-inventory.md >> \"$GITHUB_STEP_SUMMARY\"\n" +
@@ -409,9 +410,7 @@ func TestCIWorkflow(t *testing.T) {
 			"              echo\n" +
 			"              echo \"testinventory produced no inventory; this result is unclassified (ciinvfail714). Inventory error:\"\n" +
 			"              echo\n" +
-			"              echo '```'\n" +
-			"              cat race-inventory.err\n" +
-			"              echo '```'\n" +
+			"              sed 's/^/    /' race-inventory.err\n" +
 			"            } > race-inventory.md\n" +
 			"          fi\n" +
 			"          cat race-inventory.md\n" +
@@ -462,9 +461,7 @@ func TestCIWorkflow(t *testing.T) {
 			"            echo \"- scanned (UTC): $(date -u +%Y-%m-%dT%H:%M:%SZ)\"\n" +
 			"            echo \"- exit status: $status\"\n" +
 			"            echo\n" +
-			"            echo '```'\n" +
-			"            cat vuln-install.log vuln-scan.log\n" +
-			"            echo '```'\n" +
+			"            sed 's/^/    /' vuln-install.log vuln-scan.log\n" +
 			"          } > vuln-inventory.md\n" +
 			"          cat vuln-inventory.md\n" +
 			"          cat vuln-inventory.md >> \"$GITHUB_STEP_SUMMARY\"\n" +
@@ -613,6 +610,30 @@ func TestCIWorkflow(t *testing.T) {
 	}
 	if uploadCount != 6 || overwriteCount != 6 {
 		t.Errorf("ci.yml has %d upload-artifact steps and %d overwrite: true lines, want exactly 6 each (one per P0.1 job) (P0 cireup731)", uploadCount, overwriteCount)
+	}
+
+	// P0 (cifence734): no inventory may embed a raw gate log
+	// between fixed ``` fences. The log is repo-controlled
+	// text (gofmt lists paths, vet/build/govulncheck quote
+	// paths and identifiers, the render-failure fallback
+	// embeds testinventory stderr): one ``` line in it closes
+	// the fence and the rest renders as live markdown in the
+	// SHA-bound job summary and retained artifact, up to a
+	// forged inventory heading/exit-status. Logs render as
+	// indented code blocks (sed prefix), which no log line
+	// can terminate. Generic like the cicred727 guard: a new
+	// inventory step with a fixed fence fails here.
+	indentCount := 0
+	for _, line := range ciLines {
+		if strings.Contains(line, "echo '```'") {
+			t.Errorf("ci.yml line %q embeds a raw log behind a fixed fence: a ``` line in the log breaks out and forges markdown in the SHA-bound inventory (P0 cifence734)", line)
+		}
+		if strings.Contains(line, "sed 's/^/    /'") {
+			indentCount++
+		}
+	}
+	if indentCount != 6 {
+		t.Errorf("ci.yml has %d indented-log inventory renders, want exactly 6 (format/vet/build/vuln logs + test/race fallback error text) (P0 cifence734)", indentCount)
 	}
 
 	// P0-01 (cisplit694) + P0 (ciracevuln702, civetsplit708):

@@ -151,6 +151,19 @@
 # exists, so first runs are unchanged and a re-run retains the
 # current attempt's inventory. ci_workflow_test.go guards
 # every upload step.
+# P0 (cifence734): the format/vet/build/vuln inventories and
+# the test/race render-failure fallbacks embedded their raw
+# gate log between fixed ``` fences. The log is
+# repo-controlled text (gofmt lists paths; vet/build/
+# govulncheck quote paths and identifiers; the fallback
+# embeds testinventory stderr), so one ``` line in it closed
+# the fence and the rest rendered as live markdown in the
+# SHA-bound job summary and retained artifact — up to a
+# forged inventory heading/exit-status below the real one.
+# Logs now render as indented code blocks (sed prefix),
+# which no log line can terminate. Gate commands, statuses,
+# provenance, publishing and exit semantics unchanged.
+# ci_workflow_test.go guards every inventory render.
 name: CI
 
 on:
@@ -192,9 +205,7 @@ jobs:
             echo "- checked (UTC): $(date -u +%Y-%m-%dT%H:%M:%SZ)"
             echo "- exit status: $status"
             echo
-            echo '```'
-            cat format.log
-            echo '```'
+            sed 's/^/    /' format.log
           } > format-inventory.md
           cat format-inventory.md
           cat format-inventory.md >> "$GITHUB_STEP_SUMMARY"
@@ -232,9 +243,7 @@ jobs:
             echo "- checked (UTC): $(date -u +%Y-%m-%dT%H:%M:%SZ)"
             echo "- exit status: $status"
             echo
-            echo '```'
-            cat vet.log
-            echo '```'
+            sed 's/^/    /' vet.log
           } > vet-inventory.md
           cat vet-inventory.md
           cat vet-inventory.md >> "$GITHUB_STEP_SUMMARY"
@@ -272,9 +281,7 @@ jobs:
             echo "- checked (UTC): $(date -u +%Y-%m-%dT%H:%M:%SZ)"
             echo "- exit status: $status"
             echo
-            echo '```'
-            cat build.log
-            echo '```'
+            sed 's/^/    /' build.log
           } > build-inventory.md
           cat build-inventory.md
           cat build-inventory.md >> "$GITHUB_STEP_SUMMARY"
@@ -318,9 +325,7 @@ jobs:
               echo
               echo "testinventory produced no inventory; this result is unclassified (ciinvfail714). Inventory error:"
               echo
-              echo '```'
-              cat test-inventory.err
-              echo '```'
+              sed 's/^/    /' test-inventory.err
             } > test-inventory.md
           fi
           cat test-inventory.md
@@ -370,9 +375,7 @@ jobs:
               echo
               echo "testinventory produced no inventory; this result is unclassified (ciinvfail714). Inventory error:"
               echo
-              echo '```'
-              cat race-inventory.err
-              echo '```'
+              sed 's/^/    /' race-inventory.err
             } > race-inventory.md
           fi
           cat race-inventory.md
@@ -422,9 +425,7 @@ jobs:
             echo "- scanned (UTC): $(date -u +%Y-%m-%dT%H:%M:%SZ)"
             echo "- exit status: $status"
             echo
-            echo '```'
-            cat vuln-install.log vuln-scan.log
-            echo '```'
+            sed 's/^/    /' vuln-install.log vuln-scan.log
           } > vuln-inventory.md
           cat vuln-inventory.md
           cat vuln-inventory.md >> "$GITHUB_STEP_SUMMARY"
