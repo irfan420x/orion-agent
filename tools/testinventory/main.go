@@ -586,8 +586,17 @@ func eventKeyProblem(line string) string {
 // (category Cf — U+200B ZERO WIDTH SPACE, U+FEFF, U+00AD;
 // none is unicode.IsSpace, so the invtestws765 guard counted
 // "Test\u200bGhost" as a real pass) and control runes (Cc).
+// Combining marks (Mn/Me, invcomb806) are the same shape one
+// class over: U+0301, U+034F COMBINING GRAPHEME JOINER and
+// U+FE0F variation selector render attached or not at all,
+// and Go identifiers (letters/digits/underscore) and import
+// paths admit neither, so "example.com/a\u0301" and
+// "TestGo\u034fst" counted ghost passes green. A subtest
+// segment with visible letters plus a combining mark stays
+// ordinary naming: ghostTestName only refuses a segment
+// with no visible rune at all.
 func invisibleRune(r rune) bool {
-	return unicode.IsSpace(r) || unicode.In(r, unicode.Cf, unicode.Cc)
+	return unicode.IsSpace(r) || unicode.In(r, unicode.Cf, unicode.Cc, unicode.Mn, unicode.Me)
 }
 
 // hasLetterOrDigit reports whether s contains a unicode
