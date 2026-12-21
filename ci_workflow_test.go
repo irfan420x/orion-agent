@@ -1401,3 +1401,73 @@ func TestCIDateGuardCalendarValid(t *testing.T) {
 		}
 	}
 }
+
+// P0 (citarget842, maketarget840/insttarget841 ci.yml
+// mirror): Makefile and install.sh pin GOOS/GOARCH, but
+// ci.yml pinned neither (only env block: race
+// CGO_ENABLED). Probe on main a0c7578f (real go1.27.4):
+// a broken linux/amd64-tagged file is red native
+// (build/vet exit 1) yet GOARCH=arm64 / GOOS=darwin
+// build and GOARCH=arm64 vet exit 0 green (tagged file
+// excluded); cross go test is red/by-design (exec format
+// error). On the real tree GOOS=darwin/windows swaps
+// internal/tools spawnlimit_linux.go (real prlimit leg)
+// for the spawnlimit_other.go stub, so CI would certify
+// the stub and never compile the Linux leg. Empty
+// GOOS/GOARCH (the Makefile/install pin) does NOT
+// override a hostile GOENV file and ci.yml does not pin
+// GOENV=off, so the workflow pins explicit linux/amd64
+// (pinned ubuntu-24.04 x64 runner; fail-closed if the
+// runner arch changes). Residual: ci.yml GOFLAGS/GOENV/
+// GOTOOLCHAIN/GOWORK mirrors; direct cross-compile
+// outside CI (operator seam).
+func TestCIGoosGoarchNeverFalseGreen(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("CI run steps are bash on ubuntu-24.04")
+	}
+	repoRoot := installTestRepoRoot(t)
+	raw, err := os.ReadFile(filepath.Join(repoRoot, ".github", "workflows", "ci.yml"))
+	if err != nil {
+		t.Fatalf("read ci.yml: %v", err)
+	}
+	text := string(raw)
+
+	t.Run("workflow env pins native target", func(t *testing.T) {
+		block := "permissions:\n  contents: read\n\nenv:\n  GOOS: linux\n  GOARCH: amd64\n\njobs:\n"
+		if !strings.Contains(text, block) {
+			t.Errorf("ci.yml is missing the exact workflow-level env pin block %q: GOOS/GOARCH must be pinned linux/amd64 for every job (P0 citarget842)", block)
+		}
+	})
+
+	t.Run("no override seam", func(t *testing.T) {
+		for _, line := range strings.Split(text, "\n") {
+			trimmed := strings.TrimSpace(line)
+			if strings.HasPrefix(trimmed, "#") {
+				continue
+			}
+			if strings.Contains(line, "GITHUB_ENV") {
+				t.Errorf("ci.yml line %q writes GITHUB_ENV: a later-step env write could override the workflow GOOS/GOARCH pin (P0 citarget842)", line)
+			}
+			if (strings.Contains(line, "GOOS") || strings.Contains(line, "GOARCH")) &&
+				line != "  GOOS: linux" && line != "  GOARCH: amd64" {
+				t.Errorf("ci.yml non-comment line %q mentions GOOS/GOARCH outside the workflow pin: job/step env or a run-script assignment would override it (P0 citarget842)", line)
+			}
+		}
+	})
+
+	t.Run("pin overrides hostile GOENV file", func(t *testing.T) {
+		goenv := filepath.Join(t.TempDir(), "goenv")
+		if err := os.WriteFile(goenv, []byte("GOOS=darwin\nGOARCH=arm64\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command("go", "env", "GOOS", "GOARCH")
+		cmd.Env = append(os.Environ(), "GOENV="+goenv, "GOOS=linux", "GOARCH=amd64")
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatalf("go env with pin: %v", err)
+		}
+		if got := strings.TrimSpace(string(out)); got != "linux\namd64" {
+			t.Errorf("go env GOOS/GOARCH = %q, want linux/amd64: explicit pin must override a hostile GOENV file (P0 citarget842)", got)
+		}
+	})
+}

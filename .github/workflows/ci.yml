@@ -363,6 +363,24 @@
 # carry range-valid only -- named follow-up legs.
 # ci_workflow_test.go guards every block and executes
 # each guard line.
+# P0 (citarget842, maketarget840/insttarget841 mirror):
+# Makefile and install.sh pin GOOS/GOARCH, but this
+# workflow pinned neither (only env block: race
+# CGO_ENABLED), so an env GOOS/GOARCH reshaped every go
+# gate to a foreign target. Probe on main a0c7578f: a
+# broken linux/amd64-tagged file is red native yet
+# GOARCH=arm64 / GOOS=darwin build and vet pass green
+# (tagged file excluded; cross test red/by-design, exec
+# format error); on this tree GOOS=darwin/windows swaps
+# internal/tools spawnlimit_linux.go (real prlimit leg)
+# for the spawnlimit_other.go stub, certifying the stub.
+# Empty GOOS/GOARCH does not override a GOENV file and
+# GOENV is not pinned here, so the workflow-level env
+# pins explicit linux/amd64 (pinned ubuntu-24.04 x64
+# runner; fail-closed if the runner arch changes).
+# Residual: GOFLAGS/GOENV/GOTOOLCHAIN/GOWORK mirrors.
+# ci_workflow_test.go guards the pin and its override
+# seams (job/step env, run-script assignment, GITHUB_ENV).
 name: CI
 
 on:
@@ -371,6 +389,10 @@ on:
 
 permissions:
   contents: read
+
+env:
+  GOOS: linux
+  GOARCH: amd64
 
 jobs:
   format:
