@@ -232,8 +232,9 @@ check-readme-counts:
 	grep -o '[0-9][0-9]*/[0-9][0-9]* packages, [0-9][0-9,]* tests total ([0-9][0-9,]* passing, [0-9][0-9,]* failing, [0-9][0-9,]* skipped in the reference environment)' README.md | awk '{gsub(/,/,""); gsub(/[^0-9]+/," "); print $$3, $$5, $$1, $$2}' > "$$tmp/readme-counts.txt"; \
 	grep -o '[0-9][0-9]*/[0-9][0-9]* packages, [0-9][0-9,]* tests total ([0-9][0-9,]* passing, [0-9][0-9,]* failing, [0-9][0-9,]* skipped in the reference environment)' docs/quick-start.md | awk '{gsub(/,/,""); gsub(/[^0-9]+/," "); print $$3, $$5, $$1, $$2}' > "$$tmp/quick-counts.txt"; \
 	nb=$$(grep -c . "$$tmp/banner-counts.txt" || true); nr=$$(grep -c . "$$tmp/readme-counts.txt" || true); nq=$$(grep -c . "$$tmp/quick-counts.txt" || true); \
-	cat "$$tmp/banner-counts.txt" "$$tmp/readme-counts.txt" "$$tmp/quick-counts.txt" > "$$tmp/doc-counts.txt"; \
-	ok=1; n=0; \
+	ok=1; \
+	cat "$$tmp/banner-counts.txt" "$$tmp/readme-counts.txt" "$$tmp/quick-counts.txt" > "$$tmp/doc-counts.txt" || ok=0; \
+	n=0; \
 	while read -r rtotal rfail rgreen rpkgs; do \
 		n=$$((n + 1)); \
 		if [ "$$rtotal" != "$$total" ] || [ "$$rfail" != "$$fail" ] || [ "$$rgreen" != "$$green" ] || [ "$$rpkgs" != "$$pkgs" ]; then \
@@ -314,6 +315,19 @@ install:
 # inv_status, gate status wins when red), mirroring cipub743.
 # Gate commands, inventory content/names unchanged.
 # rc25_makefile_test.go guards every inventory write.
+# P0 (makecat754, makeinvpub746 sibling residual): the seven
+# inventory PRINTS (cat *-inventory.md in test, ci x4, race,
+# vulncheck) still discarded their status, so a green gate
+# whose print failed (stdout ENOSPC/broken pipe under
+# `make ci > log`, unreadable evidence) exited 0 / printed
+# PASS with the SHA-bound evidence never shown. Prints now
+# fold into the same status the writes fold into.
+# check-readme-counts likewise discarded its doc-counts cat:
+# a failed cat left zero statements checked yet PASSed
+# (nb/nr/nq count the source files, not the cat result);
+# ok is initialised before the cat and folds its failure.
+# Gate commands, inventory content/names unchanged.
+# rc25_makefile_test.go guards every inventory print.
 test:
 	@set +e; \
 	env -u DISPLAY -u WAYLAND_DISPLAY TMPDIR=/tmp $(GO) test -timeout 20m -shuffle=on -count=1 -json ./... > test-events.json; \
@@ -335,7 +349,7 @@ test:
 	sed 's/^/    /' test-inventory.err; \
 	} > test-inventory.md || inv_status=1; \
 	fi; \
-	cat test-inventory.md; \
+	cat test-inventory.md || inv_status=1; \
 	if [ $$status -ne 0 ]; then exit $$status; fi; \
 	exit $$inv_status
 
@@ -416,7 +430,7 @@ ci: tmp-preflight
 	echo; \
 	sed 's/^/    /' format.log; \
 	} > format-inventory.md || status=1; \
-	cat format-inventory.md; \
+	cat format-inventory.md || status=1; \
 	if [ $$fstatus -ne 0 ]; then status=1; fi; \
 	echo "== vet"; \
 	$(GO) vet ./... > vet.log 2>&1; \
@@ -431,7 +445,7 @@ ci: tmp-preflight
 	echo; \
 	sed 's/^/    /' vet.log; \
 	} > vet-inventory.md || status=1; \
-	cat vet-inventory.md; \
+	cat vet-inventory.md || status=1; \
 	if [ $$vstatus -ne 0 ]; then status=1; fi; \
 	echo "== build"; \
 	$(GO) build ./... > build.log 2>&1; \
@@ -446,7 +460,7 @@ ci: tmp-preflight
 	echo; \
 	sed 's/^/    /' build.log; \
 	} > build-inventory.md || status=1; \
-	cat build-inventory.md; \
+	cat build-inventory.md || status=1; \
 	if [ $$bstatus -ne 0 ]; then status=1; fi; \
 	echo "== test"; \
 	env -u DISPLAY -u WAYLAND_DISPLAY TMPDIR=/tmp $(GO) test -timeout 20m -shuffle=on -count=1 -json ./... > test-events.json; \
@@ -468,7 +482,7 @@ ci: tmp-preflight
 	sed 's/^/    /' test-inventory.err; \
 	} > test-inventory.md || status=1; \
 	fi; \
-	cat test-inventory.md; \
+	cat test-inventory.md || status=1; \
 	if [ $$tstatus -ne 0 ] || [ $$inv_status -ne 0 ]; then status=1; fi; \
 	if [ $$status -ne 0 ]; then echo "make ci: FAIL — one or more gates failed (every gate ran; see above)"; exit 1; fi; \
 	echo "make ci: PASS — gofmt, vet, build, test"
@@ -512,7 +526,7 @@ race:
 	sed 's/^/    /' race-inventory.err; \
 	} > race-inventory.md || inv_status=1; \
 	fi; \
-	cat race-inventory.md; \
+	cat race-inventory.md || inv_status=1; \
 	if [ $$status -ne 0 ]; then exit $$status; fi; \
 	exit $$inv_status
 
@@ -543,7 +557,7 @@ vulncheck:
 	echo; \
 	sed 's/^/    /' vuln-scan.log; \
 	} > vuln-inventory.md || inv_status=1; \
-	cat vuln-inventory.md; \
+	cat vuln-inventory.md || inv_status=1; \
 	if [ $$status -ne 0 ]; then exit $$status; fi; \
 	exit $$inv_status
 

@@ -183,7 +183,7 @@ func TestMakefileCIParity(t *testing.T) {
 		"\techo \"- toolchain: $$($(GO) version)\"; \\",
 		"\techo \"- exit status: $$status\"; \\",
 		"\t} > vuln-inventory.md || inv_status=1; \\",
-		"\tcat vuln-inventory.md; \\",
+		"\tcat vuln-inventory.md || inv_status=1; \\",
 		"\tif [ $$status -ne 0 ]; then exit $$status; fi; \\",
 	} {
 		if !lineSet[want] {
@@ -899,6 +899,107 @@ func TestMakefileInventoryWriteFailure(t *testing.T) {
 		out, code := makeTestRun(t, dir, makefile, "GO="+stubPath, tc.target)
 		if code == 0 {
 			t.Errorf("%s: make %s exit 0, want nonzero (green gates, failed inventory write, zero retained evidence) (P0 makeinvpub746):\n%s", tc.name, tc.target, out)
+		}
+		if tc.wantInOut != "" && !strings.Contains(out, tc.wantInOut) {
+			t.Errorf("%s: make %s output missing %q:\n%s", tc.name, tc.target, tc.wantInOut, out)
+		}
+	}
+}
+
+// TestMakefileInventoryPrintFailure pins P0 (makecat754, the
+// makeinvpub746 sibling residual): makeinvpub746 folded every
+// inventory block WRITE failure into the target status, but
+// the seven inventory PRINTS (cat *-inventory.md in test, ci
+// x4, race, vulncheck) still discarded their status, so a
+// green gate whose inventory print failed (stdout ENOSPC /
+// broken pipe under `make ci > log`, unreadable evidence)
+// exited 0 / printed PASS with the SHA-bound evidence never
+// shown. check-readme-counts likewise discarded its
+// `cat ... > doc-counts.txt` status: a failed cat leaves an
+// empty doc-counts, the compare loop checks zero statements,
+// nb/nr/nq (counted from the source files) still pass the
+// parse guard, and release-check PASSes unchecked. Every
+// print must fold into the same status the write folds into
+// (ci: status, gates still all run; test/race/vulncheck:
+// inv_status, gate status wins when red; doc-counts: ok).
+// Generic guard over exactly the seven inventory cats plus
+// the doc-counts cat, plus behavioural green-gate cases
+// through make ci and make vulncheck with a failing cat stub
+// first on PATH.
+func TestMakefileInventoryPrintFailure(t *testing.T) {
+	if _, err := exec.LookPath("gofmt"); err != nil {
+		t.Skip("gofmt not on PATH; make ci gofmt gate cannot run here")
+	}
+	repoRoot := installTestRepoRoot(t)
+	raw, err := os.ReadFile(filepath.Join(repoRoot, "Makefile"))
+	if err != nil {
+		t.Fatalf("read Makefile: %v", err)
+	}
+	catCount := 0
+	docCat := 0
+	for _, line := range strings.Split(string(raw), "\n") {
+		if strings.HasPrefix(line, "\tcat ") && strings.Contains(line, "-inventory.md") {
+			catCount++
+			if !strings.HasSuffix(line, "|| status=1; \\") && !strings.HasSuffix(line, "|| inv_status=1; \\") {
+				t.Errorf("Makefile inventory print %q discards its failure: green gates with a failed inventory print exit 0/PASS with the SHA-bound evidence never shown (P0 makecat754)", line)
+			}
+		}
+		if strings.Contains(line, "> \"$$tmp/doc-counts.txt\"") {
+			docCat++
+			if !strings.HasSuffix(line, "|| ok=0; \\") {
+				t.Errorf("Makefile doc-counts cat %q discards its failure: a failed cat leaves zero statements checked and release-check PASSes unchecked (P0 makecat754)", line)
+			}
+		}
+	}
+	if catCount != 7 {
+		t.Errorf("Makefile has %d inventory cat prints, want exactly 7 (test + ci format/vet/build/test + race + vulncheck) (P0 makecat754)", catCount)
+	}
+	if docCat != 1 {
+		t.Errorf("Makefile has %d doc-counts cat writes, want exactly 1 (P0 makecat754)", docCat)
+	}
+
+	for _, tc := range []struct {
+		name      string
+		target    string
+		wantInOut string
+	}{
+		{"ci green gates inventory print fails", "ci", "make ci: FAIL"},
+		{"vulncheck green scan inventory print fails", "vulncheck", ""},
+	} {
+		dir := t.TempDir()
+		makefile := filepath.Join(dir, "Makefile")
+		if err := os.WriteFile(makefile, raw, 0o644); err != nil {
+			t.Fatalf("%s: copy Makefile: %v", tc.name, err)
+		}
+		stub := "#!/bin/sh\n" +
+			"case \"$1\" in\n" +
+			"version) echo \"go version go1.27.4 linux/amd64\" ;;\n" +
+			"test) echo '{\"Action\":\"pass\",\"Package\":\"stub\"}' ;;\n" +
+			"run) echo \"# stub inventory\" ;;\n" +
+			"esac\n" +
+			"exit 0\n"
+		stubPath := filepath.Join(dir, "go-stub")
+		if err := os.WriteFile(stubPath, []byte(stub), 0o755); err != nil {
+			t.Fatalf("%s: write stub go: %v", tc.name, err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "cat"), []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+			t.Fatalf("%s: write stub cat: %v", tc.name, err)
+		}
+		cmd := exec.Command("make", "-f", makefile, "GO="+stubPath, tc.target)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"))
+		outBytes, runErr := cmd.CombinedOutput()
+		out := string(outBytes)
+		code := 0
+		if runErr != nil {
+			if exitErr, ok := runErr.(*exec.ExitError); ok {
+				code = exitErr.ExitCode()
+			} else {
+				t.Fatalf("%s: run make %s: %v", tc.name, tc.target, runErr)
+			}
+		}
+		if code == 0 {
+			t.Errorf("%s: make %s exit 0, want nonzero (green gates, failed inventory print, evidence never shown) (P0 makecat754):\n%s", tc.name, tc.target, out)
 		}
 		if tc.wantInOut != "" && !strings.Contains(out, tc.wantInOut) {
 			t.Errorf("%s: make %s output missing %q:\n%s", tc.name, tc.target, tc.wantInOut, out)
