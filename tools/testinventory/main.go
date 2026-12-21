@@ -32,6 +32,9 @@
 // names collapsed and markdown-escaped, never raw, so a
 // failing test cannot forge headings/HTML in the SHA-bound
 // inventory — the cifence734 fence-breakout class). The
+// events file itself is opened fail-closed (invread738:
+// non-regular path — symlink/FIFO/device — refused, never
+// followed or blocked on; the depread737 class). The
 // inventory is always printed before exiting so CI can
 // publish it either way.
 package main
@@ -46,6 +49,7 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+	"syscall"
 )
 
 // Header binds an inventory to the exact tree and toolchain that
@@ -472,6 +476,44 @@ func (inv Inventory) Render() string {
 	return b.String()
 }
 
+// openEvents opens the untrusted events file fail-closed
+// (invread738). A bare os.Open followed symlinks (a planted
+// green stream, or a foreign file whose first line leaks via
+// the render-failure fallback), blocked forever opening a
+// FIFO, and read devices — the test/race jobs execute repo
+// code in the workspace before the inventory step, so the
+// events path is repo-controllable at open time and the gate
+// hung or published forged SHA-bound counts instead of
+// refusing (exit 2, fallback inventory). Mirror depread737:
+// Lstat + regular check, O_NOFOLLOW|O_NONBLOCK open, SameFile
+// against the handle so a swap between check and open is
+// refused. No total-size cap: Parse streams with a 16 MiB
+// line cap, legit race streams are large, and the job
+// timeout bounds read time.
+func openEvents(path string) (*os.File, error) {
+	linfo, err := os.Lstat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !linfo.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s is not a regular file (mode %s); refusing to read events through a link or special file", path, linfo.Mode())
+	}
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	finfo, err := f.Stat()
+	if err != nil {
+		f.Close()
+		return nil, err
+	}
+	if !finfo.Mode().IsRegular() || !os.SameFile(linfo, finfo) {
+		f.Close()
+		return nil, fmt.Errorf("%s changed between check and open; refusing to read", path)
+	}
+	return f, nil
+}
+
 func main() {
 	sha := flag.String("sha", "", "full commit SHA the event stream was produced from (required)")
 	compiler := flag.String("compiler", runtime.Version(), "compiler that produced the stream")
@@ -480,7 +522,7 @@ func main() {
 
 	var in io.Reader = os.Stdin
 	if flag.NArg() == 1 {
-		f, err := os.Open(flag.Arg(0))
+		f, err := openEvents(flag.Arg(0))
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "testinventory:", err)
 			os.Exit(2)

@@ -1,8 +1,12 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 )
 
 // Synthetic `go test -json` stream: one passing package with a
@@ -563,5 +567,59 @@ func TestRenderEscapesRepoControlledText(t *testing.T) {
 	}
 	if !strings.Contains(out, "boom") || !strings.Contains(out, "Packages: 1 pass, 1 fail") {
 		t.Errorf("render lost the real signature/counts:\n%s", out)
+	}
+}
+
+// invread738: the events file is repo-controllable at open time
+// (test/race jobs execute repo code in the workspace before the
+// inventory step), so openEvents must refuse anything that is not
+// a regular file instead of following a symlink to a planted or
+// foreign stream or blocking forever on a FIFO — the depread737
+// class on the testinventory read side.
+func TestOpenEventsRefusesNonRegular(t *testing.T) {
+	dir := t.TempDir()
+	regular := filepath.Join(dir, "test-events.json")
+	if err := os.WriteFile(regular, []byte("{}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	f, err := openEvents(regular)
+	if err != nil {
+		t.Fatalf("openEvents(regular): %v", err)
+	}
+	f.Close()
+
+	link := filepath.Join(dir, "link-events.json")
+	if err := os.Symlink(regular, link); err != nil {
+		t.Fatal(err)
+	}
+	if f, err := openEvents(link); err == nil {
+		f.Close()
+		t.Errorf("openEvents(symlink) succeeded, want refusal (never follow a link to a planted/foreign stream)")
+	}
+
+	fifo := filepath.Join(dir, "fifo-events.json")
+	if err := syscall.Mkfifo(fifo, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		f, err := openEvents(fifo)
+		if err == nil {
+			f.Close()
+		}
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Errorf("openEvents(FIFO) succeeded, want refusal")
+		}
+	case <-time.After(5 * time.Second):
+		t.Errorf("openEvents(FIFO) blocked >5s, want immediate refusal (a FIFO hangs the job to timeout with no inventory)")
+	}
+
+	if f, err := openEvents(dir); err == nil {
+		f.Close()
+		t.Errorf("openEvents(directory) succeeded, want refusal")
 	}
 }
