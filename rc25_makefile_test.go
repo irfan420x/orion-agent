@@ -199,11 +199,15 @@ func TestMakefileCIParity(t *testing.T) {
 	// run also fails, matching CI). Without this a local
 	// reproduction of a red job is raw unclassified text and
 	// base-vs-candidate classification cannot be done locally.
+	// P0 (makeinvfail718): the render captures stderr too
+	// (test/race-inventory.err), mirroring ciinvfail714 — a
+	// testinventory exit 2 writes only to stderr, so stdout-only
+	// capture left an empty local inventory and lost the error.
 	for _, want := range []string{
 		"\tenv -u DISPLAY -u WAYLAND_DISPLAY TMPDIR=/tmp $(GO) test -timeout 20m -shuffle=on -count=1 -json ./... > test-events.json; \\",
-		"\t$(GO) run ./tools/testinventory -sha \"$$(git rev-parse HEAD)\" test-events.json > test-inventory.md; \\",
+		"\t$(GO) run ./tools/testinventory -sha \"$$(git rev-parse HEAD)\" test-events.json > test-inventory.md 2> test-inventory.err; \\",
 		"\tenv -u DISPLAY -u WAYLAND_DISPLAY TMPDIR=/tmp CGO_ENABLED=1 $(GO) test -race -count=1 -timeout 75m -json ./... > race-events.json; \\",
-		"\t$(GO) run ./tools/testinventory -sha \"$$(git rev-parse HEAD)\" race-events.json > race-inventory.md; \\",
+		"\t$(GO) run ./tools/testinventory -sha \"$$(git rev-parse HEAD)\" race-events.json > race-inventory.md 2> race-inventory.err; \\",
 	} {
 		if !lineSet[want] {
 			t.Errorf("Makefile is missing exact line %q (make test/race must mirror the CI SHA-bound inventory step) (P0 makeinv707)", want)
@@ -464,6 +468,100 @@ func TestMakefileCIGateInventories(t *testing.T) {
 		}
 		if !strings.Contains(out, "stub inventory") {
 			t.Errorf("%s: make ci did not print the SHA-bound test inventory (gates must stay independent):\n%s", tc.name, out)
+		}
+	}
+}
+
+// TestMakefileInventoryRenderFailure pins P0 (makeinvfail718):
+// ciinvfail714 fixed the CI test/race steps so a testinventory
+// render failure (exit 2, stderr only) no longer publishes an
+// EMPTY inventory with the inventory status masked on a red
+// suite; the local mirrors (make test, the make ci test leg,
+// make race) never got the same fix — stdout redirect only, no
+// stderr capture, no empty check, then cat of a blank file. On
+// a render failure the retained local inventory must be the
+// fallback SHA-bound inventory (commit, unknown outside a
+// checkout, never fabricated; toolchain; UTC time; suite/race
+// + inventory exit statuses; inventory error text; never raw
+// events), printed before exit. Exit semantics unchanged:
+// suite/race status wins, inventory status only on a green run
+// (make ci: any red gate fails the target). Behavioural:
+// scratch dir (not a git checkout), stub GO whose test leg
+// emits a raw-event marker and whose inventory render fails
+// stderr-only with exit 2, like testinventory.
+func TestMakefileInventoryRenderFailure(t *testing.T) {
+	if _, err := exec.LookPath("gofmt"); err != nil {
+		t.Skip("gofmt not on PATH; make ci gofmt gate cannot run here")
+	}
+	repoRoot := installTestRepoRoot(t)
+	raw, err := os.ReadFile(filepath.Join(repoRoot, "Makefile"))
+	if err != nil {
+		t.Fatalf("read Makefile: %v", err)
+	}
+	for _, tc := range []struct {
+		name      string
+		target    string
+		testExit  string
+		invName   string
+		errName   string
+		wantTitle string
+		wantLeg   string
+	}{
+		{"test red suite render fails", "test", "1", "test-inventory.md", "test-inventory.err", "# test failure inventory (render failed)", "- test exit status: 1"},
+		{"test green suite render fails", "test", "0", "test-inventory.md", "test-inventory.err", "# test failure inventory (render failed)", "- test exit status: 0"},
+		{"ci red suite render fails", "ci", "1", "test-inventory.md", "test-inventory.err", "# test failure inventory (render failed)", "- test exit status: 1"},
+		{"race red suite render fails", "race", "1", "race-inventory.md", "race-inventory.err", "# race failure inventory (render failed)", "- race exit status: 1"},
+	} {
+		dir := t.TempDir()
+		makefile := filepath.Join(dir, "Makefile")
+		if err := os.WriteFile(makefile, raw, 0o644); err != nil {
+			t.Fatalf("%s: copy Makefile: %v", tc.name, err)
+		}
+		stub := "#!/bin/sh\n" +
+			"case \"$1\" in\n" +
+			"version) echo \"go version go1.27.4 linux/amd64\" ;;\n" +
+			"test) echo '{\"Action\":\"fail\",\"Package\":\"stub\",\"Output\":\"raw-event-marker\"}'; exit " + tc.testExit + " ;;\n" +
+			"run) echo \"stub inventory render error\" >&2; exit 2 ;;\n" +
+			"esac\n" +
+			"exit 0\n"
+		stubPath := filepath.Join(dir, "go-stub")
+		if err := os.WriteFile(stubPath, []byte(stub), 0o755); err != nil {
+			t.Fatalf("%s: write stub go: %v", tc.name, err)
+		}
+		out, code := makeTestRun(t, dir, makefile, "GO="+stubPath, tc.target)
+		if code == 0 {
+			t.Errorf("%s: make %s exit 0, want nonzero (suite/inventory status must propagate):\n%s", tc.name, tc.target, out)
+		}
+		invRaw, err := os.ReadFile(filepath.Join(dir, tc.invName))
+		if err != nil {
+			t.Fatalf("%s: read %s: %v (make %s output:\n%s)", tc.name, tc.invName, err, tc.target, out)
+		}
+		inv := string(invRaw)
+		for _, want := range []string{
+			tc.wantTitle,
+			"- commit: unknown",
+			"- toolchain: go version go1.27.4 linux/amd64",
+			"- checked (UTC): ",
+			tc.wantLeg,
+			"- inventory exit status: 2",
+			"unclassified (makeinvfail718)",
+			"stub inventory render error",
+		} {
+			if !strings.Contains(inv, want) {
+				t.Errorf("%s: %s missing %q (empty inventory on render failure is the makeinvfail718 hole):\n%s", tc.name, tc.invName, want, inv)
+			}
+		}
+		if strings.Contains(inv, "raw-event-marker") {
+			t.Errorf("%s: %s leaks raw test events; fallback inventory must never carry them:\n%s", tc.name, tc.invName, inv)
+		}
+		if !strings.Contains(out, tc.wantTitle) {
+			t.Errorf("%s: make %s did not print the fallback inventory:\n%s", tc.name, tc.target, out)
+		}
+		errRaw, err := os.ReadFile(filepath.Join(dir, tc.errName))
+		if err != nil {
+			t.Errorf("%s: read %s: %v (inventory stderr must be captured)", tc.name, tc.errName, err)
+		} else if !strings.Contains(string(errRaw), "stub inventory render error") {
+			t.Errorf("%s: %s = %q, want the captured inventory error", tc.name, tc.errName, errRaw)
 		}
 	}
 }

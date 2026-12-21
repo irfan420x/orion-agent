@@ -263,12 +263,40 @@ install:
 # of a red job is therefore classified evidence, not raw text.
 # Trade-off: suite output appears as the inventory at the end,
 # not streamed live — same as the CI job.
+# P0 (makeinvfail718): mirror ciinvfail714 locally — a
+# testinventory render failure (exit 2, stderr only) used to
+# leave an EMPTY test/race inventory here, in the make ci test
+# leg and in make race, with the error lost and inv_status
+# masked on a red suite. All three legs now capture inventory
+# stderr (test/race-inventory.err) and, when the rendered
+# inventory is empty, write the fallback SHA-bound inventory
+# (commit, unknown outside a checkout, never fabricated;
+# toolchain; UTC time; suite/race + inventory exit statuses;
+# inventory error text; never raw events) before printing.
+# Exit semantics and gate commands/flags unchanged.
 test:
 	@set +e; \
 	env -u DISPLAY -u WAYLAND_DISPLAY TMPDIR=/tmp $(GO) test -timeout 20m -shuffle=on -count=1 -json ./... > test-events.json; \
 	status=$$?; \
-	$(GO) run ./tools/testinventory -sha "$$(git rev-parse HEAD)" test-events.json > test-inventory.md; \
+	$(GO) run ./tools/testinventory -sha "$$(git rev-parse HEAD)" test-events.json > test-inventory.md 2> test-inventory.err; \
 	inv_status=$$?; \
+	if [ ! -s test-inventory.md ]; then \
+	{ \
+	echo "# test failure inventory (render failed)"; \
+	echo; \
+	echo "- commit: $$(git rev-parse HEAD 2>/dev/null || echo unknown)"; \
+	echo "- toolchain: $$($(GO) version)"; \
+	echo "- checked (UTC): $$(date -u +%Y-%m-%dT%H:%M:%SZ)"; \
+	echo "- test exit status: $$status"; \
+	echo "- inventory exit status: $$inv_status"; \
+	echo; \
+	echo "testinventory produced no inventory; this result is unclassified (makeinvfail718). Inventory error:"; \
+	echo; \
+	echo '```'; \
+	cat test-inventory.err; \
+	echo '```'; \
+	} > test-inventory.md; \
+	fi; \
 	cat test-inventory.md; \
 	if [ $$status -ne 0 ]; then exit $$status; fi; \
 	exit $$inv_status
@@ -317,7 +345,8 @@ tmp-preflight:
 # stdout) passed the local gofmt gate green on an unparseable
 # tree — gofmt's own nonzero status now wins, else 1 when files
 # are listed, else 0, same semantics as the CI format job.
-# Gate commands unchanged.
+# Gate commands unchanged. The test leg's render-failure
+# fallback is makeinvfail718 (see make test above).
 ci: tmp-preflight
 	@status=0; \
 	echo "== gofmt"; \
@@ -375,8 +404,25 @@ ci: tmp-preflight
 	echo "== test"; \
 	env -u DISPLAY -u WAYLAND_DISPLAY TMPDIR=/tmp $(GO) test -timeout 20m -shuffle=on -count=1 -json ./... > test-events.json; \
 	tstatus=$$?; \
-	$(GO) run ./tools/testinventory -sha "$$(git rev-parse HEAD)" test-events.json > test-inventory.md; \
+	$(GO) run ./tools/testinventory -sha "$$(git rev-parse HEAD)" test-events.json > test-inventory.md 2> test-inventory.err; \
 	inv_status=$$?; \
+	if [ ! -s test-inventory.md ]; then \
+	{ \
+	echo "# test failure inventory (render failed)"; \
+	echo; \
+	echo "- commit: $$(git rev-parse HEAD 2>/dev/null || echo unknown)"; \
+	echo "- toolchain: $$($(GO) version)"; \
+	echo "- checked (UTC): $$(date -u +%Y-%m-%dT%H:%M:%SZ)"; \
+	echo "- test exit status: $$tstatus"; \
+	echo "- inventory exit status: $$inv_status"; \
+	echo; \
+	echo "testinventory produced no inventory; this result is unclassified (makeinvfail718). Inventory error:"; \
+	echo; \
+	echo '```'; \
+	cat test-inventory.err; \
+	echo '```'; \
+	} > test-inventory.md; \
+	fi; \
 	cat test-inventory.md; \
 	if [ $$tstatus -ne 0 ] || [ $$inv_status -ne 0 ]; then status=1; fi; \
 	if [ $$status -ne 0 ]; then echo "make ci: FAIL — one or more gates failed (every gate ran; see above)"; exit 1; fi; \
@@ -398,13 +444,31 @@ ci: tmp-preflight
 # P0 (makeinv707): race mirrors the CI race job's SHA-bound
 # inventory too (ciraceinv704), same shape as make test above:
 # -json instrumentation only, race-inventory.md bound to HEAD,
-# exit with the race status.
+# exit with the race status. Render-failure fallback:
+# makeinvfail718 (see make test above).
 race:
 	@set +e; \
 	env -u DISPLAY -u WAYLAND_DISPLAY TMPDIR=/tmp CGO_ENABLED=1 $(GO) test -race -count=1 -timeout 75m -json ./... > race-events.json; \
 	status=$$?; \
-	$(GO) run ./tools/testinventory -sha "$$(git rev-parse HEAD)" race-events.json > race-inventory.md; \
+	$(GO) run ./tools/testinventory -sha "$$(git rev-parse HEAD)" race-events.json > race-inventory.md 2> race-inventory.err; \
 	inv_status=$$?; \
+	if [ ! -s race-inventory.md ]; then \
+	{ \
+	echo "# race failure inventory (render failed)"; \
+	echo; \
+	echo "- commit: $$(git rev-parse HEAD 2>/dev/null || echo unknown)"; \
+	echo "- toolchain: $$($(GO) version)"; \
+	echo "- checked (UTC): $$(date -u +%Y-%m-%dT%H:%M:%SZ)"; \
+	echo "- race exit status: $$status"; \
+	echo "- inventory exit status: $$inv_status"; \
+	echo; \
+	echo "testinventory produced no inventory; this result is unclassified (makeinvfail718). Inventory error:"; \
+	echo; \
+	echo '```'; \
+	cat race-inventory.err; \
+	echo '```'; \
+	} > race-inventory.md; \
+	fi; \
 	cat race-inventory.md; \
 	if [ $$status -ne 0 ]; then exit $$status; fi; \
 	exit $$inv_status
