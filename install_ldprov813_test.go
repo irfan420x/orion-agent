@@ -797,3 +797,98 @@ func TestInstallGoflagsGoenvNeutralised(t *testing.T) {
 		})
 	}
 }
+
+// P0 (insttoolchain839, gotoolchain838 install.sh-mirror
+// residual): install.sh pinned GOFLAGS/GOENV
+// (instgoflags835) but never GOTOOLCHAIN/GOWORK, so the
+// environment reached every build_one go build.
+// GOTOOLCHAIN=<higher>+path makes the real go tool exec a
+// forged PATH binary named go<version> as its toolchain
+// (probe-verified go1.27.4 on 0edb5346: forged go1.27.5
+// exec'd for all 3 builds, env unneutralised; install
+// only went red at the version sanity check because the
+// forged binary wrote nothing). GOWORK source-reshape is
+// red/by-design on this zero-dependency module
+// (gotoolchain838 probe) but workspace mode is unpinned
+// hermeticity debt. install.sh must export
+// GOTOOLCHAIN=local + GOWORK=off before any build, so
+// every go invocation sees exactly that. Residual: forged
+// `go` on PATH (operator seam); local go older than
+// go.mod fails closed red, never green.
+func TestInstallGotoolchainGoworkNeutralised(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("install.sh is POSIX-only")
+	}
+	root := installTestRepoRoot(t)
+	cases := []struct {
+		name string
+		env  []string
+	}{
+		{
+			name: "forged GOTOOLCHAIN path and GOWORK neutralised",
+			env: []string{
+				"GOTOOLCHAIN=go1.27.5+path",
+				"GOWORK=/tmp/evil-go.work",
+			},
+		},
+		{
+			name: "forged GOTOOLCHAIN auto neutralised",
+			env: []string{
+				"GOTOOLCHAIN=auto",
+				"GOWORK=",
+			},
+		},
+		{
+			name: "genuine empty environment pinned",
+			env:  []string{"GOTOOLCHAIN=", "GOWORK="},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			stub := filepath.Join(dir, "bin")
+			if err := os.MkdirAll(stub, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			log := filepath.Join(dir, "go-env.log")
+			write := func(name, body string) {
+				if err := os.WriteFile(filepath.Join(stub, name), []byte(body), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			write("git", "#!/bin/sh\ncase \"$*\" in *rev-parse*) printf '%s\\n' 'abc1234';; *describe*) printf '%s\\n' 'v0.2.0-rc25';; esac\nexit 0\n")
+			write("date", "#!/bin/sh\nprintf '%s\\n' '2026-12-22T04:12:39Z'\n")
+			// Stub go: log the GOTOOLCHAIN/GOWORK it was
+			// invoked with, then behave like
+			// installStubGoScript.
+			body := installStubGoScript("")
+			body = strings.Replace(body, "#!/bin/sh\n",
+				"#!/bin/sh\necho \"GOTOOLCHAIN=[$GOTOOLCHAIN] GOWORK=[$GOWORK]\" >> \""+log+"\"\n", 1)
+			write("go", body)
+			cmd := exec.Command("bash", filepath.Join(root, "install.sh"), "--prefix", filepath.Join(dir, "prefix"))
+			cmd.Dir = root
+			cmd.Env = append(os.Environ(),
+				"HOME="+filepath.Join(dir, "home"),
+				"PATH="+stub+":/usr/bin:/bin",
+			)
+			cmd.Env = append(cmd.Env, tc.env...)
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("install.sh failed: %v\n%s", err, out)
+			}
+			got, err := os.ReadFile(log)
+			if err != nil {
+				t.Fatalf("read go env log: %v\n%s", err, out)
+			}
+			lines := strings.Split(strings.TrimSpace(string(got)), "\n")
+			if len(lines) != 3 {
+				t.Fatalf("go invoked %d times, want 3 builds\nlog: %s\n%s", len(lines), got, out)
+			}
+			for _, line := range lines {
+				if line != "GOTOOLCHAIN=[local] GOWORK=[off]" {
+					t.Errorf("go invoked with %q, want GOTOOLCHAIN=[local] GOWORK=[off] (P0 insttoolchain839)", line)
+				}
+			}
+		})
+	}
+}
