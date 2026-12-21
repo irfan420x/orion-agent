@@ -42,6 +42,39 @@
 # build. An untagged build reports the source default in
 # internal/version/version.go (never "dev", never a stale tag).
 
+# P0 (makeflags844): the hermetic pins below guard the go
+# tool, but MAKEFLAGS/GNUMAKEFLAGS reach make itself
+# before any of them. Probe on main d8a840ec:
+# MAKEFLAGS=-n make build exited 0 printing recipes with
+# bin/ never created; GNUMAKEFLAGS=-n likewise; a
+# failing recipe under -i ran and its failure was
+# ignored (exit 0), under -t it was skipped (exit 0) —
+# every gate (ci/test/build/fmt/race/vulncheck/golden/
+# release-check) certifiable green by environment alone
+# while nothing ran or failures were discarded. Long
+# forms (--dry-run/--ignore-errors/--touch) normalize
+# into the short-flag cluster that is the first word of
+# $(MAKEFLAGS); argument options (-j4, --jobserver-auth)
+# land in later words or start with '-', so only a
+# dash-free first word is inspected. Env and
+# command-line sources are indistinguishable in-makefile
+# ($(origin MAKEFLAGS) is file for both), and pinning
+# MAKEFLAGS empty does not unset the already-parsed
+# mode (probe-verified), so refuse fail-closed at parse
+# time, ahead of the GO-resolution shells: n/i/t/q in
+# the cluster is an error, -j/-k/-s etc. unaffected.
+# Direct `make -n` inspection is refused by design.
+# Residual: MAKEFLAGS -f/-C/--eval (reshapes the
+# makefile itself, operator seam like GO=), -W/-o (not
+# retained in MAKEFLAGS), GOROOT env pin (later leg).
+# rc25_makefile_test.go guards every source.
+override _MAKEFLAGS844_CLUSTER := $(firstword $(MAKEFLAGS))
+ifeq ($(findstring -,$(_MAKEFLAGS844_CLUSTER)),)
+ifneq ($(strip $(foreach _f,n i t q,$(findstring $(_f),$(_MAKEFLAGS844_CLUSTER)))),)
+$(error makeflags844: refusing dry-run/ignore-errors/touch/question make flags (MAKEFLAGS cluster '$(_MAKEFLAGS844_CLUSTER)'); gates must actually run and fail honestly — unset MAKEFLAGS/GNUMAKEFLAGS)
+endif
+endif
+
 GO ?= go
 # P0 (gotoolchain838, makegoflags834 residual): GOFLAGS/GOENV
 # are pinned below, but GOTOOLCHAIN still reached the go tool

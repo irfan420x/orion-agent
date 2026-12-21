@@ -2925,17 +2925,21 @@ func TestMakefileReleaseOverrideNeverFalseGreen(t *testing.T) {
 	}
 	t.Run("ldflags and version pkg override ignored", func(t *testing.T) {
 		dir, makefile := setup(t)
-		out, code := run(t, dir, makefile, "-n", "build",
+		// makeflags844: dry-run is refused fail-closed, so
+		// inspect the derived LDFLAGS via an --eval probe
+		// target instead of `make -n build`.
+		out, code := run(t, dir, makefile,
+			"--eval", `probe832:;@echo "LDFLAGS=[$(LDFLAGS)] VERSION_PKG=[$(VERSION_PKG)]"`,
 			"LDFLAGS=-X github.com/irfan/orion/internal/version.Version=9.9.9-fake",
-			"VERSION_PKG=evil.example/pkg", "DATE=2026-12-21T20:08:44Z")
+			"VERSION_PKG=evil.example/pkg", "DATE=2026-12-21T20:08:44Z", "probe832")
 		if code != 0 {
-			t.Fatalf("make -n build exit %d, want 0:\n%s", code, out)
+			t.Fatalf("make probe832 exit %d, want 0:\n%s", code, out)
 		}
 		if strings.Contains(out, "9.9.9-fake") || strings.Contains(out, "evil.example") {
-			t.Errorf("make -n build honoured LDFLAGS/VERSION_PKG override, fake provenance baked green (P0 makerelovr832):\n%s", out)
+			t.Errorf("make probe832 honoured LDFLAGS/VERSION_PKG override, fake provenance baked green (P0 makerelovr832):\n%s", out)
 		}
 		if !strings.Contains(out, "-X github.com/irfan/orion/internal/version.Commit=d85f458a") {
-			t.Errorf("make -n build lacks derived ldflags provenance (P0 makerelovr832):\n%s", out)
+			t.Errorf("make probe832 lacks derived ldflags provenance (P0 makerelovr832):\n%s", out)
 		}
 	})
 	for _, tc := range []struct {
@@ -3352,6 +3356,104 @@ func TestMakefileGoosGoarchNeverFalseGreen(t *testing.T) {
 			}
 			if string(out) != want {
 				t.Errorf("recipe env %q, want %q, forged GOOS/GOARCH reaches go tool green (P0 maketarget840)", out, want)
+			}
+		})
+	}
+}
+
+// P0 (makeflags844): MAKEFLAGS/GNUMAKEFLAGS reached make
+// itself before any hermetic pin. Probe on main d8a840ec:
+// MAKEFLAGS=-n make build exited 0 with bin/ never
+// created; -i ran a failing recipe and ignored its
+// failure (exit 0); -t skipped it (exit 0). Every gate
+// could be certified green by environment alone. The
+// Makefile now refuses the n/i/t/q short-flag cluster at
+// parse time; legitimate flags (-j) still run.
+func TestMakefileMakeflagsNeverFalseGreen(t *testing.T) {
+	repoRoot := installTestRepoRoot(t)
+	raw, err := os.ReadFile(filepath.Join(repoRoot, "Makefile"))
+	if err != nil {
+		t.Fatalf("read Makefile: %v", err)
+	}
+	setup := func(t *testing.T) (string, string) {
+		t.Helper()
+		dir := t.TempDir()
+		if err := os.Chmod(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		makefile := filepath.Join(dir, "Makefile")
+		if err := os.WriteFile(makefile, raw, 0o644); err != nil {
+			t.Fatalf("copy Makefile: %v", err)
+		}
+		if err := os.MkdirAll(filepath.Join(dir, "internal", "version"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "internal", "version", "version.go"), []byte("package version\n\nvar Version = \"0.2.0-rc25\"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		gitStub := "#!/bin/sh\ncase \"$1\" in\nrev-parse) echo d85f458a ;;\n*) exit 1 ;;\nesac\nexit 0\n"
+		if err := os.WriteFile(filepath.Join(dir, "git"), []byte(gitStub), 0o755); err != nil {
+			t.Fatalf("write stub git: %v", err)
+		}
+		return dir, makefile
+	}
+	// probe844 is a failing recipe: honest make runs it and
+	// exits nonzero with the marker on its own line.
+	const probe = `probe844:;@echo PROBE844-RAN; exit 1`
+	for _, tc := range []struct {
+		name   string
+		env    []string
+		args   []string
+		refuse bool
+	}{
+		{"clean env recipe runs and fails honest", nil, nil, false},
+		{"env MAKEFLAGS dry-run refused", []string{"MAKEFLAGS=-n"}, nil, true},
+		{"env MAKEFLAGS ignore-errors refused", []string{"MAKEFLAGS=-i"}, nil, true},
+		{"env MAKEFLAGS touch refused", []string{"MAKEFLAGS=-t"}, nil, true},
+		{"env MAKEFLAGS cluster refused", []string{"MAKEFLAGS=-kn"}, nil, true},
+		{"env MAKEFLAGS long ignore-errors refused", []string{"MAKEFLAGS=--ignore-errors"}, nil, true},
+		{"env GNUMAKEFLAGS dry-run refused", []string{"GNUMAKEFLAGS=-n"}, nil, true},
+		{"command-line dry-run refused", nil, []string{"-n"}, true},
+		{"env MAKEFLAGS jobs still runs", []string{"MAKEFLAGS=-j2"}, nil, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir, makefile := setup(t)
+			args := append([]string{"-f", makefile, "--eval", probe}, tc.args...)
+			args = append(args, "probe844")
+			cmd := exec.Command("make", args...)
+			cmd.Dir = dir
+			env := []string{"PATH=" + dir + ":" + os.Getenv("PATH"), "HOME=" + dir}
+			for _, e := range os.Environ() {
+				if strings.HasPrefix(e, "MAKEFLAGS=") || strings.HasPrefix(e, "GNUMAKEFLAGS=") ||
+					strings.HasPrefix(e, "PATH=") || strings.HasPrefix(e, "HOME=") {
+					continue
+				}
+				env = append(env, e)
+			}
+			cmd.Env = append(env, tc.env...)
+			out, runErr := cmd.CombinedOutput()
+			code := 0
+			if runErr != nil {
+				if exitErr, ok := runErr.(*exec.ExitError); ok {
+					code = exitErr.ExitCode()
+				} else {
+					t.Fatalf("run make %v: %v", args, runErr)
+				}
+			}
+			ran := strings.Contains(string(out), "\nPROBE844-RAN\n") ||
+				strings.HasPrefix(string(out), "PROBE844-RAN\n")
+			if code == 0 {
+				t.Errorf("make probe844 exit 0, failing recipe certified green (P0 makeflags844):\n%s", out)
+			}
+			if tc.refuse {
+				if ran {
+					t.Errorf("make probe844 recipe ran despite refused flags (P0 makeflags844):\n%s", out)
+				}
+				if !strings.Contains(string(out), "makeflags844") {
+					t.Errorf("make probe844 refusal lacks makeflags844 guard message:\n%s", out)
+				}
+			} else if !ran {
+				t.Errorf("make probe844 recipe did not run, legitimate flags broken (P0 makeflags844):\n%s", out)
 			}
 		})
 	}
