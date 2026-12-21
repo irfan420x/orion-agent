@@ -1345,3 +1345,60 @@ func TestOpenEventsRefusesUnsafeMode(t *testing.T) {
 		t.Errorf("run restored 0644 exit %d, want 0 (stderr %q)", code, errOut.String())
 	}
 }
+
+// invparperm784: openEvents bound the events inode's
+// mode (invperm782) and the immediate parent's identity
+// (invevlink774) but not the parent directory's mode, so
+// a green 0644 events file inside a chmod 0777
+// non-sticky parent rendered the SHA-bound inventory
+// green — any local user can unlink/rename-replace the
+// captured stream between capture and inventory,
+// forging counts without writing the protected inode.
+// Sticky world-writable (1777, the /tmp shape: only the
+// owner can rename) and group-writable shared layouts
+// stay allowed.
+func TestOpenEventsRefusesWorldWritableParent(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "events")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	green := "{\"Action\":\"pass\",\"Package\":\"example.com/a\",\"Test\":\"TestAlpha\",\"Elapsed\":0.01}\n" +
+		"{\"Action\":\"pass\",\"Package\":\"example.com/a\",\"Elapsed\":0.02}\n"
+	events := filepath.Join(dir, "test-events.json")
+	if err := os.WriteFile(events, []byte(green), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sha := "9710b31d3771d270e6c864eb3e32dcaa06fbe74d"
+	// Controls: 0755, group-writable 0775 and sticky
+	// world-writable 1777 parents render green.
+	for _, mode := range []os.FileMode{0o755, 0o775, os.ModeSticky | 0o777} {
+		if err := os.Chmod(dir, mode); err != nil {
+			t.Fatal(err)
+		}
+		var out, errOut strings.Builder
+		if code := run([]string{"-sha", sha, events}, strings.NewReader(""), &out, &errOut); code != 0 {
+			t.Errorf("run parent mode %v exit %d, want 0 (stderr %q)", mode, code, errOut.String())
+		}
+	}
+	if err := os.Chmod(dir, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	var out, errOut strings.Builder
+	if code := run([]string{"-sha", sha, events}, strings.NewReader(""), &out, &errOut); code != 2 {
+		t.Errorf("run world-writable parent exit %d, want 2 refusal (stdout %q stderr %q)", code, out.String(), errOut.String())
+	} else if !strings.Contains(errOut.String(), "world-writable") || !strings.Contains(errOut.String(), "parent") {
+		t.Errorf("run world-writable parent stderr %q does not name the refusal", errOut.String())
+	}
+	if strings.Contains(out.String(), "Test failure inventory") {
+		t.Errorf("run world-writable parent rendered an inventory over refused evidence:\n%s", out.String())
+	}
+	// Control again: restored 0755 renders green.
+	if err := os.Chmod(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	errOut.Reset()
+	if code := run([]string{"-sha", sha, events}, strings.NewReader(""), &out, &errOut); code != 0 {
+		t.Errorf("run restored 0755 parent exit %d, want 0 (stderr %q)", code, errOut.String())
+	}
+}

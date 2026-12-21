@@ -97,7 +97,11 @@
 // A world-writable or setuid/setgid events file is refused
 // too (invperm782, depperm781 mirror): anyone could rewrite
 // the captured stream in place before the inventory step,
-// forging SHA-bound green counts.
+// forging SHA-bound green counts. A world-writable
+// non-sticky parent directory is refused as well
+// (invparperm784): anyone could unlink/rename-replace the
+// stream by name, bypassing the inode's own mode; sticky
+// world-writable (1777) parents stay allowed.
 package main
 
 import (
@@ -830,6 +834,18 @@ func openEvents(path string) (*os.File, error) {
 	}
 	if !pinfo.IsDir() {
 		return nil, fmt.Errorf("parent %s of %s is not a directory (mode %s); refusing to read events", parent, path, pinfo.Mode())
+	}
+	// invparperm784: the parent directory's mode is bound
+	// too, like the events inode's (invperm782). A
+	// world-writable non-sticky parent lets any local user
+	// unlink/rename-replace the captured stream by name
+	// between capture and this read, forging SHA-bound
+	// counts without writing the protected inode. Sticky
+	// world-writable (1777, the /tmp shape) stays allowed:
+	// only the owner can rename there. Group-writable
+	// shared layouts stay allowed, as for the file.
+	if pinfo.Mode().Perm()&0o002 != 0 && pinfo.Mode()&os.ModeSticky == 0 {
+		return nil, fmt.Errorf("parent directory %s of %s is world-writable without the sticky bit (mode %s); refusing to read events anyone can replace by name", parent, path, pinfo.Mode())
 	}
 	linfo, err := os.Lstat(path)
 	if err != nil {
