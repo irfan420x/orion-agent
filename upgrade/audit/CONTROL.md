@@ -1,0 +1,46 @@
+# Control, verification and Bengali delivery
+
+Companion to [findings 02–18](FINDINGS.md) and [earlier protocol design](../BROWSER_DESKTOP_DESIGN.md). Everything below is a proposed patch contract unless anchored to existing source.
+
+## Task contract
+
+Split effect (read, no-effect, mutation), dispatch (prepared, dispatched, acknowledged, uncertain) and outcome (verified, blocked, failed, unknown, cancelled, waiting). A read can be verified. A successful dispatch can have an unknown effect. Create one task ID and one immutable goal revision per owner request. The planner describes target, precondition, expected change, evidence source and retry class. Registry validates shape and permissions before execution. Executor returns typed observations. A verifier independent from the planner compares them. Renderer cannot promote a status.
+
+| Transition | Durable minimum | Failure policy |
+|---|---|---|
+| received to scoped | channel, actor, device, locale, goal digest, resource and budget | Ambiguous account or goal asks one Bengali question. |
+| scoped to ready | capability generation, target reference, risk and approval receipt | Missing capability blocks once. Stale or revoked grant returns to approval. |
+| ready to dispatched | write-ahead action ID, expected effect and expiry, never secret arguments | If write fails, dispatch nothing. Serialize by browser context and physical seat. |
+| dispatched to observed | event timestamp, document generation, bounded redacted evidence | Disconnect means unknown. Repeat only side-effect-free observations. |
+| observed to verified | typed predicate, evidence reference, freshness and account match | Failed assertion remains failed or unknown. An LLM may summarize uncertainty only. |
+| terminal to delivered | message identity, revision, delivery receipt, cost and closure marker | Retry delivery only. Do not rerun the underlying action. |
+
+C/agent_tools.go:294–321,394–411 and C/tooljournal.go:317–383 are migration seams. Run shadow comparisons with no duplicate dispatch. Mark uncertain legacy effects unreplayable. C/agent_history.go:106–175 repairs tool pairs. Add task boundaries before recall and compaction. Resolve old incomplete turns as interrupted, with explicit owner resume. Store user-approved long-term facts separately from temporary screen observations. A memory cannot authorize a payment, grant access or declare the current page state.
+
+## Browser state and proof
+
+**Corrected premise.** Chromium extraction and persistent profile support appear in T/browser.go:165–174,335–380 and T/browser_profile565.go:16–90. The paced pointer and keyboard paths inspected use Firefox BiDi input.performActions at T/browser_trusted312.go:83–96 and T/browser_humantype564.go:135–143 with T/browser_humanpace563.go:42–58. This does not establish a live logged-in trusted Chrome CDP path. Installed binaries, active account, cookies and repeatability are **UNVERIFIED**. Treat timing as a usability choice. Prefer readiness and event observation.
+
+1. Select public extraction, headed controlled task, current-tab observation or native action from the explicit goal. A fetch cannot satisfy current-tab work. Preserve a dedicated per-owner profile with explicit opt-in to persistence. Separate anonymous ephemeral reads. Never take over or close a personal browser silently.
+2. Keep a controller per authorized session. Firefox BiDi first for continuity, Chromium CDP second behind the same contract. Discover support at attach. Track device, profile, browser instance, window, context, opener, frame path, document epoch, snapshot revision and element identity. Invalidate references on reload, rerender, focus change, disconnect, logout and redirects. Reacquire only after checking current intent. Serialize writes, clean subscriptions at expiry and release leases on cancellation.
+3. Subscribe before dispatch. Distinguish a new popup from a user-opened tab by parent and event. Dialog arming exists at T/browser_dialogaccept648.go:69–128,162 onward. Require exact kind, text, origin, context, intended effect and single-use receipt. T/browser_bidiauth329.go:65 onward and T/browser_filedialog350b.go:50–68 report events. A chooser opening proves neither upload nor authorization. Bind the selected file to the approved destination and verify receipt independently. For download verify completed transfer, authorized path and file identity. Avoid passing paths into prompts.
+4. T/browser_leansnap653.go:27–69 gives ordinary lean defaults of 2,000 characters and 50 elements and permits expansion. T/browser_session.go:153,1628 has a 100-element collection bound. T/browser_costtrim420.go:17–28 separately sets 2,000/25 for chains. T/browser_multileg652.go:92–104 omits the dump for a passing assertion and includes it on failure. Standalone verify returns the lean snapshot even with a verdict at T/browser_session.go:395–411. The historical 8,000 claim is UNVERIFIED for the old installation. Keep full evidence locally, return a verdict, changed fields and bounded references. Expand the missing subtree only on demand.
+5. Use deterministic routes for well-defined single goals with matching inputs and observable predicates. For mixed goals, unfamiliar UI or changed locale, use a planner constrained to the available capabilities. It may request a new observation or clarify. It cannot redefine the goal after a failure. Break after two equivalent states without progress. No endless per-site prompt patches.
+
+### Subscription acceptance flow
+
+Use a controlled fixture with synthetic account and fake billing. Select the intended account privately. Begin with signed-out, signed-in-wrong-user and signed-in-correct-user cases. Treat cookies as hints. Require fresh authenticated account UI and a matching opaque principal. During email-code entry pause capture and hand off locally. Rebind returning context and login predicate. Read plan, renewal, effective date and cancellation status before any change. If already free, report verified no-effect. If paid, present the exact consequence in Bengali and require final owner confirmation. Dispatch once. Check server-backed account state after refresh and a second independent read. Distinguish pending cancellation, renewal disabled, trial, effective Free and unknown. A pending paid term must never become Free in the response. A pricing link, help article, negated phrase or second account must fail proof. When disconnected after submit, read again without resubmitting. No real billing operation is authorized by this audit.
+
+### Desktop and sound
+
+T/launch.go:711,934–968 separates process and window signals. T/atspi_click560.go:52 onward, T/input.go:4–54,2806 onward and T/screenshot_portal.go:79–179 represent different capabilities. The reported zero windows, particular GNOME driver and actual display environment are **UNVERIFIED**. A missing window list means unknown visibility. Require an owner-visible notice before opening or foregrounding any app, including fallback launches. Ask if the app was not requested. If notice cannot be delivered, hold the launch.
+
+Resolve the active user and seat once. GNOME Wayland uses supported accessibility actions and consented portals. Probe input independently. KWin evidence belongs to Plasma. X11 tools require an actual corresponding display and target. Reject global typing when focus cannot be proven. Recheck monitor scale and layout before any physical input. On Windows plan a per-user broker for UI Automation, capture and process control. Current POSIX calls in cmd/oriond/main.go:1245, internal/filelock/filelock.go:147, internal/mcp/client.go:916 and internal/hooks/hooks.go:666 mean the OS split is incomplete. Isolate process tree, lock, filesystem identity, session, capture, accessibility, input and service lifecycle. See [platform matrix](../PLATFORMS.md). Native builds **UNVERIFIED**.
+
+For “বাংলা গান চালাও” require a matching track, correct player, unpaused state and advancing playback position over two timed samples. Check mute, volume and output route if available. A player reporting progress cannot prove audible sound in the room. Distinguish ad, buffering, autoplay denial, wrong tab and unrelated audio. Return “ভিডিও খুলেছে। গান চলছে কি না যাচাই করতে পারিনি।” when only navigation is known.
+
+### Telegram and CLI
+
+One task owns one message ID. Use the same message for progress, approval buttons, waiting and final text. Coalesce edits and discard stale revisions. Remove buttons on decision. Reserve space for the final footer. Disable parallel narrative streams for that task. Keep long details in local CLI history. If the platform refuses editing, record degraded delivery and avoid blind duplicate sends. Media requiring a separate payload needs a documented owner decision before claiming strict compliance. Never suppress an essential safety prompt to meet message count.
+
+Use Bengali-first result, evidence, remaining action and a footer limited to token total and cache hit with unknown clearly indicated. Prefer plain Bengali without Markdown markers, or escape validated entities once at final render. CLI shares the outcome with no Telegram dependencies. Test duplicate callbacks, late progress after final, concurrent chats, emoji offsets, transport loss and restart between edit and receipt.
