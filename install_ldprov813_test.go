@@ -361,14 +361,15 @@ func installStubGoScript(log string) string {
 	if log != "" {
 		logLine = "echo \"$*\" >> \"" + log + "\"\n"
 	}
-	return "#!/bin/sh\n" + logLine + `ld=""; out=""
-while [ $# -gt 0 ]; do case "$1" in -ldflags) shift; ld="$1";; -o) shift; out="$1";; esac; shift; done
+	return "#!/bin/sh\n" + logLine + `ld=""; out=""; pkg=""
+while [ $# -gt 0 ]; do case "$1" in -ldflags) shift; ld="$1";; -o) shift; out="$1";; ./cmd/*|./internal/*) pkg="$1";; esac; shift; done
 ver=$(printf '%s' "$ld" | sed -n 's/.*version\.Version=\([^ ]*\).*/\1/p')
 [ -n "$ver" ] || ver=$(sed -n 's/^var Version = "\([^"]*\)".*/\1/p' internal/version/version.go 2>/dev/null | head -n 1)
 [ -n "$ver" ] || ver=0.2.0-rc25
 commit=$(printf '%s' "$ld" | sed -n 's/.*version\.Commit=\([^ ]*\).*/\1/p')
 bdate=$(printf '%s' "$ld" | sed -n 's/.*version\.BuildDate=\([^ ]*\).*/\1/p')
-line="orion $ver"
+case "$pkg" in *launcher) prog=orion-seccomp;; *oriond) prog=oriond;; *) prog=orion;; esac
+line="$prog $ver"
 [ -n "$commit" ] && [ "$commit" != unknown ] && line="$line commit $commit"
 [ -n "$bdate" ] && [ "$bdate" != unknown ] && line="$line built $bdate"
 printf '#!/bin/sh\nif [ "$1" = version ]; then echo "%s (go)"; fi\nexit 0\n' "$line" > "$out"
@@ -474,7 +475,12 @@ func TestInstallVersionSanityBindsProvenance(t *testing.T) {
 			if tc.versionExit != 0 {
 				exit = "3"
 			}
-			write("go", "#!/bin/sh\nwhile [ $# -gt 0 ]; do if [ \"$1\" = \"-o\" ]; then shift; cat > \"$1\" <<'EOS'\n#!/bin/sh\nif [ \"$1\" = version ]; then printf '%s\\n' '"+tc.versionLine+"'; exit "+exit+"; fi\nexit 0\nEOS\nchmod +x \"$1\"; fi; shift; done\nexit 0\n")
+			// Stub go: orion reports the case line; the seccomp
+			// helper always reports a genuine line (secver831
+			// binds it too — its own cases live in
+			// TestInstallSeccompVersionSanityBindsProvenance).
+			// Package is the last argument.
+			write("go", "#!/bin/sh\nout=\"\"; pkg=\"\"\nwhile [ $# -gt 0 ]; do case \"$1\" in -o) shift; out=\"$1\";; ./cmd/*|./internal/*) pkg=\"$1\";; esac; shift; done\ncase \"$pkg\" in *launcher) cat > \"$out\" <<'EOS'\n#!/bin/sh\nif [ \"$1\" = version ]; then printf '%s\\n' 'orion-seccomp 0.2.0-rc25 commit abc1234 built 2026-12-22T04:12:39Z'; fi\nexit 0\nEOS\n;; *) cat > \"$out\" <<'EOS'\n#!/bin/sh\nif [ \"$1\" = version ]; then printf '%s\\n' '"+tc.versionLine+"'; exit "+exit+"; fi\nexit 0\nEOS\n;; esac\nchmod +x \"$out\"\nexit 0\n")
 			cmd := exec.Command("bash", filepath.Join(tree, "install.sh"), "--prefix", filepath.Join(dir, "prefix"))
 			cmd.Dir = tree
 			cmd.Env = append(os.Environ(), "HOME="+filepath.Join(dir, "home"), "PATH="+stub+":/usr/bin:/bin")
@@ -570,9 +576,10 @@ func TestInstallDaemonVersionSanityBindsProvenance(t *testing.T) {
 			if tc.daemonExit != 0 {
 				exit = "3"
 			}
-			// Stub go: orion always genuine; oriond reports the
-			// case line. Package is the last argument.
-			write("go", "#!/bin/sh\nout=\"\"; pkg=\"\"\nwhile [ $# -gt 0 ]; do case \"$1\" in -o) shift; out=\"$1\";; ./cmd/*|./internal/*) pkg=\"$1\";; esac; shift; done\ncase \"$pkg\" in *oriond) cat > \"$out\" <<'EOS'\n#!/bin/sh\nif [ \"$1\" = version ]; then printf '%s\\n' '"+tc.daemonLine+"'; exit "+exit+"; fi\nexit 0\nEOS\n;; *) cat > \"$out\" <<'EOS'\n#!/bin/sh\nif [ \"$1\" = version ]; then printf '%s\\n' 'orion 0.2.0-rc25 commit abc1234 built 2026-12-22T04:12:39Z (go)'; fi\nexit 0\nEOS\n;; esac\nchmod +x \"$out\"\nexit 0\n")
+			// Stub go: orion and the seccomp helper always
+			// genuine; oriond reports the case line. Package is
+			// the last argument.
+			write("go", "#!/bin/sh\nout=\"\"; pkg=\"\"\nwhile [ $# -gt 0 ]; do case \"$1\" in -o) shift; out=\"$1\";; ./cmd/*|./internal/*) pkg=\"$1\";; esac; shift; done\ncase \"$pkg\" in *launcher) cat > \"$out\" <<'EOS'\n#!/bin/sh\nif [ \"$1\" = version ]; then printf '%s\\n' 'orion-seccomp 0.2.0-rc25 commit abc1234 built 2026-12-22T04:12:39Z'; fi\nexit 0\nEOS\n;; *oriond) cat > \"$out\" <<'EOS'\n#!/bin/sh\nif [ \"$1\" = version ]; then printf '%s\\n' '"+tc.daemonLine+"'; exit "+exit+"; fi\nexit 0\nEOS\n;; *) cat > \"$out\" <<'EOS'\n#!/bin/sh\nif [ \"$1\" = version ]; then printf '%s\\n' 'orion 0.2.0-rc25 commit abc1234 built 2026-12-22T04:12:39Z (go)'; fi\nexit 0\nEOS\n;; esac\nchmod +x \"$out\"\nexit 0\n")
 			cmd := exec.Command("bash", filepath.Join(tree, "install.sh"), "--prefix", filepath.Join(dir, "prefix"))
 			cmd.Dir = tree
 			cmd.Env = append(os.Environ(), "HOME="+filepath.Join(dir, "home"), "PATH="+stub+":/usr/bin:/bin")
@@ -593,6 +600,107 @@ func TestInstallDaemonVersionSanityBindsProvenance(t *testing.T) {
 				}
 				if !strings.Contains(string(out), tc.daemonLine) {
 					t.Errorf("install output lacks the daemon version line %q\n%s", tc.daemonLine, out)
+				}
+			}
+		})
+	}
+}
+
+// P0 (secver831, instdsan829 residual): the install.sh sanity
+// check bound orion and oriond, but orion-seccomp had no
+// version command, so it stayed unbound — the helper is built
+// with the same LDFLAGS and installed next to the pair, yet
+// nothing ran it at install time. Probe on main 216f56d1:
+// `orion-seccomp version` tried to exec a `version` binary and
+// exited 127 despite ldflags baked in, so a stale/mismatched
+// helper (the binary that confines code_exec/MCP and opted-in
+// shell_exec) installed green. The launcher now answers the
+// exact single argument `version` with one
+// `orion-seccomp <version.String()>` line, and the same
+// binding runs for it (prog=orion-seccomp) — its install is
+// required, so the binary is always present to bind.
+func TestInstallSeccompVersionSanityBindsProvenance(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("install.sh is POSIX-only")
+	}
+	root := installTestRepoRoot(t)
+	raw, err := os.ReadFile(filepath.Join(root, "install.sh"))
+	if err != nil {
+		t.Fatalf("read install.sh: %v", err)
+	}
+	const genuine = "orion-seccomp 0.2.0-rc25 commit abc1234 built 2026-12-22T04:12:39Z"
+	for _, tc := range []struct {
+		name, seccompLine string
+		seccompExit       int
+		wantErr           bool
+	}{
+		{name: "genuine seccomp line passes", seccompLine: genuine},
+		{name: "dirty seccomp marker passes", seccompLine: "orion-seccomp 0.2.0-rc25 commit abc1234 dirty built 2026-12-22T04:12:39Z"},
+		{name: "wrong seccomp version dies", seccompLine: "orion-seccomp 9.9.9-fake commit abc1234 built 2026-12-22T04:12:39Z", wantErr: true},
+		{name: "wrong seccomp commit dies", seccompLine: "orion-seccomp 0.2.0-rc25 commit deadbee built 2026-12-22T04:12:39Z", wantErr: true},
+		{name: "wrong seccomp build date dies", seccompLine: "orion-seccomp 0.2.0-rc25 commit abc1234 built 2000-01-01T00:00:00Z", wantErr: true},
+		{name: "empty seccomp output dies", seccompLine: "", wantErr: true},
+		{name: "multiline seccomp output dies", seccompLine: genuine + "\norion-seccomp 9.9.9-fake", wantErr: true},
+		{name: "wrong seccomp program field dies", seccompLine: "notorion-seccomp 0.2.0-rc25 commit abc1234 built 2026-12-22T04:12:39Z", wantErr: true},
+		{name: "cli line from seccomp dies", seccompLine: "orion 0.2.0-rc25 commit abc1234 built 2026-12-22T04:12:39Z (go)", wantErr: true},
+		{name: "nonzero seccomp version exit dies", seccompLine: genuine, seccompExit: 3, wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			tree := filepath.Join(dir, "tree")
+			for _, d := range []string{"cmd/orion", "cmd/oriond", "internal/version", "internal/sandbox/cmd/launcher"} {
+				if err := os.MkdirAll(filepath.Join(tree, d), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.WriteFile(filepath.Join(tree, "install.sh"), raw, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(tree, "go.mod"), []byte("module example.com/x\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(tree, "internal/version/version.go"), []byte("package version\n\nvar Version = \"0.2.0-rc25\"\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			stub := filepath.Join(dir, "bin")
+			if err := os.MkdirAll(stub, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			write := func(name, body string) {
+				if err := os.WriteFile(filepath.Join(stub, name), []byte(body), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			write("git", "#!/bin/sh\ncase \"$*\" in *rev-parse*) printf '%s\\n' 'abc1234';; *describe*) printf '%s\\n' 'v0.2.0-rc25';; esac\nexit 0\n")
+			write("date", "#!/bin/sh\nprintf '%s\\n' '2026-12-22T04:12:39Z'\n")
+			exit := "0"
+			if tc.seccompExit != 0 {
+				exit = "3"
+			}
+			// Stub go: orion and oriond always genuine; the
+			// seccomp helper reports the case line. Package is
+			// the last argument.
+			write("go", "#!/bin/sh\nout=\"\"; pkg=\"\"\nwhile [ $# -gt 0 ]; do case \"$1\" in -o) shift; out=\"$1\";; ./cmd/*|./internal/*) pkg=\"$1\";; esac; shift; done\ncase \"$pkg\" in *launcher) cat > \"$out\" <<'EOS'\n#!/bin/sh\nif [ \"$1\" = version ]; then printf '%s\\n' '"+tc.seccompLine+"'; exit "+exit+"; fi\nexit 0\nEOS\n;; *oriond) cat > \"$out\" <<'EOS'\n#!/bin/sh\nif [ \"$1\" = version ]; then printf '%s\\n' 'oriond 0.2.0-rc25 commit abc1234 built 2026-12-22T04:12:39Z (go)'; fi\nexit 0\nEOS\n;; *) cat > \"$out\" <<'EOS'\n#!/bin/sh\nif [ \"$1\" = version ]; then printf '%s\\n' 'orion 0.2.0-rc25 commit abc1234 built 2026-12-22T04:12:39Z (go)'; fi\nexit 0\nEOS\n;; esac\nchmod +x \"$out\"\nexit 0\n")
+			cmd := exec.Command("bash", filepath.Join(tree, "install.sh"), "--prefix", filepath.Join(dir, "prefix"))
+			cmd.Dir = tree
+			cmd.Env = append(os.Environ(), "HOME="+filepath.Join(dir, "home"), "PATH="+stub+":/usr/bin:/bin")
+			out, runErr := cmd.CombinedOutput()
+			if tc.wantErr {
+				if runErr == nil {
+					t.Errorf("install.sh exited 0 with seccomp line %q, want sanity failure (P0 secver831)\n%s", tc.seccompLine, out)
+				}
+				if !strings.Contains(string(out), "version sanity") {
+					t.Errorf("install.sh failure does not name the version sanity check (P0 secver831)\n%s", out)
+				}
+				if strings.Contains(string(out), "\ninstalled:") {
+					t.Errorf("install.sh printed the installed list despite seccomp sanity failure (P0 secver831)\n%s", out)
+				}
+			} else {
+				if runErr != nil {
+					t.Fatalf("install.sh failed: %v\n%s", runErr, out)
+				}
+				if !strings.Contains(string(out), tc.seccompLine) {
+					t.Errorf("install output lacks the seccomp version line %q\n%s", tc.seccompLine, out)
 				}
 			}
 		})

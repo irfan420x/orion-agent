@@ -8,6 +8,16 @@
 //
 //	orion-seccomp /bin/sh -c 'cd /work || exit 126; exec /bin/sh -c "$1"' _ "<command>"
 //
+// The exact single argument `version` is the one exception: it
+// prints `orion-seccomp <version.String()>` and exits 0 without
+// installing the filter, so install.sh can bind the helper's
+// ldflags provenance the same way it binds orion/oriond
+// (secver831 — built with the same LDFLAGS but previously
+// unbound, a stale helper installed green). Callers always pass
+// a real command path (/bin/sh, /bin/true), and `version` with
+// extra arguments keeps exec semantics, so the handler cannot
+// collide with a confined command.
+//
 // Build it statically (CGO_ENABLED=0) and install it next to the
 // orion/oriond binaries; the sandbox discovers it there (see
 // Config.findSeccompLauncher). If the filter cannot be installed —
@@ -23,12 +33,17 @@ import (
 	"syscall"
 
 	"github.com/irfan/orion/internal/sandbox"
+	"github.com/irfan/orion/internal/version"
 )
 
 func main() {
 	if len(os.Args) < 2 {
 		fmt.Fprintln(os.Stderr, "orion-seccomp: usage: orion-seccomp <command> [args...]")
 		os.Exit(2)
+	}
+	if len(os.Args) == 2 && os.Args[1] == "version" {
+		fmt.Printf("orion-seccomp %s\n", version.String())
+		return
 	}
 	if err := sandbox.InstallSeccompFilter(); err != nil {
 		fmt.Fprintf(os.Stderr, "orion-seccomp: %v\n", err)
