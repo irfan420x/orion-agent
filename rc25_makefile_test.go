@@ -180,7 +180,10 @@ func TestMakefileCIParity(t *testing.T) {
 		"\t$(GO) run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./... > vuln-scan.log 2>&1; \\",
 		"\techo \"- commit: $$(git rev-parse HEAD 2>/dev/null || echo unknown)\"; \\",
 		"\techo \"- scanner: golang.org/x/vuln/cmd/govulncheck@v1.11.0\"; \\",
-		"\techo \"- toolchain: $$($(GO) version)\"; \\",
+		"\ttoolchain=$$($(GO) version); \\",
+		"\tscanned=$$(date -u +%Y-%m-%dT%H:%M:%SZ); \\",
+		"\techo \"- toolchain: $$toolchain\"; \\",
+		"\techo \"- scanned (UTC): $$scanned\"; \\",
 		"\techo \"- exit status: $$status\"; \\",
 		"\t) > vuln-inventory.md; block_status=$$?; \\",
 		"\tcat vuln-inventory.md || inv_status=1; \\",
@@ -1269,6 +1272,89 @@ func TestMakefileInventoryBlockFailure(t *testing.T) {
 		}
 		if tc.wantInOut != "" && !strings.Contains(out, tc.wantInOut) {
 			t.Errorf("%s: make %s output missing %q:\n%s", tc.name, tc.target, tc.wantInOut, out)
+		}
+	}
+}
+
+// TestMakefileInventoryProvenanceSubstitution pins P0
+// (makesub770, the cisub768 Makefile residual): the seven
+// inventory blocks embedded `$(GO) version` / `date` inside
+// the provenance echo lines. A failing substitution does not
+// fail echo, so the makeblock763 `( set -e; ... )` subshell
+// never fired errexit, block_status stayed 0, and a green
+// gate published a SHA-bound inventory with blank toolchain/
+// time provenance and exited 0. Each block now captures
+// toolchain and timestamp as standalone assignments (a
+// failed substitution exits the subshell nonzero, so the
+// block_status fold fires) and echoes the variables;
+// inventory bytes on success are unchanged. The commit line
+// keeps its intentional `|| echo unknown` fallback. Generic
+// guard over all seven blocks plus behavioural vulncheck
+// cases with a failing `go version` and a failing `date`.
+func TestMakefileInventoryProvenanceSubstitution(t *testing.T) {
+	repoRoot := installTestRepoRoot(t)
+	raw, err := os.ReadFile(filepath.Join(repoRoot, "Makefile"))
+	if err != nil {
+		t.Fatalf("read Makefile: %v", err)
+	}
+	counts := map[string]int{}
+	for _, line := range strings.Split(string(raw), "\n") {
+		if strings.Contains(line, "echo \"- toolchain: $$(") ||
+			strings.Contains(line, "echo \"- checked (UTC): $$(") ||
+			strings.Contains(line, "echo \"- scanned (UTC): $$(") {
+			t.Errorf("Makefile provenance echo %q embeds a substitution: its failure renders blank provenance and exits green (P0 makesub770)", line)
+		}
+		counts[line]++
+	}
+	for want, n := range map[string]int{
+		"\ttoolchain=$$($(GO) version); \\":             7,
+		"\tchecked=$$(date -u +%Y-%m-%dT%H:%M:%SZ); \\": 6,
+		"\tscanned=$$(date -u +%Y-%m-%dT%H:%M:%SZ); \\": 1,
+		"\techo \"- toolchain: $$toolchain\"; \\":       7,
+		"\techo \"- checked (UTC): $$checked\"; \\":     6,
+		"\techo \"- scanned (UTC): $$scanned\"; \\":     1,
+	} {
+		if counts[want] != n {
+			t.Errorf("Makefile has %d exact lines %q, want %d (P0 makesub770)", counts[want], want, n)
+		}
+	}
+
+	for _, tc := range []struct {
+		name    string
+		goStub  string
+		dateBad bool
+	}{
+		{"vulncheck green scan go version fails", "#!/bin/sh\ncase \"$1\" in\nversion) exit 1 ;;\nrun) echo \"scan ok\" ;;\nesac\nexit 0\n", false},
+		{"vulncheck green scan date fails", "#!/bin/sh\ncase \"$1\" in\nversion) echo \"go version go1.27.4 linux/amd64\" ;;\nrun) echo \"scan ok\" ;;\nesac\nexit 0\n", true},
+	} {
+		dir := t.TempDir()
+		makefile := filepath.Join(dir, "Makefile")
+		if err := os.WriteFile(makefile, raw, 0o644); err != nil {
+			t.Fatalf("%s: copy Makefile: %v", tc.name, err)
+		}
+		stubPath := filepath.Join(dir, "go-stub")
+		if err := os.WriteFile(stubPath, []byte(tc.goStub), 0o755); err != nil {
+			t.Fatalf("%s: write stub go: %v", tc.name, err)
+		}
+		if tc.dateBad {
+			if err := os.WriteFile(filepath.Join(dir, "date"), []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+				t.Fatalf("%s: write stub date: %v", tc.name, err)
+			}
+		}
+		cmd := exec.Command("make", "-f", makefile, "GO="+stubPath, "vulncheck")
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"))
+		outBytes, runErr := cmd.CombinedOutput()
+		code := 0
+		if runErr != nil {
+			if exitErr, ok := runErr.(*exec.ExitError); ok {
+				code = exitErr.ExitCode()
+			} else {
+				t.Fatalf("%s: run make vulncheck: %v", tc.name, runErr)
+			}
+		}
+		if code == 0 {
+			t.Errorf("%s: make vulncheck exit 0, want nonzero (green scan, provenance substitution failure discarded, blank SHA-bound inventory) (P0 makesub770):\n%s", tc.name, outBytes)
 		}
 	}
 }

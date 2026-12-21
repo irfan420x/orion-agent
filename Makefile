@@ -352,6 +352,19 @@ install:
 # does not work (errexit is suppressed inside an AND-OR list,
 # dash and bash both). Gate commands, inventory content/names
 # unchanged. rc25_makefile_test.go guards every block.
+# P0 (makesub770, cisub768 Makefile residual): provenance
+# lines embedded $$($(GO) version) / $$(date ...) inside
+# echo, and a failing substitution does not fail echo --
+# errexit in the makeblock763 subshell never fires, so a
+# green gate published a SHA-bound inventory with blank
+# toolchain/time provenance and exited 0. Each block now
+# captures toolchain and timestamp as standalone
+# assignments (a failed substitution exits the subshell
+# nonzero, so the block_status fold fires) and echoes the
+# variables; inventory bytes on success are unchanged.
+# Commit keeps its intentional unknown fallback. Gate
+# commands, statuses and names unchanged.
+# rc25_makefile_test.go guards every capture and echo.
 test:
 	@set +e; \
 	env -u DISPLAY -u WAYLAND_DISPLAY TMPDIR=/tmp $(GO) test -timeout 20m -shuffle=on -count=1 -json ./... > test-events.json; \
@@ -360,11 +373,13 @@ test:
 	inv_status=$$?; \
 	if [ ! -s test-inventory.md ]; then \
 	( set -e; \
+	toolchain=$$($(GO) version); \
+	checked=$$(date -u +%Y-%m-%dT%H:%M:%SZ); \
 	echo "# test failure inventory (render failed)"; \
 	echo; \
 	echo "- commit: $$(git rev-parse HEAD 2>/dev/null || echo unknown)"; \
-	echo "- toolchain: $$($(GO) version)"; \
-	echo "- checked (UTC): $$(date -u +%Y-%m-%dT%H:%M:%SZ)"; \
+	echo "- toolchain: $$toolchain"; \
+	echo "- checked (UTC): $$checked"; \
 	echo "- test exit status: $$status"; \
 	echo "- inventory exit status: $$inv_status"; \
 	echo; \
@@ -446,11 +461,13 @@ ci: tmp-preflight
 	gofmt_status=$$?; \
 	if [ $$gofmt_status -ne 0 ]; then fstatus=$$gofmt_status; elif [ -s format.log ]; then fstatus=1; else fstatus=0; fi; \
 	( set -e; \
+	toolchain=$$($(GO) version); \
+	checked=$$(date -u +%Y-%m-%dT%H:%M:%SZ); \
 	echo "# gofmt inventory"; \
 	echo; \
 	echo "- commit: $$(git rev-parse HEAD 2>/dev/null || echo unknown)"; \
-	echo "- toolchain: $$($(GO) version)"; \
-	echo "- checked (UTC): $$(date -u +%Y-%m-%dT%H:%M:%SZ)"; \
+	echo "- toolchain: $$toolchain"; \
+	echo "- checked (UTC): $$checked"; \
 	echo "- exit status: $$fstatus"; \
 	echo; \
 	sed 's/^/    /' format.log; \
@@ -462,11 +479,13 @@ ci: tmp-preflight
 	$(GO) vet ./... > vet.log 2>&1; \
 	vstatus=$$?; \
 	( set -e; \
+	toolchain=$$($(GO) version); \
+	checked=$$(date -u +%Y-%m-%dT%H:%M:%SZ); \
 	echo "# go vet inventory"; \
 	echo; \
 	echo "- commit: $$(git rev-parse HEAD 2>/dev/null || echo unknown)"; \
-	echo "- toolchain: $$($(GO) version)"; \
-	echo "- checked (UTC): $$(date -u +%Y-%m-%dT%H:%M:%SZ)"; \
+	echo "- toolchain: $$toolchain"; \
+	echo "- checked (UTC): $$checked"; \
 	echo "- exit status: $$vstatus"; \
 	echo; \
 	sed 's/^/    /' vet.log; \
@@ -478,11 +497,13 @@ ci: tmp-preflight
 	$(GO) build ./... > build.log 2>&1; \
 	bstatus=$$?; \
 	( set -e; \
+	toolchain=$$($(GO) version); \
+	checked=$$(date -u +%Y-%m-%dT%H:%M:%SZ); \
 	echo "# go build inventory"; \
 	echo; \
 	echo "- commit: $$(git rev-parse HEAD 2>/dev/null || echo unknown)"; \
-	echo "- toolchain: $$($(GO) version)"; \
-	echo "- checked (UTC): $$(date -u +%Y-%m-%dT%H:%M:%SZ)"; \
+	echo "- toolchain: $$toolchain"; \
+	echo "- checked (UTC): $$checked"; \
 	echo "- exit status: $$bstatus"; \
 	echo; \
 	sed 's/^/    /' build.log; \
@@ -497,11 +518,13 @@ ci: tmp-preflight
 	inv_status=$$?; \
 	if [ ! -s test-inventory.md ]; then \
 	( set -e; \
+	toolchain=$$($(GO) version); \
+	checked=$$(date -u +%Y-%m-%dT%H:%M:%SZ); \
 	echo "# test failure inventory (render failed)"; \
 	echo; \
 	echo "- commit: $$(git rev-parse HEAD 2>/dev/null || echo unknown)"; \
-	echo "- toolchain: $$($(GO) version)"; \
-	echo "- checked (UTC): $$(date -u +%Y-%m-%dT%H:%M:%SZ)"; \
+	echo "- toolchain: $$toolchain"; \
+	echo "- checked (UTC): $$checked"; \
 	echo "- test exit status: $$tstatus"; \
 	echo "- inventory exit status: $$inv_status"; \
 	echo; \
@@ -542,11 +565,13 @@ race:
 	inv_status=$$?; \
 	if [ ! -s race-inventory.md ]; then \
 	( set -e; \
+	toolchain=$$($(GO) version); \
+	checked=$$(date -u +%Y-%m-%dT%H:%M:%SZ); \
 	echo "# race failure inventory (render failed)"; \
 	echo; \
 	echo "- commit: $$(git rev-parse HEAD 2>/dev/null || echo unknown)"; \
-	echo "- toolchain: $$($(GO) version)"; \
-	echo "- checked (UTC): $$(date -u +%Y-%m-%dT%H:%M:%SZ)"; \
+	echo "- toolchain: $$toolchain"; \
+	echo "- checked (UTC): $$checked"; \
 	echo "- race exit status: $$status"; \
 	echo "- inventory exit status: $$inv_status"; \
 	echo; \
@@ -577,12 +602,14 @@ vulncheck:
 	status=$$?; \
 	inv_status=0; \
 	( set -e; \
+	toolchain=$$($(GO) version); \
+	scanned=$$(date -u +%Y-%m-%dT%H:%M:%SZ); \
 	echo "# govulncheck inventory"; \
 	echo; \
 	echo "- commit: $$(git rev-parse HEAD 2>/dev/null || echo unknown)"; \
 	echo "- scanner: golang.org/x/vuln/cmd/govulncheck@v1.11.0"; \
-	echo "- toolchain: $$($(GO) version)"; \
-	echo "- scanned (UTC): $$(date -u +%Y-%m-%dT%H:%M:%SZ)"; \
+	echo "- toolchain: $$toolchain"; \
+	echo "- scanned (UTC): $$scanned"; \
 	echo "- exit status: $$status"; \
 	echo; \
 	sed 's/^/    /' vuln-scan.log; \
