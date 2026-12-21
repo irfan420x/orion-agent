@@ -18,16 +18,22 @@
 //
 // Test/CI S4: the test step runs `-shuffle=on -count=1` (order
 // dependence and cached-PASS replay must surface in CI, census
-// entry 6) and publishes the named skip census + shuffle seeds to
-// the job summary (I10; seeds recorded, never pinned, I8). The
-// census lives inside the test step — a separate step would be
-// skipped exactly when the gate is red — and the step exits with
-// the test status, so publishing can never mask a failure. The
-// whole step is pinned as one contiguous exact block: weakening
-// any line (dropping shuffle/count, swallowing the status,
-// unpublishing the census) breaks it. `-v` is census
-// instrumentation only; gate flags mirror `make test`/`make ci`
-// (pinned in TestMakefileCIParity).
+// entry 6). P0-01 (ciinv696): the suite runs `-json` and the
+// SHA-bound failure inventory (tools/testinventory, failinv695) is
+// published to the job summary — top-level vs subtest counts,
+// named failures, build-fail/no-test packages and shuffle seeds
+// (recorded, never pinned, I8) — replacing the awk census that
+// mixed subtests into totals, bound counts to no SHA and named no
+// failure (upgrade/audit/CI.md). Publishing lives inside the test
+// step — a separate step would be skipped exactly when the gate is
+// red — and the step exits with the test status, so publishing can
+// never mask a failure; an inventory-tool failure on a green suite
+// also fails the step, so CI-truth tooling cannot silently die.
+// The whole step is pinned as one contiguous exact block:
+// weakening any line (dropping shuffle/count/json, swallowing a
+// status, unpublishing the inventory, unbinding the SHA) breaks
+// it. `-json` is inventory instrumentation only; gate flags mirror
+// `make test`/`make ci` (pinned in TestMakefileCIParity).
 package orion_test
 
 import (
@@ -67,26 +73,17 @@ func TestCIWorkflow(t *testing.T) {
 		{"      - name: go test\n" +
 			"        run: |\n" +
 			"          set +e\n" +
-			"          go test -timeout 20m -shuffle=on -count=1 -v ./... > test-v.log 2>&1\n" +
+			"          go test -timeout 20m -shuffle=on -count=1 -json ./... > test-events.json\n" +
 			"          status=$?\n" +
-			"          cat test-v.log\n" +
-			"          {\n" +
-			"            echo \"## Test census (test/CI S4)\"\n" +
-			"            echo \"\"\n" +
-			"            echo \"- pass: $(awk '/^--- PASS: /{n++} END{print n+0}' test-v.log)\"\n" +
-			"            echo \"- fail: $(awk '/^--- FAIL: /{n++} END{print n+0}' test-v.log)\"\n" +
-			"            echo \"- skip: $(awk '/^--- SKIP: /{n++} END{print n+0}' test-v.log)\"\n" +
-			"            echo \"\"\n" +
-			"            echo \"### Skipped tests (named, I10)\"\n" +
-			"            echo \"\"\n" +
-			"            grep '^--- SKIP: ' test-v.log | sed 's/^/- /'\n" +
-			"            echo \"\"\n" +
-			"            echo \"### Shuffle seeds (recorded, never pinned)\"\n" +
-			"            echo \"\"\n" +
-			"            grep -- '-test\\.shuffle' test-v.log | sed 's/^/- /'\n" +
-			"          } >> \"$GITHUB_STEP_SUMMARY\"\n" +
-			"          exit $status\n",
-			"the test step must run the full suite shuffled and uncached (-shuffle=on -count=1), publish the named skip census and shuffle seeds to the job summary even on failure, and exit with the test status (S4/I8/I10)"},
+			"          go run ./tools/testinventory -sha \"$GITHUB_SHA\" test-events.json > test-inventory.md\n" +
+			"          inv_status=$?\n" +
+			"          cat test-inventory.md\n" +
+			"          cat test-inventory.md >> \"$GITHUB_STEP_SUMMARY\"\n" +
+			"          if [ $status -ne 0 ]; then\n" +
+			"            exit $status\n" +
+			"          fi\n" +
+			"          exit $inv_status\n",
+			"the test step must run the full suite shuffled and uncached (-shuffle=on -count=1) as a -json event stream, publish the SHA-bound testinventory failure inventory to the job summary even on failure, and exit with the test status (inventory status only on a green suite) (S4/I8, P0-01 ciinv696)"},
 	}
 	for _, b := range blocks {
 		if !strings.Contains(text, b.block) {
@@ -108,7 +105,8 @@ func TestCIWorkflow(t *testing.T) {
 		{"          go-version-file: go.mod", "Go version must come from go.mod so CI cannot drift from the module"},
 		{"        run: go vet ./...", "CI must run go vet over all packages, as the whole step command"},
 		{"        run: go build ./...", "CI must build all packages, as the whole step command"},
-		{"          go test -timeout 20m -shuffle=on -count=1 -v ./... > test-v.log 2>&1", "CI must run the full suite shuffled and uncached with a generous timeout (tools package is slow), as the whole test command (S4)"},
+		{"          go test -timeout 20m -shuffle=on -count=1 -json ./... > test-events.json", "CI must run the full suite shuffled and uncached with a generous timeout (tools package is slow) as a -json event stream for the SHA-bound inventory, as the whole test command (S4, P0-01 ciinv696)"},
+		{"          go run ./tools/testinventory -sha \"$GITHUB_SHA\" test-events.json > test-inventory.md", "CI must render the failure inventory bound to the exact commit SHA (P0-01 ciinv696)"},
 	}
 	for _, r := range exactLines {
 		if !lines[r.line] {

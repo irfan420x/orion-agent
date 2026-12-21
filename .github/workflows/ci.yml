@@ -9,10 +9,16 @@
 # (upgrade/audit/CI.md). Both jobs must pass; a red format job
 # can no longer suppress the real failure list.
 # Test/CI S4: the suite runs -shuffle=on -count=1 (order
-# dependence and cached-PASS replay surface here, not later) and
-# the step publishes the named skip census + shuffle seeds to the
-# job summary (docs/test-flake-census.md; seeds recorded, never
-# pinned). make test / make ci mirror the gate flags.
+# dependence and cached-PASS replay surface here, not later).
+# P0-01 (ciinv696): the suite runs -json and the step publishes
+# the SHA-bound failure inventory (tools/testinventory) to the job
+# summary — top-level vs subtest counts, named failures,
+# build-fail/no-test packages, shuffle seeds (recorded, never
+# pinned) — replacing the awk census that mixed subtests into
+# totals and bound counts to no SHA (upgrade/audit/CI.md). The
+# step exits with the test status; an inventory-tool failure on a
+# green suite also fails it. make test / make ci mirror the gate
+# flags (-json is inventory instrumentation, like -v was).
 name: CI
 
 on:
@@ -56,22 +62,13 @@ jobs:
       - name: go test
         run: |
           set +e
-          go test -timeout 20m -shuffle=on -count=1 -v ./... > test-v.log 2>&1
+          go test -timeout 20m -shuffle=on -count=1 -json ./... > test-events.json
           status=$?
-          cat test-v.log
-          {
-            echo "## Test census (test/CI S4)"
-            echo ""
-            echo "- pass: $(awk '/^--- PASS: /{n++} END{print n+0}' test-v.log)"
-            echo "- fail: $(awk '/^--- FAIL: /{n++} END{print n+0}' test-v.log)"
-            echo "- skip: $(awk '/^--- SKIP: /{n++} END{print n+0}' test-v.log)"
-            echo ""
-            echo "### Skipped tests (named, I10)"
-            echo ""
-            grep '^--- SKIP: ' test-v.log | sed 's/^/- /'
-            echo ""
-            echo "### Shuffle seeds (recorded, never pinned)"
-            echo ""
-            grep -- '-test\.shuffle' test-v.log | sed 's/^/- /'
-          } >> "$GITHUB_STEP_SUMMARY"
-          exit $status
+          go run ./tools/testinventory -sha "$GITHUB_SHA" test-events.json > test-inventory.md
+          inv_status=$?
+          cat test-inventory.md
+          cat test-inventory.md >> "$GITHUB_STEP_SUMMARY"
+          if [ $status -ne 0 ]; then
+            exit $status
+          fi
+          exit $inv_status
