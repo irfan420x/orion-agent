@@ -77,6 +77,11 @@
 // the same ghost (invtestws765: "Test Ghost" counted a
 // real top-level pass green; spaces are legitimate only
 // in non-blank subtest segments after the first slash).
+// A repeated flag is refused (invdupflag767): plain string
+// flags resolve last-wins silently, so `-sha A -sha B`
+// bound the counts to B only and `-compiler go1.27.4
+// -compiler forged` rendered forged provenance, exit 0 —
+// the depdupflag766 class in this tool.
 package main
 
 import (
@@ -776,6 +781,45 @@ func openEvents(path string) (*os.File, error) {
 	return f, nil
 }
 
+// onceFlags registers string flags that may be given at
+// most once (invdupflag767, depdupflag766 pattern). Plain
+// fs.String flags resolve a repeat last-wins silently, so
+// the first -sha/-compiler/-platform a publish script named
+// was discarded and the SHA-bound inventory rendered green
+// bound to the last occurrence only. Set records the first
+// repeated flag name; run refuses it after Parse, before
+// the events file is opened or anything rendered. All
+// forms (-sha X, -sha=X, --sha X) count as the same flag.
+type onceFlags struct{ dup string }
+
+type onceString struct {
+	target *string
+	name   string
+	owner  *onceFlags
+	seen   bool
+}
+
+func (o *onceString) String() string {
+	if o.target == nil {
+		return ""
+	}
+	return *o.target
+}
+
+func (o *onceString) Set(v string) error {
+	if o.seen && o.owner.dup == "" {
+		o.owner.dup = o.name
+	}
+	o.seen = true
+	*o.target = v
+	return nil
+}
+
+func (o *onceFlags) stringVar(fs *flag.FlagSet, target *string, name, value, usage string) {
+	*target = value
+	fs.Var(&onceString{target: target, name: name, owner: o}, name, usage)
+}
+
 // run is the CLI seam (invout748, deploymanifest pattern):
 // exit 1 when the inventory has failures, 2 on usage/input/
 // output errors, 0 otherwise. The render write is checked —
@@ -787,13 +831,20 @@ func openEvents(path string) (*os.File, error) {
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("testinventory", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	sha := fs.String("sha", "", "full commit SHA the event stream was produced from (required)")
-	compiler := fs.String("compiler", runtime.Version(), "compiler that produced the stream")
-	platform := fs.String("platform", runtime.GOOS+"/"+runtime.GOARCH, "platform that produced the stream")
+	var once onceFlags
+	var shaVal, compilerVal, platformVal string
+	once.stringVar(fs, &shaVal, "sha", "", "full commit SHA the event stream was produced from (required)")
+	once.stringVar(fs, &compilerVal, "compiler", runtime.Version(), "compiler that produced the stream")
+	once.stringVar(fs, &platformVal, "platform", runtime.GOOS+"/"+runtime.GOARCH, "platform that produced the stream")
+	sha, compiler, platform := &shaVal, &compilerVal, &platformVal
 	if err := fs.Parse(args); err != nil {
 		if err == flag.ErrHelp {
 			return 0
 		}
+		return 2
+	}
+	if once.dup != "" {
+		fmt.Fprintf(stderr, "testinventory: duplicate -%s flag; refusing to discard the first occurrence\n", once.dup)
 		return 2
 	}
 	// invhdr750: an explicitly empty -compiler/-platform is

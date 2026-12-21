@@ -1134,3 +1134,45 @@ func TestWhitespaceInTestNameIsNotEvidence(t *testing.T) {
 		t.Errorf("subtest-with-spaces stream: passed/subpass/HasFailures = %d/%d/%v, want 2/1/false", inv.PassedTests(), inv.SubPass, inv.HasFailures())
 	}
 }
+
+// invdupflag767: plain string flags resolve a repeat
+// last-wins silently (Go flag package), so `-sha A -sha B`
+// bound the counts to B only and `-compiler go1.27.4
+// -compiler forged` rendered forged toolchain provenance,
+// exit 0 green — the depdupflag766 class in the sibling P0
+// tool, invhdr750's wrong-value sibling. A publish script
+// assembling defaults plus overrides is exactly how a
+// repeated flag arises. Every flag at most once, any form;
+// a repeat is a usage error refused before anything renders.
+func TestDuplicateFlagsAreNeverGreen(t *testing.T) {
+	green := "{\"Action\":\"pass\",\"Package\":\"example.com/a\",\"Test\":\"TestAlpha\",\"Elapsed\":0.01}\n" +
+		"{\"Action\":\"pass\",\"Package\":\"example.com/a\",\"Elapsed\":0.02}\n"
+	shaA := "1111111111111111111111111111111111111111"
+	shaB := "2222222222222222222222222222222222222222"
+	for name, args := range map[string][]string{
+		"duplicate sha":      {"-sha", shaA, "-sha", shaB},
+		"duplicate sha =":    {"-sha=" + shaA, "--sha", shaB},
+		"duplicate compiler": {"-sha", shaA, "-compiler", "go1.27.4", "-compiler", "forged"},
+		"duplicate platform": {"-sha", shaA, "-platform", "linux/amd64", "-platform", "plan9/arm"},
+	} {
+		var out, errOut strings.Builder
+		code := run(args, strings.NewReader(green), &out, &errOut)
+		if code != 2 || out.Len() != 0 || !strings.Contains(errOut.String(), "duplicate") {
+			t.Errorf("%s: run exit %d stdout %q stderr %q, want exit 2, nothing rendered, duplicate named",
+				name, code, out.String(), errOut.String())
+		}
+	}
+	// Controls: each flag once, in any form, still green.
+	for name, args := range map[string][]string{
+		"single":      {"-sha", shaA},
+		"equals form": {"-sha=" + shaA, "-compiler=go1.27.4", "--platform", "linux/amd64"},
+	} {
+		var out, errOut strings.Builder
+		if code := run(args, strings.NewReader(green), &out, &errOut); code != 0 {
+			t.Errorf("%s: run exit %d stderr %q, want 0", name, code, errOut.String())
+		}
+		if !strings.Contains(out.String(), shaA) {
+			t.Errorf("%s: render missing SHA binding:\n%s", name, out.String())
+		}
+	}
+}
