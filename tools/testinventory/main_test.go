@@ -416,3 +416,44 @@ func TestPackageFailTerminalIsNeverSwallowed(t *testing.T) {
 		}
 	}
 }
+
+// invact728: Parse switched on ev.Action with no default, so
+// an attributed event whose Action is outside the fixed
+// `go test -json` vocabulary was silently dropped. A corrupt
+// or mixed stream carrying a misspelled terminal ("fial")
+// beside real passes rendered a SHA-bound green inventory
+// over evidence it never classified — the invpkg722/
+// invterm725 false-green shape one layer down. Unknown
+// actions are unclassified evidence: Parse must refuse the
+// stream (exit 2, render-failure fallback publishes it as
+// unclassified). Known non-terminal actions (start, pause,
+// cont, bench, build-output) stay accepted and uncounted.
+func TestUnknownActionIsNotSilentlyDropped(t *testing.T) {
+	hdr := Header{SHA: "ecd89bef7977212bab0b06bf9f1f426ed2d588a8", Compiler: "go1.27.4", Platform: "linux/amd64"}
+	// A real passing package beside the corrupt event, so the
+	// zero-pass guard cannot mask a dropped terminal.
+	good := "{\"Action\":\"start\",\"Package\":\"example.com/a\"}\n" +
+		"{\"Action\":\"run\",\"Package\":\"example.com/a\",\"Test\":\"TestAlpha\"}\n" +
+		"{\"Action\":\"pause\",\"Package\":\"example.com/a\",\"Test\":\"TestAlpha\"}\n" +
+		"{\"Action\":\"cont\",\"Package\":\"example.com/a\",\"Test\":\"TestAlpha\"}\n" +
+		"{\"Action\":\"pass\",\"Package\":\"example.com/a\",\"Test\":\"TestAlpha\",\"Elapsed\":0.01}\n" +
+		"{\"Action\":\"bench\",\"Package\":\"example.com/a\",\"Test\":\"BenchmarkAlpha\"}\n" +
+		"{\"Action\":\"pass\",\"Package\":\"example.com/a\",\"Elapsed\":0.02}\n"
+	inv, err := Parse(strings.NewReader(good), hdr)
+	if err != nil {
+		t.Fatalf("valid stream: Parse: %v", err)
+	}
+	if inv.PassedTests() != 1 || inv.HasFailures() {
+		t.Errorf("valid stream: passed=%d HasFailures=%v, want 1/false (known non-terminal actions accepted, uncounted)", inv.PassedTests(), inv.HasFailures())
+	}
+	for name, bad := range map[string]string{
+		"misspelled test fail":    "{\"Action\":\"fial\",\"Package\":\"example.com/a\",\"Test\":\"TestBoom\",\"Elapsed\":0.01}\n",
+		"misspelled package fail": "{\"Action\":\"fial\",\"Package\":\"example.com/b\",\"Elapsed\":0.01}\n",
+		"empty action":            "{\"Action\":\"\",\"Package\":\"example.com/a\",\"Test\":\"TestBoom\"}\n",
+		"unknown action":          "{\"Action\":\"explode\",\"Package\":\"example.com/a\"}\n",
+	} {
+		if _, err := Parse(strings.NewReader(good+bad), hdr); err == nil {
+			t.Errorf("%s: Parse error = nil, want refusal (unknown action must not be silently dropped into a green inventory)", name)
+		}
+	}
+}

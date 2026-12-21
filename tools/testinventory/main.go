@@ -18,7 +18,11 @@
 // invskip713; unattributed events never count, invpkg722; a
 // package fail terminal is never swallowed, invterm725),
 // 0 otherwise, 2 on usage/input errors — including a
-// SHA that is not a full 40-hex commit (invsha717). The inventory
+// SHA that is not a full 40-hex commit (invsha717) and an
+// attributed event whose Action is outside the fixed
+// `go test -json` vocabulary (invact728: an unclassifiable
+// event is refused, never silently dropped into a green
+// inventory). The inventory
 // is always printed before exiting so CI can publish it either way.
 package main
 
@@ -174,6 +178,27 @@ func Parse(r io.Reader, hdr Header) (Inventory, error) {
 			// green inventory for no package at all, evading
 			// the invempty711/invskip713 guards.
 			continue
+		}
+		switch ev.Action {
+		case "start", "run", "pause", "cont", "pass", "bench",
+			"fail", "output", "skip", "build-output", "build-fail":
+			// The fixed `go test -json` vocabulary
+			// (cmd/test2json, plus the go command's
+			// build-output/build-fail).
+		default:
+			// Unknown actions are unclassified
+			// evidence (invact728): the switch below
+			// has no default, so a corrupt/mixed
+			// stream's misspelled terminal ("fial")
+			// beside real passes was silently
+			// dropped and the SHA-bound inventory
+			// rendered green over evidence it never
+			// classified — the invpkg722/invterm725
+			// false-green shape one layer down.
+			// Refuse the stream; the caller's
+			// render-failure fallback publishes it
+			// as unclassified (ciinvfail714).
+			return Inventory{}, fmt.Errorf("testinventory: unknown event action %q for package %s (stream is unclassifiable)", ev.Action, ev.Package)
 		}
 		if _, ok := outcomes[ev.Package]; !ok {
 			outcomes[ev.Package] = ""
