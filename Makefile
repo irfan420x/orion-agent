@@ -304,6 +304,16 @@ install:
 # line can terminate. Gate commands, statuses, provenance,
 # inventory names and exit semantics unchanged.
 # rc25_makefile_test.go guards every inventory render.
+# P0 (makeinvpub746, cipub743 local residual): every local
+# inventory block write discarded its status, so green gates
+# with an unwritable inventory path exited 0 / printed PASS
+# with zero retained SHA-bound evidence. All seven writes
+# (test/ci-test/race fallbacks, ci format/vet/build,
+# vulncheck) now fold failure into the target status
+# (ci: status, gates still all run; test/race/vulncheck:
+# inv_status, gate status wins when red), mirroring cipub743.
+# Gate commands, inventory content/names unchanged.
+# rc25_makefile_test.go guards every inventory write.
 test:
 	@set +e; \
 	env -u DISPLAY -u WAYLAND_DISPLAY TMPDIR=/tmp $(GO) test -timeout 20m -shuffle=on -count=1 -json ./... > test-events.json; \
@@ -323,7 +333,7 @@ test:
 	echo "testinventory produced no inventory; this result is unclassified (makeinvfail718). Inventory error:"; \
 	echo; \
 	sed 's/^/    /' test-inventory.err; \
-	} > test-inventory.md; \
+	} > test-inventory.md || inv_status=1; \
 	fi; \
 	cat test-inventory.md; \
 	if [ $$status -ne 0 ]; then exit $$status; fi; \
@@ -390,7 +400,7 @@ ci: tmp-preflight
 	echo "- exit status: $$fstatus"; \
 	echo; \
 	sed 's/^/    /' format.log; \
-	} > format-inventory.md; \
+	} > format-inventory.md || status=1; \
 	cat format-inventory.md; \
 	if [ $$fstatus -ne 0 ]; then status=1; fi; \
 	echo "== vet"; \
@@ -405,7 +415,7 @@ ci: tmp-preflight
 	echo "- exit status: $$vstatus"; \
 	echo; \
 	sed 's/^/    /' vet.log; \
-	} > vet-inventory.md; \
+	} > vet-inventory.md || status=1; \
 	cat vet-inventory.md; \
 	if [ $$vstatus -ne 0 ]; then status=1; fi; \
 	echo "== build"; \
@@ -420,7 +430,7 @@ ci: tmp-preflight
 	echo "- exit status: $$bstatus"; \
 	echo; \
 	sed 's/^/    /' build.log; \
-	} > build-inventory.md; \
+	} > build-inventory.md || status=1; \
 	cat build-inventory.md; \
 	if [ $$bstatus -ne 0 ]; then status=1; fi; \
 	echo "== test"; \
@@ -441,7 +451,7 @@ ci: tmp-preflight
 	echo "testinventory produced no inventory; this result is unclassified (makeinvfail718). Inventory error:"; \
 	echo; \
 	sed 's/^/    /' test-inventory.err; \
-	} > test-inventory.md; \
+	} > test-inventory.md || status=1; \
 	fi; \
 	cat test-inventory.md; \
 	if [ $$tstatus -ne 0 ] || [ $$inv_status -ne 0 ]; then status=1; fi; \
@@ -485,7 +495,7 @@ race:
 	echo "testinventory produced no inventory; this result is unclassified (makeinvfail718). Inventory error:"; \
 	echo; \
 	sed 's/^/    /' race-inventory.err; \
-	} > race-inventory.md; \
+	} > race-inventory.md || inv_status=1; \
 	fi; \
 	cat race-inventory.md; \
 	if [ $$status -ne 0 ]; then exit $$status; fi; \
@@ -506,6 +516,7 @@ vulncheck:
 	@set +e; \
 	$(GO) run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./... > vuln-scan.log 2>&1; \
 	status=$$?; \
+	inv_status=0; \
 	{ \
 	echo "# govulncheck inventory"; \
 	echo; \
@@ -516,9 +527,10 @@ vulncheck:
 	echo "- exit status: $$status"; \
 	echo; \
 	sed 's/^/    /' vuln-scan.log; \
-	} > vuln-inventory.md; \
+	} > vuln-inventory.md || inv_status=1; \
 	cat vuln-inventory.md; \
-	exit $$status
+	if [ $$status -ne 0 ]; then exit $$status; fi; \
+	exit $$inv_status
 
 # Golden set (M-G1): recorded turn cases, offline scripted provider,
 # code-based checks. Non-zero exit on regression.

@@ -113,9 +113,9 @@ func TestMakefileCIParity(t *testing.T) {
 		"\t$(GOFMT) -l . > format.log 2>&1; \\",
 		"\t$(GO) vet ./... > vet.log 2>&1; \\",
 		"\t$(GO) build ./... > build.log 2>&1; \\",
-		"\t} > format-inventory.md; \\",
-		"\t} > vet-inventory.md; \\",
-		"\t} > build-inventory.md; \\",
+		"\t} > format-inventory.md || status=1; \\",
+		"\t} > vet-inventory.md || status=1; \\",
+		"\t} > build-inventory.md || status=1; \\",
 		// S6 (census entry 10, D8): /tmp ENOSPC preflight —
 		// exact recipe, named harness error, floor variable.
 		"ORION_TMP_MIN_FREE_KB ?= 262144",
@@ -182,9 +182,9 @@ func TestMakefileCIParity(t *testing.T) {
 		"\techo \"- scanner: golang.org/x/vuln/cmd/govulncheck@v1.11.0\"; \\",
 		"\techo \"- toolchain: $$($(GO) version)\"; \\",
 		"\techo \"- exit status: $$status\"; \\",
-		"\t} > vuln-inventory.md; \\",
+		"\t} > vuln-inventory.md || inv_status=1; \\",
 		"\tcat vuln-inventory.md; \\",
-		"\texit $$status",
+		"\tif [ $$status -ne 0 ]; then exit $$status; fi; \\",
 	} {
 		if !lineSet[want] {
 			t.Errorf("Makefile is missing exact line %q (make race/vulncheck must mirror the ciracevuln702 CI jobs: same flags, pinned scanner, SHA-bound vuln inventory) (P0 cimirror703, makevulninv712)", want)
@@ -829,5 +829,79 @@ func TestMakefileInventoryLogForge(t *testing.T) {
 	}
 	if strings.Contains(inv, "\n```\n") {
 		t.Errorf("vuln-inventory.md contains a bare fence line from the log:\n%s", inv)
+	}
+}
+
+// TestMakefileInventoryWriteFailure pins P0 (makeinvpub746, the
+// cipub743 local residual): cipub743 folded inventory
+// write/publish failure into every ci.yml job's exit, but the
+// Makefile mirrors discarded every inventory block write
+// status — green gates plus an unwritable inventory path
+// (directory in place, disk full) printed PASS / exited 0
+// with zero retained SHA-bound evidence. Every inventory
+// block write must fold its failure into the target status
+// (make ci: status, all gates still run; test/race/vulncheck:
+// inv_status, gate status still wins when red). Generic guard
+// over exactly the seven inventory block writes, plus
+// behavioural green-gate cases through make ci and make
+// vulncheck with the inventory path a directory.
+func TestMakefileInventoryWriteFailure(t *testing.T) {
+	if _, err := exec.LookPath("gofmt"); err != nil {
+		t.Skip("gofmt not on PATH; make ci gofmt gate cannot run here")
+	}
+	repoRoot := installTestRepoRoot(t)
+	raw, err := os.ReadFile(filepath.Join(repoRoot, "Makefile"))
+	if err != nil {
+		t.Fatalf("read Makefile: %v", err)
+	}
+	writeCount := 0
+	for _, line := range strings.Split(string(raw), "\n") {
+		if !strings.Contains(line, "} > ") || !strings.Contains(line, "-inventory.md") {
+			continue
+		}
+		writeCount++
+		if !strings.HasSuffix(line, "|| status=1; \\") && !strings.HasSuffix(line, "|| inv_status=1; \\") {
+			t.Errorf("Makefile inventory write %q discards its failure: green gates with a failed inventory write retain zero SHA-bound evidence (P0 makeinvpub746)", line)
+		}
+	}
+	if writeCount != 7 {
+		t.Errorf("Makefile has %d inventory block writes, want exactly 7 (test/ci-test/race fallbacks + ci format/vet/build + vulncheck) (P0 makeinvpub746)", writeCount)
+	}
+
+	for _, tc := range []struct {
+		name      string
+		target    string
+		blockDir  string
+		wantInOut string
+	}{
+		{"ci green gates format inventory unwritable", "ci", "format-inventory.md", "make ci: FAIL"},
+		{"vulncheck green scan inventory unwritable", "vulncheck", "vuln-inventory.md", ""},
+	} {
+		dir := t.TempDir()
+		makefile := filepath.Join(dir, "Makefile")
+		if err := os.WriteFile(makefile, raw, 0o644); err != nil {
+			t.Fatalf("%s: copy Makefile: %v", tc.name, err)
+		}
+		if err := os.Mkdir(filepath.Join(dir, tc.blockDir), 0o755); err != nil {
+			t.Fatalf("%s: block inventory path: %v", tc.name, err)
+		}
+		stub := "#!/bin/sh\n" +
+			"case \"$1\" in\n" +
+			"version) echo \"go version go1.27.4 linux/amd64\" ;;\n" +
+			"test) echo '{\"Action\":\"pass\",\"Package\":\"stub\"}' ;;\n" +
+			"run) echo \"# stub inventory\" ;;\n" +
+			"esac\n" +
+			"exit 0\n"
+		stubPath := filepath.Join(dir, "go-stub")
+		if err := os.WriteFile(stubPath, []byte(stub), 0o755); err != nil {
+			t.Fatalf("%s: write stub go: %v", tc.name, err)
+		}
+		out, code := makeTestRun(t, dir, makefile, "GO="+stubPath, tc.target)
+		if code == 0 {
+			t.Errorf("%s: make %s exit 0, want nonzero (green gates, failed inventory write, zero retained evidence) (P0 makeinvpub746):\n%s", tc.name, tc.target, out)
+		}
+		if tc.wantInOut != "" && !strings.Contains(out, tc.wantInOut) {
+			t.Errorf("%s: make %s output missing %q:\n%s", tc.name, tc.target, tc.wantInOut, out)
+		}
 	}
 }
