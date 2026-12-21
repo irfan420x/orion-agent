@@ -2115,7 +2115,9 @@ func TestMakefileEmptyBinDirNeverFalseGreen(t *testing.T) {
 // at the make version seam (same COMMIT/DATE the ldflags
 // consume). Residual: forged shape-valid values, explicit
 // command-line COMMIT=/DATE= override, TAG_VERSION/
-// RELEASE_TAG captures, install.sh mirror.
+// RELEASE_TAG captures, install.sh mirror. Pin updated
+// ldpin826: DATE exact line includes the makedatecal821
+// awk calendar clause (leap/month-length markers).
 func TestMakefileLdflagsProvenanceNeverFalseGreen(t *testing.T) {
 	repoRoot := installTestRepoRoot(t)
 	raw, err := os.ReadFile(filepath.Join(repoRoot, "Makefile"))
@@ -2127,8 +2129,8 @@ func TestMakefileLdflagsProvenanceNeverFalseGreen(t *testing.T) {
 		counts[line]++
 	}
 	for want, n := range map[string]int{
-		`COMMIT := $(shell c=$$(git rev-parse --short HEAD 2>/dev/null || echo unknown); n=$$(expr "$$c" : '[0-9a-f]*$$' 2>/dev/null); if [ "$$n" = "$${#c}" ] && [ "$$n" -ge 7 ] && [ "$$n" -le 40 ]; then echo "$$c"; else echo unknown; fi)`:                                     1,
-		`DATE := $(shell d=$$(date -u +%Y-%m-%dT%H:%M:%SZ 2>/dev/null); if [ "$${#d}" = 20 ] && printf '%s' "$$d" | grep -Eq '^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]Z$$' 2>/dev/null; then echo "$$d"; else echo unknown; fi)`: 1,
+		`COMMIT := $(shell c=$$(git rev-parse --short HEAD 2>/dev/null || echo unknown); n=$$(expr "$$c" : '[0-9a-f]*$$' 2>/dev/null); if [ "$$n" = "$${#c}" ] && [ "$$n" -ge 7 ] && [ "$$n" -le 40 ]; then echo "$$c"; else echo unknown; fi)`:                                                                                                                                                                                                                                                       1,
+		`DATE := $(shell d=$$(date -u +%Y-%m-%dT%H:%M:%SZ 2>/dev/null); if [ "$${#d}" = 20 ] && printf '%s' "$$d" | grep -Eq '^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]Z$$' 2>/dev/null && printf '%s' "$$d" | awk -F'[-T:]' '{y=$$1+0;m=$$2+0;d=$$3+0;if(y<1)exit 1;if(m==4||m==6||m==9||m==11){if(d>30)exit 1}else if(m==2){leap=(y%4==0&&(y%100!=0||y%400==0));if(d>(leap?29:28))exit 1}}' 2>/dev/null; then echo "$$d"; else echo unknown; fi)`: 1,
 	} {
 		if counts[want] != n {
 			t.Errorf("Makefile has %d exact lines %q, want %d (P0 makeldprov812)", counts[want], want, n)
