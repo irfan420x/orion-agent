@@ -500,3 +500,101 @@ func TestInstallVersionSanityBindsProvenance(t *testing.T) {
 		})
 	}
 }
+
+// P0 (instdsan829, instsanver827 residual): the install.sh
+// sanity check bound only `$BIN_DIR/orion version`. oriond is
+// built with the same LDFLAGS and prints `oriond
+// <version.String()> ...` for `version`, but nothing ran it at
+// install time. Probe on main e312ed48 (stub go: orion genuine
+// 0.2.0-rc25/abc1234/2026-12-22, oriond reporting `oriond
+// 9.9.9-fake commit deadbee built 2000-01-01T00:00:00Z`):
+// install.sh exited 0 and printed the installed list including
+// oriond — a stale/mixed daemon pair installs green, and the
+// daemon is the long-running poller. The same binding now runs
+// for oriond (prog=oriond) whenever it was installed.
+func TestInstallDaemonVersionSanityBindsProvenance(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("install.sh is POSIX-only")
+	}
+	root := installTestRepoRoot(t)
+	raw, err := os.ReadFile(filepath.Join(root, "install.sh"))
+	if err != nil {
+		t.Fatalf("read install.sh: %v", err)
+	}
+	const genuine = "oriond 0.2.0-rc25 commit abc1234 built 2026-12-22T04:12:39Z (go, model-agnostic, telegram + opt-in discord)"
+	for _, tc := range []struct {
+		name, daemonLine string
+		daemonExit       int
+		wantErr          bool
+	}{
+		{name: "genuine daemon line passes", daemonLine: genuine},
+		{name: "dirty daemon marker passes", daemonLine: "oriond 0.2.0-rc25 commit abc1234 dirty built 2026-12-22T04:12:39Z (go)"},
+		{name: "wrong daemon version dies", daemonLine: "oriond 9.9.9-fake commit abc1234 built 2026-12-22T04:12:39Z (go)", wantErr: true},
+		{name: "wrong daemon commit dies", daemonLine: "oriond 0.2.0-rc25 commit deadbee built 2026-12-22T04:12:39Z (go)", wantErr: true},
+		{name: "wrong daemon build date dies", daemonLine: "oriond 0.2.0-rc25 commit abc1234 built 2000-01-01T00:00:00Z (go)", wantErr: true},
+		{name: "empty daemon output dies", daemonLine: "", wantErr: true},
+		{name: "multiline daemon output dies", daemonLine: genuine + "\noriond 9.9.9-fake", wantErr: true},
+		{name: "wrong daemon program field dies", daemonLine: "notoriond 0.2.0-rc25 commit abc1234 built 2026-12-22T04:12:39Z (go)", wantErr: true},
+		{name: "cli line from daemon dies", daemonLine: "orion 0.2.0-rc25 commit abc1234 built 2026-12-22T04:12:39Z (go)", wantErr: true},
+		{name: "nonzero daemon version exit dies", daemonLine: genuine, daemonExit: 3, wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			tree := filepath.Join(dir, "tree")
+			for _, d := range []string{"cmd/orion", "cmd/oriond", "internal/version", "internal/sandbox/cmd/launcher"} {
+				if err := os.MkdirAll(filepath.Join(tree, d), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.WriteFile(filepath.Join(tree, "install.sh"), raw, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(tree, "go.mod"), []byte("module example.com/x\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(tree, "internal/version/version.go"), []byte("package version\n\nvar Version = \"0.2.0-rc25\"\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			stub := filepath.Join(dir, "bin")
+			if err := os.MkdirAll(stub, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			write := func(name, body string) {
+				if err := os.WriteFile(filepath.Join(stub, name), []byte(body), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			write("git", "#!/bin/sh\ncase \"$*\" in *rev-parse*) printf '%s\\n' 'abc1234';; *describe*) printf '%s\\n' 'v0.2.0-rc25';; esac\nexit 0\n")
+			write("date", "#!/bin/sh\nprintf '%s\\n' '2026-12-22T04:12:39Z'\n")
+			exit := "0"
+			if tc.daemonExit != 0 {
+				exit = "3"
+			}
+			// Stub go: orion always genuine; oriond reports the
+			// case line. Package is the last argument.
+			write("go", "#!/bin/sh\nout=\"\"; pkg=\"\"\nwhile [ $# -gt 0 ]; do case \"$1\" in -o) shift; out=\"$1\";; ./cmd/*|./internal/*) pkg=\"$1\";; esac; shift; done\ncase \"$pkg\" in *oriond) cat > \"$out\" <<'EOS'\n#!/bin/sh\nif [ \"$1\" = version ]; then printf '%s\\n' '"+tc.daemonLine+"'; exit "+exit+"; fi\nexit 0\nEOS\n;; *) cat > \"$out\" <<'EOS'\n#!/bin/sh\nif [ \"$1\" = version ]; then printf '%s\\n' 'orion 0.2.0-rc25 commit abc1234 built 2026-12-22T04:12:39Z (go)'; fi\nexit 0\nEOS\n;; esac\nchmod +x \"$out\"\nexit 0\n")
+			cmd := exec.Command("bash", filepath.Join(tree, "install.sh"), "--prefix", filepath.Join(dir, "prefix"))
+			cmd.Dir = tree
+			cmd.Env = append(os.Environ(), "HOME="+filepath.Join(dir, "home"), "PATH="+stub+":/usr/bin:/bin")
+			out, runErr := cmd.CombinedOutput()
+			if tc.wantErr {
+				if runErr == nil {
+					t.Errorf("install.sh exited 0 with daemon line %q, want sanity failure (P0 instdsan829)\n%s", tc.daemonLine, out)
+				}
+				if !strings.Contains(string(out), "version sanity") {
+					t.Errorf("install.sh failure does not name the version sanity check (P0 instdsan829)\n%s", out)
+				}
+				if strings.Contains(string(out), "\ninstalled:") {
+					t.Errorf("install.sh printed the installed list despite daemon sanity failure (P0 instdsan829)\n%s", out)
+				}
+			} else {
+				if runErr != nil {
+					t.Fatalf("install.sh failed: %v\n%s", runErr, out)
+				}
+				if !strings.Contains(string(out), tc.daemonLine) {
+					t.Errorf("install output lacks the daemon version line %q\n%s", tc.daemonLine, out)
+				}
+			}
+		})
+	}
+}
