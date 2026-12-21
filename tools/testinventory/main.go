@@ -26,7 +26,10 @@
 // unclassifiable evidence is refused, never silently
 // dropped into a green inventory; invgout745 extends
 // this to unattributed build-output and unattributed
-// [build failed]/[setup failed] output; invpanic758 to
+// [build failed]/[setup failed] output (case-insensitively,
+// invmark786: real cmd/go emits exact lowercase, so a
+// case-variant marker is corrupt/mixed capture, never green);
+// invpanic758 to
 // unattributed panic:/fatal error: crash output) and a non-JSON
 // event line (invnoise733: producers capture stdout
 // only, so plain-text/array lines are corrupt/mixed
@@ -380,8 +383,7 @@ func Parse(r io.Reader, hdr Header) (Inventory, error) {
 			if ev.Action == "fail" ||
 				((ev.Action == "build-fail" || ev.Action == "build-output") && ev.ImportPath == "") ||
 				(ev.Action == "output" && (strings.Contains(ev.Output, "WARNING: DATA RACE") ||
-					strings.Contains(ev.Output, "[build failed]") ||
-					strings.Contains(ev.Output, "[setup failed]") ||
+					buildFailMarker(ev.Output) ||
 					crashOutput(ev.Output))) {
 				return Inventory{}, fmt.Errorf("testinventory: unattributed %q event (stream is unclassifiable)", ev.Action)
 			}
@@ -577,6 +579,21 @@ func ghostTestName(name string) bool {
 	return false
 }
 
+// buildFailMarker reports whether output carries a
+// [build failed]/[setup failed] marker in any case
+// (invmark786, Vega invgout745 residual). Real cmd/go emits
+// the markers exact-lowercase; the case-sensitive check let a
+// case-variant marker fall through both the unattributed-ghost
+// refusal and package-level classification, rendering green
+// over build-failure evidence never classified — the
+// invact728/invdup742 case-variant class. Test-attributed
+// quoting never reaches classification (invattr719).
+func buildFailMarker(s string) bool {
+	lower := strings.ToLower(s)
+	return strings.Contains(lower, "[build failed]") ||
+		strings.Contains(lower, "[setup failed]")
+}
+
 // crashOutput reports the genuine runtime crash shapes
 // (invpanic758): a trimmed output line starting "panic:" or
 // "fatal error:". Prefix, not substring — attributed output
@@ -648,7 +665,7 @@ func (inv *Inventory) noteOutput(ev event, outcomes map[string]string, firstOutp
 		return
 	}
 	switch {
-	case strings.Contains(out, "[build failed]"), strings.Contains(out, "[setup failed]"):
+	case buildFailMarker(out):
 		// Build-fail is sticky and wins over no-tests in
 		// either order: a package that failed to build is
 		// never reclassified as merely having no tests.

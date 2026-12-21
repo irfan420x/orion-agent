@@ -1402,3 +1402,53 @@ func TestOpenEventsRefusesWorldWritableParent(t *testing.T) {
 		t.Errorf("run restored 0755 parent exit %d, want 0 (stderr %q)", code, errOut.String())
 	}
 }
+
+// invmark786 (Vega invgout745 residual): the unattributed-ghost
+// refusal and package-level classification matched the build
+// markers case-sensitively, but real cmd/go emits exact
+// "[build failed]"/"[setup failed]" — a case-variant marker is
+// corrupt/mixed-capture evidence (the invact728/invdup742
+// class). Beside real passes an unattributed "[Build failed]"
+// ghost was dropped green, and package-level "[Build failed]"
+// with a pass terminal rendered 2 pass / 0 build-fail. Refuse
+// the ghost, classify the attributed package build-fail;
+// test-attributed quoting stays ordinary output (invattr719).
+func TestCaseVariantBuildMarkerIsNotSilentlyDropped(t *testing.T) {
+	hdr := Header{SHA: "c14f412502e50a14c4caf6e5ab99ab3417b3ee1f", Compiler: "go1.27.4", Platform: "linux/amd64"}
+	good := "{\"Action\":\"pass\",\"Package\":\"example.com/a\",\"Test\":\"TestAlpha\",\"Elapsed\":0.01}\n" +
+		"{\"Action\":\"pass\",\"Package\":\"example.com/a\",\"Elapsed\":0.02}\n"
+	for name, bad := range map[string]string{
+		"ghost Build failed": "{\"Action\":\"output\",\"Output\":\"FAIL\\texample.com/b [Build failed]\\n\"}\n",
+		"ghost SETUP FAILED": "{\"Action\":\"output\",\"Output\":\"FAIL\\texample.com/b [SETUP FAILED]\\n\"}\n",
+	} {
+		if _, err := Parse(strings.NewReader(good+bad), hdr); err == nil {
+			t.Errorf("%s beside real pass: Parse error = nil, want refusal (case-variant build marker must not be silently dropped into a green inventory)", name)
+		}
+	}
+	attributed := "{\"Action\":\"output\",\"Package\":\"example.com/b\",\"Output\":\"FAIL\\texample.com/b [Build failed]\\n\"}\n" +
+		"{\"Action\":\"pass\",\"Package\":\"example.com/b\",\"Elapsed\":0.02}\n"
+	inv, err := Parse(strings.NewReader(good+attributed), hdr)
+	if err != nil {
+		t.Fatalf("attributed case-variant marker: Parse: %v", err)
+	}
+	if !inv.HasFailures() {
+		t.Errorf("attributed case-variant marker: HasFailures=false, want true (package must classify build-fail, packages %+v)", inv.Packages)
+	}
+	found := false
+	for _, p := range inv.Packages {
+		if p.Name == "example.com/b" && p.Outcome == "build-fail" {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("attributed case-variant marker: no build-fail package example.com/b in %+v", inv.Packages)
+	}
+	quoted := "{\"Action\":\"output\",\"Package\":\"example.com/a\",\"Test\":\"TestAlpha\",\"Output\":\"quoting [Build failed] here\\n\"}\n"
+	inv, err = Parse(strings.NewReader(good+quoted), hdr)
+	if err != nil {
+		t.Fatalf("test-quoted case-variant marker: Parse: %v", err)
+	}
+	if inv.PassedTests() != 1 || inv.HasFailures() {
+		t.Errorf("test-quoted case-variant marker: passed=%d HasFailures=%v, want 1/false", inv.PassedTests(), inv.HasFailures())
+	}
+}
