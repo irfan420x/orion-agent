@@ -26,7 +26,8 @@
 // unclassifiable evidence is refused, never silently
 // dropped into a green inventory; invgout745 extends
 // this to unattributed build-output and unattributed
-// [build failed]/[setup failed] output) and a non-JSON
+// [build failed]/[setup failed] output; invpanic758 to
+// unattributed panic:/fatal error: crash output) and a non-JSON
 // event line (invnoise733: producers capture stdout
 // only, so plain-text/array lines are corrupt/mixed
 // capture, refused the same way). Render escapes
@@ -322,12 +323,20 @@ func Parse(r io.Reader, hdr Header) (Inventory, error) {
 			// carrying [build failed]/[setup failed] —
 			// the exact markers noteOutput classifies
 			// build-fail when attributed — with no
-			// Package to classify.
+			// Package to classify. Crash-class output is
+			// the same shape (invpanic758, Vega
+			// invghost730 residual): real panic/fatal
+			// output is always package-attributed, so an
+			// unattributed "panic:"/"fatal error:" line
+			// beside real passes was dropped and the
+			// inventory rendered green over crash
+			// evidence never classified.
 			if ev.Action == "fail" ||
 				((ev.Action == "build-fail" || ev.Action == "build-output") && ev.ImportPath == "") ||
 				(ev.Action == "output" && (strings.Contains(ev.Output, "WARNING: DATA RACE") ||
 					strings.Contains(ev.Output, "[build failed]") ||
-					strings.Contains(ev.Output, "[setup failed]"))) {
+					strings.Contains(ev.Output, "[setup failed]") ||
+					crashOutput(ev.Output))) {
 				return Inventory{}, fmt.Errorf("testinventory: unattributed %q event (stream is unclassifiable)", ev.Action)
 			}
 			if (ev.Action == "build-output" || ev.Action == "build-fail") && ev.ImportPath != "" {
@@ -456,6 +465,18 @@ func duplicateEventKey(line string) string {
 		}
 	}
 	return ""
+}
+
+// crashOutput reports the genuine runtime crash shapes
+// (invpanic758): a trimmed output line starting "panic:" or
+// "fatal error:". Prefix, not substring — attributed output
+// quoting crash text mid-line is ordinary printing
+// (invattr719), and only the unattributed branch refuses on
+// this, where no package exists to classify the crash under.
+func crashOutput(s string) bool {
+	s = strings.TrimSpace(s)
+	return strings.HasPrefix(s, "panic:") ||
+		strings.HasPrefix(s, "fatal error:")
 }
 
 // harnessLine reports go-test bookkeeping output (=== RUN/PAUSE/

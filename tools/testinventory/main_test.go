@@ -965,3 +965,50 @@ func TestWhitespaceOnlyPackageIsNotEvidence(t *testing.T) {
 		t.Error("mixed stream: HasFailures = true, want false (real pass, blank-name events ignored)")
 	}
 }
+
+// invpanic758: Vega invghost730 residual — unattributed
+// output was refused only for data-race / build-failed
+// markers, so a crash-class ghost line ("panic: ..." /
+// "fatal error: ...") with no Package fell through and was
+// dropped. Beside real passes the SHA-bound inventory
+// rendered green over crash evidence never classified. Real
+// go test -json crash output is always package-attributed;
+// an unattributed crash line is corrupt/mixed-stream
+// evidence and Parse must refuse the stream. Attributed
+// output quoting panic text (invattr719) and ghost
+// pass/plain-output semantics (invpkg722) stay unchanged.
+func TestUnattributedPanicOutputIsNotSilentlyDropped(t *testing.T) {
+	hdr := Header{SHA: "948b9c984227438dbb3271e5eb8fda66575feb94", Compiler: "go1.27.4", Platform: "linux/amd64"}
+	good := "{\"Action\":\"pass\",\"Package\":\"example.com/a\",\"Test\":\"TestAlpha\",\"Elapsed\":0.01}\n" +
+		"{\"Action\":\"pass\",\"Package\":\"example.com/a\",\"Elapsed\":0.02}\n"
+	for name, bad := range map[string]string{
+		"ghost panic":          "{\"Action\":\"output\",\"Output\":\"panic: boom\\n\"}\n",
+		"ghost panic indented": "{\"Action\":\"output\",\"Output\":\"  panic: test timed out after 20m0s\\n\"}\n",
+		"ghost fatal error":    "{\"Action\":\"output\",\"Output\":\"fatal error: concurrent map writes\\n\"}\n",
+		"ghost blank panic":    "{\"Action\":\"output\",\"Package\":\" \",\"Output\":\"panic: boom\\n\"}\n",
+	} {
+		if _, err := Parse(strings.NewReader(good+bad), hdr); err == nil {
+			t.Errorf("%s beside real pass: Parse error = nil, want refusal (unattributed crash evidence must not be silently dropped into a green inventory)", name)
+		}
+	}
+	// invattr719 preserved: a passing test quoting panic text
+	// in its own attributed output does not refuse or redden.
+	quoted := "{\"Action\":\"output\",\"Package\":\"example.com/a\",\"Test\":\"TestAlpha\",\"Output\":\"quoting panic: not a crash\\n\"}\n"
+	inv, err := Parse(strings.NewReader(good+quoted), hdr)
+	if err != nil {
+		t.Fatalf("test-quoted panic: Parse: %v", err)
+	}
+	if inv.PassedTests() != 1 || inv.HasFailures() {
+		t.Errorf("test-quoted panic: passed=%d HasFailures=%v, want 1/false", inv.PassedTests(), inv.HasFailures())
+	}
+	// invpkg722 preserved: ghost plain output beside a real
+	// pass neither counts nor turns the inventory red.
+	plain := "{\"Action\":\"output\",\"Output\":\"hello from nowhere\\n\"}\n"
+	inv, err = Parse(strings.NewReader(good+plain), hdr)
+	if err != nil {
+		t.Fatalf("ghost plain output: Parse: %v", err)
+	}
+	if inv.PassedTests() != 1 || inv.HasFailures() {
+		t.Errorf("ghost plain output: passed=%d HasFailures=%v, want 1/false", inv.PassedTests(), inv.HasFailures())
+	}
+}
