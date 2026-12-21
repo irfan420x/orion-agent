@@ -269,3 +269,81 @@ func TestInstallLdflagsProvenanceExactShape(t *testing.T) {
 		})
 	}
 }
+
+// P0 (instverdef825, makeverdef824 install.sh mirror residual):
+// the install.sh "building orion ... (version ...)" echo fallback
+// captured the source default with an unvalidated greedy sed —
+// LAST quoted string on the `var Version` line, no shape check,
+// no single-line pin — so valid Go
+// `var Version = "0.2.0-rc25" // pinned "not-a-version"` made the
+// install log publish `version not-a-version` green while the
+// binary reports 0.2.0-rc25 (probe-verified on main 2d959bcc).
+// The display version now extracts the first quoted string and
+// is exact-shape-or-unknown (single-line pinned, makeverdef824
+// pattern); genuine default byte-identical. Residual:
+// shape-valid wrong default in version.go itself.
+func TestInstallVersionDefaultGuardExactShape(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("install.sh is POSIX-only")
+	}
+	root := installTestRepoRoot(t)
+	raw, err := os.ReadFile(filepath.Join(root, "install.sh"))
+	if err != nil {
+		t.Fatalf("read install.sh: %v", err)
+	}
+	for _, tc := range []struct {
+		name, versionGo, want string
+	}{
+		{"genuine default", "package version\n\nvar Version = \"0.2.0-rc25\"\n", "0.2.0-rc25"},
+		{"genuine plain default", "package version\n\nvar Version = \"1.2.3\"\n", "1.2.3"},
+		{"trailing quoted comment", "package version\n\nvar Version = \"0.2.0-rc25\" // pinned \"not-a-version\"\n", "0.2.0-rc25"},
+		{"trailing quoted semver comment", "package version\n\nvar Version = \"0.2.0-rc25\" // was \"9.9.9\"\n", "0.2.0-rc25"},
+		{"junk default", "package version\n\nvar Version = \"not-a-version\"\n", "unknown"},
+		{"partial default", "package version\n\nvar Version = \"1.2\"\n", "unknown"},
+		{"space default", "package version\n\nvar Version = \"0.2.0 rc25\"\n", "unknown"},
+		{"multiline default", "package version\n\nvar Version = \"0.2.0-rc25\"\nvar Version = \"9.9.9-evil\"\n", "unknown"},
+		{"no var line", "package version\n", "unknown"},
+		{"unquoted default", "package version\n\nvar Version = dev\n", "unknown"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			tree := filepath.Join(dir, "tree")
+			for _, d := range []string{"cmd/orion", "internal/version", "internal/sandbox/cmd/launcher"} {
+				if err := os.MkdirAll(filepath.Join(tree, d), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.WriteFile(filepath.Join(tree, "install.sh"), raw, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(tree, "go.mod"), []byte("module example.com/x\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(tree, "internal/version/version.go"), []byte(tc.versionGo), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			stub := filepath.Join(dir, "bin")
+			if err := os.MkdirAll(stub, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			write := func(name, body string) {
+				if err := os.WriteFile(filepath.Join(stub, name), []byte(body), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			write("git", "#!/bin/sh\ncase \"$*\" in *rev-parse*) echo abc1234;; *describe*) exit 1;; esac\nexit 0\n")
+			write("date", "#!/bin/sh\necho 2026-12-22T04:12:39Z\n")
+			write("go", "#!/bin/sh\nwhile [ $# -gt 0 ]; do if [ \"$1\" = \"-o\" ]; then shift; printf '#!/bin/sh\\nexit 0\\n' > \"$1\"; chmod +x \"$1\"; fi; shift; done\nexit 0\n")
+			cmd := exec.Command("bash", filepath.Join(tree, "install.sh"), "--prefix", filepath.Join(dir, "prefix"))
+			cmd.Dir = tree
+			cmd.Env = append(os.Environ(), "HOME="+filepath.Join(dir, "home"), "PATH="+stub+":/usr/bin:/bin")
+			out, runErr := cmd.CombinedOutput()
+			if runErr != nil {
+				t.Fatalf("install.sh failed: %v\n%s", runErr, out)
+			}
+			if want := "(version " + tc.want + ", commit abc1234,"; !strings.Contains(string(out), want) {
+				t.Errorf("install output lacks %q, fake default version published green (P0 instverdef825)\n%s", want, out)
+			}
+		})
+	}
+}
