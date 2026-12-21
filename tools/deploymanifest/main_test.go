@@ -268,7 +268,13 @@ func TestCreateRefusesOutOverwritingBoundFile(t *testing.T) {
 			}
 		}
 	}
-	// A distinct -out still creates and verifies.
+	// A distinct -out still creates and verifies. Drop the
+	// hardlink fixture first: while it exists the bound
+	// file is hardlinked outside the set, which
+	// depboundlink769 refuses in its own right.
+	if err := os.Remove(hard); err != nil {
+		t.Fatal(err)
+	}
 	man := filepath.Join(dir, "PREV3.manifest")
 	var stdout, stderr bytes.Buffer
 	if code := run([]string{"create", "-sha", testSHA, "-out", man, d, c}, &stdout, &stderr); code != 0 {
@@ -950,4 +956,94 @@ func TestDuplicateFlagsAreNeverGreen(t *testing.T) {
 	if code := run([]string{"verify", "-manifest=" + outA, "-dir=" + dir, "-sha=" + testSHA}, &stdout, &stderr); code != 0 {
 		t.Fatalf("single-flag verify exit %d stderr %s", code, stderr.String())
 	}
+}
+
+// depboundlink769: depdup739 refused two bound entries
+// collapsing to one inode and depswap757 refused an -out
+// with link count > 1, but a bound file hardlinked to a
+// name OUTSIDE the bound set (e.g. oriond.prev-<sha>
+// linked to the live oriond) still created and verified
+// green: replacing or truncating the outside name
+// replaces the rollback binary too, and the manifest
+// certified an inode the pair does not exclusively own.
+// The first subcase is the red-style probe for the Vega
+// depout729 residual (-out symlink to an unrelated file):
+// already closed on main by deplink732/depswap757, it
+// must stay refused with the victim byte-identical.
+func TestCreateVerifyRefuseBoundFileHardlinkedOutsideSet(t *testing.T) {
+	t.Run("probe: -out symlink to unrelated file stays refused", func(t *testing.T) {
+		dir := t.TempDir()
+		d := writeFile(t, dir, "oriond.prev-"+testSHA, "daemon-bytes")
+		c := writeFile(t, dir, "orion.prev-"+testSHA, "cli-bytes")
+		victim := writeFile(t, dir, "victim.txt", "victim-bytes")
+		out := filepath.Join(dir, "PREV.manifest")
+		if err := os.Symlink(victim, out); err != nil {
+			t.Fatal(err)
+		}
+		var stdout, stderr bytes.Buffer
+		if code := run([]string{"create", "-sha", testSHA, "-out", out, d, c}, &stdout, &stderr); code != 2 {
+			t.Fatalf("symlink-to-unrelated -out exit %d, want 2 (stderr %s)", code, stderr.String())
+		}
+		if b, err := os.ReadFile(victim); err != nil || string(b) != "victim-bytes" {
+			t.Fatalf("victim = %q err %v, want untouched victim-bytes", b, err)
+		}
+	})
+
+	t.Run("create refuses bound file hardlinked outside the set", func(t *testing.T) {
+		dir := t.TempDir()
+		d := writeFile(t, dir, "oriond.prev-"+testSHA, "daemon-bytes")
+		c := writeFile(t, dir, "orion.prev-"+testSHA, "cli-bytes")
+		outside := filepath.Join(dir, "oriond")
+		if err := os.Link(d, outside); err != nil {
+			t.Fatal(err)
+		}
+		out := filepath.Join(dir, "PREV.manifest")
+		var stdout, stderr bytes.Buffer
+		if code := run([]string{"create", "-sha", testSHA, "-out", out, d, c}, &stdout, &stderr); code != 2 {
+			t.Fatalf("create hardlinked-bound exit %d, want 2 (stdout %s stderr %s)", code, stdout.String(), stderr.String())
+		}
+		if !strings.Contains(stderr.String(), "hardlink") {
+			t.Fatalf("stderr %q does not name the hardlink refusal", stderr.String())
+		}
+		if _, err := os.Stat(out); !os.IsNotExist(err) {
+			t.Fatalf("manifest exists after refused create (err %v); nothing may be written", err)
+		}
+		if b, err := os.ReadFile(d); err != nil || string(b) != "daemon-bytes" {
+			t.Fatalf("bound file = %q err %v, want untouched daemon-bytes", b, err)
+		}
+	})
+
+	t.Run("verify refuses pair member hardlinked outside after create", func(t *testing.T) {
+		dir := t.TempDir()
+		d := writeFile(t, dir, "oriond.prev-"+testSHA, "daemon-bytes")
+		c := writeFile(t, dir, "orion.prev-"+testSHA, "cli-bytes")
+		out := filepath.Join(dir, "PREV.manifest")
+		var stdout, stderr bytes.Buffer
+		if code := run([]string{"create", "-sha", testSHA, "-out", out, d, c}, &stdout, &stderr); code != 0 {
+			t.Fatalf("clean create exit %d stderr %s", code, stderr.String())
+		}
+		outside := filepath.Join(dir, "oriond")
+		if err := os.Link(d, outside); err != nil {
+			t.Fatal(err)
+		}
+		stdout.Reset()
+		stderr.Reset()
+		if code := run([]string{"verify", "-manifest", out, "-dir", dir, "-sha", testSHA}, &stdout, &stderr); code != 1 {
+			t.Fatalf("verify hardlinked-bound exit %d, want 1 (stdout %s stderr %s)", code, stdout.String(), stderr.String())
+		}
+		if !strings.Contains(stderr.String(), "hardlink") {
+			t.Fatalf("stderr %q does not name the hardlink refusal", stderr.String())
+		}
+		// Removing the outside name restores the single-link
+		// pair: verify is green again, so only the extra
+		// link was refused, not the pair itself.
+		if err := os.Remove(outside); err != nil {
+			t.Fatal(err)
+		}
+		stdout.Reset()
+		stderr.Reset()
+		if code := run([]string{"verify", "-manifest", out, "-dir", dir, "-sha", testSHA}, &stdout, &stderr); code != 0 {
+			t.Fatalf("verify single-link pair exit %d stderr %s", code, stderr.String())
+		}
+	})
 }

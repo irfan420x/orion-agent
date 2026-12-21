@@ -69,7 +69,13 @@
 // verified "." against RIGHT only and `create -out A -out B`
 // wrote only B, leaving a stale A as apparent evidence, both
 // exit 0, the depkeys744 duplicate-key class at the CLI
-// layer).
+// layer; depboundlink769: create and verify also refuse
+// a bound file hardlinked to a name outside the bound
+// set — depdup739 closed the pair-internal collapse and
+// depswap757 the hardlinked -out, but a rollback binary
+// linked to the live name certified green while
+// replacing that outside name replaced the pair member
+// too).
 // Exit status is 1 on a verification
 // failure, 2 on usage/input errors, 0 only when every named
 // file matches.
@@ -129,7 +135,9 @@ func digestFile(path string) (FileEntry, os.FileInfo, error) {
 	// then SameFile against the opened handle so a swap
 	// between check and open is refused too. A hard link is
 	// a regular file with the same inode and bytes, so the
-	// digest binding still holds for it.
+	// digest binding still holds for it — but only while
+	// the bound set exclusively owns that inode
+	// (depboundlink769, below).
 	linfo, err := os.Lstat(path)
 	if err != nil {
 		return FileEntry{}, nil, err
@@ -184,6 +192,28 @@ func refuseDuplicateIdentity(names []string, infos []os.FileInfo) error {
 	return nil
 }
 
+// refuseHardlinkedBound fails when a bound entry's inode
+// also lives under a name outside the bound set
+// (depboundlink769). depdup739 refuses two bound entries
+// collapsing to one inode and depswap757 refuses an -out
+// with link count > 1, but a pair member hardlinked to
+// e.g. the live binary name created and verified green:
+// replacing or truncating the outside name replaces the
+// rollback binary too, and the manifest certified an
+// inode the pair does not exclusively own. Runs after
+// refuseDuplicateIdentity so a pair-internal collapse
+// keeps its naming-both refusal; a single-link pair is
+// unaffected. Infos are the digestFile fd stats, so the
+// link count is the digested inode's, not a re-stat.
+func refuseHardlinkedBound(names []string, infos []os.FileInfo) error {
+	for i, info := range infos {
+		if st, ok := info.Sys().(*syscall.Stat_t); ok && st.Nlink > 1 {
+			return fmt.Errorf("%s has %d links; refusing to bind a file hardlinked to a name outside the bound set", names[i], st.Nlink)
+		}
+	}
+	return nil
+}
+
 // createManifest digests paths and binds them to sha. Entries are
 // sorted by base name so the manifest is deterministic.
 func createManifest(sha string, paths []string) (Manifest, error) {
@@ -217,6 +247,9 @@ func createManifest(sha string, paths []string) (Manifest, error) {
 		m.Files = append(m.Files, e)
 	}
 	if err := refuseDuplicateIdentity(names, infos); err != nil {
+		return Manifest{}, err
+	}
+	if err := refuseHardlinkedBound(names, infos); err != nil {
 		return Manifest{}, err
 	}
 	sort.Slice(m.Files, func(i, j int) bool { return m.Files[i].Name < m.Files[j].Name })
@@ -277,7 +310,12 @@ func (m Manifest) verify(dir, expectSHA string) error {
 	// depdup739: re-check the identity invariant create
 	// guarantees, like depname723 re-checks names - a pair
 	// collapsed to a hardlink after create must not verify.
-	return refuseDuplicateIdentity(names, infos)
+	if err := refuseDuplicateIdentity(names, infos); err != nil {
+		return err
+	}
+	// depboundlink769: likewise a pair member hardlinked
+	// to an outside name after create must not verify.
+	return refuseHardlinkedBound(names, infos)
 }
 
 // maxManifestBytes caps the manifest read. A manifest binds a
