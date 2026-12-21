@@ -367,3 +367,52 @@ func TestUnattributedEventsAreNotEvidence(t *testing.T) {
 		t.Error("mixed stream: HasFailures = true, want false (real pass, ghost events ignored)")
 	}
 }
+
+// invterm725: package-terminal handling was first-wins for
+// every outcome, so a package fail terminal arriving after an
+// earlier pass/skip terminal or a "[no test files]"
+// pre-classification was discarded. In a mixed/concatenated
+// stream (retry appended to the same events file) or a
+// TestMain/panic package-fail with no test-level fail, the
+// SHA-bound inventory rendered green while the stream
+// contained a package failure. A fail terminal must override
+// pass/skip/no-tests, never build-fail; fail-then-pass stays
+// fail.
+func TestPackageFailTerminalIsNeverSwallowed(t *testing.T) {
+	hdr := Header{SHA: "2949fd9bff1680d2e91ed932ddfb558e69614d6c", Compiler: "go1.27.4", Platform: "linux/amd64"}
+	outcome := func(inv Inventory, pkg string) string {
+		for _, p := range inv.Packages {
+			if p.Name == pkg {
+				return p.Outcome
+			}
+		}
+		return ""
+	}
+	// A real passing package beside the contradictory one, so
+	// the zero-pass guard cannot mask a swallowed fail.
+	good := "{\"Action\":\"pass\",\"Package\":\"example.com/a\",\"Test\":\"TestAlpha\",\"Elapsed\":0.01}\n" +
+		"{\"Action\":\"pass\",\"Package\":\"example.com/a\",\"Elapsed\":0.02}\n"
+	for name, tc := range map[string]struct{ stream, want string }{
+		"pass then fail": {"{\"Action\":\"pass\",\"Package\":\"example.com/b\",\"Elapsed\":0.01}\n" +
+			"{\"Action\":\"fail\",\"Package\":\"example.com/b\",\"Elapsed\":0.02}\n", "fail"},
+		"skip then fail": {"{\"Action\":\"skip\",\"Package\":\"example.com/b\",\"Elapsed\":0}\n" +
+			"{\"Action\":\"fail\",\"Package\":\"example.com/b\",\"Elapsed\":0.02}\n", "fail"},
+		"no-tests then fail": {"{\"Action\":\"output\",\"Package\":\"example.com/b\",\"Output\":\"?   \\texample.com/b\\t[no test files]\\n\"}\n" +
+			"{\"Action\":\"fail\",\"Package\":\"example.com/b\",\"Elapsed\":0.02}\n", "fail"},
+		"fail then pass": {"{\"Action\":\"fail\",\"Package\":\"example.com/b\",\"Elapsed\":0.01}\n" +
+			"{\"Action\":\"pass\",\"Package\":\"example.com/b\",\"Elapsed\":0.02}\n", "fail"},
+		"build-fail then fail": {"{\"Action\":\"build-fail\",\"Package\":\"example.com/b\"}\n" +
+			"{\"Action\":\"fail\",\"Package\":\"example.com/b\",\"Elapsed\":0.02}\n", "build-fail"},
+	} {
+		inv, err := Parse(strings.NewReader(good+tc.stream), hdr)
+		if err != nil {
+			t.Fatalf("%s: Parse: %v", name, err)
+		}
+		if got := outcome(inv, "example.com/b"); got != tc.want {
+			t.Errorf("%s: package outcome = %q, want %q (fail terminal must not be swallowed)", name, got, tc.want)
+		}
+		if !inv.HasFailures() {
+			t.Errorf("%s: HasFailures = false, want true (stream contains a package failure)", name)
+		}
+	}
+}

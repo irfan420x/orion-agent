@@ -15,7 +15,8 @@
 // Exit status is 1 when the inventory contains any test failure,
 // build failure, zero executed tests (empty/incomplete stream,
 // invempty711) or zero passed tests (all-skip stream,
-// invskip713; unattributed events never count, invpkg722),
+// invskip713; unattributed events never count, invpkg722; a
+// package fail terminal is never swallowed, invterm725),
 // 0 otherwise, 2 on usage/input errors — including a
 // SHA that is not a full 40-hex commit (invsha717). The inventory
 // is always printed before exiting so CI can publish it either way.
@@ -186,8 +187,19 @@ func Parse(r io.Reader, hdr Header) (Inventory, error) {
 			if ev.Test == "" {
 				// Package terminal event. Build-fail and no-tests
 				// classifications from output/build events win over
-				// the generic package skip/fail that follows them.
-				if outcomes[ev.Package] == "" {
+				// the generic package skip that follows them, but a
+				// fail terminal is never swallowed (invterm725):
+				// first-wins let an earlier pass/skip terminal or
+				// [no test files] pre-classification discard a
+				// later package fail (mixed/concatenated stream,
+				// TestMain/panic with no test-level fail), so the
+				// SHA-bound inventory rendered green over a stream
+				// containing a package failure. Fail overrides
+				// pass/skip/no-tests, never build-fail; a later
+				// pass does not clear an earlier fail.
+				if ev.Action == "fail" && outcomes[ev.Package] != "build-fail" {
+					outcomes[ev.Package] = "fail"
+				} else if outcomes[ev.Package] == "" {
 					outcomes[ev.Package] = ev.Action
 				}
 				continue
