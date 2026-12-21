@@ -152,6 +152,54 @@ func TestDeployManifestCreateVerify(t *testing.T) {
 		}
 	})
 
+	t.Run("symlink entries never digest outside bytes", func(t *testing.T) {
+		// depsym726: depname723 refused weakened entry names,
+		// but an entry inside -dir could still be a symlink to
+		// bytes outside -dir; digestFile's bare os.Open followed
+		// it, so verify went green while the deployed pair in
+		// -dir was absent as regular files, and create bound
+		// the target's bytes under the link's name.
+		dir := t.TempDir()
+		deploy := filepath.Join(dir, "bin")
+		if err := os.Mkdir(deploy, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		outside := writeFile(t, dir, "oriond.prev-x", "daemon-bytes")
+		base, err := createManifest(testSHA, []string{outside})
+		if err != nil {
+			t.Fatal(err)
+		}
+		link := filepath.Join(deploy, "oriond.prev-x")
+		if err := os.Symlink(outside, link); err != nil {
+			t.Fatal(err)
+		}
+		if err := base.verify(deploy, testSHA); err == nil {
+			t.Fatal("verify of symlink entry ok, want refusal")
+		}
+		if _, err := createManifest(testSHA, []string{link}); err == nil {
+			t.Fatal("create from symlink ok, want refusal")
+		}
+		// A directory entry is refused by type, not by a
+		// read error after open.
+		if err := os.Remove(link); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Mkdir(link, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := base.verify(deploy, testSHA); err == nil {
+			t.Fatal("verify of directory entry ok, want refusal")
+		}
+		// The honest regular pair still verifies.
+		if err := os.Remove(link); err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, deploy, "oriond.prev-x", "daemon-bytes")
+		if err := base.verify(deploy, testSHA); err != nil {
+			t.Fatalf("verify honest manifest: %v", err)
+		}
+	})
+
 	t.Run("cli create then verify, tamper exits nonzero", func(t *testing.T) {
 		dir := t.TempDir()
 		d := writeFile(t, dir, "oriond.prev-"+testSHA, "daemon-bytes")

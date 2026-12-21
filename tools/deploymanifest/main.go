@@ -17,7 +17,9 @@
 // mismatch, or a weakened entry name (depname723: create only
 // emits unique base names, so verify refuses empty, "."/"..",
 // separator-bearing or duplicate names instead of digesting
-// bytes outside -dir). Exit status is 1 on a verification
+// bytes outside -dir; depsym726: create and verify also
+// refuse non-regular files, so a symlink inside -dir cannot
+// digest bytes outside it either). Exit status is 1 on a verification
 // failure, 2 on usage/input errors, 0 only when every named
 // file matches.
 package main
@@ -60,11 +62,36 @@ func validFullSHA(s string) bool {
 }
 
 func digestFile(path string) (FileEntry, error) {
+	// depsym726: refuse anything that is not a regular file.
+	// A bare os.Open follows symlinks, so a verify entry
+	// inside -dir could be a link to bytes outside -dir and
+	// verify green while the deployed pair is absent as
+	// regular files (depname723 closed the entry-name half
+	// of this escape); create likewise bound the target's
+	// bytes under the link's name. Lstat + regular check,
+	// then SameFile against the opened handle so a swap
+	// between check and open is refused too. A hard link is
+	// a regular file with the same inode and bytes, so the
+	// digest binding still holds for it.
+	linfo, err := os.Lstat(path)
+	if err != nil {
+		return FileEntry{}, err
+	}
+	if !linfo.Mode().IsRegular() {
+		return FileEntry{}, fmt.Errorf("%s is not a regular file (mode %s); refusing to digest through a link or special file", path, linfo.Mode())
+	}
 	f, err := os.Open(path)
 	if err != nil {
 		return FileEntry{}, err
 	}
 	defer f.Close()
+	finfo, err := f.Stat()
+	if err != nil {
+		return FileEntry{}, err
+	}
+	if !os.SameFile(linfo, finfo) {
+		return FileEntry{}, fmt.Errorf("%s changed between check and open; refusing to digest", path)
+	}
 	h := sha256.New()
 	size, err := io.Copy(h, f)
 	if err != nil {
