@@ -41,6 +41,32 @@ set -euo pipefail
 GOFLAGS=""
 GOENV="off"
 export GOFLAGS GOENV
+# P0 (insttoolchain839, gotoolchain838 install.sh-mirror
+# residual): GOFLAGS/GOENV are pinned above, but
+# GOTOOLCHAIN still reached the go tool itself.
+# Probe on main 0edb5346 (real install.sh, local
+# go1.27.4): GOTOOLCHAIN=go1.27.5+path with a forged
+# go1.27.5 first on PATH made the real go tool exec the
+# forged binary as its toolchain for all 3 build_one
+# builds, env unneutralised — install only went red at
+# the version sanity check because the forged binary
+# wrote nothing; a forged toolchain writing a fake
+# binary that prints the expected version line goes
+# fully green. Same-version +path does not switch; a
+# higher version does. GOWORK source-reshape is
+# red/by-design on this zero-dependency module
+# (gotoolchain838 probe), but workspace mode is unpinned
+# hermeticity debt: stray go.work discovery, a future
+# dependency's replace, go.work go/toolchain lines
+# feeding the switch. Pin both, exported, in this block
+# ahead of every go invocation (the only go exec site
+# is build_one; GO resolution is command -v, no exec).
+# Residual: forged `go` on PATH (operator seam); local
+# go older than go.mod fails closed red, never green.
+# install_ldprov813_test.go guards every build.
+GOTOOLCHAIN="local"
+GOWORK="off"
+export GOTOOLCHAIN GOWORK
 
 PROG="install.sh"
 PREFIX=""
