@@ -94,6 +94,10 @@
 // (one inode as both test and race evidence) and an
 // events path through a symlinked parent directory are
 // refused — depmanlink773 closed the deploymanifest twin.
+// A world-writable or setuid/setgid events file is refused
+// too (invperm782, depperm781 mirror): anyone could rewrite
+// the captured stream in place before the inventory step,
+// forging SHA-bound green counts.
 package main
 
 import (
@@ -854,6 +858,28 @@ func openEvents(path string) (*os.File, error) {
 	if st, ok := finfo.Sys().(*syscall.Stat_t); ok && st.Nlink > 1 {
 		f.Close()
 		return nil, fmt.Errorf("%s has %d links; refusing to read events hardlinked to another name", path, st.Nlink)
+	}
+	// invperm782: the events inode must stay exclusively
+	// owner-controlled, like its identity (invevlink774)
+	// and the deploymanifest bound pair (depperm781). A
+	// world-writable stream can be rewritten in place by
+	// any local user between `go test -json` capture and
+	// this read, so the SHA-bound inventory would certify
+	// counts nobody produced; setuid/setgid is a shape no
+	// producer redirect writes. Group-writable stays
+	// allowed (umask 0002 shared layout). The fd mode is
+	// the read inode's own, like the link count above.
+	if finfo.Mode().Perm()&0o002 != 0 {
+		f.Close()
+		return nil, fmt.Errorf("%s is world-writable (mode %s); refusing to read events anyone can rewrite", path, finfo.Mode())
+	}
+	if finfo.Mode()&os.ModeSetuid != 0 {
+		f.Close()
+		return nil, fmt.Errorf("%s is setuid (mode %s); refusing to read events no producer redirect writes", path, finfo.Mode())
+	}
+	if finfo.Mode()&os.ModeSetgid != 0 {
+		f.Close()
+		return nil, fmt.Errorf("%s is setgid (mode %s); refusing to read events no producer redirect writes", path, finfo.Mode())
 	}
 	return f, nil
 }

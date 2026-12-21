@@ -1283,3 +1283,65 @@ func TestOpenEventsRefusesHardlinkAndSymlinkedParent(t *testing.T) {
 		t.Errorf("openEvents(symlinked parent dir) succeeded, want refusal (never read events outside the named directory)")
 	}
 }
+
+// invperm782: openEvents bound identity/link-count/parent
+// (invread738/invevlink774) but not mode, so a
+// world-writable events file rendered the SHA-bound
+// inventory green — any local user could rewrite the
+// captured stream in place between `go test -json`
+// capture and the inventory step, forging counts bound
+// to the SHA; setuid/setgid is the same
+// not-producer-written shape (depperm781 class, sibling
+// tool). Real producers redirect to a fresh 0644 (or
+// 0664 under umask 0002) file, so group-writable stays
+// allowed and only anyone-writable/privilege bits refuse.
+func TestOpenEventsRefusesUnsafeMode(t *testing.T) {
+	dir := t.TempDir()
+	green := "{\"Action\":\"pass\",\"Package\":\"example.com/a\",\"Test\":\"TestAlpha\",\"Elapsed\":0.01}\n" +
+		"{\"Action\":\"pass\",\"Package\":\"example.com/a\",\"Elapsed\":0.02}\n"
+	events := filepath.Join(dir, "test-events.json")
+	if err := os.WriteFile(events, []byte(green), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sha := "4b4e9be8e1f9ca724e6f5ddff66743dd9ff9d5ee"
+	// Controls: 0644 and group-writable 0664 render green.
+	for _, mode := range []os.FileMode{0o644, 0o664, 0o600} {
+		if err := os.Chmod(events, mode); err != nil {
+			t.Fatal(err)
+		}
+		var out, errOut strings.Builder
+		if code := run([]string{"-sha", sha, events}, strings.NewReader(""), &out, &errOut); code != 0 {
+			t.Errorf("run mode %v exit %d, want 0 (stderr %q)", mode, code, errOut.String())
+		}
+	}
+	for _, tc := range []struct {
+		name string
+		mode os.FileMode
+		want string
+	}{
+		{"world-writable", 0o666, "world-writable"},
+		{"setuid", os.ModeSetuid | 0o644, "setuid"},
+		{"setgid", os.ModeSetgid | 0o644, "setgid"},
+	} {
+		if err := os.Chmod(events, tc.mode); err != nil {
+			t.Fatal(err)
+		}
+		var out, errOut strings.Builder
+		if code := run([]string{"-sha", sha, events}, strings.NewReader(""), &out, &errOut); code != 2 {
+			t.Errorf("run %s events exit %d, want 2 refusal (stdout %q stderr %q)", tc.name, code, out.String(), errOut.String())
+		} else if !strings.Contains(errOut.String(), tc.want) {
+			t.Errorf("run %s stderr %q does not name the %s refusal", tc.name, errOut.String(), tc.want)
+		}
+		if strings.Contains(out.String(), "Test failure inventory") {
+			t.Errorf("run %s rendered an inventory over refused evidence:\n%s", tc.name, out.String())
+		}
+	}
+	// Control again: restored 0644 renders green.
+	if err := os.Chmod(events, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var out, errOut strings.Builder
+	if code := run([]string{"-sha", sha, events}, strings.NewReader(""), &out, &errOut); code != 0 {
+		t.Errorf("run restored 0644 exit %d, want 0 (stderr %q)", code, errOut.String())
+	}
+}
