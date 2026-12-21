@@ -428,6 +428,14 @@ install:
 # unknown fallback (local, no GITHUB_SHA; never a
 # fabricated SHA, gate semantics unchanged); bytes
 # for a real SHA unchanged.
+# P0 (makeprov811, ciprov810 Makefile mirror): toolchain/
+# timestamp guards required only one ASCII alnum, so a
+# wrapper go/date exiting 0 with a/unknown/not-a-date
+# published fake provenance in the SHA-bound inventory,
+# green. Each block now guards the exact genuine shape
+# (go version go...; YYYY-MM-DDTHH:MM:SSZ) under the
+# same set -e; inventory bytes on success unchanged.
+# rc25_makefile_test.go guards every block.
 # P0 (makelink780, cilink779 Makefile mirror): every gate
 # recipe below (test, ci, race, vulncheck, golden, fmt)
 # writes its log/inventory with a shell redirect, which
@@ -470,9 +478,9 @@ test:
 	if [ ! -s test-inventory.md ]; then \
 	( set -e; \
 	toolchain=$$($(GO) version); \
-	case "$$toolchain" in *[A-Za-z0-9]*) ;; *) exit 1;; esac; \
+	case "$$toolchain" in "go version go"*) ;; *) exit 1;; esac; \
 	checked=$$(date -u +%Y-%m-%dT%H:%M:%SZ); \
-	case "$$checked" in *[A-Za-z0-9]*) ;; *) exit 1;; esac; \
+	case "$$checked" in [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z) ;; *) exit 1;; esac; \
 	echo "# test failure inventory (render failed)"; \
 	echo; \
 	commit=$$(git rev-parse HEAD 2>/dev/null || echo unknown); \
@@ -564,9 +572,9 @@ ci: tmp-preflight
 	if [ $$gofmt_status -ne 0 ]; then fstatus=$$gofmt_status; elif [ -s format.log ]; then fstatus=1; else fstatus=0; fi; \
 	( set -e; \
 	toolchain=$$($(GO) version); \
-	case "$$toolchain" in *[A-Za-z0-9]*) ;; *) exit 1;; esac; \
+	case "$$toolchain" in "go version go"*) ;; *) exit 1;; esac; \
 	checked=$$(date -u +%Y-%m-%dT%H:%M:%SZ); \
-	case "$$checked" in *[A-Za-z0-9]*) ;; *) exit 1;; esac; \
+	case "$$checked" in [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z) ;; *) exit 1;; esac; \
 	echo "# gofmt inventory"; \
 	echo; \
 	commit=$$(git rev-parse HEAD 2>/dev/null || echo unknown); \
@@ -587,9 +595,9 @@ ci: tmp-preflight
 	vstatus=$$?; \
 	( set -e; \
 	toolchain=$$($(GO) version); \
-	case "$$toolchain" in *[A-Za-z0-9]*) ;; *) exit 1;; esac; \
+	case "$$toolchain" in "go version go"*) ;; *) exit 1;; esac; \
 	checked=$$(date -u +%Y-%m-%dT%H:%M:%SZ); \
-	case "$$checked" in *[A-Za-z0-9]*) ;; *) exit 1;; esac; \
+	case "$$checked" in [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z) ;; *) exit 1;; esac; \
 	echo "# go vet inventory"; \
 	echo; \
 	commit=$$(git rev-parse HEAD 2>/dev/null || echo unknown); \
@@ -610,9 +618,9 @@ ci: tmp-preflight
 	bstatus=$$?; \
 	( set -e; \
 	toolchain=$$($(GO) version); \
-	case "$$toolchain" in *[A-Za-z0-9]*) ;; *) exit 1;; esac; \
+	case "$$toolchain" in "go version go"*) ;; *) exit 1;; esac; \
 	checked=$$(date -u +%Y-%m-%dT%H:%M:%SZ); \
-	case "$$checked" in *[A-Za-z0-9]*) ;; *) exit 1;; esac; \
+	case "$$checked" in [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z) ;; *) exit 1;; esac; \
 	echo "# go build inventory"; \
 	echo; \
 	commit=$$(git rev-parse HEAD 2>/dev/null || echo unknown); \
@@ -637,9 +645,9 @@ ci: tmp-preflight
 	if [ ! -s test-inventory.md ]; then \
 	( set -e; \
 	toolchain=$$($(GO) version); \
-	case "$$toolchain" in *[A-Za-z0-9]*) ;; *) exit 1;; esac; \
+	case "$$toolchain" in "go version go"*) ;; *) exit 1;; esac; \
 	checked=$$(date -u +%Y-%m-%dT%H:%M:%SZ); \
-	case "$$checked" in *[A-Za-z0-9]*) ;; *) exit 1;; esac; \
+	case "$$checked" in [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z) ;; *) exit 1;; esac; \
 	echo "# test failure inventory (render failed)"; \
 	echo; \
 	commit=$$(git rev-parse HEAD 2>/dev/null || echo unknown); \
@@ -691,9 +699,9 @@ race:
 	if [ ! -s race-inventory.md ]; then \
 	( set -e; \
 	toolchain=$$($(GO) version); \
-	case "$$toolchain" in *[A-Za-z0-9]*) ;; *) exit 1;; esac; \
+	case "$$toolchain" in "go version go"*) ;; *) exit 1;; esac; \
 	checked=$$(date -u +%Y-%m-%dT%H:%M:%SZ); \
-	case "$$checked" in *[A-Za-z0-9]*) ;; *) exit 1;; esac; \
+	case "$$checked" in [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z) ;; *) exit 1;; esac; \
 	echo "# race failure inventory (render failed)"; \
 	echo; \
 	commit=$$(git rev-parse HEAD 2>/dev/null || echo unknown); \
@@ -734,9 +742,9 @@ vulncheck:
 	inv_status=0; \
 	( set -e; \
 	toolchain=$$($(GO) version); \
-	case "$$toolchain" in *[A-Za-z0-9]*) ;; *) exit 1;; esac; \
+	case "$$toolchain" in "go version go"*) ;; *) exit 1;; esac; \
 	scanned=$$(date -u +%Y-%m-%dT%H:%M:%SZ); \
-	case "$$scanned" in *[A-Za-z0-9]*) ;; *) exit 1;; esac; \
+	case "$$scanned" in [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z) ;; *) exit 1;; esac; \
 	echo "# govulncheck inventory"; \
 	echo; \
 	commit=$$(git rev-parse HEAD 2>/dev/null || echo unknown); \
