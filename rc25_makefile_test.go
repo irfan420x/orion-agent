@@ -164,12 +164,30 @@ func TestMakefileCIParity(t *testing.T) {
 	// decision (702 status), so this pin does not lock it.
 	for _, want := range []string{
 		"race:",
-		"\tenv -u DISPLAY -u WAYLAND_DISPLAY TMPDIR=/tmp CGO_ENABLED=1 $(GO) test -race -count=1 -timeout 75m ./...",
 		"vulncheck:",
 		"\t$(GO) run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...",
 	} {
 		if !lineSet[want] {
 			t.Errorf("Makefile is missing exact line %q (make race/vulncheck must mirror the ciracevuln702 CI jobs: same flags, pinned scanner) (P0 cimirror703)", want)
+		}
+	}
+	// P0 (makeinv707): make test and make race must publish the
+	// same SHA-bound failure inventory CI publishes (ciinv696,
+	// ciraceinv704) — gate flags and reference env unchanged,
+	// -json is instrumentation only, the inventory renders via
+	// tools/testinventory bound to HEAD, and the recipe exits
+	// with the test status (an inventory-tool failure on a green
+	// run also fails, matching CI). Without this a local
+	// reproduction of a red job is raw unclassified text and
+	// base-vs-candidate classification cannot be done locally.
+	for _, want := range []string{
+		"\tenv -u DISPLAY -u WAYLAND_DISPLAY TMPDIR=/tmp $(GO) test -timeout 20m -shuffle=on -count=1 -json ./... > test-events.json; \\",
+		"\t$(GO) run ./tools/testinventory -sha \"$$(git rev-parse HEAD)\" test-events.json > test-inventory.md; \\",
+		"\tenv -u DISPLAY -u WAYLAND_DISPLAY TMPDIR=/tmp CGO_ENABLED=1 $(GO) test -race -count=1 -timeout 75m -json ./... > race-events.json; \\",
+		"\t$(GO) run ./tools/testinventory -sha \"$$(git rev-parse HEAD)\" race-events.json > race-inventory.md; \\",
+	} {
+		if !lineSet[want] {
+			t.Errorf("Makefile is missing exact line %q (make test/race must mirror the CI SHA-bound inventory step) (P0 makeinv707)", want)
 		}
 	}
 	if strings.Contains(string(raw), "@latest") {

@@ -17,3 +17,10 @@ bin/
 coverage.out
 .DS_Store
 .e2e-tmp/
+
+# P0 (makeinv707): local SHA-bound inventory outputs of
+# make test / make race — evidence files, never committed.
+/test-events.json
+/test-inventory.md
+/race-events.json
+/race-inventory.md

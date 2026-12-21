@@ -248,11 +248,25 @@ install:
 # them), and CI's -timeout 20m. make ci below mirrors ci.yml
 # gate-for-gate (go-ci: one definition, two callers). S4: both
 # carry CI's -shuffle=on -count=1, so order dependence and
-# cached-PASS replay surface locally the same way they do in CI;
-# CI's -v + job-summary skip census is publishing instrumentation
-# (no $GITHUB_STEP_SUMMARY locally), pinned in ci_workflow_test.go.
+# cached-PASS replay surface locally the same way they do in CI.
+# P0 (makeinv707): make test also mirrors CI's SHA-bound failure
+# inventory (ciinv696) — -json is instrumentation only, gate
+# flags unchanged; the inventory renders via tools/testinventory
+# bound to HEAD into test-inventory.md and is printed, and the
+# recipe exits with the test status (an inventory-tool failure
+# on a green run also fails, matching CI). A local reproduction
+# of a red job is therefore classified evidence, not raw text.
+# Trade-off: suite output appears as the inventory at the end,
+# not streamed live — same as the CI job.
 test:
-	env -u DISPLAY -u WAYLAND_DISPLAY TMPDIR=/tmp $(GO) test -timeout 20m -shuffle=on -count=1 ./...
+	@set +e; \
+	env -u DISPLAY -u WAYLAND_DISPLAY TMPDIR=/tmp $(GO) test -timeout 20m -shuffle=on -count=1 -json ./... > test-events.json; \
+	status=$$?; \
+	$(GO) run ./tools/testinventory -sha "$$(git rev-parse HEAD)" test-events.json > test-inventory.md; \
+	inv_status=$$?; \
+	cat test-inventory.md; \
+	if [ $$status -ne 0 ]; then exit $$status; fi; \
+	exit $$inv_status
 
 # test/CI S6 (census entry 10, D8): /tmp capacity preflight.
 # The suite writes through ~984 TempDir sites onto what is a
@@ -290,8 +304,19 @@ ci: tmp-preflight
 # Neither target is a make ci dependency yet: folding a long
 # race run plus a network scan into every local ci is Atlas's
 # owed decision (ciracevuln702 status), not taken here.
+# P0 (makeinv707): race mirrors the CI race job's SHA-bound
+# inventory too (ciraceinv704), same shape as make test above:
+# -json instrumentation only, race-inventory.md bound to HEAD,
+# exit with the race status.
 race:
-	env -u DISPLAY -u WAYLAND_DISPLAY TMPDIR=/tmp CGO_ENABLED=1 $(GO) test -race -count=1 -timeout 75m ./...
+	@set +e; \
+	env -u DISPLAY -u WAYLAND_DISPLAY TMPDIR=/tmp CGO_ENABLED=1 $(GO) test -race -count=1 -timeout 75m -json ./... > race-events.json; \
+	status=$$?; \
+	$(GO) run ./tools/testinventory -sha "$$(git rev-parse HEAD)" race-events.json > race-inventory.md; \
+	inv_status=$$?; \
+	cat race-inventory.md; \
+	if [ $$status -ne 0 ]; then exit $$status; fi; \
+	exit $$inv_status
 
 vulncheck:
 	$(GO) run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
