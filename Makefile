@@ -512,8 +512,18 @@ golden:
 vet:
 	$(GO) vet ./...
 
+# P0 (fmtgate721): fmt captures gofmt's exit status like the
+# make ci leg (makegateinv715) and CI's format job. The old
+# `test -z "$$(gofmt -l .)"` discarded the status and captured
+# stdout only, so a syntax-error tree (gofmt exit 2, diagnostic
+# on stderr, empty stdout) or an absent gofmt passed green.
 fmt:
-	@test -z "$$(gofmt -l .)" || { echo "gofmt -l:"; gofmt -l .; exit 1; }
+	@set +e; \
+	gofmt -l . > format.log 2>&1; \
+	gofmt_status=$$?; \
+	cat format.log; \
+	if [ $$gofmt_status -ne 0 ]; then exit $$gofmt_status; fi; \
+	test ! -s format.log
 
 version:
 	@echo "orion $(EFFECTIVE_VERSION) commit $(COMMIT) built $(DATE)"

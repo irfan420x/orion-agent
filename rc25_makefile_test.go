@@ -565,3 +565,107 @@ func TestMakefileInventoryRenderFailure(t *testing.T) {
 		}
 	}
 }
+
+// TestMakefileFmtGateNeverFalseGreen pins P0 (fmtgate721): the
+// standalone `make fmt` target kept the pre-makegateinv715 shape
+// `test -z "$(gofmt -l .)"`, whose command substitution discards
+// gofmt's exit status and captures stdout only. A syntax-error
+// file makes gofmt exit 2 with the diagnostic on stderr and
+// empty stdout, so the gate exited 0 on an unparseable tree;
+// gofmt absent from PATH (GO found via the Makefile fallback,
+// its sibling gofmt not on PATH) was the same false green.
+// makegateinv715 fixed the `make ci` leg and CI's format job,
+// not this documented local check. Behavioural: scratch dir,
+// stub GO; clean tree green, unformatted red naming the file,
+// syntax error red naming the file, absent gofmt red.
+func TestMakefileFmtGateNeverFalseGreen(t *testing.T) {
+	if _, err := exec.LookPath("gofmt"); err != nil {
+		t.Skip("gofmt not on PATH; make fmt gate cannot run here")
+	}
+	repoRoot := installTestRepoRoot(t)
+	raw, err := os.ReadFile(filepath.Join(repoRoot, "Makefile"))
+	if err != nil {
+		t.Fatalf("read Makefile: %v", err)
+	}
+	for _, tc := range []struct {
+		name    string
+		file    string
+		content string
+		wantOK  bool
+	}{
+		{"clean tree green", "good.go", "package good\n\nfunc F() {}\n", true},
+		{"unformatted red", "bad.go", "package bad\n\nfunc  F( ) {}\n", false},
+		{"syntax error never green", "broken.go", "package bad\n\nfunc F( {\n", false},
+	} {
+		dir := t.TempDir()
+		makefile := filepath.Join(dir, "Makefile")
+		if err := os.WriteFile(makefile, raw, 0o644); err != nil {
+			t.Fatalf("%s: copy Makefile: %v", tc.name, err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, tc.file), []byte(tc.content), 0o644); err != nil {
+			t.Fatalf("%s: write %s: %v", tc.name, tc.file, err)
+		}
+		stubPath := filepath.Join(dir, "go-stub")
+		stub := "#!/bin/sh\necho \"go version go1.27.4 linux/amd64\"\nexit 0\n"
+		if err := os.WriteFile(stubPath, []byte(stub), 0o755); err != nil {
+			t.Fatalf("%s: write stub go: %v", tc.name, err)
+		}
+		out, code := makeTestRun(t, dir, makefile, "GO="+stubPath, "fmt")
+		if tc.wantOK && code != 0 {
+			t.Errorf("%s: make fmt exit %d, want 0:\n%s", tc.name, code, out)
+		}
+		if !tc.wantOK {
+			if code == 0 {
+				t.Errorf("%s: make fmt exit 0, want nonzero (false green):\n%s", tc.name, out)
+			}
+			if !strings.Contains(out, tc.file) {
+				t.Errorf("%s: make fmt output does not name %s:\n%s", tc.name, tc.file, out)
+			}
+		}
+	}
+	// Absent gofmt: PATH holds only cat, so the recipe shell
+	// cannot find gofmt; the gate must be red, never green.
+	dir := t.TempDir()
+	makefile := filepath.Join(dir, "Makefile")
+	if err := os.WriteFile(makefile, raw, 0o644); err != nil {
+		t.Fatalf("absent gofmt: copy Makefile: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "good.go"), []byte("package good\n\nfunc F() {}\n"), 0o644); err != nil {
+		t.Fatalf("absent gofmt: write good.go: %v", err)
+	}
+	stubPath := filepath.Join(dir, "go-stub")
+	stub := "#!/bin/sh\necho \"go version go1.27.4 linux/amd64\"\nexit 0\n"
+	if err := os.WriteFile(stubPath, []byte(stub), 0o755); err != nil {
+		t.Fatalf("absent gofmt: write stub go: %v", err)
+	}
+	catPath, err := exec.LookPath("cat")
+	if err != nil {
+		t.Skip("cat not on PATH; absent-gofmt case cannot run here")
+	}
+	binDir := filepath.Join(dir, "bin")
+	if err := os.Mkdir(binDir, 0o755); err != nil {
+		t.Fatalf("absent gofmt: mkdir bin: %v", err)
+	}
+	if err := os.Symlink(catPath, filepath.Join(binDir, "cat")); err != nil {
+		t.Fatalf("absent gofmt: symlink cat: %v", err)
+	}
+	makePath, err := exec.LookPath("make")
+	if err != nil {
+		t.Fatalf("absent gofmt: lookpath make: %v", err)
+	}
+	cmd := exec.Command(makePath, "-f", makefile, "GO="+stubPath, "fmt")
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "PATH="+binDir)
+	outRaw, runErr := cmd.CombinedOutput()
+	code := 0
+	if runErr != nil {
+		if exitErr, ok := runErr.(*exec.ExitError); ok {
+			code = exitErr.ExitCode()
+		} else {
+			t.Fatalf("absent gofmt: run make fmt: %v", runErr)
+		}
+	}
+	if code == 0 {
+		t.Errorf("absent gofmt: make fmt exit 0, want nonzero (false green):\n%s", outRaw)
+	}
+}
