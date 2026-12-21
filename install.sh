@@ -118,7 +118,17 @@ fi
 # BUILD_DATE now also guards range-valid month 01-12, day
 # 01-31, hour 00-23, minute/second 00-59, else unknown;
 # genuine date byte-identical. Residual: range-valid forged
-# date, Feb-31/leap, year 0000.
+# date. (Feb-31/leap/year-0000 closed by instdatecal822
+# below.)
+# P0 (instdatecal822, cidatecal820 install.sh mirror): the
+# BUILD_DATE guard was range-valid only, so a wrapper date
+# exiting 0 with 2026-02-31, non-leap 2026-02-29,
+# 2026-04-31 or 0000-01-01 baked an impossible timestamp
+# into ldflags BuildDate, green. BUILD_DATE now also guards
+# calendar-valid year >= 1, 30-day months, Feb leap rule
+# 4/100/400, else unknown; genuine date byte-identical.
+# Residual: calendar-valid forged date.
+# install_ldprov813_test.go guards the capture.
 if command -v git >/dev/null 2>&1 && COMMIT="$(git -C "$REPO_ROOT" rev-parse --short HEAD 2>/dev/null)"; then
 	:
 else
@@ -126,7 +136,7 @@ else
 fi
 [[ $COMMIT =~ ^[0-9a-f]{7,40}$ ]] || COMMIT="unknown"
 BUILD_DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ 2>/dev/null)" || BUILD_DATE=""
-[[ $BUILD_DATE =~ ^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]Z$ ]] || BUILD_DATE="unknown"
+[[ $BUILD_DATE =~ ^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]Z$ ]] && { y=$((10#${BUILD_DATE:0:4})); m=$((10#${BUILD_DATE:5:2})); d=$((10#${BUILD_DATE:8:2})); [ $y -ge 1 ] && case $m in 4|6|9|11) [ $d -le 30 ];; 2) if [ $((y%4)) -eq 0 ] && { [ $((y%100)) -ne 0 ] || [ $((y%400)) -eq 0 ]; }; then [ $d -le 29 ]; else [ $d -le 28 ]; fi;; *) true;; esac; } || BUILD_DATE="unknown"
 # Version from the exact-match tag (v0.2.0-rc11 -> 0.2.0-rc11). On an
 # untagged commit TAG_VERSION is empty and Version is left at its
 # source default (see internal/version/version.go), so the installed

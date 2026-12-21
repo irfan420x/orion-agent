@@ -13,6 +13,14 @@
 // baked an impossible timestamp into ldflags BuildDate, green.
 // BUILD_DATE must also be range-valid (month 01-12, day 01-31,
 // hour 00-23, minute/second 00-59) or unknown.
+//
+// instdatecal822 (cidatecal820 install.sh mirror residual): the
+// BUILD_DATE guard was range-valid only, so a wrapper date
+// exiting 0 with 2026-02-31, non-leap 2026-02-29, 2026-04-31
+// or 0000-01-01 baked an impossible timestamp into ldflags
+// BuildDate, green. BUILD_DATE must also be calendar-valid
+// (year >= 1, 30-day months, Feb leap rule 4/100/400) or
+// unknown; genuine/boundary dates byte-identical.
 package orion_test
 
 import (
@@ -91,6 +99,113 @@ func TestInstallLdflagsProvenanceExactShape(t *testing.T) {
 			date:     "2026-01-01T00:60:60Z",
 			want:     []string{"version.BuildDate=unknown"},
 			notWant:  []string{"2026-01-01T00:60:60Z"},
+		},
+		{
+			name:     "february 31 rejected",
+			commit:   "abc1234",
+			describe: "v0.2.0-rc25",
+			date:     "2026-02-31T00:00:00Z",
+			want:     []string{"version.BuildDate=unknown"},
+			notWant:  []string{"2026-02-31T00:00:00Z"},
+		},
+		{
+			name:     "february 30 in leap year rejected",
+			commit:   "abc1234",
+			describe: "v0.2.0-rc25",
+			date:     "2024-02-30T00:00:00Z",
+			want:     []string{"version.BuildDate=unknown"},
+			notWant:  []string{"2024-02-30T00:00:00Z"},
+		},
+		{
+			name:     "february 29 in non-leap year rejected",
+			commit:   "abc1234",
+			describe: "v0.2.0-rc25",
+			date:     "2026-02-29T00:00:00Z",
+			want:     []string{"version.BuildDate=unknown"},
+			notWant:  []string{"2026-02-29T00:00:00Z"},
+		},
+		{
+			name:     "february 29 in century non-leap year rejected",
+			commit:   "abc1234",
+			describe: "v0.2.0-rc25",
+			date:     "1900-02-29T00:00:00Z",
+			want:     []string{"version.BuildDate=unknown"},
+			notWant:  []string{"1900-02-29T00:00:00Z"},
+		},
+		{
+			name:     "april 31 rejected",
+			commit:   "abc1234",
+			describe: "v0.2.0-rc25",
+			date:     "2026-04-31T00:00:00Z",
+			want:     []string{"version.BuildDate=unknown"},
+			notWant:  []string{"2026-04-31T00:00:00Z"},
+		},
+		{
+			name:     "june 31 rejected",
+			commit:   "abc1234",
+			describe: "v0.2.0-rc25",
+			date:     "2026-06-31T00:00:00Z",
+			want:     []string{"version.BuildDate=unknown"},
+			notWant:  []string{"2026-06-31T00:00:00Z"},
+		},
+		{
+			name:     "september 31 rejected",
+			commit:   "abc1234",
+			describe: "v0.2.0-rc25",
+			date:     "2026-09-31T00:00:00Z",
+			want:     []string{"version.BuildDate=unknown"},
+			notWant:  []string{"2026-09-31T00:00:00Z"},
+		},
+		{
+			name:     "november 31 rejected",
+			commit:   "abc1234",
+			describe: "v0.2.0-rc25",
+			date:     "2026-11-31T00:00:00Z",
+			want:     []string{"version.BuildDate=unknown"},
+			notWant:  []string{"2026-11-31T00:00:00Z"},
+		},
+		{
+			name:     "year zero rejected",
+			commit:   "abc1234",
+			describe: "v0.2.0-rc25",
+			date:     "0000-01-01T00:00:00Z",
+			want:     []string{"version.BuildDate=unknown"},
+			notWant:  []string{"0000-01-01T00:00:00Z"},
+		},
+		{
+			name:     "february 29 in leap year preserved",
+			commit:   "abc1234",
+			describe: "v0.2.0-rc25",
+			date:     "2024-02-29T00:00:00Z",
+			want:     []string{"version.BuildDate=2024-02-29T00:00:00Z"},
+		},
+		{
+			name:     "february 29 in quadricentennial leap year preserved",
+			commit:   "abc1234",
+			describe: "v0.2.0-rc25",
+			date:     "2000-02-29T00:00:00Z",
+			want:     []string{"version.BuildDate=2000-02-29T00:00:00Z"},
+		},
+		{
+			name:     "february 28 in non-leap year preserved",
+			commit:   "abc1234",
+			describe: "v0.2.0-rc25",
+			date:     "2026-02-28T00:00:00Z",
+			want:     []string{"version.BuildDate=2026-02-28T00:00:00Z"},
+		},
+		{
+			name:     "april 30 preserved",
+			commit:   "abc1234",
+			describe: "v0.2.0-rc25",
+			date:     "2026-04-30T00:00:00Z",
+			want:     []string{"version.BuildDate=2026-04-30T00:00:00Z"},
+		},
+		{
+			name:     "year one preserved",
+			commit:   "abc1234",
+			describe: "v0.2.0-rc25",
+			date:     "0001-01-01T00:00:00Z",
+			want:     []string{"version.BuildDate=0001-01-01T00:00:00Z"},
 		},
 		{
 			name:     "boundary timestamp preserved",
