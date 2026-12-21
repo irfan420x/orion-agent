@@ -1047,3 +1047,77 @@ func TestCreateVerifyRefuseBoundFileHardlinkedOutsideSet(t *testing.T) {
 		}
 	})
 }
+
+// depmanlink773: the Vega depread737 residual — verify bound
+// the manifest's bytes and the pair's digests, but not the
+// manifest inode's exclusive ownership or the -dir identity.
+// One inode serving as both PREV.manifest and
+// DEPLOYED.manifest verified green (updating either name
+// rewrites the rollback truth), and a -dir naming a symlink
+// digested the pair outside the named directory, exit 0.
+// Create already refuses a hardlinked -out (depswap757) and
+// a bound file hardlinked outside the set
+// (depboundlink769); verify now refuses the same shapes on
+// its inputs.
+func TestVerifyRefusesHardlinkedManifestOrSymlinkedDir(t *testing.T) {
+	setup := func(t *testing.T) (dir, man string) {
+		t.Helper()
+		dir = t.TempDir()
+		d := writeFile(t, dir, "oriond.prev-"+testSHA, "daemon-bytes")
+		c := writeFile(t, dir, "orion.prev-"+testSHA, "cli-bytes")
+		man = filepath.Join(dir, "PREV.manifest")
+		var stdout, stderr bytes.Buffer
+		if code := run([]string{"create", "-sha", testSHA, "-out", man, d, c}, &stdout, &stderr); code != 0 {
+			t.Fatalf("clean create exit %d stderr %s", code, stderr.String())
+		}
+		return dir, man
+	}
+
+	t.Run("verify refuses a hardlinked manifest", func(t *testing.T) {
+		dir, man := setup(t)
+		other := filepath.Join(dir, "DEPLOYED.manifest")
+		if err := os.Link(man, other); err != nil {
+			t.Fatal(err)
+		}
+		for _, path := range []string{man, other} {
+			var stdout, stderr bytes.Buffer
+			if code := run([]string{"verify", "-manifest", path, "-dir", dir, "-sha", testSHA}, &stdout, &stderr); code != 2 {
+				t.Fatalf("verify hardlinked manifest %s exit %d, want 2 (stdout %s stderr %s)", path, code, stdout.String(), stderr.String())
+			}
+			if !strings.Contains(stderr.String(), "hardlink") {
+				t.Fatalf("stderr %q does not name the hardlink refusal", stderr.String())
+			}
+		}
+		// Removing the second name restores the single-link
+		// manifest: verify is green again, so only the extra
+		// link was refused, not the manifest itself.
+		if err := os.Remove(other); err != nil {
+			t.Fatal(err)
+		}
+		var stdout, stderr bytes.Buffer
+		if code := run([]string{"verify", "-manifest", man, "-dir", dir, "-sha", testSHA}, &stdout, &stderr); code != 0 {
+			t.Fatalf("verify single-link manifest exit %d stderr %s", code, stderr.String())
+		}
+	})
+
+	t.Run("verify refuses a symlinked dir", func(t *testing.T) {
+		dir, man := setup(t)
+		link := filepath.Join(t.TempDir(), "bindir")
+		if err := os.Symlink(dir, link); err != nil {
+			t.Fatal(err)
+		}
+		var stdout, stderr bytes.Buffer
+		if code := run([]string{"verify", "-manifest", man, "-dir", link, "-sha", testSHA}, &stdout, &stderr); code != 1 {
+			t.Fatalf("verify symlinked dir exit %d, want 1 (stdout %s stderr %s)", code, stdout.String(), stderr.String())
+		}
+		if !strings.Contains(stderr.String(), "symlink") {
+			t.Fatalf("stderr %q does not name the symlink refusal", stderr.String())
+		}
+		// The real directory still verifies green.
+		stdout.Reset()
+		stderr.Reset()
+		if code := run([]string{"verify", "-manifest", man, "-dir", dir, "-sha", testSHA}, &stdout, &stderr); code != 0 {
+			t.Fatalf("verify real dir exit %d stderr %s", code, stderr.String())
+		}
+	})
+}

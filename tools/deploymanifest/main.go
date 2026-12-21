@@ -75,7 +75,14 @@
 // depswap757 the hardlinked -out, but a rollback binary
 // linked to the live name certified green while
 // replacing that outside name replaced the pair member
-// too).
+// too; depmanlink773: verify also refuses a hardlinked
+// -manifest and a symlinked -dir — the Vega depread737
+// residual: one inode serving as both PREV and DEPLOYED
+// manifests verified green while updating either name
+// rewrote the rollback truth, and a -dir symlink digested
+// the pair outside the named directory, the manifest/dir
+// identity asymmetry against depswap757/depboundlink769/
+// depsym726).
 // Exit status is 1 on a verification
 // failure, 2 on usage/input errors, 0 only when every named
 // file matches.
@@ -269,6 +276,26 @@ func (m Manifest) verify(dir, expectSHA string) error {
 	if expectSHA != "" && expectSHA != m.SHA {
 		return fmt.Errorf("manifest sha %s does not match expected %s", m.SHA, expectSHA)
 	}
+	// depmanlink773: the -dir identity itself is bound,
+	// like the entry names (depname723) and entry files
+	// (depsym726). A symlinked -dir digested the pair in
+	// the link target — outside the named directory — and
+	// verified green, so a retargeted link silently
+	// changed which pair the manifest certified. Lstat,
+	// never Stat: the final component must be the real
+	// directory. Symlinked ancestors above dir stay
+	// unrefused, the final-component limit every prior
+	// leg carries.
+	dinfo, err := os.Lstat(dir)
+	if err != nil {
+		return err
+	}
+	if dinfo.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("-dir %s is a symlink; refusing to digest a pair outside the named directory", dir)
+	}
+	if !dinfo.IsDir() {
+		return fmt.Errorf("-dir %s is not a directory (mode %s); refusing to verify", dir, dinfo.Mode())
+	}
 	// depname723: re-check the invariant create guarantees.
 	// The manifest is untrusted input here; without this a
 	// "../oriond" entry digests bytes outside dir and verify
@@ -355,6 +382,17 @@ func readManifest(path string) ([]byte, error) {
 	}
 	if !finfo.Mode().IsRegular() || !os.SameFile(linfo, finfo) {
 		return nil, fmt.Errorf("%s changed between check and open; refusing to read", path)
+	}
+	// depmanlink773: the manifest inode must be
+	// exclusively owned, like the -out create writes
+	// (depswap757) and the bound pair (depboundlink769).
+	// A hardlinked manifest — one inode serving as both
+	// PREV.manifest and DEPLOYED.manifest — verified
+	// green while updating either name rewrote the other
+	// manifest's truth. The fd stat is the read inode's
+	// own link count, not a re-stat of the path.
+	if st, ok := finfo.Sys().(*syscall.Stat_t); ok && st.Nlink > 1 {
+		return nil, fmt.Errorf("%s has %d links; refusing to read a manifest hardlinked to another name", path, st.Nlink)
 	}
 	data, err := io.ReadAll(io.LimitReader(f, maxManifestBytes+1))
 	if err != nil {
