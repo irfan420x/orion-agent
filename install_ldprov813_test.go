@@ -892,3 +892,96 @@ func TestInstallGotoolchainGoworkNeutralised(t *testing.T) {
 		})
 	}
 }
+
+// P0 (insttarget841, maketarget840 install.sh-mirror
+// residual): install.sh pinned GOFLAGS/GOENV
+// (instgoflags835) and GOTOOLCHAIN/GOWORK
+// (insttoolchain839) but never GOOS/GOARCH, so the
+// environment reached every build_one go build.
+// GOARCH=arm64 on an x86_64 host cross-builds the whole
+// orion/oriond/orion-seccomp triple (maketarget840 probe:
+// aarch64 pair, exec format error 126), and install.sh
+// rename-installs the dead triple into BIN_DIR before
+// the version sanity check dies — a working install is
+// overwritten by non-executable binaries under a claimed
+// host provenance. install.sh must export GOOS/GOARCH
+// empty (native target; GOENV=off already pinned) before
+// any build, so every go invocation sees exactly that.
+// Residual: ci.yml GOOS/GOARCH mirror; direct
+// cross-compile outside install.sh (operator seam).
+func TestInstallGoosGoarchNeutralised(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("install.sh is POSIX-only")
+	}
+	root := installTestRepoRoot(t)
+	cases := []struct {
+		name string
+		env  []string
+	}{
+		{
+			name: "forged GOOS GOARCH cross target neutralised",
+			env: []string{
+				"GOOS=linux",
+				"GOARCH=arm64",
+			},
+		},
+		{
+			name: "forged GOOS windows neutralised",
+			env: []string{
+				"GOOS=windows",
+				"GOARCH=amd64",
+			},
+		},
+		{
+			name: "genuine empty environment pinned",
+			env:  []string{"GOOS=", "GOARCH="},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			stub := filepath.Join(dir, "bin")
+			if err := os.MkdirAll(stub, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			log := filepath.Join(dir, "go-env.log")
+			write := func(name, body string) {
+				if err := os.WriteFile(filepath.Join(stub, name), []byte(body), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			write("git", "#!/bin/sh\ncase \"$*\" in *rev-parse*) printf '%s\\n' 'abc1234';; *describe*) printf '%s\\n' 'v0.2.0-rc25';; esac\nexit 0\n")
+			write("date", "#!/bin/sh\nprintf '%s\\n' '2026-12-22T07:04:00Z'\n")
+			// Stub go: log the GOOS/GOARCH it was invoked
+			// with, then behave like installStubGoScript.
+			body := installStubGoScript("")
+			body = strings.Replace(body, "#!/bin/sh\n",
+				"#!/bin/sh\necho \"GOOS=[$GOOS] GOARCH=[$GOARCH]\" >> \""+log+"\"\n", 1)
+			write("go", body)
+			cmd := exec.Command("bash", filepath.Join(root, "install.sh"), "--prefix", filepath.Join(dir, "prefix"))
+			cmd.Dir = root
+			cmd.Env = append(os.Environ(),
+				"HOME="+filepath.Join(dir, "home"),
+				"PATH="+stub+":/usr/bin:/bin",
+			)
+			cmd.Env = append(cmd.Env, tc.env...)
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("install.sh failed: %v\n%s", err, out)
+			}
+			got, err := os.ReadFile(log)
+			if err != nil {
+				t.Fatalf("read go env log: %v\n%s", err, out)
+			}
+			lines := strings.Split(strings.TrimSpace(string(got)), "\n")
+			if len(lines) != 3 {
+				t.Fatalf("go invoked %d times, want 3 builds\nlog: %s\n%s", len(lines), got, out)
+			}
+			for _, line := range lines {
+				if line != "GOOS=[] GOARCH=[]" {
+					t.Errorf("go invoked with %q, want GOOS=[] GOARCH=[] (P0 insttarget841)", line)
+				}
+			}
+		})
+	}
+}
