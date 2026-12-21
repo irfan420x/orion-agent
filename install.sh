@@ -112,6 +112,13 @@ fi
 # TAG_VERSION is a release version shape or empty (no -X, source
 # default). Genuine values byte-identical.
 # install_ldprov813_test.go guards all three captures.
+# P0 (instdaterange818, cidaterange816/makedaterange817
+# install.sh mirror): digit shape alone accepted an impossible
+# 9999-99-99T99:99:99Z into ldflags BuildDate, green.
+# BUILD_DATE now also guards range-valid month 01-12, day
+# 01-31, hour 00-23, minute/second 00-59, else unknown;
+# genuine date byte-identical. Residual: range-valid forged
+# date, Feb-31/leap, year 0000.
 if command -v git >/dev/null 2>&1 && COMMIT="$(git -C "$REPO_ROOT" rev-parse --short HEAD 2>/dev/null)"; then
 	:
 else
@@ -119,7 +126,7 @@ else
 fi
 [[ $COMMIT =~ ^[0-9a-f]{7,40}$ ]] || COMMIT="unknown"
 BUILD_DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ 2>/dev/null)" || BUILD_DATE=""
-[[ $BUILD_DATE =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] || BUILD_DATE="unknown"
+[[ $BUILD_DATE =~ ^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]Z$ ]] || BUILD_DATE="unknown"
 # Version from the exact-match tag (v0.2.0-rc11 -> 0.2.0-rc11). On an
 # untagged commit TAG_VERSION is empty and Version is left at its
 # source default (see internal/version/version.go), so the installed

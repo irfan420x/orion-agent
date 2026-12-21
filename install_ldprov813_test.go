@@ -6,6 +6,13 @@
 // -X flags (forged Version/Commit) and fake provenance while the
 // install stayed green. Captures must be exact-shape-or-
 // unknown/empty; genuine values byte-identical.
+//
+// instdaterange818 (cidaterange816/makedaterange817 install.sh
+// mirror residual): the BUILD_DATE guard checked digit shape
+// only, so a wrapper date exiting 0 with 9999-99-99T99:99:99Z
+// baked an impossible timestamp into ldflags BuildDate, green.
+// BUILD_DATE must also be range-valid (month 01-12, day 01-31,
+// hour 00-23, minute/second 00-59) or unknown.
 package orion_test
 
 import (
@@ -36,6 +43,61 @@ func TestInstallLdflagsProvenanceExactShape(t *testing.T) {
 				"version.BuildDate=unknown",
 			},
 			notWant: []string{"Commit=forged", "9.9.9-forged", "not-a-date", "version.Version="},
+		},
+		{
+			name:     "impossible timestamp rejected",
+			commit:   "abc1234",
+			describe: "v0.2.0-rc25",
+			date:     "9999-99-99T99:99:99Z",
+			want:     []string{"version.BuildDate=unknown"},
+			notWant:  []string{"9999-99-99T99:99:99Z"},
+		},
+		{
+			name:     "month out of range rejected",
+			commit:   "abc1234",
+			describe: "v0.2.0-rc25",
+			date:     "2026-13-01T00:00:00Z",
+			want:     []string{"version.BuildDate=unknown"},
+			notWant:  []string{"2026-13-01T00:00:00Z"},
+		},
+		{
+			name:     "zero month and day rejected",
+			commit:   "abc1234",
+			describe: "v0.2.0-rc25",
+			date:     "2026-00-00T00:00:00Z",
+			want:     []string{"version.BuildDate=unknown"},
+			notWant:  []string{"2026-00-00T00:00:00Z"},
+		},
+		{
+			name:     "day out of range rejected",
+			commit:   "abc1234",
+			describe: "v0.2.0-rc25",
+			date:     "2026-01-32T00:00:00Z",
+			want:     []string{"version.BuildDate=unknown"},
+			notWant:  []string{"2026-01-32T00:00:00Z"},
+		},
+		{
+			name:     "hour out of range rejected",
+			commit:   "abc1234",
+			describe: "v0.2.0-rc25",
+			date:     "2026-01-01T24:00:00Z",
+			want:     []string{"version.BuildDate=unknown"},
+			notWant:  []string{"2026-01-01T24:00:00Z"},
+		},
+		{
+			name:     "minute and second out of range rejected",
+			commit:   "abc1234",
+			describe: "v0.2.0-rc25",
+			date:     "2026-01-01T00:60:60Z",
+			want:     []string{"version.BuildDate=unknown"},
+			notWant:  []string{"2026-01-01T00:60:60Z"},
+		},
+		{
+			name:     "boundary timestamp preserved",
+			commit:   "abc1234",
+			describe: "v0.2.0-rc25",
+			date:     "2026-12-31T23:59:59Z",
+			want:     []string{"version.BuildDate=2026-12-31T23:59:59Z"},
 		},
 		{
 			name:     "genuine captures preserved",
