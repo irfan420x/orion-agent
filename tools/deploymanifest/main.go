@@ -56,7 +56,14 @@
 // create and verify also refuse to exit 0 when the success
 // line itself cannot be written — the discarded Fprintf error
 // left empty/truncated retained evidence under a green gate,
-// the invout748 class in this sibling tool). Exit status is 1 on a verification
+// the invout748 class in this sibling tool; depswap757: the
+// -out write itself is verified on the open fd before any
+// truncation — the O_TRUNC-at-open write truncated a
+// swapped-in hardlink of a bound file (or any regular
+// victim) before the post-open check could refuse, and a
+// hardlinked -out was overwritten through the link like the
+// symlink deplink732 refuses, the Vega deplink732 residual).
+// Exit status is 1 on a verification
 // failure, 2 on usage/input errors, 0 only when every named
 // file matches.
 package main
@@ -405,6 +412,84 @@ func writeSuccessLine(stdout, stderr io.Writer, line string) bool {
 	return true
 }
 
+// writeManifest writes data to out, verifying the open fd
+// before truncating anything (depswap757, the Vega
+// deplink732 residual). The previous write opened with
+// O_TRUNC and only then checked the fd was regular, and
+// never re-verified it against the bound inodes: a swap of
+// -out between the depout729/deplink732 path checks and the
+// open — to a hardlink of a bound file, or any regular
+// victim — was truncated at open before any refusal could
+// run. An -out hardlinked to a non-bound file was likewise
+// overwritten through the link, silently truncating the
+// other name. So: open WITHOUT O_TRUNC (O_EXCL|O_CREATE
+// when -out does not exist yet, so a swapped-in link fails
+// EEXIST instead of being followed; O_NOFOLLOW|O_NONBLOCK
+// always, so a symlink/FIFO swap refuses instead of
+// writing through or blocking), then verify the fd —
+// regular, SameFile as the pre-open Lstat when it existed,
+// not SameFile as any bound file, link count 1 — and only
+// then Truncate(0) and write. Every refusal leaves the
+// victim/bound bytes untouched.
+func writeManifest(out string, data []byte, bound []os.FileInfo) error {
+	linfo, lerr := os.Lstat(out)
+	flags := os.O_WRONLY | syscall.O_NOFOLLOW | syscall.O_NONBLOCK
+	switch {
+	case lerr == nil:
+		if !linfo.Mode().IsRegular() {
+			return fmt.Errorf("-out %s is not a regular file (mode %s); refusing to write through a link or special file", out, linfo.Mode())
+		}
+	case os.IsNotExist(lerr):
+		flags |= os.O_CREATE | os.O_EXCL
+	default:
+		return lerr
+	}
+	wf, err := os.OpenFile(out, flags, 0o644)
+	if err != nil {
+		return err
+	}
+	finfo, err := wf.Stat()
+	if err != nil {
+		wf.Close()
+		return err
+	}
+	refuse := ""
+	switch {
+	case !finfo.Mode().IsRegular():
+		refuse = fmt.Sprintf("-out %s is not a regular file; refusing to write through a link or special file", out)
+	case lerr == nil && !os.SameFile(linfo, finfo):
+		refuse = fmt.Sprintf("-out %s changed between check and open; refusing to write", out)
+	default:
+		for _, b := range bound {
+			if os.SameFile(finfo, b) {
+				refuse = fmt.Sprintf("-out %s is a bound file; refusing to overwrite it with the manifest", out)
+				break
+			}
+		}
+		if refuse == "" {
+			if st, ok := finfo.Sys().(*syscall.Stat_t); ok && st.Nlink > 1 {
+				refuse = fmt.Sprintf("-out %s has %d links; refusing to write through a hardlink and truncate the other name", out, st.Nlink)
+			}
+		}
+	}
+	if refuse != "" {
+		wf.Close()
+		return fmt.Errorf("%s", refuse)
+	}
+	if err := wf.Truncate(0); err != nil {
+		wf.Close()
+		return err
+	}
+	if n, err := wf.Write(data); err != nil || n != len(data) {
+		wf.Close()
+		if err == nil {
+			err = io.ErrShortWrite
+		}
+		return err
+	}
+	return wf.Close()
+}
+
 func run(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		fmt.Fprintln(stderr, "usage: deploymanifest create|verify ...")
@@ -451,9 +536,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 		// no regular manifest existed at -out, and a FIFO
 		// blocked the write open. Refuse before digesting
 		// when Lstat already shows non-regular; the write
-		// itself uses O_NOFOLLOW|O_NONBLOCK + a regular
-		// check so a swap after this check is refused too
-		// (depsym726 pattern, write side).
+		// itself (writeManifest, depswap757) re-verifies
+		// the open fd before truncating, so a swap after
+		// this check is refused with bytes untouched.
 		if outInfo, err := os.Lstat(*out); err == nil && !outInfo.Mode().IsRegular() {
 			fmt.Fprintf(stderr, "create: -out %s is not a regular file (mode %s); refusing to write through a link or special file\n", *out, outInfo.Mode())
 			return 2
@@ -468,22 +553,19 @@ func run(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stderr, "create:", err)
 			return 2
 		}
-		wf, err := os.OpenFile(*out, os.O_WRONLY|os.O_CREATE|os.O_TRUNC|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0o644)
-		if err != nil {
-			fmt.Fprintln(stderr, "create:", err)
-			return 2
+		// depswap757: hand the bound identities to the
+		// write so the open fd is re-verified against them
+		// before any truncation (writeManifest).
+		var bound []os.FileInfo
+		for _, p := range fs.Args() {
+			info, err := os.Stat(p)
+			if err != nil {
+				fmt.Fprintln(stderr, "create:", err)
+				return 2
+			}
+			bound = append(bound, info)
 		}
-		if winfo, err := wf.Stat(); err != nil || !winfo.Mode().IsRegular() {
-			wf.Close()
-			fmt.Fprintf(stderr, "create: -out %s is not a regular file; refusing to write through a link or special file\n", *out)
-			return 2
-		}
-		if _, err := wf.Write(append(data, '\n')); err != nil {
-			wf.Close()
-			fmt.Fprintln(stderr, "create:", err)
-			return 2
-		}
-		if err := wf.Close(); err != nil {
+		if err := writeManifest(*out, append(data, '\n'), bound); err != nil {
 			fmt.Fprintln(stderr, "create:", err)
 			return 2
 		}

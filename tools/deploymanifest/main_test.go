@@ -705,3 +705,107 @@ func TestSuccessLineWriteFailureIsNeverGreen(t *testing.T) {
 		t.Fatalf("clean verify stdout %q, want %q", stdout.String(), want)
 	}
 }
+
+// depswap757: Vega deplink732 residual — the -out write
+// opened with O_TRUNC and only then checked the fd, and the
+// fd was never re-verified against the bound inodes, so a
+// swap of -out to a hardlink of a bound file (or any regular
+// victim) between the depout729/deplink732 path checks and
+// the open truncated it before any refusal. Deterministic
+// sibling: an -out hardlinked to a non-bound file was
+// overwritten through the link, silently truncating the
+// other name — the hardlink form of the symlink write
+// deplink732 refuses. Create must refuse a hardlinked -out
+// (exit 2, other name byte-identical); the write itself
+// verifies the open fd (regular, same identity as checked,
+// not a bound file, single link) before truncating. A new
+// or existing single-link regular -out still creates and
+// overwrites fully.
+func TestCreateRefusesHardlinkedOut(t *testing.T) {
+	dir := t.TempDir()
+	d := writeFile(t, dir, "oriond.prev-"+testSHA, "daemon-bytes")
+	c := writeFile(t, dir, "orion.prev-"+testSHA, "cli-bytes")
+
+	victim := writeFile(t, dir, "victim.txt", "victim-bytes")
+	hard := filepath.Join(dir, "PREV.manifest")
+	if err := os.Link(victim, hard); err != nil {
+		t.Fatal(err)
+	}
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"create", "-sha", testSHA, "-out", hard, d, c}, &stdout, &stderr); code != 2 {
+		t.Errorf("hardlinked -out: create exit %d, want 2 (stderr %s)", code, stderr.String())
+	}
+	if got, err := os.ReadFile(victim); err != nil || string(got) != "victim-bytes" {
+		t.Errorf("victim = %q err %v, want untouched", got, err)
+	}
+	// Existing single-link regular -out with longer stale
+	// content still overwrites fully and verifies.
+	man := writeFile(t, dir, "PREV2.manifest", strings.Repeat("stale-", 200))
+	stdout.Reset()
+	stderr.Reset()
+	if code := run([]string{"create", "-sha", testSHA, "-out", man, d, c}, &stdout, &stderr); code != 0 {
+		t.Fatalf("regular -out create exit %d stderr %s", code, stderr.String())
+	}
+	stdout.Reset()
+	stderr.Reset()
+	if code := run([]string{"verify", "-manifest", man, "-dir", dir, "-sha", testSHA}, &stdout, &stderr); code != 0 {
+		t.Fatalf("verify after regular -out exit %d stderr %s", code, stderr.String())
+	}
+}
+
+// depswap757 seam: writeManifest is where a post-check swap
+// lands, so pin it directly — an -out that is (by swap or
+// directly) a hardlink of a bound file, a symlink to a
+// victim, or a FIFO is refused with every other byte
+// untouched; a new -out is created.
+func TestWriteManifestVerifiesFdBeforeTruncating(t *testing.T) {
+	dir := t.TempDir()
+	d := writeFile(t, dir, "oriond.prev-"+testSHA, "daemon-bytes")
+	dinfo, err := os.Stat(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bound := []os.FileInfo{dinfo}
+
+	hardBound := filepath.Join(dir, "PREV.manifest")
+	if err := os.Link(d, hardBound); err != nil {
+		t.Fatal(err)
+	}
+	victim := writeFile(t, dir, "victim.txt", "victim-bytes")
+	link := filepath.Join(dir, "PREV2.manifest")
+	if err := os.Symlink(victim, link); err != nil {
+		t.Fatal(err)
+	}
+	fifo := filepath.Join(dir, "PREV3.manifest")
+	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for name, out := range map[string]string{
+		"hardlink of bound": hardBound,
+		"symlink to victim": link,
+		"fifo":              fifo,
+	} {
+		done := make(chan error, 1)
+		go func(out string) { done <- writeManifest(out, []byte("manifest\n"), bound) }(out)
+		select {
+		case err := <-done:
+			if err == nil {
+				t.Errorf("%s: writeManifest ok, want refusal", name)
+			}
+		case <-time.After(5 * time.Second):
+			t.Errorf("%s: writeManifest blocked", name)
+		}
+	}
+	for path, want := range map[string]string{d: "daemon-bytes", victim: "victim-bytes"} {
+		if got, err := os.ReadFile(path); err != nil || string(got) != want {
+			t.Errorf("%s = %q err %v, want %q untouched", path, got, err, want)
+		}
+	}
+	man := filepath.Join(dir, "PREV4.manifest")
+	if err := writeManifest(man, []byte("manifest\n"), bound); err != nil {
+		t.Fatalf("new -out writeManifest: %v", err)
+	}
+	if got, err := os.ReadFile(man); err != nil || string(got) != "manifest\n" {
+		t.Errorf("new manifest = %q err %v", got, err)
+	}
+}
