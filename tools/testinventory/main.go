@@ -1,0 +1,293 @@
+// Command testinventory turns a `go test -json` event stream into a
+// deterministic, SHA-bound failure inventory (ChatGPT audit P0-01,
+// upgrade/audit/CI.md): per-package outcome with build failures and
+// no-test packages flagged separately, top-level tests counted apart
+// from subtests, every failure named with its first output line as a
+// signature, and shuffle seeds attached. Counts without a SHA are
+// refused — an inventory that cannot be tied to an immutable tree is
+// not evidence.
+//
+// Usage:
+//
+//	go test -json -shuffle=on -count=1 ./... > events.json
+//	testinventory -sha <full-sha> events.json
+//
+// Exit status is 1 when the inventory contains any test failure or
+// build failure, 0 otherwise, 2 on usage/input errors. The inventory
+// is always printed before exiting so CI can publish it either way.
+package main
+
+import (
+	"bufio"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"runtime"
+	"sort"
+	"strings"
+)
+
+// Header binds an inventory to the exact tree and toolchain that
+// produced the event stream.
+type Header struct {
+	SHA      string
+	Compiler string
+	Platform string
+}
+
+// PackageResult is one package's classified outcome:
+// pass, fail, build-fail or no-tests.
+type PackageResult struct {
+	Name    string
+	Outcome string
+}
+
+// Failure names one failed test and carries its signature: the first
+// non-empty output line the test produced.
+type Failure struct {
+	Package   string
+	Test      string
+	Signature string
+}
+
+// Inventory is the classified result of one event stream.
+type Inventory struct {
+	Header       Header
+	Packages     []PackageResult
+	Failures     []Failure
+	ShuffleSeeds []string
+	TopPass      int
+	TopFail      int
+	TopSkip      int
+	SubPass      int
+	SubFail      int
+	SubSkip      int
+}
+
+// HasFailures reports whether any test or build failed.
+func (inv Inventory) HasFailures() bool {
+	if len(inv.Failures) > 0 {
+		return true
+	}
+	for _, p := range inv.Packages {
+		if p.Outcome == "build-fail" || p.Outcome == "fail" {
+			return true
+		}
+	}
+	return false
+}
+
+type event struct {
+	Action  string
+	Package string
+	Test    string
+	Output  string
+}
+
+// Parse classifies a `go test -json` stream. A missing SHA is an
+// error: publish only SHA-bound counts.
+func Parse(r io.Reader, hdr Header) (Inventory, error) {
+	if strings.TrimSpace(hdr.SHA) == "" {
+		return Inventory{}, fmt.Errorf("testinventory: SHA is required (counts must be SHA-bound)")
+	}
+	inv := Inventory{Header: hdr}
+	outcomes := map[string]string{}
+	firstOutput := map[string]string{} // package\x00test -> signature line
+	seedSeen := map[string]bool{}
+
+	sc := bufio.NewScanner(r)
+	sc.Buffer(make([]byte, 0, 64*1024), 16*1024*1024)
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		if line == "" || line[0] != '{' {
+			continue // tolerate non-JSON noise around the stream
+		}
+		var ev event
+		if err := json.Unmarshal([]byte(line), &ev); err != nil {
+			return Inventory{}, fmt.Errorf("testinventory: bad event line: %w", err)
+		}
+		if ev.Package != "" {
+			if _, ok := outcomes[ev.Package]; !ok {
+				outcomes[ev.Package] = ""
+			}
+		}
+		switch ev.Action {
+		case "build-fail":
+			outcomes[ev.Package] = "build-fail"
+		case "output":
+			inv.noteOutput(ev, outcomes, firstOutput, seedSeen)
+		case "pass", "fail", "skip":
+			if ev.Test == "" {
+				// Package terminal event. Build-fail and no-tests
+				// classifications from output/build events win over
+				// the generic package skip/fail that follows them.
+				if outcomes[ev.Package] == "" {
+					outcomes[ev.Package] = ev.Action
+				}
+				continue
+			}
+			inv.countTest(ev, firstOutput)
+		}
+	}
+	if err := sc.Err(); err != nil {
+		return Inventory{}, fmt.Errorf("testinventory: read events: %w", err)
+	}
+	names := make([]string, 0, len(outcomes))
+	for name := range outcomes {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		outcome := outcomes[name]
+		if outcome == "" {
+			outcome = "unknown" // stream ended before a terminal event
+		}
+		inv.Packages = append(inv.Packages, PackageResult{Name: name, Outcome: outcome})
+	}
+	sort.Slice(inv.Failures, func(i, j int) bool {
+		if inv.Failures[i].Package != inv.Failures[j].Package {
+			return inv.Failures[i].Package < inv.Failures[j].Package
+		}
+		return inv.Failures[i].Test < inv.Failures[j].Test
+	})
+	sort.Strings(inv.ShuffleSeeds)
+	return inv, nil
+}
+
+func (inv *Inventory) noteOutput(ev event, outcomes map[string]string, firstOutput map[string]string, seedSeen map[string]bool) {
+	out := ev.Output
+	if ev.Test != "" {
+		key := ev.Package + "\x00" + ev.Test
+		if _, ok := firstOutput[key]; !ok {
+			if s := strings.TrimSpace(out); s != "" && !strings.HasPrefix(s, "-test.shuffle") {
+				firstOutput[key] = truncate(s, 200)
+			}
+		}
+	}
+	if i := strings.Index(out, "-test.shuffle"); i >= 0 {
+		fields := strings.Fields(out[i:])
+		if len(fields) >= 2 && !seedSeen[fields[1]] {
+			seedSeen[fields[1]] = true
+			inv.ShuffleSeeds = append(inv.ShuffleSeeds, fields[1])
+		}
+	}
+	if ev.Package == "" {
+		return
+	}
+	switch {
+	case strings.Contains(out, "[no test files]"):
+		outcomes[ev.Package] = "no-tests"
+	case strings.Contains(out, "[build failed]"), strings.Contains(out, "[setup failed]"):
+		if outcomes[ev.Package] != "no-tests" {
+			outcomes[ev.Package] = "build-fail"
+		}
+	}
+}
+
+func (inv *Inventory) countTest(ev event, firstOutput map[string]string) {
+	sub := strings.Contains(ev.Test, "/")
+	switch ev.Action {
+	case "pass":
+		if sub {
+			inv.SubPass++
+		} else {
+			inv.TopPass++
+		}
+	case "skip":
+		if sub {
+			inv.SubSkip++
+		} else {
+			inv.TopSkip++
+		}
+	case "fail":
+		if sub {
+			inv.SubFail++
+		} else {
+			inv.TopFail++
+		}
+		inv.Failures = append(inv.Failures, Failure{
+			Package:   ev.Package,
+			Test:      ev.Test,
+			Signature: firstOutput[ev.Package+"\x00"+ev.Test],
+		})
+	}
+}
+
+func truncate(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return s[:n] + "…"
+}
+
+// Render prints the inventory as deterministic Markdown.
+func (inv Inventory) Render() string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "# Test failure inventory\n\n")
+	fmt.Fprintf(&b, "- SHA: `%s`\n- Compiler: `%s`\n- Platform: `%s`\n", inv.Header.SHA, inv.Header.Compiler, inv.Header.Platform)
+	if len(inv.ShuffleSeeds) > 0 {
+		fmt.Fprintf(&b, "- Shuffle seeds: %s\n", strings.Join(inv.ShuffleSeeds, ", "))
+	}
+	fmt.Fprintf(&b, "\n| Scope | Pass | Fail | Skip |\n|---|---:|---:|---:|\n")
+	fmt.Fprintf(&b, "| Top-level tests | %d | %d | %d |\n", inv.TopPass, inv.TopFail, inv.TopSkip)
+	fmt.Fprintf(&b, "| Subtests | %d | %d | %d |\n", inv.SubPass, inv.SubFail, inv.SubSkip)
+	counts := map[string]int{}
+	for _, p := range inv.Packages {
+		counts[p.Outcome]++
+	}
+	fmt.Fprintf(&b, "\nPackages: %d pass, %d fail, %d build-fail, %d no-tests, %d unknown (of %d).\n",
+		counts["pass"], counts["fail"], counts["build-fail"], counts["no-tests"], counts["unknown"], len(inv.Packages))
+	if len(inv.Failures) > 0 {
+		fmt.Fprintf(&b, "\n## Failures (%d)\n\n", len(inv.Failures))
+		for _, f := range inv.Failures {
+			fmt.Fprintf(&b, "- `%s` `%s` — %s\n", f.Package, f.Test, f.Signature)
+		}
+	}
+	for _, outcome := range []string{"build-fail", "no-tests", "unknown"} {
+		var names []string
+		for _, p := range inv.Packages {
+			if p.Outcome == outcome {
+				names = append(names, p.Name)
+			}
+		}
+		if len(names) > 0 {
+			fmt.Fprintf(&b, "\n## Packages: %s (%d)\n\n", outcome, len(names))
+			for _, n := range names {
+				fmt.Fprintf(&b, "- `%s`\n", n)
+			}
+		}
+	}
+	return b.String()
+}
+
+func main() {
+	sha := flag.String("sha", "", "full commit SHA the event stream was produced from (required)")
+	compiler := flag.String("compiler", runtime.Version(), "compiler that produced the stream")
+	platform := flag.String("platform", runtime.GOOS+"/"+runtime.GOARCH, "platform that produced the stream")
+	flag.Parse()
+
+	var in io.Reader = os.Stdin
+	if flag.NArg() == 1 {
+		f, err := os.Open(flag.Arg(0))
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "testinventory:", err)
+			os.Exit(2)
+		}
+		defer f.Close()
+		in = f
+	} else if flag.NArg() > 1 {
+		fmt.Fprintln(os.Stderr, "usage: testinventory -sha <sha> [events.json]")
+		os.Exit(2)
+	}
+	inv, err := Parse(in, Header{SHA: *sha, Compiler: *compiler, Platform: *platform})
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(2)
+	}
+	fmt.Print(inv.Render())
+	if inv.HasFailures() {
+		os.Exit(1)
+	}
+}
