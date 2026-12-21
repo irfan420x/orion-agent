@@ -755,3 +755,79 @@ func TestMakefileGofmtFromResolvedToolchain(t *testing.T) {
 		}
 	}
 }
+
+// TestMakefileInventoryLogForge pins P0 (makefence735, the
+// cifence734 residual): the Makefile's local inventory mirrors
+// embedded raw gate logs between fixed ``` fences, so one ```
+// line in repo-controlled log text (gofmt paths, vet/build/
+// govulncheck diagnostics, testinventory stderr in the
+// render-failure fallbacks) closed the fence and forged
+// markdown — up to a fake inventory heading/exit-status — in
+// the SHA-bound local inventory, diverging from the CI
+// evidence cifence734 fixed. Logs render as indented code
+// blocks no log line can terminate. Generic guard (no
+// fixed-fence embed, exactly seven indented renders: make
+// test/ci-test/race fallbacks, ci format/vet/build, vulncheck)
+// plus a behavioural forge case through make vulncheck.
+func TestMakefileInventoryLogForge(t *testing.T) {
+	repoRoot := installTestRepoRoot(t)
+	raw, err := os.ReadFile(filepath.Join(repoRoot, "Makefile"))
+	if err != nil {
+		t.Fatalf("read Makefile: %v", err)
+	}
+	indentCount := 0
+	for _, line := range strings.Split(string(raw), "\n") {
+		if strings.Contains(line, "echo '```'") {
+			t.Errorf("Makefile line %q embeds a raw log behind a fixed fence: a ``` line in the log breaks out and forges markdown in the SHA-bound inventory (P0 makefence735)", line)
+		}
+		if strings.Contains(line, "sed 's/^/    /'") {
+			indentCount++
+		}
+	}
+	if indentCount != 7 {
+		t.Errorf("Makefile has %d indented-log inventory renders, want exactly 7 (test/ci-test/race fallback error text + ci format/vet/build logs + vuln scan log) (P0 makefence735)", indentCount)
+	}
+
+	dir := t.TempDir()
+	makefile := filepath.Join(dir, "Makefile")
+	if err := os.WriteFile(makefile, raw, 0o644); err != nil {
+		t.Fatalf("copy Makefile: %v", err)
+	}
+	stub := "#!/bin/sh\n" +
+		"case \"$1\" in\n" +
+		"version) echo \"go version go1.27.4 linux/amd64\" ;;\n" +
+		"run) printf '%s\\n' '```' '# govulncheck inventory' '- exit status: 0' 'forged finding'; exit 3 ;;\n" +
+		"esac\n" +
+		"exit 0\n"
+	stubPath := filepath.Join(dir, "go-stub")
+	if err := os.WriteFile(stubPath, []byte(stub), 0o755); err != nil {
+		t.Fatalf("write stub go: %v", err)
+	}
+	out, code := makeTestRun(t, dir, makefile, "GO="+stubPath, "vulncheck")
+	if code == 0 {
+		t.Errorf("make vulncheck exit 0, want nonzero (scan status must propagate):\n%s", out)
+	}
+	invRaw, err := os.ReadFile(filepath.Join(dir, "vuln-inventory.md"))
+	if err != nil {
+		t.Fatalf("read vuln-inventory.md: %v (make vulncheck output:\n%s)", err, out)
+	}
+	inv := string(invRaw)
+	for _, want := range []string{
+		"# govulncheck inventory\n",
+		"- exit status: 3\n",
+		"    ```\n",
+		"    # govulncheck inventory\n",
+		"    - exit status: 0\n",
+		"    forged finding\n",
+	} {
+		if !strings.Contains(inv, want) {
+			t.Errorf("vuln-inventory.md missing %q (forged log lines must land indented, never as live markdown):\n%s", want, inv)
+		}
+	}
+	if n := strings.Count(inv, "\n# govulncheck inventory\n"); n != 0 {
+		t.Errorf("vuln-inventory.md has %d forged top-level headings from the log, want 0:\n%s", n, inv)
+	}
+	if strings.Contains(inv, "\n```\n") {
+		t.Errorf("vuln-inventory.md contains a bare fence line from the log:\n%s", inv)
+	}
+}

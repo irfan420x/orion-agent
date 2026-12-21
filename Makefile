@@ -290,6 +290,20 @@ install:
 # toolchain; UTC time; suite/race + inventory exit statuses;
 # inventory error text; never raw events) before printing.
 # Exit semantics and gate commands/flags unchanged.
+# P0 (makefence735, cifence734 residual): every local
+# inventory that embeds a raw gate log (ci format/vet/build
+# logs, vuln scan log, test/ci-test/race fallback error text)
+# rendered it between fixed ``` fences. The log is
+# repo-controlled text (gofmt lists paths; vet/build/
+# govulncheck quote paths and identifiers; the fallback
+# embeds testinventory stderr), so one ``` line in it closed
+# the fence and forged markdown -- up to a fake inventory
+# heading/exit-status -- in the SHA-bound local inventory,
+# diverging from the CI evidence cifence734 fixed. Logs now
+# render as indented code blocks (sed prefix), which no log
+# line can terminate. Gate commands, statuses, provenance,
+# inventory names and exit semantics unchanged.
+# rc25_makefile_test.go guards every inventory render.
 test:
 	@set +e; \
 	env -u DISPLAY -u WAYLAND_DISPLAY TMPDIR=/tmp $(GO) test -timeout 20m -shuffle=on -count=1 -json ./... > test-events.json; \
@@ -308,9 +322,7 @@ test:
 	echo; \
 	echo "testinventory produced no inventory; this result is unclassified (makeinvfail718). Inventory error:"; \
 	echo; \
-	echo '```'; \
-	cat test-inventory.err; \
-	echo '```'; \
+	sed 's/^/    /' test-inventory.err; \
 	} > test-inventory.md; \
 	fi; \
 	cat test-inventory.md; \
@@ -377,9 +389,7 @@ ci: tmp-preflight
 	echo "- checked (UTC): $$(date -u +%Y-%m-%dT%H:%M:%SZ)"; \
 	echo "- exit status: $$fstatus"; \
 	echo; \
-	echo '```'; \
-	cat format.log; \
-	echo '```'; \
+	sed 's/^/    /' format.log; \
 	} > format-inventory.md; \
 	cat format-inventory.md; \
 	if [ $$fstatus -ne 0 ]; then status=1; fi; \
@@ -394,9 +404,7 @@ ci: tmp-preflight
 	echo "- checked (UTC): $$(date -u +%Y-%m-%dT%H:%M:%SZ)"; \
 	echo "- exit status: $$vstatus"; \
 	echo; \
-	echo '```'; \
-	cat vet.log; \
-	echo '```'; \
+	sed 's/^/    /' vet.log; \
 	} > vet-inventory.md; \
 	cat vet-inventory.md; \
 	if [ $$vstatus -ne 0 ]; then status=1; fi; \
@@ -411,9 +419,7 @@ ci: tmp-preflight
 	echo "- checked (UTC): $$(date -u +%Y-%m-%dT%H:%M:%SZ)"; \
 	echo "- exit status: $$bstatus"; \
 	echo; \
-	echo '```'; \
-	cat build.log; \
-	echo '```'; \
+	sed 's/^/    /' build.log; \
 	} > build-inventory.md; \
 	cat build-inventory.md; \
 	if [ $$bstatus -ne 0 ]; then status=1; fi; \
@@ -434,9 +440,7 @@ ci: tmp-preflight
 	echo; \
 	echo "testinventory produced no inventory; this result is unclassified (makeinvfail718). Inventory error:"; \
 	echo; \
-	echo '```'; \
-	cat test-inventory.err; \
-	echo '```'; \
+	sed 's/^/    /' test-inventory.err; \
 	} > test-inventory.md; \
 	fi; \
 	cat test-inventory.md; \
@@ -480,9 +484,7 @@ race:
 	echo; \
 	echo "testinventory produced no inventory; this result is unclassified (makeinvfail718). Inventory error:"; \
 	echo; \
-	echo '```'; \
-	cat race-inventory.err; \
-	echo '```'; \
+	sed 's/^/    /' race-inventory.err; \
 	} > race-inventory.md; \
 	fi; \
 	cat race-inventory.md; \
@@ -513,9 +515,7 @@ vulncheck:
 	echo "- scanned (UTC): $$(date -u +%Y-%m-%dT%H:%M:%SZ)"; \
 	echo "- exit status: $$status"; \
 	echo; \
-	echo '```'; \
-	cat vuln-scan.log; \
-	echo '```'; \
+	sed 's/^/    /' vuln-scan.log; \
 	} > vuln-inventory.md; \
 	cat vuln-inventory.md; \
 	exit $$status
