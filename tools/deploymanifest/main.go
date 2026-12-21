@@ -109,7 +109,14 @@
 // too — anyone could unlink/rename-replace the certified
 // name between create/verify and exec/rollback, bypassing
 // every inode mode check; sticky world-writable (1777)
-// parents stay allowed.
+// parents stay allowed; depghost791: create and verify
+// also refuse a bound/entry name carrying whitespace,
+// invisible format/control runes (Cf/Cc) or invalid UTF-8
+// — "oriond<U+200B>" rendered as the real daemon name and
+// created/verified green while the real oriond was absent,
+// and an invalid-UTF-8 name JSON-marshals to U+FFFD,
+// certifying a name not on disk, the invzwsp790 ghost
+// class in this sibling tool.
 // Exit status is 1 on a verification
 // failure, 2 on usage/input errors, 0 only when every named
 // file matches.
@@ -128,6 +135,8 @@ import (
 	"sort"
 	"strings"
 	"syscall"
+	"unicode"
+	"unicode/utf8"
 )
 
 // FileEntry is one manifest-bound file: base name, size and digest.
@@ -323,6 +332,21 @@ func refuseHardlinkedBound(names []string, infos []os.FileInfo) error {
 
 // createManifest digests paths and binds them to sha. Entries are
 // sorted by base name so the manifest is deterministic.
+// ghostName reports a bound/entry name that is not the
+// name it renders as (depghost791): whitespace, invisible
+// format/control runes (Cf/Cc — U+200B, U+FEFF, newline;
+// none of Cf is unicode.IsSpace) or invalid UTF-8, which
+// JSON would marshal to U+FFFD. Real pair names
+// (oriond.prev-<sha>) contain none of these.
+func ghostName(name string) bool {
+	if !utf8.ValidString(name) {
+		return true
+	}
+	return strings.IndexFunc(name, func(r rune) bool {
+		return unicode.IsSpace(r) || unicode.In(r, unicode.Cf, unicode.Cc)
+	}) >= 0
+}
+
 func createManifest(sha string, paths []string) (Manifest, error) {
 	if !validFullSHA(sha) {
 		return Manifest{}, fmt.Errorf("sha %q is not a full 40-hex commit", sha)
@@ -338,6 +362,9 @@ func createManifest(sha string, paths []string) (Manifest, error) {
 		e, info, err := digestFile(p)
 		if err != nil {
 			return Manifest{}, err
+		}
+		if ghostName(e.Name) {
+			return Manifest{}, fmt.Errorf("file name %q is a ghost name (whitespace, invisible format/control rune or invalid UTF-8); refusing to bind a name that is not the name it renders as", e.Name)
 		}
 		if seen[e.Name] {
 			return Manifest{}, fmt.Errorf("duplicate file name %q", e.Name)
@@ -406,6 +433,9 @@ func (m Manifest) verify(dir, expectSHA string) error {
 		if want.Name == "" || want.Name == "." || want.Name == ".." ||
 			want.Name != filepath.Base(want.Name) {
 			return fmt.Errorf("manifest entry name %q is not a plain base name", want.Name)
+		}
+		if ghostName(want.Name) {
+			return fmt.Errorf("manifest entry name %q is a ghost name (whitespace, invisible format/control rune or invalid UTF-8); refusing to verify a name that is not the name it renders as", want.Name)
 		}
 		if seen[want.Name] {
 			return fmt.Errorf("duplicate manifest entry %q", want.Name)

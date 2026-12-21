@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -1440,5 +1442,63 @@ func TestWorldWritableParentDirIsNeverGreen(t *testing.T) {
 	stderr.Reset()
 	if code := run([]string{"verify", "-manifest", man, "-dir", dir, "-sha", testSHA}, &stdout, &stderr); code != 0 {
 		t.Fatalf("verify restored parent exit %d stderr %s", code, stderr.String())
+	}
+}
+
+// depghost791: a bound/entry name carrying whitespace,
+// invisible format/control runes or invalid UTF-8 renders
+// as (or marshals to) a name that is not the real binary
+// name — "oriond<U+200B>" created and verified green while
+// the real oriond was absent. Create and verify both refuse.
+func TestGhostNameIsNeverGreen(t *testing.T) {
+	ghosts := []string{
+		"oriond\u200b",     // zero-width space (Cf)
+		"oriond\ufeff",     // BOM (Cf)
+		"oriond\u00a0prev", // NBSP (space)
+		" oriond",          // leading space
+		"oriond ",          // trailing space
+		"oriond\nprev",     // newline (Cc)
+		"oriond\tprev",     // tab (Cc/space)
+		"oriond\xffprev",   // invalid UTF-8
+	}
+	for _, ghost := range ghosts {
+		dir := t.TempDir()
+		g := writeFile(t, dir, ghost, "daemon-bytes")
+		c := writeFile(t, dir, "orion.prev-"+testSHA, "cli-bytes")
+		if _, err := createManifest(testSHA, []string{g, c}); err == nil {
+			t.Errorf("create ghost name %q: nil error, want refusal", ghost)
+		} else if !strings.Contains(err.Error(), "ghost") {
+			t.Errorf("create ghost name %q: error %q does not name the ghost refusal", ghost, err)
+		}
+		sum := sha256.Sum256([]byte("daemon-bytes"))
+		m := Manifest{SHA: testSHA, Files: []FileEntry{
+			{Name: ghost, Size: int64(len("daemon-bytes")), SHA256: hex.EncodeToString(sum[:])},
+		}}
+		if err := m.verify(dir, testSHA); err == nil {
+			t.Errorf("verify ghost entry %q: nil error, want refusal", ghost)
+		} else if !strings.Contains(err.Error(), "ghost") {
+			t.Errorf("verify ghost entry %q: error %q does not name the ghost refusal", ghost, err)
+		}
+	}
+	// CLI surface: refused create exits 2 and writes nothing.
+	dir := t.TempDir()
+	g := writeFile(t, dir, "oriond\u200b", "daemon-bytes")
+	c := writeFile(t, dir, "orion.prev-"+testSHA, "cli-bytes")
+	man := filepath.Join(dir, "PREV.manifest")
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"create", "-sha", testSHA, "-out", man, g, c}, &stdout, &stderr); code != 2 {
+		t.Errorf("create ghost exit %d, want 2 (stdout %s stderr %s)", code, stdout.String(), stderr.String())
+	}
+	if _, err := os.Lstat(man); !os.IsNotExist(err) {
+		t.Errorf("manifest exists after refused ghost create (err %v)", err)
+	}
+	// Control: the real prev-<sha> pair still creates/verifies.
+	d := writeFile(t, dir, "oriond.prev-"+testSHA, "daemon-bytes")
+	m, err := createManifest(testSHA, []string{d, c})
+	if err != nil {
+		t.Fatalf("create legit pair: %v", err)
+	}
+	if err := m.verify(dir, testSHA); err != nil {
+		t.Fatalf("verify legit pair: %v", err)
 	}
 }
