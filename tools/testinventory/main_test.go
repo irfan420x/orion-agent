@@ -322,3 +322,48 @@ func TestPackageOutcomeFromPackageLevelOutputOnly(t *testing.T) {
 		}
 	}
 }
+
+// invpkg722: invempty711/invskip713 refuse zero-executed and
+// zero-pass streams, but Parse counted test terminal events
+// with no Package and let a package terminal event with empty
+// Package write outcomes[""]="pass". A corrupt/mixed stream of
+// only unattributed pass events therefore rendered a SHA-bound
+// green inventory attributable to no package. Real go test
+// -json events always carry Package; unattributed events are
+// not evidence and must not count.
+func TestUnattributedEventsAreNotEvidence(t *testing.T) {
+	hdr := Header{SHA: "0c6c4e2650e856bd8ecdc1dca30e8ad53b3a49e6", Compiler: "go1.27.4", Platform: "linux/amd64"}
+	ghost := "{\"Action\":\"pass\",\"Test\":\"TestGhost\",\"Elapsed\":0.01}\n" +
+		"{\"Action\":\"pass\",\"Elapsed\":0.02}\n"
+	inv, err := Parse(strings.NewReader(ghost), hdr)
+	if err != nil {
+		t.Fatalf("ghost stream: Parse: %v", err)
+	}
+	if inv.ExecutedTests() != 0 || inv.PassedTests() != 0 {
+		t.Errorf("ghost stream: executed/passed = %d/%d, want 0/0 (unattributed events must not count)", inv.ExecutedTests(), inv.PassedTests())
+	}
+	if len(inv.Packages) != 0 {
+		t.Errorf("ghost stream: packages = %+v, want none (no unnamed package)", inv.Packages)
+	}
+	if !inv.HasFailures() {
+		t.Error("ghost stream: HasFailures = false, want true (no package evidence is never green)")
+	}
+	if out := inv.Render(); !strings.Contains(out, "INCOMPLETE") {
+		t.Errorf("ghost stream: render does not name the incomplete stream:\n%s", out)
+	}
+	// Unattributed noise beside a real passing package neither
+	// inflates the counts nor turns the inventory red.
+	mixed := ghost +
+		"{\"Action\":\"pass\",\"Package\":\"example.com/a\",\"Test\":\"TestAlpha\",\"Elapsed\":0.01}\n" +
+		"{\"Action\":\"pass\",\"Package\":\"example.com/a\",\"Elapsed\":0.02}\n"
+	minv, err := Parse(strings.NewReader(mixed), hdr)
+	if err != nil {
+		t.Fatalf("mixed stream: Parse: %v", err)
+	}
+	if minv.PassedTests() != 1 || len(minv.Packages) != 1 {
+		t.Errorf("mixed stream: passed/packages = %d/%d, want 1/1", minv.PassedTests(), len(minv.Packages))
+	}
+	if minv.HasFailures() {
+		t.Error("mixed stream: HasFailures = true, want false (real pass, ghost events ignored)")
+	}
+}

@@ -15,7 +15,8 @@
 // Exit status is 1 when the inventory contains any test failure,
 // build failure, zero executed tests (empty/incomplete stream,
 // invempty711) or zero passed tests (all-skip stream,
-// invskip713), 0 otherwise, 2 on usage/input errors — including a
+// invskip713; unattributed events never count, invpkg722),
+// 0 otherwise, 2 on usage/input errors — including a
 // SHA that is not a full 40-hex commit (invsha717). The inventory
 // is always printed before exiting so CI can publish it either way.
 package main
@@ -162,10 +163,19 @@ func Parse(r io.Reader, hdr Header) (Inventory, error) {
 		if err := json.Unmarshal([]byte(line), &ev); err != nil {
 			return Inventory{}, fmt.Errorf("testinventory: bad event line: %w", err)
 		}
-		if ev.Package != "" {
-			if _, ok := outcomes[ev.Package]; !ok {
-				outcomes[ev.Package] = ""
-			}
+		if ev.Package == "" {
+			// Unattributed events are not evidence
+			// (invpkg722): real go test -json events always
+			// carry Package, but countTest counted a ghost
+			// test pass and a ghost package terminal wrote
+			// outcomes[""]="pass", so a corrupt/mixed stream
+			// of only unattributed passes rendered a SHA-bound
+			// green inventory for no package at all, evading
+			// the invempty711/invskip713 guards.
+			continue
+		}
+		if _, ok := outcomes[ev.Package]; !ok {
+			outcomes[ev.Package] = ""
 		}
 		switch ev.Action {
 		case "build-fail":
