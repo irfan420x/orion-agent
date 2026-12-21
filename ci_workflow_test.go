@@ -34,6 +34,18 @@
 // status, unpublishing the inventory, unbinding the SHA) breaks
 // it. `-json` is inventory instrumentation only; gate flags mirror
 // `make test`/`make ci` (pinned in TestMakefileCIParity).
+//
+// P0 (ciartifact700): the inventory is also uploaded as a retained
+// artifact named by exact SHA, so Vega/Atlas can fetch the exact
+// inventory bytes for a promoted commit after summary/log expiry
+// (ROADMAP P0: upload artifacts). Only test-inventory.md (already
+// published to the summary) is uploaded — never raw
+// test-events.json full output. The upload step is the ONE allowed
+// conditional (`if: always()`, so a red suite still uploads);
+// if-no-files-found: ignore because a vet/build failure before the
+// test step legitimately produces no inventory and that red gate
+// already fails the workflow — the upload must not add a second,
+// misleading failure, nor mask the first.
 package orion_test
 
 import (
@@ -84,6 +96,15 @@ func TestCIWorkflow(t *testing.T) {
 			"          fi\n" +
 			"          exit $inv_status\n",
 			"the test step must run the full suite shuffled and uncached (-shuffle=on -count=1) as a -json event stream, publish the SHA-bound testinventory failure inventory to the job summary even on failure, and exit with the test status (inventory status only on a green suite) (S4/I8, P0-01 ciinv696)"},
+		{"      - name: upload test inventory\n" +
+			"        if: always()\n" +
+			"        uses: actions/upload-artifact@v4\n" +
+			"        with:\n" +
+			"          name: test-inventory-${{ github.sha }}\n" +
+			"          path: test-inventory.md\n" +
+			"          if-no-files-found: ignore\n" +
+			"          retention-days: 14\n",
+			"the SHA-bound inventory must be uploaded as a retained artifact named by exact SHA, inventory file only (never raw test-events.json), even on a red suite (P0 ciartifact700)"},
 	}
 	for _, b := range blocks {
 		if !strings.Contains(text, b.block) {
@@ -183,6 +204,7 @@ func TestCIWorkflow(t *testing.T) {
 		{"branches:", "triggers must not be narrowed to specific branches"},
 		{"paths:", "triggers must not be narrowed to specific paths"},
 		{"secrets.", "minimal CI needs no secrets (zero external deps) — keep it secret-free"},
+		{"path: test-events.json", "raw full test output must never be uploaded; only the published inventory artifact (P0 ciartifact700)"},
 		{"needs:", "jobs must be independent; a job dependency lets a formatting failure suppress vet/build/test diagnostics again (P0-01)"},
 	}
 	for _, f := range forbidden {
@@ -190,12 +212,22 @@ func TestCIWorkflow(t *testing.T) {
 			t.Errorf("ci.yml contains forbidden %q: %s", f.needle, f.why)
 		}
 	}
-	// No conditional steps at all: any `if:` can skip a gate, and
-	// minimal CI needs none. (The gofmt shell `if [ … ]` is not a
+	// No conditional steps except the one pinned upload step: any
+	// other `if:` can skip a gate. `if: always()` cannot skip
+	// anything — it only forces the inventory upload to run after a
+	// red test step — and it must appear exactly once, on that step
+	// (exact block above). (The gofmt shell `if [ … ]` is not a
 	// YAML `if:` key and does not match.)
-	for line := range lines {
-		if strings.HasPrefix(strings.TrimSpace(line), "if:") {
-			t.Errorf("ci.yml has a conditional step %q: minimal CI gates must run unconditionally", strings.TrimSpace(line))
+	alwaysCount := 0
+	for _, line := range strings.Split(text, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "if: always()" {
+			alwaysCount++
+		} else if strings.HasPrefix(trimmed, "if:") {
+			t.Errorf("ci.yml has a conditional step %q: only the pinned inventory upload may be conditional, with if: always() (P0 ciartifact700)", trimmed)
 		}
+	}
+	if alwaysCount != 1 {
+		t.Errorf("ci.yml has %d `if: always()` lines, want exactly 1 on the inventory upload step (P0 ciartifact700)", alwaysCount)
 	}
 }

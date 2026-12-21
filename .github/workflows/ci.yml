@@ -19,6 +19,14 @@
 # step exits with the test status; an inventory-tool failure on a
 # green suite also fails it. make test / make ci mirror the gate
 # flags (-json is inventory instrumentation, like -v was).
+# P0 (ciartifact700): the inventory is also uploaded as a retained
+# artifact named by exact SHA (ROADMAP P0 upload artifacts), so the
+# exact inventory bytes for a promoted commit stay fetchable after
+# summary/log expiry. Only test-inventory.md (already in the job
+# summary) is uploaded, never raw test-events.json. if: always()
+# so a red suite still uploads; if-no-files-found: ignore because
+# a vet/build failure before the test step produces no inventory
+# and that red gate already fails the workflow.
 name: CI
 
 on:
@@ -72,3 +80,11 @@ jobs:
             exit $status
           fi
           exit $inv_status
+      - name: upload test inventory
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-inventory-${{ github.sha }}
+          path: test-inventory.md
+          if-no-files-found: ignore
+          retention-days: 14
