@@ -623,3 +623,87 @@ func TestOpenEventsRefusesNonRegular(t *testing.T) {
 		t.Errorf("openEvents(directory) succeeded, want refusal")
 	}
 }
+
+// invbuild740: real `go test -json` build events carry
+// ImportPath, not Package (cmd/go/internal/load/printer.go
+// jsonBuildEvent; toolchain script test test_json_build.txt).
+// The event struct had no ImportPath/FailedBuild fields, so a
+// real build-failure stream hit the invghost730 unattributed
+// path: build-output dropped, build-fail refused the whole
+// stream, and the SHA-bound inventory rendered nothing for the
+// exact case P0-01 exists for. Fixtures invented
+// Package-attributed build events and never saw the real shape.
+func TestRealBuildFailureStreamClassifies(t *testing.T) {
+	hdr := Header{SHA: "50347641652e117b66a962d939f238b428befe54", Compiler: "go1.27.4", Platform: "linux/amd64"}
+	outcomeOf := func(inv Inventory, pkg string) string {
+		for _, p := range inv.Packages {
+			if p.Name == pkg {
+				return p.Outcome
+			}
+		}
+		return "<absent>"
+	}
+	good := "{\"Action\":\"pass\",\"Package\":\"example.com/a\",\"Test\":\"TestAlpha\",\"Elapsed\":0.01}\n" +
+		"{\"Action\":\"pass\",\"Package\":\"example.com/a\",\"Elapsed\":0.02}\n"
+
+	// Exact toolchain shape: build error in the test package
+	// itself, ImportPath decorated with the test variant.
+	own := "{\"ImportPath\":\"example.com/c [example.com/c.test]\",\"Action\":\"build-output\",\"Output\":\"# example.com/c [example.com/c.test]\\n\"}\n" +
+		"{\"ImportPath\":\"example.com/c [example.com/c.test]\",\"Action\":\"build-output\",\"Output\":\"c/main_test.go:3:11: undefined: y\\n\"}\n" +
+		"{\"ImportPath\":\"example.com/c [example.com/c.test]\",\"Action\":\"build-fail\"}\n" +
+		"{\"Action\":\"start\",\"Package\":\"example.com/c\"}\n" +
+		"{\"Action\":\"output\",\"Package\":\"example.com/c\",\"Output\":\"FAIL\\texample.com/c [build failed]\\n\"}\n" +
+		"{\"Action\":\"fail\",\"Package\":\"example.com/c\",\"Elapsed\":0.01,\"FailedBuild\":\"example.com/c [example.com/c.test]\"}\n"
+	inv, err := Parse(strings.NewReader(good+own), hdr)
+	if err != nil {
+		t.Fatalf("real build-failure stream: Parse: %v (inventory must render, not refuse)", err)
+	}
+	if got := outcomeOf(inv, "example.com/c"); got != "build-fail" {
+		t.Errorf("example.com/c outcome = %q, want build-fail", got)
+	}
+	if got := outcomeOf(inv, "example.com/a"); got != "pass" {
+		t.Errorf("example.com/a outcome = %q, want pass (other packages' counts must survive)", got)
+	}
+	if !inv.HasFailures() {
+		t.Error("HasFailures = false, want true (build failure)")
+	}
+
+	// Build error in an imported package: the failed build unit
+	// is named build-fail, the importing test package fails.
+	dep := "{\"ImportPath\":\"example.com/d/x\",\"Action\":\"build-output\",\"Output\":\"# example.com/d/x\\n\"}\n" +
+		"{\"ImportPath\":\"example.com/d/x\",\"Action\":\"build-fail\"}\n" +
+		"{\"Action\":\"start\",\"Package\":\"example.com/d\"}\n" +
+		"{\"Action\":\"output\",\"Package\":\"example.com/d\",\"Output\":\"FAIL\\texample.com/d [build failed]\\n\"}\n" +
+		"{\"Action\":\"fail\",\"Package\":\"example.com/d\",\"Elapsed\":0.01,\"FailedBuild\":\"example.com/d/x\"}\n"
+	inv, err = Parse(strings.NewReader(good+dep), hdr)
+	if err != nil {
+		t.Fatalf("imported build-failure stream: Parse: %v", err)
+	}
+	if got := outcomeOf(inv, "example.com/d/x"); got != "build-fail" {
+		t.Errorf("example.com/d/x outcome = %q, want build-fail (failed build unit named)", got)
+	}
+	if !inv.HasFailures() {
+		t.Error("HasFailures = false, want true (imported build failure)")
+	}
+
+	// Stream truncated after build diagnostics, before any
+	// build-fail/package terminal: unknown, never green beside
+	// a real pass.
+	trunc := "{\"ImportPath\":\"example.com/e\",\"Action\":\"build-output\",\"Output\":\"# example.com/e\\n\"}\n"
+	inv, err = Parse(strings.NewReader(good+trunc), hdr)
+	if err != nil {
+		t.Fatalf("truncated build-output stream: Parse: %v", err)
+	}
+	if got := outcomeOf(inv, "example.com/e"); got != "unknown" {
+		t.Errorf("example.com/e outcome = %q, want unknown (truncated build evidence)", got)
+	}
+	if !inv.HasFailures() {
+		t.Error("HasFailures = false, want true (unknown build package beside a pass)")
+	}
+
+	// invghost730 preserved: build-fail with neither Package
+	// nor ImportPath is still unclassifiable and refused.
+	if _, err := Parse(strings.NewReader(good+"{\"Action\":\"build-fail\"}\n"), hdr); err == nil {
+		t.Error("unattributed build-fail: Parse error = nil, want refusal")
+	}
+}

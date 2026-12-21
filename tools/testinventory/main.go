@@ -32,6 +32,10 @@
 // names collapsed and markdown-escaped, never raw, so a
 // failing test cannot forge headings/HTML in the SHA-bound
 // inventory — the cifence734 fence-breakout class). The
+// Real build events are ImportPath-attributed, not
+// Package-attributed (invbuild740: cmd/go jsonBuildEvent), so
+// a build failure classifies build-fail instead of refusing
+// the whole stream as an unattributed ghost. The
 // events file itself is opened fail-closed (invread738:
 // non-regular path — symlink/FIFO/device — refused, never
 // followed or blocked on; the depread737 class). The
@@ -137,6 +141,25 @@ type event struct {
 	Package string
 	Test    string
 	Output  string
+	// ImportPath attributes build-output/build-fail events
+	// (invbuild740): cmd/go's jsonBuildEvent has no Package
+	// field, so real build failures arrive Package-empty with
+	// ImportPath set to Package.Desc() — possibly decorated
+	// "pkg [pkg.test]". FailedBuild on a package fail terminal
+	// names the same build unit.
+	ImportPath  string
+	FailedBuild string
+}
+
+// buildUnitName undecorates a build-event ImportPath /
+// FailedBuild value (invbuild740): "example.com/c
+// [example.com/c.test]" is package example.com/c's test
+// variant, and the inventory names packages, not variants.
+func buildUnitName(s string) string {
+	if i := strings.Index(s, " ["); i >= 0 {
+		return s[:i]
+	}
+	return s
 }
 
 // validFullSHA reports whether s is exactly a full 40-hex
@@ -238,9 +261,32 @@ func Parse(r io.Reader, hdr Header) (Inventory, error) {
 			// event beside real passes rendered green over
 			// failure evidence never classified. Refuse
 			// the stream as unclassifiable instead.
-			if ev.Action == "fail" || ev.Action == "build-fail" ||
+			if ev.Action == "fail" || (ev.Action == "build-fail" && ev.ImportPath == "") ||
 				(ev.Action == "output" && strings.Contains(ev.Output, "WARNING: DATA RACE")) {
 				return Inventory{}, fmt.Errorf("testinventory: unattributed %q event (stream is unclassifiable)", ev.Action)
+			}
+			if (ev.Action == "build-output" || ev.Action == "build-fail") && ev.ImportPath != "" {
+				// Real build events are attributed by
+				// ImportPath, never Package (invbuild740):
+				// cmd/go's jsonBuildEvent is {ImportPath,
+				// Action, Output}. Without this branch a
+				// genuine build-failure stream hit the
+				// invghost730 refusal above — build-output
+				// dropped, build-fail refused the whole
+				// stream, and the SHA-bound inventory
+				// rendered nothing for the exact case
+				// P0-01 exists for. Classify instead:
+				// build-fail names the failed unit
+				// build-fail; build-output alone leaves a
+				// placeholder so a stream truncated after
+				// diagnostics is unknown/red, and later
+				// build-fail/package events classify it.
+				name := buildUnitName(ev.ImportPath)
+				if ev.Action == "build-fail" {
+					outcomes[name] = "build-fail"
+				} else if _, ok := outcomes[name]; !ok {
+					outcomes[name] = ""
+				}
 			}
 			continue
 		}
@@ -270,6 +316,15 @@ func Parse(r io.Reader, hdr Header) (Inventory, error) {
 					outcomes[ev.Package] = "fail"
 				} else if outcomes[ev.Package] == "" {
 					outcomes[ev.Package] = ev.Action
+				}
+				if ev.FailedBuild != "" {
+					// The fail terminal names the build
+					// unit that broke (invbuild740):
+					// classify it build-fail even if the
+					// build events were lost, and name an
+					// imported dependency that failed
+					// instead of only its importer.
+					outcomes[buildUnitName(ev.FailedBuild)] = "build-fail"
 				}
 				continue
 			}
