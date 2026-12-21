@@ -77,6 +77,23 @@
 // never raw race-events.json). The step exits with the race
 // status; an inventory-tool failure on a green race run also
 // fails it, so classification tooling cannot silently die.
+//
+// P0 (civulninv706): the vulncheck job was the last P0.1 job
+// whose result was raw log text only — no SHA binding, no
+// retained artifact, no recorded provenance (exact toolchain,
+// pinned scanner, scan time, exit status; RELEASE.md
+// Deployment truth #1). After log expiry a red or green
+// vulncheck on a promoted SHA could not be classified
+// base-vs-candidate, and a scanner/toolchain change between
+// runs was indistinguishable from a code change. The step now
+// mirrors the test/race pattern: capture install + scan output
+// into vuln-inventory.md headed by commit, scanner, toolchain,
+// UTC scan time and exit status, publish it to the job summary
+// inside the step, upload it as vuln-inventory-<sha> (inventory
+// file only, never raw logs), and exit with the scan status
+// (install status if the install failed) so publishing can
+// never mask the gate. Gate unchanged: same pinned scanner,
+// same ./... scope, mandatory independent job.
 package orion_test
 
 import (
@@ -180,9 +197,41 @@ func TestCIWorkflow(t *testing.T) {
 			"          cache: false\n" +
 			"      - name: govulncheck\n" +
 			"        run: |\n" +
-			"          go install golang.org/x/vuln/cmd/govulncheck@v1.11.0\n" +
-			"          \"$(go env GOPATH)/bin/govulncheck\" ./...\n",
-			"the vulncheck job must be an independent mandatory job running a version-pinned govulncheck over all packages, so reachable vulnerabilities fail the workflow with exact scanner provenance (P0 ciracevuln702)"},
+			"          set +e\n" +
+			"          go install golang.org/x/vuln/cmd/govulncheck@v1.11.0 > vuln-install.log 2>&1\n" +
+			"          install_status=$?\n" +
+			"          if [ $install_status -eq 0 ]; then\n" +
+			"            \"$(go env GOPATH)/bin/govulncheck\" ./... > vuln-scan.log 2>&1\n" +
+			"            status=$?\n" +
+			"          else\n" +
+			"            : > vuln-scan.log\n" +
+			"            status=$install_status\n" +
+			"          fi\n" +
+			"          {\n" +
+			"            echo \"# govulncheck inventory\"\n" +
+			"            echo\n" +
+			"            echo \"- commit: $GITHUB_SHA\"\n" +
+			"            echo \"- scanner: golang.org/x/vuln/cmd/govulncheck@v1.11.0\"\n" +
+			"            echo \"- toolchain: $(go version)\"\n" +
+			"            echo \"- scanned (UTC): $(date -u +%Y-%m-%dT%H:%M:%SZ)\"\n" +
+			"            echo \"- exit status: $status\"\n" +
+			"            echo\n" +
+			"            echo '```'\n" +
+			"            cat vuln-install.log vuln-scan.log\n" +
+			"            echo '```'\n" +
+			"          } > vuln-inventory.md\n" +
+			"          cat vuln-inventory.md\n" +
+			"          cat vuln-inventory.md >> \"$GITHUB_STEP_SUMMARY\"\n" +
+			"          exit $status\n" +
+			"      - name: upload vuln inventory\n" +
+			"        if: always()\n" +
+			"        uses: actions/upload-artifact@v4\n" +
+			"        with:\n" +
+			"          name: vuln-inventory-${{ github.sha }}\n" +
+			"          path: vuln-inventory.md\n" +
+			"          if-no-files-found: ignore\n" +
+			"          retention-days: 14\n",
+			"the vulncheck job must be an independent mandatory job running a version-pinned govulncheck over all packages, publishing the SHA-bound inventory with scanner/toolchain/scan-time/exit-status provenance to the job summary and as a retained SHA-named artifact even on failure, exiting with the scan status (install status on install failure) so reachable vulnerabilities fail the workflow with classifiable evidence (P0 ciracevuln702, civulninv706)"},
 	}
 	for _, b := range blocks {
 		if !strings.Contains(text, b.block) {
@@ -326,6 +375,8 @@ func TestCIWorkflow(t *testing.T) {
 		{"secrets.", "minimal CI needs no secrets (zero external deps) — keep it secret-free"},
 		{"path: test-events.json", "raw full test output must never be uploaded; only the published inventory artifact (P0 ciartifact700)"},
 		{"path: race-events.json", "raw full race output must never be uploaded; only the published race inventory artifact (P0 ciraceinv704)"},
+		{"path: vuln-scan.log", "raw govulncheck output must never be uploaded; only the published vuln inventory artifact (P0 civulninv706)"},
+		{"path: vuln-install.log", "raw scanner install output must never be uploaded; only the published vuln inventory artifact (P0 civulninv706)"},
 		{"needs:", "jobs must be independent; a job dependency lets a formatting failure suppress vet/build/test diagnostics again (P0-01)"},
 		{"@latest", "the govulncheck scanner version must stay pinned; @latest makes vulnerability results non-reproducible (P0 ciracevuln702)"},
 	}
@@ -334,22 +385,22 @@ func TestCIWorkflow(t *testing.T) {
 			t.Errorf("ci.yml contains forbidden %q: %s", f.needle, f.why)
 		}
 	}
-	// No conditional steps except the two pinned upload steps: any
-	// other `if:` can skip a gate. `if: always()` cannot skip
+	// No conditional steps except the three pinned upload steps:
+	// any other `if:` can skip a gate. `if: always()` cannot skip
 	// anything — it only forces an inventory upload to run after a
-	// red gate step — and it must appear exactly twice, on those
-	// steps (exact blocks above). (The gofmt shell `if [ … ]` is
-	// not a YAML `if:` key and does not match.)
+	// red gate step — and it must appear exactly three times, on
+	// those steps (exact blocks above). (The gofmt/vulncheck shell
+	// `if [ … ]` is not a YAML `if:` key and does not match.)
 	alwaysCount := 0
 	for _, line := range strings.Split(text, "\n") {
 		trimmed := strings.TrimSpace(line)
 		if trimmed == "if: always()" {
 			alwaysCount++
 		} else if strings.HasPrefix(trimmed, "if:") {
-			t.Errorf("ci.yml has a conditional step %q: only the pinned inventory uploads may be conditional, with if: always() (P0 ciartifact700, ciraceinv704)", trimmed)
+			t.Errorf("ci.yml has a conditional step %q: only the pinned inventory uploads may be conditional, with if: always() (P0 ciartifact700, ciraceinv704, civulninv706)", trimmed)
 		}
 	}
-	if alwaysCount != 2 {
-		t.Errorf("ci.yml has %d `if: always()` lines, want exactly 2 on the inventory upload steps (P0 ciartifact700, ciraceinv704)", alwaysCount)
+	if alwaysCount != 3 {
+		t.Errorf("ci.yml has %d `if: always()` lines, want exactly 3 on the inventory upload steps (P0 ciartifact700, ciraceinv704, civulninv706)", alwaysCount)
 	}
 }

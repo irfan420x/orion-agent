@@ -54,6 +54,20 @@
 # as a SHA-named retained artifact (never raw race-events.json).
 # The step exits with the race status; an inventory-tool
 # failure on a green race run also fails it.
+# P0 (civulninv706): the vulncheck job was the last P0.1 job
+# whose result was raw log text only — no SHA binding, no
+# retained artifact, no recorded provenance (exact toolchain,
+# pinned scanner, scan time, exit status; RELEASE.md
+# Deployment truth #1), so after log expiry its result on a
+# promoted SHA could not be classified base-vs-candidate and
+# a scanner/toolchain change was indistinguishable from a
+# code change. The step captures install + scan output into
+# vuln-inventory.md headed by that provenance, publishes it
+# to the job summary inside the step, uploads it as a
+# SHA-named retained artifact (inventory file only, never
+# raw logs), and exits with the scan status (install status
+# on install failure). Gate unchanged: same pinned scanner,
+# same ./... scope.
 name: CI
 
 on:
@@ -158,5 +172,37 @@ jobs:
           cache: false
       - name: govulncheck
         run: |
-          go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
-          "$(go env GOPATH)/bin/govulncheck" ./...
+          set +e
+          go install golang.org/x/vuln/cmd/govulncheck@v1.11.0 > vuln-install.log 2>&1
+          install_status=$?
+          if [ $install_status -eq 0 ]; then
+            "$(go env GOPATH)/bin/govulncheck" ./... > vuln-scan.log 2>&1
+            status=$?
+          else
+            : > vuln-scan.log
+            status=$install_status
+          fi
+          {
+            echo "# govulncheck inventory"
+            echo
+            echo "- commit: $GITHUB_SHA"
+            echo "- scanner: golang.org/x/vuln/cmd/govulncheck@v1.11.0"
+            echo "- toolchain: $(go version)"
+            echo "- scanned (UTC): $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            echo "- exit status: $status"
+            echo
+            echo '```'
+            cat vuln-install.log vuln-scan.log
+            echo '```'
+          } > vuln-inventory.md
+          cat vuln-inventory.md
+          cat vuln-inventory.md >> "$GITHUB_STEP_SUMMARY"
+          exit $status
+      - name: upload vuln inventory
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: vuln-inventory-${{ github.sha }}
+          path: vuln-inventory.md
+          if-no-files-found: ignore
+          retention-days: 14
