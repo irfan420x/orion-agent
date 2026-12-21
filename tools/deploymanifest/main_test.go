@@ -874,3 +874,80 @@ func TestVerifyRefusesUnknownManifestKeys(t *testing.T) {
 		t.Fatalf("clean manifest verify exit %d stderr %s", code, stderr.String())
 	}
 }
+
+// depdupflag766: plain string flags resolve a repeat
+// last-wins silently (Go flag package), so the face of the
+// command and the checked question diverge — the depkeys744
+// duplicate-key class at the CLI layer, sibling of
+// deparg747/depempty749. `verify -dir /nonexistent -dir .
+// -sha OTHER -sha RIGHT` verified "." against RIGHT only,
+// exit 0; `create -sha OTHER -sha RIGHT -out A -out B`
+// bound RIGHT, wrote only B, and left a stale A standing as
+// apparent evidence. Every flag may be given at most once,
+// in any form; a repeat is exit 2 naming the flag, refused
+// before anything is read, digested or written.
+func TestDuplicateFlagsAreNeverGreen(t *testing.T) {
+	dir := t.TempDir()
+	d := writeFile(t, dir, "oriond.prev-"+testSHA, "daemon-bytes")
+	c := writeFile(t, dir, "orion.prev-"+testSHA, "cli-bytes")
+	man := filepath.Join(dir, "PREV.manifest")
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"create", "-sha", testSHA, "-out", man, d, c}, &stdout, &stderr); code != 0 {
+		t.Fatalf("create exit %d stderr %s", code, stderr.String())
+	}
+	otherSHA := strings.Repeat("a", 40)
+	for name, args := range map[string][]string{
+		// First -sha never checked: pre-fix verified green
+		// against the second.
+		"verify duplicate sha": {"verify", "-manifest", man, "-dir", dir, "-sha", otherSHA, "-sha", testSHA},
+		// First -dir never checked: pre-fix verified green
+		// against the second.
+		"verify duplicate dir": {"verify", "-manifest", man, "-dir", filepath.Join(dir, "absent"), "-dir", dir, "-sha", testSHA},
+		// First -manifest never read: pre-fix verified green
+		// against the second.
+		"verify duplicate manifest": {"verify", "-manifest", filepath.Join(dir, "absent.manifest"), "-manifest", man, "-dir", dir, "-sha", testSHA},
+		// The =-form and --form are the same flag.
+		"verify duplicate sha forms": {"verify", "-manifest", man, "-dir", dir, "-sha=" + otherSHA, "--sha", testSHA},
+	} {
+		stdout.Reset()
+		stderr.Reset()
+		code := run(args, &stdout, &stderr)
+		if code != 2 || !strings.Contains(stderr.String(), "duplicate") {
+			t.Errorf("%s: verify exit %d stdout %q stderr %q, want exit 2 refusing the duplicate flag",
+				name, code, stdout.String(), stderr.String())
+		}
+	}
+	// Create repeats refuse before writing anything: neither
+	// -out name may appear.
+	outA := filepath.Join(dir, "A.manifest")
+	outB := filepath.Join(dir, "B.manifest")
+	for name, args := range map[string][]string{
+		"create duplicate sha": {"create", "-sha", otherSHA, "-sha", testSHA, "-out", outA, d, c},
+		"create duplicate out": {"create", "-sha", testSHA, "-out", outA, "-out", outB, d, c},
+	} {
+		stdout.Reset()
+		stderr.Reset()
+		code := run(args, &stdout, &stderr)
+		if code != 2 || !strings.Contains(stderr.String(), "duplicate") {
+			t.Errorf("%s: create exit %d stdout %q stderr %q, want exit 2 refusing the duplicate flag",
+				name, code, stdout.String(), stderr.String())
+		}
+	}
+	for _, p := range []string{outA, outB} {
+		if _, err := os.Stat(p); !os.IsNotExist(err) {
+			t.Errorf("%s exists after refused create (err %v); nothing may be written", p, err)
+		}
+	}
+	// Single-occurrence forms still create and verify,
+	// including -flag=value.
+	stdout.Reset()
+	stderr.Reset()
+	if code := run([]string{"create", "-sha=" + testSHA, "-out=" + outA, d, c}, &stdout, &stderr); code != 0 {
+		t.Fatalf("single-flag create exit %d stderr %s", code, stderr.String())
+	}
+	stdout.Reset()
+	stderr.Reset()
+	if code := run([]string{"verify", "-manifest=" + outA, "-dir=" + dir, "-sha=" + testSHA}, &stdout, &stderr); code != 0 {
+		t.Fatalf("single-flag verify exit %d stderr %s", code, stderr.String())
+	}
+}

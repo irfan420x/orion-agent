@@ -62,7 +62,14 @@
 // swapped-in hardlink of a bound file (or any regular
 // victim) before the post-open check could refuse, and a
 // hardlinked -out was overwritten through the link like the
-// symlink deplink732 refuses, the Vega deplink732 residual).
+// symlink deplink732 refuses, the Vega deplink732 residual;
+// depdupflag766: create and verify also refuse a repeated
+// flag instead of resolving it last-wins silently —
+// `verify -dir /elsewhere -dir . -sha OTHER -sha RIGHT`
+// verified "." against RIGHT only and `create -out A -out B`
+// wrote only B, leaving a stale A as apparent evidence, both
+// exit 0, the depkeys744 duplicate-key class at the CLI
+// layer).
 // Exit status is 1 on a verification
 // failure, 2 on usage/input errors, 0 only when every named
 // file matches.
@@ -589,6 +596,57 @@ func writeManifest(out string, data []byte, bound []os.FileInfo) error {
 	return wf.Close()
 }
 
+// onceFlags registers string flags that may be given at most
+// once (depdupflag766). Plain fs.String flags resolve a
+// repeat last-wins silently, so the first occurrence — the
+// directory, expected SHA, manifest, bound SHA or -out the
+// operator or deploy script named first — was discarded and
+// the gate exited 0 for a different question, or left the
+// first -out unwritten with a stale manifest standing as
+// apparent evidence. Set records the first repeated flag
+// name; run refuses it after Parse, before anything is read,
+// digested or written. All forms (-sha X, -sha=X, --sha X)
+// count as the same flag; positional arguments stop flag
+// parsing exactly as before.
+type onceFlags struct{ dup string }
+
+type onceString struct {
+	target *string
+	name   string
+	owner  *onceFlags
+	seen   bool
+}
+
+func (o *onceString) String() string {
+	if o.target == nil {
+		return ""
+	}
+	return *o.target
+}
+
+func (o *onceString) Set(v string) error {
+	if o.seen && o.owner.dup == "" {
+		o.owner.dup = o.name
+	}
+	o.seen = true
+	*o.target = v
+	return nil
+}
+
+func (o *onceFlags) stringVar(fs *flag.FlagSet, target *string, name, value, usage string) {
+	*target = value
+	fs.Var(&onceString{target: target, name: name, owner: o}, name, usage)
+}
+
+// refuseDuplicate reports a repeated flag as a usage error.
+func (o *onceFlags) refuseDuplicate(stderr io.Writer, sub string) bool {
+	if o.dup == "" {
+		return false
+	}
+	fmt.Fprintf(stderr, "%s: duplicate -%s flag; refusing to discard the first occurrence\n", sub, o.dup)
+	return true
+}
+
 func run(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		fmt.Fprintln(stderr, "usage: deploymanifest create|verify ...")
@@ -598,9 +656,15 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case "create":
 		fs := flag.NewFlagSet("create", flag.ContinueOnError)
 		fs.SetOutput(stderr)
-		sha := fs.String("sha", "", "full 40-hex commit the files were built from")
-		out := fs.String("out", "", "manifest path to write")
+		var once onceFlags
+		var shaVal, outVal string
+		once.stringVar(fs, &shaVal, "sha", "", "full 40-hex commit the files were built from")
+		once.stringVar(fs, &outVal, "out", "", "manifest path to write")
+		sha, out := &shaVal, &outVal
 		if err := fs.Parse(args[1:]); err != nil {
+			return 2
+		}
+		if once.refuseDuplicate(stderr, "create") {
 			return 2
 		}
 		if *out == "" {
@@ -675,10 +739,16 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case "verify":
 		fs := flag.NewFlagSet("verify", flag.ContinueOnError)
 		fs.SetOutput(stderr)
-		man := fs.String("manifest", "", "manifest path to check")
-		dir := fs.String("dir", ".", "directory holding the named files")
-		sha := fs.String("sha", "", "expected full commit (optional)")
+		var once onceFlags
+		var manVal, dirVal, shaVal string
+		once.stringVar(fs, &manVal, "manifest", "", "manifest path to check")
+		once.stringVar(fs, &dirVal, "dir", ".", "directory holding the named files")
+		once.stringVar(fs, &shaVal, "sha", "", "expected full commit (optional)")
+		man, dir, sha := &manVal, &dirVal, &shaVal
 		if err := fs.Parse(args[1:]); err != nil {
+			return 2
+		}
+		if once.refuseDuplicate(stderr, "verify") {
 			return 2
 		}
 		// deparg747: verify takes no positional arguments.
