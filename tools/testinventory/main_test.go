@@ -1092,3 +1092,45 @@ func TestWhitespaceInPackageOrTestNameIsNotEvidence(t *testing.T) {
 		t.Errorf("subtest-with-spaces stream: passed/subpass/HasFailures = %d/%d/%v, want 2/1/false", inv.PassedTests(), inv.SubPass, inv.HasFailures())
 	}
 }
+
+// invtestws765: whitespace inside the top-level segment of a
+// Test name is a ghost terminal (invspace760 residual). Real
+// top-level names are Go identifiers and never contain
+// whitespace; spaces are legitimate only in subtest segments
+// after the first slash. A blank/empty subtest segment is
+// the same ghost one level down.
+func TestWhitespaceInTestNameIsNotEvidence(t *testing.T) {
+	hdr := Header{SHA: "bb27e2d2711eee9366660e071bacee45e5d6f407", Compiler: "go1.27.4", Platform: "linux/amd64"}
+	pkgPass := "{\"Action\":\"pass\",\"Package\":\"example.com/a\",\"Elapsed\":0.02}\n"
+	for _, test := range []string{"Test Ghost", " TestGhost", "TestGhost ", `Test\tGhost`, "TestAlpha/ ", "TestAlpha/", "/sub"} {
+		ghost := "{\"Action\":\"pass\",\"Package\":\"example.com/a\",\"Test\":\"" + test + "\",\"Elapsed\":0.01}\n" + pkgPass
+		inv, err := Parse(strings.NewReader(ghost), hdr)
+		if err != nil {
+			t.Fatalf("test %q ghost stream: Parse: %v", test, err)
+		}
+		if inv.ExecutedTests() != 0 || inv.PassedTests() != 0 {
+			t.Errorf("test %q ghost stream: executed/passed = %d/%d, want 0/0 (whitespace test name must not count)", test, inv.ExecutedTests(), inv.PassedTests())
+		}
+		if !inv.HasFailures() {
+			t.Errorf("test %q ghost stream: HasFailures = false, want true (zero real tests is never green)", test)
+		}
+	}
+	good := "{\"Action\":\"pass\",\"Package\":\"example.com/a\",\"Test\":\"TestAlpha\",\"Elapsed\":0.01}\n" + pkgPass
+	// A whitespace-name fail beside a real pass is
+	// unclassifiable failure evidence, refused like the
+	// whitespace-only ghost (invspace760).
+	wsFail := "{\"Action\":\"fail\",\"Package\":\"example.com/a\",\"Test\":\"Test Ghost\",\"Elapsed\":0.01}\n"
+	if _, err := Parse(strings.NewReader(good+wsFail), hdr); err == nil {
+		t.Error("whitespace test-name fail beside real pass: Parse error = nil, want refusal (unclassifiable failure must not be dropped)")
+	}
+	// Real shapes preserved: subtest segments with spaces
+	// and nested subtests still count.
+	sub := "{\"Action\":\"pass\",\"Package\":\"example.com/a\",\"Test\":\"TestAlpha/sub name/nested here\",\"Elapsed\":0.01}\n" + good
+	inv, err := Parse(strings.NewReader(sub), hdr)
+	if err != nil {
+		t.Fatalf("subtest-with-spaces stream: Parse: %v", err)
+	}
+	if inv.PassedTests() != 2 || inv.SubPass != 1 || inv.HasFailures() {
+		t.Errorf("subtest-with-spaces stream: passed/subpass/HasFailures = %d/%d/%v, want 2/1/false", inv.PassedTests(), inv.SubPass, inv.HasFailures())
+	}
+}

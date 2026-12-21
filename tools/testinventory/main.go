@@ -73,6 +73,10 @@
 // event is an uncounted ghost — real test names are
 // identifiers, subtests "TestX/sub name", never blank —
 // with a blank-name fail refused as unclassifiable.
+// Whitespace anywhere in the top-level Test segment is
+// the same ghost (invtestws765: "Test Ghost" counted a
+// real top-level pass green; spaces are legitimate only
+// in non-blank subtest segments after the first slash).
 package main
 
 import (
@@ -382,23 +386,28 @@ func Parse(r io.Reader, hdr Header) (Inventory, error) {
 		case "output":
 			inv.noteOutput(ev, outcomes, firstOutput, seedSeen)
 		case "pass", "fail", "skip":
-			if ev.Test != "" && strings.TrimSpace(ev.Test) == "" {
-				// A whitespace-only Test name is a ghost
-				// terminal (invspace760): real test names
-				// are identifiers and subtests are
-				// "TestX/sub name", never blank, but
-				// countTest counted Test " " as a real
-				// top-level pass, so one ghost beside a
-				// package pass terminal rendered green
-				// with zero real tests executed, evading
-				// invempty711/invskip713. Pass/skip ghosts
-				// stay uncounted (never a package
-				// terminal either); a blank-name fail is
-				// unclassifiable failure evidence, refused
-				// like the unattributed ghost (invghost730)
-				// instead of dropped beside real passes.
+			if ev.Test != "" && ghostTestName(ev.Test) {
+				// A ghost Test name is a ghost terminal
+				// (invspace760, widened by invtestws765):
+				// real top-level names are identifiers
+				// and subtests are "TestX/sub name", so
+				// whitespace anywhere in the top-level
+				// segment ("Test Ghost", " TestGhost")
+				// or a blank/empty subtest segment is
+				// never a real test, but countTest
+				// counted it as a real pass, so one
+				// ghost beside a package pass terminal
+				// rendered green with zero real tests
+				// executed, evading invempty711/
+				// invskip713. Pass/skip ghosts stay
+				// uncounted (never a package terminal
+				// either); a ghost-name fail is
+				// unclassifiable failure evidence,
+				// refused like the unattributed ghost
+				// (invghost730) instead of dropped
+				// beside real passes.
 				if ev.Action == "fail" {
-					return Inventory{}, fmt.Errorf("testinventory: whitespace-only test name on %q event for package %q (stream is unclassifiable)", ev.Action, ev.Package)
+					return Inventory{}, fmt.Errorf("testinventory: whitespace test name %q on %q event for package %q (stream is unclassifiable)", ev.Test, ev.Action, ev.Package)
 				}
 				continue
 			}
@@ -494,6 +503,25 @@ func duplicateEventKey(line string) string {
 		}
 	}
 	return ""
+}
+
+// ghostTestName reports a Test name no real `go test -json`
+// stream emits (invtestws765): whitespace or empty in the
+// top-level segment (before the first "/") — top-level names
+// are Go identifiers — or an empty/whitespace-only subtest
+// segment. Spaces inside a non-blank subtest segment
+// ("TestAlpha/sub name") are ordinary evidence.
+func ghostTestName(name string) bool {
+	segments := strings.Split(name, "/")
+	if segments[0] == "" || strings.IndexFunc(segments[0], unicode.IsSpace) >= 0 {
+		return true
+	}
+	for _, seg := range segments[1:] {
+		if strings.TrimSpace(seg) == "" {
+			return true
+		}
+	}
+	return false
 }
 
 // crashOutput reports the genuine runtime crash shapes
