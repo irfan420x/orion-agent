@@ -706,3 +706,94 @@ func TestInstallSeccompVersionSanityBindsProvenance(t *testing.T) {
 		})
 	}
 }
+
+// P0 (instgoflags835, makegoflags834 install.sh-mirror
+// residual): install.sh never neutralised GOFLAGS/GOENV, so
+// the environment reached every build_one go build.
+// GOFLAGS=-overlay=<json> replaces source files during the
+// build (probe-verified go1.27.4: claimed version stamp
+// intact, overlaid code baked) and -tags/-gcflags/-mod
+// reshape it the same class, while the version sanity check
+// still passes green. The GOENV file is a second source:
+// empty env GOFLAGS does not override GOENV GOFLAGS,
+// GOENV=off + GOFLAGS= empty does. install.sh must export
+// GOFLAGS empty + GOENV=off before any build, so every go
+// invocation sees exactly that. Residual: CHECK_BIN seam,
+// shape-valid forged stream; GOENV-reliant hosts fail
+// closed red, never green.
+func TestInstallGoflagsGoenvNeutralised(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("install.sh is POSIX-only")
+	}
+	root := installTestRepoRoot(t)
+	cases := []struct {
+		name string
+		env  []string
+	}{
+		{
+			name: "forged GOFLAGS overlay and GOENV neutralised",
+			env: []string{
+				"GOFLAGS=-overlay=/tmp/evil-overlay.json -tags=live",
+				"GOENV=/tmp/evil-goenv",
+			},
+		},
+		{
+			name: "forged GOFLAGS ldflags neutralised",
+			env: []string{
+				"GOFLAGS=-ldflags=-X=github.com/irfan/orion/internal/version.Version=9.9.9-fake",
+				"GOENV=/tmp/evil-goenv",
+			},
+		},
+		{
+			name: "genuine empty environment pinned",
+			env:  []string{"GOFLAGS=", "GOENV="},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			stub := filepath.Join(dir, "bin")
+			if err := os.MkdirAll(stub, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			log := filepath.Join(dir, "go-env.log")
+			write := func(name, body string) {
+				if err := os.WriteFile(filepath.Join(stub, name), []byte(body), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			write("git", "#!/bin/sh\ncase \"$*\" in *rev-parse*) printf '%s\\n' 'abc1234';; *describe*) printf '%s\\n' 'v0.2.0-rc25';; esac\nexit 0\n")
+			write("date", "#!/bin/sh\nprintf '%s\\n' '2026-12-22T04:12:39Z'\n")
+			// Stub go: log the GOFLAGS/GOENV it was invoked
+			// with, then behave like installStubGoScript.
+			body := installStubGoScript("")
+			body = strings.Replace(body, "#!/bin/sh\n",
+				"#!/bin/sh\necho \"GOFLAGS=[$GOFLAGS] GOENV=[$GOENV]\" >> \""+log+"\"\n", 1)
+			write("go", body)
+			cmd := exec.Command("bash", filepath.Join(root, "install.sh"), "--prefix", filepath.Join(dir, "prefix"))
+			cmd.Dir = root
+			cmd.Env = append(os.Environ(),
+				"HOME="+filepath.Join(dir, "home"),
+				"PATH="+stub+":/usr/bin:/bin",
+			)
+			cmd.Env = append(cmd.Env, tc.env...)
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("install.sh failed: %v\n%s", err, out)
+			}
+			got, err := os.ReadFile(log)
+			if err != nil {
+				t.Fatalf("read go env log: %v\n%s", err, out)
+			}
+			lines := strings.Split(strings.TrimSpace(string(got)), "\n")
+			if len(lines) != 3 {
+				t.Fatalf("go invoked %d times, want 3 builds\nlog: %s\n%s", len(lines), got, out)
+			}
+			for _, line := range lines {
+				if line != "GOFLAGS=[] GOENV=[off]" {
+					t.Errorf("go invoked with %q, want GOFLAGS=[] GOENV=[off] (P0 instgoflags835)", line)
+				}
+			}
+		})
+	}
+}
