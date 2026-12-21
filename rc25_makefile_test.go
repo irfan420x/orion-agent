@@ -2492,6 +2492,75 @@ func TestMakefileTagVersionGuardExactShape(t *testing.T) {
 	})
 }
 
+// P0 (makeldovr830, makeldprov812/makedatecal821/
+// maketagver819 residual): the capture guards validate
+// git/date output, but a command-line assignment overrides
+// `:=` entirely, so explicit COMMIT=/DATE=/TAG_VERSION=
+// bypassed every guard and baked verbatim into -ldflags
+// -X Commit/BuildDate/Version (probe-verified on main
+// 6ea7c06a: make COMMIT=not-a-commit DATE=garbage
+// TAG_VERSION=not-a-version version printed `orion
+// not-a-version commit not-a-commit built garbage` exit 0;
+// DATE=2026-02-31T20:08:44Z likewise green). The trio is
+// now post-validated regardless of source (override, so
+// command-line values are checked too): COMMIT exact
+// 7-40 lower-hex or unknown, DATE exact calendar-valid
+// YYYY-MM-DDTHH:MM:SSZ or unknown, TAG_VERSION exact
+// release shape or empty; genuine explicit values honoured
+// byte-identical. Residual: shape-valid forged values,
+// explicit RELEASE_TAG=/VERSION_DEFAULT=/
+// EFFECTIVE_VERSION=/LDFLAGS= override, install.sh mirror.
+func TestMakefileLdflagsOverrideNeverFalseGreen(t *testing.T) {
+	repoRoot := installTestRepoRoot(t)
+	raw, err := os.ReadFile(filepath.Join(repoRoot, "Makefile"))
+	if err != nil {
+		t.Fatalf("read Makefile: %v", err)
+	}
+	for _, tc := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"junk trio", []string{"COMMIT=not-a-commit", "DATE=garbage", "TAG_VERSION=not-a-version"}, "orion 0.2.0-rc25 commit unknown built unknown\n"},
+		{"empty trio", []string{"COMMIT=", "DATE=", "TAG_VERSION="}, "orion 0.2.0-rc25 commit unknown built unknown\n"},
+		{"short hex feb31 partial tag", []string{"COMMIT=abc123", "DATE=2026-02-31T20:08:44Z", "TAG_VERSION=1.2"}, "orion 0.2.0-rc25 commit unknown built unknown\n"},
+		{"uppercase commit nonleap feb29", []string{"COMMIT=ABCDEF12", "DATE=2026-02-29T00:00:00Z"}, "orion 0.2.0-rc25 commit unknown built unknown\n"},
+		{"genuine trio honoured", []string{"COMMIT=d85f458a", "DATE=2026-12-21T20:08:44Z", "TAG_VERSION=9.9.9-rc1"}, "orion 9.9.9-rc1 commit d85f458a built 2026-12-21T20:08:44Z\n"},
+		{"unknown fallbacks honoured", []string{"COMMIT=unknown", "DATE=unknown"}, "orion 0.2.0-rc25 commit unknown built unknown\n"},
+		{"leap date full sha honoured", []string{"COMMIT=d85f458a6b478cb6392c814f7333ec620b3e9fec", "DATE=2024-02-29T00:00:00Z"}, "orion 0.2.0-rc25 commit d85f458a6b478cb6392c814f7333ec620b3e9fec built 2024-02-29T00:00:00Z\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			makefile := filepath.Join(dir, "Makefile")
+			if err := os.WriteFile(makefile, raw, 0o644); err != nil {
+				t.Fatalf("copy Makefile: %v", err)
+			}
+			if err := os.MkdirAll(filepath.Join(dir, "internal", "version"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "internal", "version", "version.go"), []byte("package version\n\nvar Version = \"0.2.0-rc25\"\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			gitStub := "#!/bin/sh\ncase \"$1\" in\nrev-parse) echo d85f458a ;;\n*) exit 1 ;;\nesac\nexit 0\n"
+			if err := os.WriteFile(filepath.Join(dir, "git"), []byte(gitStub), 0o755); err != nil {
+				t.Fatalf("write stub git: %v", err)
+			}
+			args := append([]string{"-f", makefile}, tc.args...)
+			args = append(args, "version")
+			cmd := exec.Command("make", args...)
+			cmd.Dir = dir
+			cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"))
+			out, runErr := cmd.CombinedOutput()
+			if runErr != nil {
+				t.Fatalf("make version failed (%v), want green with truthful provenance (P0 makeldovr830):\n%s", runErr, out)
+			}
+			if string(out) != tc.want {
+				t.Errorf("make version output %q, want %q, explicit override published fake ldflags provenance green (P0 makeldovr830)", out, tc.want)
+			}
+		})
+	}
+}
+
 // P0 (makedatecal821, cidatecal820 Makefile-mirror residual):
 // the 7 Makefile inventory blocks and the parse-time DATE
 // capture guarded checked/scanned/BuildDate range-valid only

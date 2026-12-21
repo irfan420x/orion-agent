@@ -194,6 +194,36 @@ TAG_VERSION := $(shell t=$$(git describe --tags --exact-match 2>/dev/null | sed 
 # explicit VERSION_DEFAULT=/EFFECTIVE_VERSION= override.
 # rc25_makefile_test.go guards the capture.
 VERSION_DEFAULT := $(shell t=$$(grep -E '^var Version' internal/version/version.go 2>/dev/null | sed -E 's/^[^"]*"([^"]+)".*/\1/' 2>/dev/null); if [ "$$(printf '%s' "$$t" | grep -c .)" = 1 ] && printf '%s' "$$t" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$$' 2>/dev/null; then echo "$$t"; else echo unknown; fi)
+# P0 (makeldovr830, makeldprov812/makedatecal821/
+# maketagver819 residual): the capture guards above
+# validate git/date output, but a command-line assignment
+# overrides `:=` entirely, so explicit COMMIT=/DATE=/
+# TAG_VERSION= bypassed every guard and baked verbatim
+# into LDFLAGS -X below (probe-verified on main 6ea7c06a:
+# COMMIT=not-a-commit DATE=garbage TAG_VERSION=
+# not-a-version published green; DATE=2026-02-31 likewise).
+# Post-validate the ldflags provenance trio regardless of
+# source (override, so command-line values are checked
+# too; BIN_DIR/GOFMT pattern): COMMIT exact 7-40 lower-hex
+# or unknown, DATE exact calendar-valid
+# YYYY-MM-DDTHH:MM:SSZ or unknown (makedatecal821 grep+awk
+# shape), TAG_VERSION exact release shape or empty (no
+# -X, source default); grep -c pins single-line. Genuine
+# explicit values honoured byte-identical; absent
+# grep/awk degrades to unknown/empty, never fake.
+# Residual: shape-valid forged values, explicit
+# RELEASE_TAG=/VERSION_DEFAULT=/EFFECTIVE_VERSION=/
+# LDFLAGS= override, install.sh mirror.
+# rc25_makefile_test.go guards the trio.
+ifeq ($(shell c='$(COMMIT)'; if [ "$$(printf '%s' "$$c" | grep -c .)" = 1 ] && printf '%s' "$$c" | grep -Eq '^([0-9a-f]{7,40}|unknown)$$' 2>/dev/null; then echo ok; fi),)
+override COMMIT := unknown
+endif
+ifeq ($(shell d='$(DATE)'; if [ "$$d" = unknown ] || { [ "$${#d}" = 20 ] && printf '%s' "$$d" | grep -Eq '^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]Z$$' 2>/dev/null && printf '%s' "$$d" | awk -F'[-T:]' '{y=$$1+0;m=$$2+0;d=$$3+0;if(y<1)exit 1;if(m==4||m==6||m==9||m==11){if(d>30)exit 1}else if(m==2){leap=(y%4==0&&(y%100!=0||y%400==0));if(d>(leap?29:28))exit 1}}' 2>/dev/null; }; then echo ok; fi),)
+override DATE := unknown
+endif
+ifeq ($(shell t='$(TAG_VERSION)'; if [ -z "$$t" ] || { [ "$$(printf '%s' "$$t" | grep -c .)" = 1 ] && printf '%s' "$$t" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$$' 2>/dev/null; }; then echo ok; fi),)
+override TAG_VERSION :=
+endif
 EFFECTIVE_VERSION := $(if $(TAG_VERSION),$(TAG_VERSION),$(VERSION_DEFAULT))
 LDFLAGS := -X $(VERSION_PKG).Commit=$(COMMIT) -X $(VERSION_PKG).BuildDate=$(DATE) $(if $(TAG_VERSION),-X $(VERSION_PKG).Version=$(TAG_VERSION))
 
