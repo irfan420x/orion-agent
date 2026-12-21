@@ -249,6 +249,23 @@
 // capture-fold and forbids an or-list close on either
 // fallback write. Residual: substitution failures inside
 // an echo still render blank provenance.
+//
+// P0 (cisub768): that residual. Provenance lines embedded
+// `$(go version)` / `$(date ...)` inside echo, and a
+// failing substitution does not fail echo — errexit in
+// the ciblock762 subshell never fires, so a green gate
+// published a SHA-bound inventory with blank toolchain/
+// time provenance and exited 0: retained evidence that
+// cannot classify a toolchain change against a code
+// change. Each block now captures toolchain and
+// timestamp as standalone assignments (a failed
+// substitution exits the subshell nonzero, so the
+// inv_status fold fires) and echoes the variables;
+// inventory bytes on success are unchanged. A generic
+// guard forbids substitution inside any inventory echo
+// and counts the six captures. Residual: Makefile
+// mirror blocks carry the same date-in-echo class —
+// the named follow-up leg.
 package orion_test
 
 import (
@@ -302,11 +319,13 @@ func TestCIWorkflow(t *testing.T) {
 			"            status=0\n" +
 			"          fi\n" +
 			"          ( set -e\n" +
+			"            toolchain=$(go version)\n" +
+			"            checked=$(date -u +%Y-%m-%dT%H:%M:%SZ)\n" +
 			"            echo \"# gofmt inventory\"\n" +
 			"            echo\n" +
 			"            echo \"- commit: $GITHUB_SHA\"\n" +
-			"            echo \"- toolchain: $(go version)\"\n" +
-			"            echo \"- checked (UTC): $(date -u +%Y-%m-%dT%H:%M:%SZ)\"\n" +
+			"            echo \"- toolchain: $toolchain\"\n" +
+			"            echo \"- checked (UTC): $checked\"\n" +
 			"            echo \"- exit status: $status\"\n" +
 			"            echo\n" +
 			"            sed 's/^/    /' format.log\n" +
@@ -337,11 +356,13 @@ func TestCIWorkflow(t *testing.T) {
 			"          inv_status=$?\n" +
 			"          if [ ! -s test-inventory.md ]; then\n" +
 			"            ( set -e\n" +
+			"              toolchain=$(go version)\n" +
+			"              checked=$(date -u +%Y-%m-%dT%H:%M:%SZ)\n" +
 			"              echo \"# test failure inventory (render failed)\"\n" +
 			"              echo\n" +
 			"              echo \"- commit: $GITHUB_SHA\"\n" +
-			"              echo \"- toolchain: $(go version)\"\n" +
-			"              echo \"- checked (UTC): $(date -u +%Y-%m-%dT%H:%M:%SZ)\"\n" +
+			"              echo \"- toolchain: $toolchain\"\n" +
+			"              echo \"- checked (UTC): $checked\"\n" +
 			"              echo \"- test exit status: $status\"\n" +
 			"              echo \"- inventory exit status: $inv_status\"\n" +
 			"              echo\n" +
@@ -388,11 +409,13 @@ func TestCIWorkflow(t *testing.T) {
 			"          go vet ./... > vet.log 2>&1\n" +
 			"          status=$?\n" +
 			"          ( set -e\n" +
+			"            toolchain=$(go version)\n" +
+			"            checked=$(date -u +%Y-%m-%dT%H:%M:%SZ)\n" +
 			"            echo \"# go vet inventory\"\n" +
 			"            echo\n" +
 			"            echo \"- commit: $GITHUB_SHA\"\n" +
-			"            echo \"- toolchain: $(go version)\"\n" +
-			"            echo \"- checked (UTC): $(date -u +%Y-%m-%dT%H:%M:%SZ)\"\n" +
+			"            echo \"- toolchain: $toolchain\"\n" +
+			"            echo \"- checked (UTC): $checked\"\n" +
 			"            echo \"- exit status: $status\"\n" +
 			"            echo\n" +
 			"            sed 's/^/    /' vet.log\n" +
@@ -431,11 +454,13 @@ func TestCIWorkflow(t *testing.T) {
 			"          go build ./... > build.log 2>&1\n" +
 			"          status=$?\n" +
 			"          ( set -e\n" +
+			"            toolchain=$(go version)\n" +
+			"            checked=$(date -u +%Y-%m-%dT%H:%M:%SZ)\n" +
 			"            echo \"# go build inventory\"\n" +
 			"            echo\n" +
 			"            echo \"- commit: $GITHUB_SHA\"\n" +
-			"            echo \"- toolchain: $(go version)\"\n" +
-			"            echo \"- checked (UTC): $(date -u +%Y-%m-%dT%H:%M:%SZ)\"\n" +
+			"            echo \"- toolchain: $toolchain\"\n" +
+			"            echo \"- checked (UTC): $checked\"\n" +
 			"            echo \"- exit status: $status\"\n" +
 			"            echo\n" +
 			"            sed 's/^/    /' build.log\n" +
@@ -479,11 +504,13 @@ func TestCIWorkflow(t *testing.T) {
 			"          inv_status=$?\n" +
 			"          if [ ! -s race-inventory.md ]; then\n" +
 			"            ( set -e\n" +
+			"              toolchain=$(go version)\n" +
+			"              checked=$(date -u +%Y-%m-%dT%H:%M:%SZ)\n" +
 			"              echo \"# race failure inventory (render failed)\"\n" +
 			"              echo\n" +
 			"              echo \"- commit: $GITHUB_SHA\"\n" +
-			"              echo \"- toolchain: $(go version)\"\n" +
-			"              echo \"- checked (UTC): $(date -u +%Y-%m-%dT%H:%M:%SZ)\"\n" +
+			"              echo \"- toolchain: $toolchain\"\n" +
+			"              echo \"- checked (UTC): $checked\"\n" +
 			"              echo \"- race exit status: $status\"\n" +
 			"              echo \"- inventory exit status: $inv_status\"\n" +
 			"              echo\n" +
@@ -536,12 +563,14 @@ func TestCIWorkflow(t *testing.T) {
 			"            status=$install_status\n" +
 			"          fi\n" +
 			"          ( set -e\n" +
+			"            toolchain=$(go version)\n" +
+			"            scanned=$(date -u +%Y-%m-%dT%H:%M:%SZ)\n" +
 			"            echo \"# govulncheck inventory\"\n" +
 			"            echo\n" +
 			"            echo \"- commit: $GITHUB_SHA\"\n" +
 			"            echo \"- scanner: golang.org/x/vuln/cmd/govulncheck@v1.11.0\"\n" +
-			"            echo \"- toolchain: $(go version)\"\n" +
-			"            echo \"- scanned (UTC): $(date -u +%Y-%m-%dT%H:%M:%SZ)\"\n" +
+			"            echo \"- toolchain: $toolchain\"\n" +
+			"            echo \"- scanned (UTC): $scanned\"\n" +
 			"            echo \"- exit status: $status\"\n" +
 			"            echo\n" +
 			"            sed 's/^/    /' vuln-install.log vuln-scan.log\n" +
@@ -826,6 +855,35 @@ func TestCIWorkflow(t *testing.T) {
 	}
 	if subshellCount != 6 {
 		t.Errorf("ci.yml has %d `( set -e` inventory subshells, want exactly 6 (format/vet/build/vuln blocks + test/race fallbacks) (P0 ciblock762)", subshellCount)
+	}
+
+	// P0 (cisub768): provenance must be captured as
+	// standalone assignments inside the `( set -e; ... )`
+	// block, never as substitution inside echo. A failing
+	// `$(go version)` / `$(date ...)` does not fail echo,
+	// so errexit never fires and a green gate publishes a
+	// SHA-bound inventory with blank toolchain/time
+	// provenance, exit 0 — evidence that cannot classify
+	// a toolchain change against a code change. A failed
+	// assignment substitution exits the subshell nonzero,
+	// so the inv_status fold fires. Generic like the
+	// ciblock762 guard: a new job echoing a substitution
+	// fails here.
+	toolchainCaptureCount, dateCaptureCount := 0, 0
+	for _, line := range ciLines {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "echo ") && strings.Contains(trimmed, "$(") {
+			t.Errorf("ci.yml inventory line %q embeds command substitution in echo: a substitution failure renders blank provenance and exits green (P0 cisub768)", line)
+		}
+		if trimmed == "toolchain=$(go version)" {
+			toolchainCaptureCount++
+		}
+		if trimmed == "checked=$(date -u +%Y-%m-%dT%H:%M:%SZ)" || trimmed == "scanned=$(date -u +%Y-%m-%dT%H:%M:%SZ)" {
+			dateCaptureCount++
+		}
+	}
+	if toolchainCaptureCount != 6 || dateCaptureCount != 6 {
+		t.Errorf("ci.yml has %d toolchain captures and %d timestamp captures, want exactly 6 each (one per P0.1 job) (P0 cisub768)", toolchainCaptureCount, dateCaptureCount)
 	}
 
 	// P0-01 (cisplit694) + P0 (ciracevuln702, civetsplit708):

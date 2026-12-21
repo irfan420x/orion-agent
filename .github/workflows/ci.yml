@@ -222,6 +222,23 @@
 # Residual: substitution failures inside an echo still
 # render blank provenance. ci_workflow_test.go guards
 # both fallback closes.
+# P0 (cisub768): that residual. Provenance lines embedded
+# $(go version) / $(date ...) inside echo, and a failing
+# substitution does not fail echo — errexit in the
+# ciblock762 subshell never fires, so a green gate
+# published a SHA-bound inventory with blank toolchain/
+# time provenance and exited 0: retained evidence that
+# cannot classify a toolchain change against a code
+# change. Each block now captures toolchain and
+# timestamp as standalone assignments (a failed
+# substitution exits the subshell nonzero, so the
+# inv_status fold fires) and echoes the variables;
+# inventory bytes on success are unchanged. Gate
+# commands, statuses, names, uploads and exit semantics
+# otherwise unchanged. Residual: Makefile mirror blocks
+# carry the same date-in-echo class — the named
+# follow-up leg. ci_workflow_test.go guards every
+# inventory echo and capture.
 name: CI
 
 on:
@@ -256,11 +273,13 @@ jobs:
             status=0
           fi
           ( set -e
+            toolchain=$(go version)
+            checked=$(date -u +%Y-%m-%dT%H:%M:%SZ)
             echo "# gofmt inventory"
             echo
             echo "- commit: $GITHUB_SHA"
-            echo "- toolchain: $(go version)"
-            echo "- checked (UTC): $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            echo "- toolchain: $toolchain"
+            echo "- checked (UTC): $checked"
             echo "- exit status: $status"
             echo
             sed 's/^/    /' format.log
@@ -298,11 +317,13 @@ jobs:
           go vet ./... > vet.log 2>&1
           status=$?
           ( set -e
+            toolchain=$(go version)
+            checked=$(date -u +%Y-%m-%dT%H:%M:%SZ)
             echo "# go vet inventory"
             echo
             echo "- commit: $GITHUB_SHA"
-            echo "- toolchain: $(go version)"
-            echo "- checked (UTC): $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            echo "- toolchain: $toolchain"
+            echo "- checked (UTC): $checked"
             echo "- exit status: $status"
             echo
             sed 's/^/    /' vet.log
@@ -340,11 +361,13 @@ jobs:
           go build ./... > build.log 2>&1
           status=$?
           ( set -e
+            toolchain=$(go version)
+            checked=$(date -u +%Y-%m-%dT%H:%M:%SZ)
             echo "# go build inventory"
             echo
             echo "- commit: $GITHUB_SHA"
-            echo "- toolchain: $(go version)"
-            echo "- checked (UTC): $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            echo "- toolchain: $toolchain"
+            echo "- checked (UTC): $checked"
             echo "- exit status: $status"
             echo
             sed 's/^/    /' build.log
@@ -385,11 +408,13 @@ jobs:
           inv_status=$?
           if [ ! -s test-inventory.md ]; then
             ( set -e
+              toolchain=$(go version)
+              checked=$(date -u +%Y-%m-%dT%H:%M:%SZ)
               echo "# test failure inventory (render failed)"
               echo
               echo "- commit: $GITHUB_SHA"
-              echo "- toolchain: $(go version)"
-              echo "- checked (UTC): $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+              echo "- toolchain: $toolchain"
+              echo "- checked (UTC): $checked"
               echo "- test exit status: $status"
               echo "- inventory exit status: $inv_status"
               echo
@@ -439,11 +464,13 @@ jobs:
           inv_status=$?
           if [ ! -s race-inventory.md ]; then
             ( set -e
+              toolchain=$(go version)
+              checked=$(date -u +%Y-%m-%dT%H:%M:%SZ)
               echo "# race failure inventory (render failed)"
               echo
               echo "- commit: $GITHUB_SHA"
-              echo "- toolchain: $(go version)"
-              echo "- checked (UTC): $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+              echo "- toolchain: $toolchain"
+              echo "- checked (UTC): $checked"
               echo "- race exit status: $status"
               echo "- inventory exit status: $inv_status"
               echo
@@ -495,12 +522,14 @@ jobs:
             status=$install_status
           fi
           ( set -e
+            toolchain=$(go version)
+            scanned=$(date -u +%Y-%m-%dT%H:%M:%SZ)
             echo "# govulncheck inventory"
             echo
             echo "- commit: $GITHUB_SHA"
             echo "- scanner: golang.org/x/vuln/cmd/govulncheck@v1.11.0"
-            echo "- toolchain: $(go version)"
-            echo "- scanned (UTC): $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            echo "- toolchain: $toolchain"
+            echo "- scanned (UTC): $scanned"
             echo "- exit status: $status"
             echo
             sed 's/^/    /' vuln-install.log vuln-scan.log
