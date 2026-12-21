@@ -707,3 +707,37 @@ func TestRealBuildFailureStreamClassifies(t *testing.T) {
 		t.Error("unattributed build-fail: Parse error = nil, want refusal")
 	}
 }
+
+// invdup742: encoding/json resolves duplicate object keys
+// last-wins and binds keys case-insensitively, so a
+// corrupt/mixed line carrying "Action":"fail" overwritten by
+// "Action":"pass" classified as a pass — failure evidence
+// silently overwritten before any invact728/invghost730
+// guard, SHA-bound inventory green. Real cmd/test2json and
+// cmd/go build events emit each key once in exact case, so a
+// duplicate (or case-variant duplicate) key is unclassifiable
+// and refused like invnoise733.
+func TestDuplicateEventKeysAreRefused(t *testing.T) {
+	hdr := Header{SHA: "a2adc8dd2072fce55fc1a3a21005b5b5eebbd2d9", Compiler: "go1.27.4", Platform: "linux/amd64"}
+	good := "{\"Action\":\"pass\",\"Package\":\"example.com/a\",\"Test\":\"TestAlpha\",\"Elapsed\":0.01}\n" +
+		"{\"Action\":\"pass\",\"Package\":\"example.com/a\",\"Elapsed\":0.02}\n"
+	for name, bad := range map[string]string{
+		"fail overwritten by pass": "{\"Action\":\"fail\",\"Package\":\"example.com/b\",\"Test\":\"TestBroken\",\"Action\":\"pass\"}\n",
+		"case-variant duplicate":   "{\"ACTION\":\"fail\",\"Package\":\"example.com/b\",\"Test\":\"TestBroken\",\"Action\":\"pass\"}\n",
+		"package overwritten":      "{\"Action\":\"fail\",\"Package\":\"example.com/b\",\"Package\":\"example.com/a\"}\n",
+	} {
+		if _, err := Parse(strings.NewReader(good+bad), hdr); err == nil {
+			t.Errorf("%s beside real pass: Parse error = nil, want refusal (duplicate key must not overwrite failure evidence into a green inventory)", name)
+		}
+		if _, err := Parse(strings.NewReader(bad), hdr); err == nil {
+			t.Errorf("%s only: Parse error = nil, want refusal", name)
+		}
+	}
+	inv, err := Parse(strings.NewReader(good), hdr)
+	if err != nil {
+		t.Fatalf("unique-key stream: Parse: %v", err)
+	}
+	if inv.PassedTests() != 1 || inv.HasFailures() {
+		t.Errorf("unique-key stream: passed=%d HasFailures=%v, want 1/false", inv.PassedTests(), inv.HasFailures())
+	}
+}

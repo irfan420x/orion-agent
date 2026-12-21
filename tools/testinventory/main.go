@@ -36,6 +36,11 @@
 // Package-attributed (invbuild740: cmd/go jsonBuildEvent), so
 // a build failure classifies build-fail instead of refusing
 // the whole stream as an unattributed ghost. The
+// A line with duplicate (or case-variant duplicate) JSON
+// keys is refused (invdup742): encoding/json is last-wins
+// and case-insensitive, so "Action":"fail" overwritten by
+// "Action":"pass" classified green before any other guard;
+// real producers emit each key once in exact case. The
 // events file itself is opened fail-closed (invread738:
 // non-regular path — symlink/FIFO/device — refused, never
 // followed or blocked on; the depread737 class). The
@@ -219,6 +224,22 @@ func Parse(r io.Reader, hdr Header) (Inventory, error) {
 			// unclassified (ciinvfail714).
 			return Inventory{}, fmt.Errorf("testinventory: non-JSON event line %q (stream is unclassifiable)", truncate(line, 80))
 		}
+		if dup := duplicateEventKey(line); dup != "" {
+			// Duplicate keys are unclassified evidence
+			// (invdup742): json.Unmarshal resolves them
+			// last-wins and binds case-insensitively, so
+			// {"Action":"fail",...,"Action":"pass"} (or
+			// the "ACTION" case variant) classified as a
+			// pass and the SHA-bound inventory rendered
+			// green over failure evidence overwritten
+			// before the invact728/invghost730 guards
+			// could see it. cmd/test2json and cmd/go
+			// build events emit each key exactly once in
+			// exact case; refuse the stream, the
+			// ciinvfail714 fallback publishes it as
+			// unclassified.
+			return Inventory{}, fmt.Errorf("testinventory: duplicate event key %q (stream is unclassifiable)", dup)
+		}
 		var ev event
 		if err := json.Unmarshal([]byte(line), &ev); err != nil {
 			return Inventory{}, fmt.Errorf("testinventory: bad event line: %w", err)
@@ -354,6 +375,43 @@ func Parse(r io.Reader, hdr Header) (Inventory, error) {
 	})
 	sort.Strings(inv.ShuffleSeeds)
 	return inv, nil
+}
+
+// duplicateEventKey returns the first top-level object key
+// that repeats under case-insensitive normalization
+// (invdup742), or "" when every key is unique. A malformed
+// line also returns "": json.Unmarshal right after reports
+// the syntax error with its existing message.
+func duplicateEventKey(line string) string {
+	dec := json.NewDecoder(strings.NewReader(line))
+	tok, err := dec.Token()
+	if err != nil {
+		return ""
+	}
+	if d, ok := tok.(json.Delim); !ok || d != '{' {
+		return ""
+	}
+	seen := map[string]bool{}
+	for dec.More() {
+		ktok, err := dec.Token()
+		if err != nil {
+			return ""
+		}
+		key, ok := ktok.(string)
+		if !ok {
+			return ""
+		}
+		norm := strings.ToLower(key)
+		if seen[norm] {
+			return key
+		}
+		seen[norm] = true
+		var raw json.RawMessage
+		if err := dec.Decode(&raw); err != nil {
+			return ""
+		}
+	}
+	return ""
 }
 
 // harnessLine reports go-test bookkeeping output (=== RUN/PAUSE/
