@@ -46,6 +46,23 @@
 // test step legitimately produces no inventory and that red gate
 // already fails the workflow — the upload must not add a second,
 // misleading failure, nor mask the first.
+//
+// P0 (ciracevuln702): RELEASE.md P0.1 exit evidence requires
+// independent formatting, build, vet, shuffled suite, race and
+// vulnerability results on an immutable tree. Race and the
+// vulnerability scan were not suppressed — they were absent, so
+// data races and reachable vulnerabilities were invisible in CI.
+// Two more independent mandatory jobs close the list: `race`
+// runs the full suite under the race detector (no -shuffle: the
+// shuffled suite is already mandatory in the test job, and race
+// reproduction wants deterministic order), and `vulncheck` runs
+// a version-pinned govulncheck over all packages (an unpinned
+// scanner would make results non-reproducible). Neither job is
+// advisory: the existing forbidden list (continue-on-error,
+// needs:, || true) already bars weakening them. Both will be
+// red while base debt / reachable stdlib vulnerabilities on the
+// CI toolchain remain — that red is the truthful P0.1 inventory
+// to classify base-vs-candidate, not a hidden failure.
 package orion_test
 
 import (
@@ -105,6 +122,34 @@ func TestCIWorkflow(t *testing.T) {
 			"          if-no-files-found: ignore\n" +
 			"          retention-days: 14\n",
 			"the SHA-bound inventory must be uploaded as a retained artifact named by exact SHA, inventory file only (never raw test-events.json), even on a red suite (P0 ciartifact700)"},
+		{"  race:\n" +
+			"    runs-on: ubuntu-latest\n" +
+			"    timeout-minutes: 90\n" +
+			"    env:\n" +
+			"      CGO_ENABLED: \"1\"\n" +
+			"    steps:\n" +
+			"      - uses: actions/checkout@v4\n" +
+			"      - uses: actions/setup-go@v5\n" +
+			"        with:\n" +
+			"          go-version-file: go.mod\n" +
+			"          cache: false\n" +
+			"      - name: go test -race\n" +
+			"        run: go test -race -count=1 -timeout 75m ./...\n",
+			"the race job must be an independent mandatory job running the full suite under the race detector, uncached, with cgo explicitly enabled (the detector requires it) and a timeout sized for race instrumentation (P0 ciracevuln702)"},
+		{"  vulncheck:\n" +
+			"    runs-on: ubuntu-latest\n" +
+			"    timeout-minutes: 20\n" +
+			"    steps:\n" +
+			"      - uses: actions/checkout@v4\n" +
+			"      - uses: actions/setup-go@v5\n" +
+			"        with:\n" +
+			"          go-version-file: go.mod\n" +
+			"          cache: false\n" +
+			"      - name: govulncheck\n" +
+			"        run: |\n" +
+			"          go install golang.org/x/vuln/cmd/govulncheck@v1.11.0\n" +
+			"          \"$(go env GOPATH)/bin/govulncheck\" ./...\n",
+			"the vulncheck job must be an independent mandatory job running a version-pinned govulncheck over all packages, so reachable vulnerabilities fail the workflow with exact scanner provenance (P0 ciracevuln702)"},
 	}
 	for _, b := range blocks {
 		if !strings.Contains(text, b.block) {
@@ -187,6 +232,48 @@ func TestCIWorkflow(t *testing.T) {
 		}
 	}
 
+	// P0 (ciracevuln702): race and vulncheck are their own jobs,
+	// and their gate commands live only there — moving the race
+	// run into the test job would let a vet/build failure skip
+	// it, and moving govulncheck into any other job would couple
+	// its result to that job's earlier steps. Sections are cut
+	// at the next job header so job order cannot mask a move.
+	jobSection := func(name string) string {
+		start := strings.Index(text, "\n  "+name+":\n")
+		if start < 0 {
+			return ""
+		}
+		rest := text[start+1:]
+		end := len(rest)
+		for _, other := range []string{"format", "test", "race", "vulncheck"} {
+			if other == name {
+				continue
+			}
+			if idx := strings.Index(rest, "\n  "+other+":\n"); idx >= 0 && idx < end {
+				end = idx
+			}
+		}
+		return rest[:end]
+	}
+	for _, job := range []struct{ name, gate string }{
+		{"race", "run: go test -race -count=1 -timeout 75m ./..."},
+		{"vulncheck", "go install golang.org/x/vuln/cmd/govulncheck@v1.11.0"},
+	} {
+		section := jobSection(job.name)
+		if section == "" {
+			t.Errorf("ci.yml has no `%s` job: race and vulnerability results must be independent mandatory jobs (P0.1 ciracevuln702)", job.name)
+			continue
+		}
+		if !strings.Contains(section, job.gate) {
+			t.Errorf("ci.yml %s job does not contain its gate %q (P0 ciracevuln702)", job.name, job.gate)
+		}
+		for _, other := range []string{"format", "test", "race", "vulncheck"} {
+			if other != job.name && strings.Contains(jobSection(other), job.gate) {
+				t.Errorf("ci.yml %s job contains the %s gate %q: each P0.1 result must come from its own independent job (ciracevuln702)", other, job.name, job.gate)
+			}
+		}
+	}
+
 	// Forbidden weakenings, wherever they appear: each one makes a
 	// gate advisory or skips it while every pin above still reads
 	// present.
@@ -206,6 +293,7 @@ func TestCIWorkflow(t *testing.T) {
 		{"secrets.", "minimal CI needs no secrets (zero external deps) — keep it secret-free"},
 		{"path: test-events.json", "raw full test output must never be uploaded; only the published inventory artifact (P0 ciartifact700)"},
 		{"needs:", "jobs must be independent; a job dependency lets a formatting failure suppress vet/build/test diagnostics again (P0-01)"},
+		{"@latest", "the govulncheck scanner version must stay pinned; @latest makes vulnerability results non-reproducible (P0 ciracevuln702)"},
 	}
 	for _, f := range forbidden {
 		if strings.Contains(text, f.needle) {

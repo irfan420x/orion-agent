@@ -1,6 +1,8 @@
 # Minimal CI (F-07): the same gates a developer runs locally —
 # gofmt, vet, build, full test suite — on every push and PR.
-# Zero external dependencies, so no module download, no cache and
+# The module has zero external dependencies, so the format, test
+# and race jobs download nothing; only the vulncheck job fetches
+# its pinned scanner and the vulnerability database. No cache and
 # no secrets are needed; permissions stay read-only.
 # P0-01 (cisplit694): formatting and the Go checks are two
 # independent mandatory jobs, neither depending on the other.
@@ -27,6 +29,20 @@
 # so a red suite still uploads; if-no-files-found: ignore because
 # a vet/build failure before the test step produces no inventory
 # and that red gate already fails the workflow.
+# P0 (ciracevuln702): RELEASE.md P0.1 exit evidence also requires
+# independent race and vulnerability results; both were absent,
+# so data races and reachable vulnerabilities were invisible in
+# CI. The race job runs the full suite under the race detector
+# (deterministic order; the shuffled suite stays mandatory in
+# the test job) with cgo explicitly on, since the detector
+# requires it. The vulncheck job runs govulncheck pinned to an
+# exact scanner version over all packages and fails on reachable
+# vulnerabilities. Both jobs are mandatory and independent, like
+# format and test. Trade-off, stated plainly: while base-debt
+# test failures or reachable standard-library vulnerabilities on
+# the CI toolchain remain, these jobs are red — that red is the
+# truthful inventory to classify base against candidate, and it
+# clears only when the debt or the toolchain does.
 name: CI
 
 on:
@@ -88,3 +104,29 @@ jobs:
           path: test-inventory.md
           if-no-files-found: ignore
           retention-days: 14
+  race:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      CGO_ENABLED: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: go test -race
+        run: go test -race -count=1 -timeout 75m ./...
+  vulncheck:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: govulncheck
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
+          "$(go env GOPATH)/bin/govulncheck" ./...
