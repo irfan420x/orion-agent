@@ -1301,3 +1301,79 @@ func TestUnsafeModeBoundFileIsNeverGreen(t *testing.T) {
 		t.Fatalf("verify restored pair exit %d stderr %s", code, stderr.String())
 	}
 }
+
+// depmanperm783: the manifest inode itself must stay
+// owner-controlled, like the bound pair (depperm781). A
+// world-writable manifest verified green while any local
+// user could rewrite deploy truth in place, and create
+// into a pre-existing world-writable -out manufactured
+// that state; setuid/setgid is the same shape.
+func TestUnsafeModeManifestIsNeverGreen(t *testing.T) {
+	dir := t.TempDir()
+	d := writeFile(t, dir, "oriond.prev-"+testSHA, "daemon-bytes")
+	c := writeFile(t, dir, "orion.prev-"+testSHA, "cli-bytes")
+	man := filepath.Join(dir, "PREV.manifest")
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"create", "-sha", testSHA, "-out", man, d, c}, &stdout, &stderr); code != 0 {
+		t.Fatalf("clean create exit %d stderr %s", code, stderr.String())
+	}
+	// Controls: 0644 and group-writable 0664 verify green.
+	for _, mode := range []os.FileMode{0o644, 0o664} {
+		if err := os.Chmod(man, mode); err != nil {
+			t.Fatal(err)
+		}
+		stdout.Reset()
+		stderr.Reset()
+		if code := run([]string{"verify", "-manifest", man, "-dir", dir, "-sha", testSHA}, &stdout, &stderr); code != 0 {
+			t.Fatalf("verify manifest mode %o exit %d stderr %s", mode, code, stderr.String())
+		}
+	}
+	for _, tc := range []struct {
+		name string
+		mode os.FileMode
+		want string
+	}{
+		{"world-writable", 0o666, "world-writable"},
+		{"setuid", os.ModeSetuid | 0o644, "setuid"},
+		{"setgid", os.ModeSetgid | 0o644, "setgid"},
+	} {
+		if err := os.Chmod(man, tc.mode); err != nil {
+			t.Fatal(err)
+		}
+		stdout.Reset()
+		stderr.Reset()
+		if code := run([]string{"verify", "-manifest", man, "-dir", dir, "-sha", testSHA}, &stdout, &stderr); code == 0 {
+			t.Errorf("verify %s manifest exit 0, want refusal (stdout %s)", tc.name, stdout.String())
+		} else if !strings.Contains(stderr.String(), tc.want) {
+			t.Errorf("verify %s stderr %q does not name the %s refusal", tc.name, stderr.String(), tc.want)
+		}
+		// Create into a pre-existing unsafe -out refuses
+		// and leaves its bytes untouched.
+		out := filepath.Join(dir, "NEW-"+tc.name+".manifest")
+		if err := os.WriteFile(out, []byte("victim-bytes"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(out, tc.mode); err != nil {
+			t.Fatal(err)
+		}
+		stdout.Reset()
+		stderr.Reset()
+		if code := run([]string{"create", "-sha", testSHA, "-out", out, d, c}, &stdout, &stderr); code != 2 {
+			t.Errorf("create into %s -out exit %d, want 2 (stdout %s stderr %s)", tc.name, code, stdout.String(), stderr.String())
+		} else if !strings.Contains(stderr.String(), tc.want) {
+			t.Errorf("create %s stderr %q does not name the %s refusal", tc.name, stderr.String(), tc.want)
+		}
+		if data, err := os.ReadFile(out); err != nil || string(data) != "victim-bytes" {
+			t.Errorf("%s -out bytes = %q err %v, want untouched victim-bytes", tc.name, data, err)
+		}
+		if err := os.Chmod(man, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Control again: restored 0644 manifest verifies green.
+	stdout.Reset()
+	stderr.Reset()
+	if code := run([]string{"verify", "-manifest", man, "-dir", dir, "-sha", testSHA}, &stdout, &stderr); code != 0 {
+		t.Fatalf("verify restored manifest exit %d stderr %s", code, stderr.String())
+	}
+}

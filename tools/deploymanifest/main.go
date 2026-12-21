@@ -430,6 +430,26 @@ func (m Manifest) verify(dir, expectSHA string) error {
 // generous headroom, not a format limit create can approach.
 const maxManifestBytes = 1 << 20
 
+// refuseUnsafeManifestMode refuses a manifest inode that
+// is not exclusively owner-controlled (depmanperm783),
+// mirroring the bound-pair depperm781 checks: a
+// world-writable manifest can be rewritten in place by
+// any local user between create and verify/rollback, so
+// the gate would certify truth nobody exclusively owns;
+// setuid/setgid is a shape create never emits.
+// Group-writable stays allowed (shared deploy groups).
+func refuseUnsafeManifestMode(path string, mode os.FileMode) error {
+	switch {
+	case mode.Perm()&0o002 != 0:
+		return fmt.Errorf("%s is world-writable (mode %s); refusing a manifest anyone can overwrite", path, mode)
+	case mode&os.ModeSetuid != 0:
+		return fmt.Errorf("%s is setuid (mode %s); refusing a manifest create never emits", path, mode)
+	case mode&os.ModeSetgid != 0:
+		return fmt.Errorf("%s is setgid (mode %s); refusing a manifest create never emits", path, mode)
+	}
+	return nil
+}
+
 // readManifest reads the untrusted manifest fail-closed
 // (depread737). A bare os.ReadFile followed symlinks (verify
 // green through a link to a manifest elsewhere), blocked
@@ -469,6 +489,10 @@ func readManifest(path string) ([]byte, error) {
 	}
 	if !finfo.Mode().IsRegular() || !os.SameFile(linfo, finfo) {
 		return nil, fmt.Errorf("%s changed between check and open; refusing to read", path)
+	}
+	// depmanperm783: fd mode, like depperm781.
+	if err := refuseUnsafeManifestMode(path, finfo.Mode()); err != nil {
+		return nil, err
 	}
 	// depmanlink773: the manifest inode must be
 	// exclusively owned, like the -out create writes
@@ -735,6 +759,10 @@ func writeManifest(out string, data []byte, bound []os.FileInfo) error {
 		refuse = fmt.Sprintf("-out %s is not a regular file; refusing to write through a link or special file", out)
 	case lerr == nil && !os.SameFile(linfo, finfo):
 		refuse = fmt.Sprintf("-out %s changed between check and open; refusing to write", out)
+	case lerr == nil && refuseUnsafeManifestMode(out, finfo.Mode()) != nil:
+		// depmanperm783: never manufacture/keep an
+		// anyone-writable manifest; bytes untouched.
+		refuse = refuseUnsafeManifestMode(out, finfo.Mode()).Error()
 	default:
 		for _, b := range bound {
 			if os.SameFile(finfo, b) {
@@ -751,6 +779,15 @@ func writeManifest(out string, data []byte, bound []os.FileInfo) error {
 	if refuse != "" {
 		wf.Close()
 		return fmt.Errorf("%s", refuse)
+	}
+	if lerr != nil {
+		// depmanperm783: a fresh -out under umask 000
+		// would be born world-writable; pin 0644 so
+		// create never emits what verify refuses.
+		if err := wf.Chmod(0o644); err != nil {
+			wf.Close()
+			return err
+		}
 	}
 	if err := wf.Truncate(0); err != nil {
 		wf.Close()
