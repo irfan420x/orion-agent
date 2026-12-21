@@ -1377,3 +1377,68 @@ func TestUnsafeModeManifestIsNeverGreen(t *testing.T) {
 		t.Fatalf("verify restored manifest exit %d stderr %s", code, stderr.String())
 	}
 }
+
+// depparperm787: the immediate parent directory's mode is
+// bound too, like the bound pair (depperm781), the manifest
+// inode (depmanperm783) and the parent symlink identity
+// (depparlink775). A world-writable non-sticky parent lets
+// any local user unlink/rename-replace the bound binary,
+// manifest or -out by name between create/verify and
+// exec/rollback, bypassing every inode mode check;
+// invparperm784 mirror. Sticky world-writable (1777, the
+// /tmp shape) and group-writable parents stay allowed.
+func TestWorldWritableParentDirIsNeverGreen(t *testing.T) {
+	dir := t.TempDir()
+	d := writeFile(t, dir, "oriond.prev-"+testSHA, "daemon-bytes")
+	c := writeFile(t, dir, "orion.prev-"+testSHA, "cli-bytes")
+	man := filepath.Join(dir, "PREV.manifest")
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"create", "-sha", testSHA, "-out", man, d, c}, &stdout, &stderr); code != 0 {
+		t.Fatalf("clean create exit %d stderr %s", code, stderr.String())
+	}
+	// Controls: group-writable 0775 and sticky
+	// world-writable 1777 parents verify green.
+	for _, mode := range []os.FileMode{0o775, os.ModeSticky | 0o777} {
+		if err := os.Chmod(dir, mode); err != nil {
+			t.Fatal(err)
+		}
+		stdout.Reset()
+		stderr.Reset()
+		if code := run([]string{"verify", "-manifest", man, "-dir", dir, "-sha", testSHA}, &stdout, &stderr); code != 0 {
+			t.Fatalf("verify parent mode %v exit %d stderr %s", mode, code, stderr.String())
+		}
+	}
+	// World-writable non-sticky parent: verify and create
+	// both refuse, naming the parent refusal.
+	if err := os.Chmod(dir, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(dir, 0o755)
+	stdout.Reset()
+	stderr.Reset()
+	if code := run([]string{"verify", "-manifest", man, "-dir", dir, "-sha", testSHA}, &stdout, &stderr); code == 0 {
+		t.Errorf("verify world-writable parent exit 0, want refusal (stdout %s)", stdout.String())
+	} else if !strings.Contains(stderr.String(), "world-writable without the sticky bit") {
+		t.Errorf("verify stderr %q does not name the parent refusal", stderr.String())
+	}
+	out := filepath.Join(dir, "NEW.manifest")
+	stdout.Reset()
+	stderr.Reset()
+	if code := run([]string{"create", "-sha", testSHA, "-out", out, d, c}, &stdout, &stderr); code != 2 {
+		t.Errorf("create world-writable parent exit %d, want 2 (stdout %s stderr %s)", code, stdout.String(), stderr.String())
+	} else if !strings.Contains(stderr.String(), "world-writable without the sticky bit") {
+		t.Errorf("create stderr %q does not name the parent refusal", stderr.String())
+	}
+	if _, err := os.Lstat(out); !os.IsNotExist(err) {
+		t.Errorf("NEW.manifest exists after refused create (err %v)", err)
+	}
+	// Control again: restored parent verifies green.
+	if err := os.Chmod(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	stdout.Reset()
+	stderr.Reset()
+	if code := run([]string{"verify", "-manifest", man, "-dir", dir, "-sha", testSHA}, &stdout, &stderr); code != 0 {
+		t.Fatalf("verify restored parent exit %d stderr %s", code, stderr.String())
+	}
+}

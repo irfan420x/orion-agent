@@ -102,7 +102,14 @@
 // and exec/rollback, and a setuid/setgid member executes
 // with the owner's/group's privileges, a shape create
 // never certified, the depboundlink769/depexec777
-// exclusive-ownership class one attribute over.
+// exclusive-ownership class one attribute over;
+// depparperm787: a world-writable non-sticky immediate
+// parent directory of the -manifest, the -out or a bound
+// file (the verify -dir is the entries' parent) is refused
+// too — anyone could unlink/rename-replace the certified
+// name between create/verify and exec/rollback, bypassing
+// every inode mode check; sticky world-writable (1777)
+// parents stay allowed.
 // Exit status is 1 on a verification
 // failure, 2 on usage/input errors, 0 only when every named
 // file matches.
@@ -169,6 +176,19 @@ func refuseSymlinkedParent(path string) error {
 	}
 	if !pinfo.IsDir() {
 		return fmt.Errorf("parent %s of %s is not a directory (mode %s); refusing", parent, path, pinfo.Mode())
+	}
+	// depparperm787: the parent directory's mode is bound
+	// too, like the bound pair's (depperm781) and the
+	// manifest inode's (depmanperm783). A world-writable
+	// non-sticky parent lets any local user unlink/
+	// rename-replace the bound binary, manifest or -out by
+	// name between create/verify and exec/rollback,
+	// bypassing every inode mode check. Sticky
+	// world-writable (1777, the /tmp shape) stays allowed:
+	// only the owner can rename there. Group-writable
+	// shared layouts stay allowed, as for the files.
+	if pinfo.Mode().Perm()&0o002 != 0 && pinfo.Mode()&os.ModeSticky == 0 {
+		return fmt.Errorf("parent directory %s of %s is world-writable without the sticky bit (mode %s); refusing to bind a name anyone can replace", parent, path, pinfo.Mode())
 	}
 	return nil
 }
