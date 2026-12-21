@@ -756,6 +756,93 @@ func TestMakefileGofmtFromResolvedToolchain(t *testing.T) {
 	}
 }
 
+// P0 (gofmtfb756, the Vega gofmtpin724 residual): GOFMT
+// derivation used `GOFMT ?=` plus a $(wildcard) existence
+// check, so (1) an explicitly empty GOFMT= (unset script
+// variable, the depempty749 class) counted as defined and
+// the fmt recipe ran `-l .` (127) instead of deriving the
+// resolved toolchain's gofmt, and (2) a non-executable
+// sibling gofmt next to a path GO was selected on existence
+// alone and died Permission denied (126) instead of falling
+// back to PATH gofmt. Both permanently redden the format
+// gate on exactly the fallback hosts gofmtpin724 exists for,
+// for reasons unrelated to formatting. GOFMT now derives
+// whenever empty (explicit non-empty still honoured) and
+// the sibling is selected only when regular+executable.
+// Behavioural, stub toolchain like gofmtpin724's test.
+func TestMakefileGofmtEmptyAndNonExecutableSibling(t *testing.T) {
+	if _, err := exec.LookPath("gofmt"); err != nil {
+		t.Skip("gofmt not on PATH; PATH-fallback cases cannot run here")
+	}
+	repoRoot := installTestRepoRoot(t)
+	raw, err := os.ReadFile(filepath.Join(repoRoot, "Makefile"))
+	if err != nil {
+		t.Fatalf("read Makefile: %v", err)
+	}
+	for _, tc := range []struct {
+		name      string
+		file      string
+		content   string
+		sibling   string
+		siblingOK bool // sibling mode 0755 vs 0644
+		extraArgs []string
+		wantOK    bool
+		wantNamed string
+	}{
+		// Empty GOFMT= must derive: sibling gofmt is clean,
+		// tree unformatted — green only if the sibling ran.
+		{"empty GOFMT derives sibling", "bad.go", "package bad\n\nfunc  F( ) {}\n",
+			"#!/bin/sh\nexit 0\n", true, []string{"GOFMT="}, true, ""},
+		// Non-executable sibling must not be selected: PATH
+		// gofmt sees a clean tree — green, never 126.
+		{"non-executable sibling falls back clean", "good.go", "package good\n\nfunc F() {}\n",
+			"#!/bin/sh\necho bad.go\nexit 0\n", false, nil, true, ""},
+		// The PATH fallback still gates: unformatted tree
+		// red naming the file, not green-by-fallback.
+		{"non-executable sibling falls back gating", "bad.go", "package bad\n\nfunc  F( ) {}\n",
+			"#!/bin/sh\nexit 0\n", false, nil, false, "bad.go"},
+	} {
+		dir := t.TempDir()
+		makefile := filepath.Join(dir, "Makefile")
+		if err := os.WriteFile(makefile, raw, 0o644); err != nil {
+			t.Fatalf("%s: copy Makefile: %v", tc.name, err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, tc.file), []byte(tc.content), 0o644); err != nil {
+			t.Fatalf("%s: write %s: %v", tc.name, tc.file, err)
+		}
+		binDir := filepath.Join(dir, "toolchain", "bin")
+		if err := os.MkdirAll(binDir, 0o755); err != nil {
+			t.Fatalf("%s: mkdir toolchain bin: %v", tc.name, err)
+		}
+		goStub := filepath.Join(binDir, "go")
+		stub := "#!/bin/sh\necho \"go version go1.27.4 linux/amd64\"\nexit 0\n"
+		if err := os.WriteFile(goStub, []byte(stub), 0o755); err != nil {
+			t.Fatalf("%s: write stub go: %v", tc.name, err)
+		}
+		mode := os.FileMode(0o644)
+		if tc.siblingOK {
+			mode = 0o755
+		}
+		if err := os.WriteFile(filepath.Join(binDir, "gofmt"), []byte(tc.sibling), mode); err != nil {
+			t.Fatalf("%s: write sibling gofmt: %v", tc.name, err)
+		}
+		args := append([]string{"GO=" + goStub}, tc.extraArgs...)
+		args = append(args, "fmt")
+		out, code := makeTestRun(t, dir, makefile, args...)
+		if tc.wantOK && code != 0 {
+			t.Errorf("%s: make fmt exit %d, want 0:\n%s", tc.name, code, out)
+		}
+		if !tc.wantOK {
+			if code == 0 {
+				t.Errorf("%s: make fmt exit 0, want nonzero (PATH fallback must still gate):\n%s", tc.name, out)
+			}
+			if tc.wantNamed != "" && !strings.Contains(out, tc.wantNamed) {
+				t.Errorf("%s: make fmt output does not name %s:\n%s", tc.name, tc.wantNamed, out)
+			}
+		}
+	}
+}
+
 // TestMakefileInventoryLogForge pins P0 (makefence735, the
 // cifence734 residual): the Makefile's local inventory mirrors
 // embedded raw gate logs between fixed ``` fences, so one ```

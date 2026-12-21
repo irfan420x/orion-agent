@@ -98,10 +98,22 @@ endif
 # path GO when it exists (real installs ship bin/gofmt); with
 # no sibling (GO=go on PATH, or a wrapper GO) fall back to
 # PATH gofmt. An explicit GOFMT is honoured as-is.
+# P0 (gofmtfb756, Vega gofmtpin724 residual): `?=` kept an
+# explicitly empty GOFMT= (unset script variable) so the
+# recipe ran `-l .` (127), and $(wildcard) selected a
+# non-executable sibling on existence alone (126) — the gate
+# permanently red on fallback hosts for non-formatting
+# reasons. Derive whenever GOFMT is empty (override, so a
+# command-line GOFMT= derives too; explicit non-empty still
+# honoured), and select the sibling only when it is a
+# regular executable file (a symlink to one counts), else
+# PATH gofmt, still fail-closed red when absent.
+ifeq ($(strip $(GOFMT)),)
 ifeq ($(findstring /,$(GO)),)
-GOFMT ?= gofmt
+override GOFMT := gofmt
 else
-GOFMT ?= $(if $(wildcard $(dir $(GO))gofmt),$(dir $(GO))gofmt,gofmt)
+override GOFMT := $(shell if [ -f "$(dir $(GO))gofmt" ] && [ -x "$(dir $(GO))gofmt" ]; then echo "$(dir $(GO))gofmt"; else echo gofmt; fi)
+endif
 endif
 VERSION_PKG := github.com/irfan/orion/internal/version
 COMMIT := $(shell git rev-parse --short HEAD 2>/dev/null || echo unknown)
