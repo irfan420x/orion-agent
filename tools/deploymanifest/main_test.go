@@ -1121,3 +1121,68 @@ func TestVerifyRefusesHardlinkedManifestOrSymlinkedDir(t *testing.T) {
 		}
 	})
 }
+
+// depparlink775: depmanlink773 refuses a symlinked -dir and
+// invevlink774 refuses a symlinked immediate parent for
+// testinventory events, but deploymanifest bound only the
+// final component of its own paths — a symlinked immediate
+// parent directory retargeted which manifest verify reads,
+// where create writes deploy truth, and which pair create
+// digests, all exit 0. The immediate parent of the
+// -manifest, the -out and every bound file must be the real
+// directory; ancestors above it stay unrefused, the
+// final-component limit every prior leg carries.
+func TestSymlinkedParentDirIsNeverGreen(t *testing.T) {
+	dir := t.TempDir()
+	d := writeFile(t, dir, "oriond.prev-"+testSHA, "daemon-bytes")
+	c := writeFile(t, dir, "orion.prev-"+testSHA, "cli-bytes")
+	man := filepath.Join(dir, "PREV.manifest")
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"create", "-sha", testSHA, "-out", man, d, c}, &stdout, &stderr); code != 0 {
+		t.Fatalf("clean create exit %d stderr %s", code, stderr.String())
+	}
+	// Control: real parents verify green.
+	stdout.Reset()
+	stderr.Reset()
+	if code := run([]string{"verify", "-manifest", man, "-dir", dir, "-sha", testSHA}, &stdout, &stderr); code != 0 {
+		t.Fatalf("verify real parents exit %d stderr %s", code, stderr.String())
+	}
+
+	link := filepath.Join(t.TempDir(), "linkdir")
+	if err := os.Symlink(dir, link); err != nil {
+		t.Fatal(err)
+	}
+
+	// Verify through a symlinked manifest parent is refused.
+	stdout.Reset()
+	stderr.Reset()
+	if code := run([]string{"verify", "-manifest", filepath.Join(link, "PREV.manifest"), "-dir", dir, "-sha", testSHA}, &stdout, &stderr); code != 2 {
+		t.Errorf("verify symlinked manifest parent exit %d, want 2 (stdout %s stderr %s)", code, stdout.String(), stderr.String())
+	} else if !strings.Contains(stderr.String(), "symlink") {
+		t.Errorf("stderr %q does not name the symlink refusal", stderr.String())
+	}
+
+	// Create writing through a symlinked -out parent is
+	// refused and creates nothing in the link target.
+	stdout.Reset()
+	stderr.Reset()
+	if code := run([]string{"create", "-sha", testSHA, "-out", filepath.Join(link, "NEW.manifest"), d, c}, &stdout, &stderr); code != 2 {
+		t.Errorf("create symlinked out parent exit %d, want 2 (stdout %s stderr %s)", code, stdout.String(), stderr.String())
+	} else if !strings.Contains(stderr.String(), "symlink") {
+		t.Errorf("stderr %q does not name the symlink refusal", stderr.String())
+	}
+	if _, err := os.Lstat(filepath.Join(dir, "NEW.manifest")); !os.IsNotExist(err) {
+		t.Errorf("NEW.manifest exists in link target after refused create (err %v)", err)
+	}
+
+	// Create digesting bound files through a symlinked
+	// parent is refused.
+	stdout.Reset()
+	stderr.Reset()
+	out := filepath.Join(dir, "BOUND.manifest")
+	if code := run([]string{"create", "-sha", testSHA, "-out", out, filepath.Join(link, "oriond.prev-"+testSHA), filepath.Join(link, "orion.prev-"+testSHA)}, &stdout, &stderr); code != 2 {
+		t.Errorf("create symlinked bound parent exit %d, want 2 (stdout %s stderr %s)", code, stdout.String(), stderr.String())
+	} else if !strings.Contains(stderr.String(), "symlink") {
+		t.Errorf("stderr %q does not name the symlink refusal", stderr.String())
+	}
+}

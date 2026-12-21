@@ -82,7 +82,14 @@
 // rewrote the rollback truth, and a -dir symlink digested
 // the pair outside the named directory, the manifest/dir
 // identity asymmetry against depswap757/depboundlink769/
-// depsym726).
+// depsym726); depparlink775: the immediate parent
+// directory of the -manifest, the -out and every bound
+// file must likewise be the real directory — a symlinked
+// parent retargeted which manifest verify read, where
+// create wrote deploy truth, and which pair create
+// digested, the depmanlink773 -dir redirect one level up
+// on this tool's own paths (invevlink774 closed the
+// testinventory-events twin).
 // Exit status is 1 on a verification
 // failure, 2 on usage/input errors, 0 only when every named
 // file matches.
@@ -128,6 +135,31 @@ func validFullSHA(s string) bool {
 	return true
 }
 
+// refuseSymlinkedParent binds the immediate parent
+// directory's identity, like the final component
+// (depsym726/deplink732/depread737) and the -dir
+// (depmanlink773). Lstat, never Stat: the parent must be
+// the real directory, not a link retargeting the read,
+// write or digest outside the named directory
+// (depparlink775). A bare filename (parent ".") and real
+// parents are unchanged; ancestors above the immediate
+// parent stay unrefused, the final-component limit every
+// prior leg carries.
+func refuseSymlinkedParent(path string) error {
+	parent := filepath.Dir(path)
+	pinfo, err := os.Lstat(parent)
+	if err != nil {
+		return err
+	}
+	if pinfo.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("parent directory %s of %s is a symlink; refusing to follow it outside the named directory", parent, path)
+	}
+	if !pinfo.IsDir() {
+		return fmt.Errorf("parent %s of %s is not a directory (mode %s); refusing", parent, path, pinfo.Mode())
+	}
+	return nil
+}
+
 // digestFile digests one regular file and also returns the
 // FileInfo it identity-checked, so callers can refuse a set
 // whose entries collapse to one inode (depdup739).
@@ -144,7 +176,12 @@ func digestFile(path string) (FileEntry, os.FileInfo, error) {
 	// a regular file with the same inode and bytes, so the
 	// digest binding still holds for it — but only while
 	// the bound set exclusively owns that inode
-	// (depboundlink769, below).
+	// (depboundlink769, below). depparlink775: the
+	// immediate parent is bound too, so create cannot
+	// digest a pair through a symlinked directory.
+	if err := refuseSymlinkedParent(path); err != nil {
+		return FileEntry{}, nil, err
+	}
 	linfo, err := os.Lstat(path)
 	if err != nil {
 		return FileEntry{}, nil, err
@@ -361,6 +398,13 @@ const maxManifestBytes = 1 << 20
 // refused, and a size-capped read so growth after the stat
 // cannot exceed the cap either.
 func readManifest(path string) ([]byte, error) {
+	// depparlink775: bind the immediate parent too, so
+	// verify cannot read a manifest through a symlinked
+	// directory (the depmanlink773 -dir redirect on the
+	// manifest path itself).
+	if err := refuseSymlinkedParent(path); err != nil {
+		return nil, err
+	}
 	linfo, err := os.Lstat(path)
 	if err != nil {
 		return nil, err
@@ -614,6 +658,13 @@ func writeSuccessLine(stdout, stderr io.Writer, line string) bool {
 // then Truncate(0) and write. Every refusal leaves the
 // victim/bound bytes untouched.
 func writeManifest(out string, data []byte, bound []os.FileInfo) error {
+	// depparlink775: bind the immediate parent before
+	// opening anything, so create cannot write deploy
+	// truth through a symlinked directory into its
+	// target; the refusal leaves the target untouched.
+	if err := refuseSymlinkedParent(out); err != nil {
+		return err
+	}
 	linfo, lerr := os.Lstat(out)
 	flags := os.O_WRONLY | syscall.O_NOFOLLOW | syscall.O_NONBLOCK
 	switch {
