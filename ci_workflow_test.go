@@ -346,6 +346,13 @@
 // command, inventory bytes on success unchanged. Residual:
 // Makefile mirror invisible class; punctuation-only forged
 // provenance (visible, different class).
+// P0 (ciprov810, cisha807 class): the alnum case
+// accepted toolchain=a/unknown and checked=a/unknown/
+// not-a-date, publishing fake toolchain/timestamp
+// provenance in the SHA-bound inventory, green.
+// Genuine values have fixed shape (go version go...;
+// YYYY-MM-DDTHH:MM:SSZ); every block now guards
+// exactly that. Residual: Makefile mirror blocks.
 package orion_test
 
 import (
@@ -402,9 +409,9 @@ func TestCIWorkflow(t *testing.T) {
 			"          fi\n" +
 			"          ( set -e\n" +
 			"            toolchain=$(go version)\n" +
-			"            case \"$toolchain\" in *[A-Za-z0-9]*) ;; *) exit 1;; esac\n" +
+			"            case \"$toolchain\" in \"go version go\"*) ;; *) exit 1;; esac\n" +
 			"            checked=$(date -u +%Y-%m-%dT%H:%M:%SZ)\n" +
-			"            case \"$checked\" in *[A-Za-z0-9]*) ;; *) exit 1;; esac\n" +
+			"            case \"$checked\" in [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z) ;; *) exit 1;; esac\n" +
 			"            commit=$GITHUB_SHA\n" +
 			"            case \"$commit\" in *[!0-9a-f]*) exit 1;; esac; [ \"${#commit}\" -eq 40 ] || exit 1\n" +
 			"            echo \"# gofmt inventory\"\n" +
@@ -447,9 +454,9 @@ func TestCIWorkflow(t *testing.T) {
 			"          if [ ! -s test-inventory.md ]; then\n" +
 			"            ( set -e\n" +
 			"              toolchain=$(go version)\n" +
-			"              case \"$toolchain\" in *[A-Za-z0-9]*) ;; *) exit 1;; esac\n" +
+			"              case \"$toolchain\" in \"go version go\"*) ;; *) exit 1;; esac\n" +
 			"              checked=$(date -u +%Y-%m-%dT%H:%M:%SZ)\n" +
-			"              case \"$checked\" in *[A-Za-z0-9]*) ;; *) exit 1;; esac\n" +
+			"              case \"$checked\" in [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z) ;; *) exit 1;; esac\n" +
 			"              commit=$GITHUB_SHA\n" +
 			"              case \"$commit\" in *[!0-9a-f]*) exit 1;; esac; [ \"${#commit}\" -eq 40 ] || exit 1\n" +
 			"              echo \"# test failure inventory (render failed)\"\n" +
@@ -506,9 +513,9 @@ func TestCIWorkflow(t *testing.T) {
 			"          status=$?\n" +
 			"          ( set -e\n" +
 			"            toolchain=$(go version)\n" +
-			"            case \"$toolchain\" in *[A-Za-z0-9]*) ;; *) exit 1;; esac\n" +
+			"            case \"$toolchain\" in \"go version go\"*) ;; *) exit 1;; esac\n" +
 			"            checked=$(date -u +%Y-%m-%dT%H:%M:%SZ)\n" +
-			"            case \"$checked\" in *[A-Za-z0-9]*) ;; *) exit 1;; esac\n" +
+			"            case \"$checked\" in [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z) ;; *) exit 1;; esac\n" +
 			"            commit=$GITHUB_SHA\n" +
 			"            case \"$commit\" in *[!0-9a-f]*) exit 1;; esac; [ \"${#commit}\" -eq 40 ] || exit 1\n" +
 			"            echo \"# go vet inventory\"\n" +
@@ -557,9 +564,9 @@ func TestCIWorkflow(t *testing.T) {
 			"          status=$?\n" +
 			"          ( set -e\n" +
 			"            toolchain=$(go version)\n" +
-			"            case \"$toolchain\" in *[A-Za-z0-9]*) ;; *) exit 1;; esac\n" +
+			"            case \"$toolchain\" in \"go version go\"*) ;; *) exit 1;; esac\n" +
 			"            checked=$(date -u +%Y-%m-%dT%H:%M:%SZ)\n" +
-			"            case \"$checked\" in *[A-Za-z0-9]*) ;; *) exit 1;; esac\n" +
+			"            case \"$checked\" in [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z) ;; *) exit 1;; esac\n" +
 			"            commit=$GITHUB_SHA\n" +
 			"            case \"$commit\" in *[!0-9a-f]*) exit 1;; esac; [ \"${#commit}\" -eq 40 ] || exit 1\n" +
 			"            echo \"# go build inventory\"\n" +
@@ -615,9 +622,9 @@ func TestCIWorkflow(t *testing.T) {
 			"          if [ ! -s race-inventory.md ]; then\n" +
 			"            ( set -e\n" +
 			"              toolchain=$(go version)\n" +
-			"              case \"$toolchain\" in *[A-Za-z0-9]*) ;; *) exit 1;; esac\n" +
+			"              case \"$toolchain\" in \"go version go\"*) ;; *) exit 1;; esac\n" +
 			"              checked=$(date -u +%Y-%m-%dT%H:%M:%SZ)\n" +
-			"              case \"$checked\" in *[A-Za-z0-9]*) ;; *) exit 1;; esac\n" +
+			"              case \"$checked\" in [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z) ;; *) exit 1;; esac\n" +
 			"              commit=$GITHUB_SHA\n" +
 			"              case \"$commit\" in *[!0-9a-f]*) exit 1;; esac; [ \"${#commit}\" -eq 40 ] || exit 1\n" +
 			"              echo \"# race failure inventory (render failed)\"\n" +
@@ -680,9 +687,9 @@ func TestCIWorkflow(t *testing.T) {
 			"          fi\n" +
 			"          ( set -e\n" +
 			"            toolchain=$(go version)\n" +
-			"            case \"$toolchain\" in *[A-Za-z0-9]*) ;; *) exit 1;; esac\n" +
+			"            case \"$toolchain\" in \"go version go\"*) ;; *) exit 1;; esac\n" +
 			"            scanned=$(date -u +%Y-%m-%dT%H:%M:%SZ)\n" +
-			"            case \"$scanned\" in *[A-Za-z0-9]*) ;; *) exit 1;; esac\n" +
+			"            case \"$scanned\" in [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z) ;; *) exit 1;; esac\n" +
 			"            commit=$GITHUB_SHA\n" +
 			"            case \"$commit\" in *[!0-9a-f]*) exit 1;; esac; [ \"${#commit}\" -eq 40 ] || exit 1\n" +
 			"            echo \"# govulncheck inventory\"\n" +
@@ -1020,23 +1027,23 @@ func TestCIWorkflow(t *testing.T) {
 	// only output passes errexit (and test -n / the
 	// non-space case), publishing blank/near-blank
 	// provenance green. Every block must guard both
-	// captures with the case requiring an ASCII
-	// alphanumeric under its
+	// captures with the exact-shape case under its
+	// (ciprov810: junk a/unknown/not-a-date refused)
 	// set -e subshell. Generic like the cisub768 guard: a
 	// new job capturing provenance without the guard
 	// fails here.
 	toolchainGuardCount, dateGuardCount := 0, 0
 	for _, line := range ciLines {
 		trimmed := strings.TrimSpace(line)
-		if trimmed == `case "$toolchain" in *[A-Za-z0-9]*) ;; *) exit 1;; esac` {
+		if trimmed == `case "$toolchain" in "go version go"*) ;; *) exit 1;; esac` {
 			toolchainGuardCount++
 		}
-		if trimmed == `case "$checked" in *[A-Za-z0-9]*) ;; *) exit 1;; esac` || trimmed == `case "$scanned" in *[A-Za-z0-9]*) ;; *) exit 1;; esac` {
+		if trimmed == `case "$checked" in [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z) ;; *) exit 1;; esac` || trimmed == `case "$scanned" in [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z) ;; *) exit 1;; esac` {
 			dateGuardCount++
 		}
 	}
 	if toolchainGuardCount != 6 || dateGuardCount != 6 {
-		t.Errorf("ci.yml has %d toolchain non-blank guards and %d timestamp non-blank guards, want exactly 6 each (one per P0.1 job): an exit-0 empty/whitespace/invisible-only capture renders blank provenance and exits green (P0 ciprov794/ciws796/ciinvis798)", toolchainGuardCount, dateGuardCount)
+		t.Errorf("ci.yml has %d toolchain exact-shape guards and %d timestamp exact-shape guards, want exactly 6 each (one per P0.1 job): an exit-0 junk capture (a/unknown/not-a-date) renders fake provenance and exits green (P0 ciprov810)", toolchainGuardCount, dateGuardCount)
 	}
 
 	// P0 (cicommit804, makecommit803 mirror): the commit

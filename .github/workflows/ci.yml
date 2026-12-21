@@ -317,6 +317,15 @@
 # unchanged. Residual: Makefile mirror blocks carry
 # the same any-alnum class -- named follow-up leg.
 # ci_workflow_test.go guards every block.
+# P0 (ciprov810, cisha807 class): toolchain/timestamp
+# guards required only one ASCII alnum, so a wrapper
+# go/date exiting 0 with a/unknown/not-a-date published
+# fake provenance in the SHA-bound inventory, green.
+# Each block now guards the exact genuine shape
+# (go version go...; YYYY-MM-DDTHH:MM:SSZ) under the
+# same set -e; inventory bytes on success unchanged.
+# Residual: Makefile mirror blocks carry any-alnum.
+# ci_workflow_test.go guards every block.
 name: CI
 
 on:
@@ -354,9 +363,9 @@ jobs:
           fi
           ( set -e
             toolchain=$(go version)
-            case "$toolchain" in *[A-Za-z0-9]*) ;; *) exit 1;; esac
+            case "$toolchain" in "go version go"*) ;; *) exit 1;; esac
             checked=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-            case "$checked" in *[A-Za-z0-9]*) ;; *) exit 1;; esac
+            case "$checked" in [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z) ;; *) exit 1;; esac
             commit=$GITHUB_SHA
             case "$commit" in *[!0-9a-f]*) exit 1;; esac; [ "${#commit}" -eq 40 ] || exit 1
             echo "# gofmt inventory"
@@ -404,9 +413,9 @@ jobs:
           status=$?
           ( set -e
             toolchain=$(go version)
-            case "$toolchain" in *[A-Za-z0-9]*) ;; *) exit 1;; esac
+            case "$toolchain" in "go version go"*) ;; *) exit 1;; esac
             checked=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-            case "$checked" in *[A-Za-z0-9]*) ;; *) exit 1;; esac
+            case "$checked" in [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z) ;; *) exit 1;; esac
             commit=$GITHUB_SHA
             case "$commit" in *[!0-9a-f]*) exit 1;; esac; [ "${#commit}" -eq 40 ] || exit 1
             echo "# go vet inventory"
@@ -454,9 +463,9 @@ jobs:
           status=$?
           ( set -e
             toolchain=$(go version)
-            case "$toolchain" in *[A-Za-z0-9]*) ;; *) exit 1;; esac
+            case "$toolchain" in "go version go"*) ;; *) exit 1;; esac
             checked=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-            case "$checked" in *[A-Za-z0-9]*) ;; *) exit 1;; esac
+            case "$checked" in [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z) ;; *) exit 1;; esac
             commit=$GITHUB_SHA
             case "$commit" in *[!0-9a-f]*) exit 1;; esac; [ "${#commit}" -eq 40 ] || exit 1
             echo "# go build inventory"
@@ -509,9 +518,9 @@ jobs:
           if [ ! -s test-inventory.md ]; then
             ( set -e
               toolchain=$(go version)
-              case "$toolchain" in *[A-Za-z0-9]*) ;; *) exit 1;; esac
+              case "$toolchain" in "go version go"*) ;; *) exit 1;; esac
               checked=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-              case "$checked" in *[A-Za-z0-9]*) ;; *) exit 1;; esac
+              case "$checked" in [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z) ;; *) exit 1;; esac
               commit=$GITHUB_SHA
               case "$commit" in *[!0-9a-f]*) exit 1;; esac; [ "${#commit}" -eq 40 ] || exit 1
               echo "# test failure inventory (render failed)"
@@ -573,9 +582,9 @@ jobs:
           if [ ! -s race-inventory.md ]; then
             ( set -e
               toolchain=$(go version)
-              case "$toolchain" in *[A-Za-z0-9]*) ;; *) exit 1;; esac
+              case "$toolchain" in "go version go"*) ;; *) exit 1;; esac
               checked=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-              case "$checked" in *[A-Za-z0-9]*) ;; *) exit 1;; esac
+              case "$checked" in [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z) ;; *) exit 1;; esac
               commit=$GITHUB_SHA
               case "$commit" in *[!0-9a-f]*) exit 1;; esac; [ "${#commit}" -eq 40 ] || exit 1
               echo "# race failure inventory (render failed)"
@@ -637,9 +646,9 @@ jobs:
           fi
           ( set -e
             toolchain=$(go version)
-            case "$toolchain" in *[A-Za-z0-9]*) ;; *) exit 1;; esac
+            case "$toolchain" in "go version go"*) ;; *) exit 1;; esac
             scanned=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-            case "$scanned" in *[A-Za-z0-9]*) ;; *) exit 1;; esac
+            case "$scanned" in [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z) ;; *) exit 1;; esac
             commit=$GITHUB_SHA
             case "$commit" in *[!0-9a-f]*) exit 1;; esac; [ "${#commit}" -eq 40 ] || exit 1
             echo "# govulncheck inventory"
