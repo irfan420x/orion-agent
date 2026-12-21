@@ -261,3 +261,64 @@ func TestRenderIsDeterministicAndSHABound(t *testing.T) {
 		t.Error("render not deterministic")
 	}
 }
+
+// invattr719: "[no test files]" / "[build failed]" /
+// "[setup failed]" are package-level go-tool lines (Test
+// empty in a real stream). noteOutput classified a package
+// from ANY output containing them, so a passing test that
+// prints "[build failed]" (quoted log text, a test of
+// build-failure handling) turned its package build-fail and
+// the SHA-bound inventory red on a green suite — CI/make
+// exit with the inventory status on green, a false red
+// naming a build failure that never happened. Only
+// package-level output may classify a package, and a real
+// build-fail must win over no-tests in either order.
+func TestPackageOutcomeFromPackageLevelOutputOnly(t *testing.T) {
+	hdr := Header{SHA: "988d7d3267964a087619548a7f9d2043642390ea", Compiler: "go1.27.4", Platform: "linux/amd64"}
+	outcome := func(inv Inventory, pkg string) string {
+		for _, p := range inv.Packages {
+			if p.Name == pkg {
+				return p.Outcome
+			}
+		}
+		return ""
+	}
+	// Passing tests printing the markers: package stays pass,
+	// inventory stays green.
+	spoof := "{\"Action\":\"run\",\"Package\":\"example.com/a\",\"Test\":\"TestAlpha\"}\n" +
+		"{\"Action\":\"output\",\"Package\":\"example.com/a\",\"Test\":\"TestAlpha\",\"Output\":\"FAIL\\texample.com/x\\t[build failed]\\n\"}\n" +
+		"{\"Action\":\"output\",\"Package\":\"example.com/a\",\"Test\":\"TestAlpha\",\"Output\":\"FAIL\\texample.com/y\\t[setup failed]\\n\"}\n" +
+		"{\"Action\":\"output\",\"Package\":\"example.com/a\",\"Test\":\"TestAlpha\",\"Output\":\"?   \\texample.com/z\\t[no test files]\\n\"}\n" +
+		"{\"Action\":\"pass\",\"Package\":\"example.com/a\",\"Test\":\"TestAlpha\",\"Elapsed\":0.01}\n" +
+		"{\"Action\":\"pass\",\"Package\":\"example.com/a\",\"Elapsed\":0.02}\n"
+	inv, err := Parse(strings.NewReader(spoof), hdr)
+	if err != nil {
+		t.Fatalf("spoof stream: Parse: %v", err)
+	}
+	if got := outcome(inv, "example.com/a"); got != "pass" {
+		t.Errorf("spoof stream: package outcome = %q, want pass (test output must not classify its package)", got)
+	}
+	if inv.HasFailures() {
+		t.Error("spoof stream: HasFailures = true, want false (green suite, markers only in test output)")
+	}
+	// Package-level markers still classify, and build-fail
+	// wins over no-tests in either order.
+	for name, stream := range map[string]string{
+		"no-tests after build-fail": "{\"Action\":\"build-fail\",\"Package\":\"example.com/c\"}\n" +
+			"{\"Action\":\"output\",\"Package\":\"example.com/c\",\"Output\":\"?   \\texample.com/c\\t[no test files]\\n\"}\n" +
+			"{\"Action\":\"skip\",\"Package\":\"example.com/c\",\"Elapsed\":0}\n",
+		"build-failed after no-tests": "{\"Action\":\"output\",\"Package\":\"example.com/c\",\"Output\":\"?   \\texample.com/c\\t[no test files]\\n\"}\n" +
+			"{\"Action\":\"output\",\"Package\":\"example.com/c\",\"Output\":\"FAIL\\texample.com/c\\t[build failed]\\n\"}\n" +
+			"{\"Action\":\"fail\",\"Package\":\"example.com/c\",\"Elapsed\":0}\n",
+		"setup failed": "{\"Action\":\"output\",\"Package\":\"example.com/c\",\"Output\":\"FAIL\\texample.com/c\\t[setup failed]\\n\"}\n" +
+			"{\"Action\":\"fail\",\"Package\":\"example.com/c\",\"Elapsed\":0}\n",
+	} {
+		inv, err := Parse(strings.NewReader(stream), hdr)
+		if err != nil {
+			t.Fatalf("%s: Parse: %v", name, err)
+		}
+		if got := outcome(inv, "example.com/c"); got != "build-fail" {
+			t.Errorf("%s: package outcome = %q, want build-fail", name, got)
+		}
+	}
+}

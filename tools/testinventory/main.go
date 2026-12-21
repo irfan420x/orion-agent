@@ -246,15 +246,24 @@ func (inv *Inventory) noteOutput(ev event, outcomes map[string]string, firstOutp
 			inv.ShuffleSeeds = append(inv.ShuffleSeeds, fields[1])
 		}
 	}
-	if ev.Package == "" {
+	// Package classification comes from package-level output
+	// only (invattr719): "[no test files]" / "[build failed]"
+	// / "[setup failed]" are go-tool lines with Test empty.
+	// Test-attributed output is arbitrary printing — a passing
+	// test quoting "[build failed]" must not turn its package
+	// build-fail and the inventory red on a green suite.
+	if ev.Package == "" || ev.Test != "" {
 		return
 	}
 	switch {
-	case strings.Contains(out, "[no test files]"):
-		outcomes[ev.Package] = "no-tests"
 	case strings.Contains(out, "[build failed]"), strings.Contains(out, "[setup failed]"):
-		if outcomes[ev.Package] != "no-tests" {
-			outcomes[ev.Package] = "build-fail"
+		// Build-fail is sticky and wins over no-tests in
+		// either order: a package that failed to build is
+		// never reclassified as merely having no tests.
+		outcomes[ev.Package] = "build-fail"
+	case strings.Contains(out, "[no test files]"):
+		if outcomes[ev.Package] == "" {
+			outcomes[ev.Package] = "no-tests"
 		}
 	}
 }
