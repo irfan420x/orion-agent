@@ -160,6 +160,58 @@ func TestEmptyInventoryIsNeverGreen(t *testing.T) {
 	}
 }
 
+// invskip713: invempty711 closed zero executed tests, but skips
+// counted as executed, so an all-skip stream (zero passes,
+// packages terminal-pass) still read green. RELEASE.md P0.1:
+// never count skipped checks as passed. A package-level failure
+// with no failed test (panic/timeout) must also be named.
+func TestAllSkipInventoryIsNeverGreen(t *testing.T) {
+	hdr := Header{SHA: "7e1e11f6a5adc0dcbc74a5fc7c01d9784eb2e9e3", Compiler: "go1.27.4", Platform: "linux/amd64"}
+	allSkip := "{\"Action\":\"skip\",\"Package\":\"example.com/a\",\"Test\":\"TestAlpha\",\"Elapsed\":0}\n" +
+		"{\"Action\":\"skip\",\"Package\":\"example.com/a\",\"Test\":\"TestBeta/sub\",\"Elapsed\":0}\n" +
+		"{\"Action\":\"pass\",\"Package\":\"example.com/a\",\"Elapsed\":0.01}\n"
+	inv, err := Parse(strings.NewReader(allSkip), hdr)
+	if err != nil {
+		t.Fatalf("all-skip: Parse: %v", err)
+	}
+	if !inv.HasFailures() {
+		t.Error("all-skip: HasFailures = false, want true (zero passed tests is not evidence)")
+	}
+	if out := inv.Render(); !strings.Contains(out, "NO PASSES") {
+		t.Errorf("all-skip: render does not name the zero-pass stream:\n%s", out)
+	}
+	// One real pass among skips stays green and unflagged.
+	mixed := "{\"Action\":\"skip\",\"Package\":\"example.com/a\",\"Test\":\"TestAlpha\",\"Elapsed\":0}\n" +
+		"{\"Action\":\"pass\",\"Package\":\"example.com/a\",\"Test\":\"TestBeta\",\"Elapsed\":0.01}\n" +
+		"{\"Action\":\"pass\",\"Package\":\"example.com/a\",\"Elapsed\":0.02}\n"
+	minv, err := Parse(strings.NewReader(mixed), hdr)
+	if err != nil {
+		t.Fatalf("mixed: Parse: %v", err)
+	}
+	if minv.HasFailures() {
+		t.Error("mixed pass+skip: HasFailures = true, want false")
+	}
+	if out := minv.Render(); strings.Contains(out, "NO PASSES") {
+		t.Errorf("mixed pass+skip: render flags a passing stream:\n%s", out)
+	}
+	// Package fail with no failed test (panic/timeout shape):
+	// counted already, must be named for classification.
+	panicStream := "{\"Action\":\"pass\",\"Package\":\"example.com/a\",\"Test\":\"TestAlpha\",\"Elapsed\":0.01}\n" +
+		"{\"Action\":\"pass\",\"Package\":\"example.com/a\",\"Elapsed\":0.02}\n" +
+		"{\"Action\":\"output\",\"Package\":\"example.com/p\",\"Output\":\"panic: boom\\n\"}\n" +
+		"{\"Action\":\"fail\",\"Package\":\"example.com/p\",\"Elapsed\":0.03}\n"
+	pinv, err := Parse(strings.NewReader(panicStream), hdr)
+	if err != nil {
+		t.Fatalf("panic stream: Parse: %v", err)
+	}
+	if !pinv.HasFailures() {
+		t.Error("panic stream: HasFailures = false, want true")
+	}
+	if out := pinv.Render(); !strings.Contains(out, "Packages: fail (1)") || !strings.Contains(out, "example.com/p") {
+		t.Errorf("panic stream: render does not name the fail-outcome package:\n%s", out)
+	}
+}
+
 func TestParseRequiresSHABinding(t *testing.T) {
 	if _, err := Parse(strings.NewReader(fixture), Header{}); err == nil {
 		t.Error("Parse without SHA succeeded; counts must be SHA-bound only")

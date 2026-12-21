@@ -13,8 +13,9 @@
 //	testinventory -sha <full-sha> events.json
 //
 // Exit status is 1 when the inventory contains any test failure,
-// build failure or zero executed tests (empty/incomplete stream,
-// invempty711), 0 otherwise, 2 on usage/input errors. The inventory
+// build failure, zero executed tests (empty/incomplete stream,
+// invempty711) or zero passed tests (all-skip stream,
+// invskip713), 0 otherwise, 2 on usage/input errors. The inventory
 // is always printed before exiting so CI can publish it either way.
 package main
 
@@ -78,14 +79,23 @@ func (inv Inventory) ExecutedTests() int {
 		inv.SubPass + inv.SubFail + inv.SubSkip
 }
 
+// PassedTests counts pass terminal events (top-level and
+// subtests).
+func (inv Inventory) PassedTests() int {
+	return inv.TopPass + inv.SubPass
+}
+
 // HasFailures reports whether any test or build failed. An
 // inventory with zero executed tests — empty, noise-only or
 // all-no-tests stream — also fails (invempty711): it is no
 // evidence of health, and counting it green would publish a
 // SHA-bound pass for a run that may never have happened
 // (RELEASE.md P0.1, never count skipped checks as passed).
+// Zero passed tests fails for the same reason (invskip713):
+// skips counted as executed, so an all-skip stream with
+// terminal-pass packages read green while verifying nothing.
 func (inv Inventory) HasFailures() bool {
-	if inv.ExecutedTests() == 0 {
+	if inv.PassedTests() == 0 {
 		return true
 	}
 	if len(inv.Failures) > 0 || inv.DataRaces > 0 {
@@ -285,6 +295,8 @@ func (inv Inventory) Render() string {
 		counts["pass"], counts["fail"], counts["build-fail"], counts["no-tests"], counts["skip"], counts["unknown"], len(inv.Packages))
 	if inv.ExecutedTests() == 0 {
 		fmt.Fprintf(&b, "\nINCOMPLETE: zero executed tests in this stream — not evidence of a passing suite (invempty711).\n")
+	} else if inv.PassedTests() == 0 {
+		fmt.Fprintf(&b, "\nNO PASSES: zero passed tests in this stream — skipped checks are not passed checks (invskip713).\n")
 	}
 	if len(inv.Failures) > 0 {
 		fmt.Fprintf(&b, "\n## Failures (%d)\n\n", len(inv.Failures))
@@ -292,7 +304,7 @@ func (inv Inventory) Render() string {
 			fmt.Fprintf(&b, "- `%s` `%s` — %s\n", f.Package, f.Test, f.Signature)
 		}
 	}
-	for _, outcome := range []string{"build-fail", "no-tests", "skip", "unknown"} {
+	for _, outcome := range []string{"fail", "build-fail", "no-tests", "skip", "unknown"} {
 		var names []string
 		for _, p := range inv.Packages {
 			if p.Outcome == outcome {
