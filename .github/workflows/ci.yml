@@ -260,6 +260,20 @@
 # exit semantics otherwise unchanged. Residual: Makefile
 # mirror writes carry the same class — named follow-up leg.
 # ci_workflow_test.go guards every removal.
+# P0 (ciparperm788, makeparperm785/cilink779 residual):
+# cilink779 removes planted output symlinks, but no gate
+# step bound the workspace cwd mode. In a world-writable
+# non-sticky workspace anyone can rename-replace
+# format.log, *-events.json or *-inventory.md between the
+# rm/redirect and the -s/cat/summary-append/upload read,
+# forging clean SHA-bound evidence green. Each gate step
+# first refuses that cwd (other-write without sticky in
+# `ls -ld .`, fail-closed when unreadable); test/race
+# re-check after the suite before rendering, mirroring
+# the cilink779 second rm, since repo code executes in
+# between. Sticky 1777 and 0775/0755 are unchanged. Gate
+# commands, statuses, names and exit semantics otherwise
+# unchanged. ci_workflow_test.go guards every guard.
 name: CI
 
 on:
@@ -284,6 +298,7 @@ jobs:
       - name: gofmt
         run: |
           set +e
+          perm=$(ls -ld . 2>/dev/null | awk '{print $1}'); case "$perm" in ''|????????w[!t]*) echo "harness: FAIL — gate cwd is world-writable and non-sticky (mode '$perm'); anyone can replace gate log/inventory evidence by name; chmod 0755 or 1777 the workspace dir (ciparperm788)"; exit 1;; esac
           rm -f format.log format-inventory.md
           gofmt -l . > format.log 2>&1
           gofmt_status=$?
@@ -336,6 +351,7 @@ jobs:
       - name: go vet
         run: |
           set +e
+          perm=$(ls -ld . 2>/dev/null | awk '{print $1}'); case "$perm" in ''|????????w[!t]*) echo "harness: FAIL — gate cwd is world-writable and non-sticky (mode '$perm'); anyone can replace gate log/inventory evidence by name; chmod 0755 or 1777 the workspace dir (ciparperm788)"; exit 1;; esac
           rm -f vet.log vet-inventory.md
           go vet ./... > vet.log 2>&1
           status=$?
@@ -381,6 +397,7 @@ jobs:
       - name: go build
         run: |
           set +e
+          perm=$(ls -ld . 2>/dev/null | awk '{print $1}'); case "$perm" in ''|????????w[!t]*) echo "harness: FAIL — gate cwd is world-writable and non-sticky (mode '$perm'); anyone can replace gate log/inventory evidence by name; chmod 0755 or 1777 the workspace dir (ciparperm788)"; exit 1;; esac
           rm -f build.log build-inventory.md
           go build ./... > build.log 2>&1
           status=$?
@@ -426,9 +443,11 @@ jobs:
       - name: go test
         run: |
           set +e
+          perm=$(ls -ld . 2>/dev/null | awk '{print $1}'); case "$perm" in ''|????????w[!t]*) echo "harness: FAIL — gate cwd is world-writable and non-sticky (mode '$perm'); anyone can replace gate log/inventory evidence by name; chmod 0755 or 1777 the workspace dir (ciparperm788)"; exit 1;; esac
           rm -f test-events.json test-inventory.md test-inventory.err
           go test -timeout 20m -shuffle=on -count=1 -json ./... > test-events.json
           status=$?
+          perm=$(ls -ld . 2>/dev/null | awk '{print $1}'); case "$perm" in ''|????????w[!t]*) echo "harness: FAIL — gate cwd is world-writable and non-sticky (mode '$perm'); anyone can replace gate log/inventory evidence by name; chmod 0755 or 1777 the workspace dir (ciparperm788)"; exit 1;; esac
           rm -f test-inventory.md test-inventory.err
           go run ./tools/testinventory -sha "$GITHUB_SHA" test-events.json > test-inventory.md 2> test-inventory.err
           inv_status=$?
@@ -484,9 +503,11 @@ jobs:
       - name: go test -race
         run: |
           set +e
+          perm=$(ls -ld . 2>/dev/null | awk '{print $1}'); case "$perm" in ''|????????w[!t]*) echo "harness: FAIL — gate cwd is world-writable and non-sticky (mode '$perm'); anyone can replace gate log/inventory evidence by name; chmod 0755 or 1777 the workspace dir (ciparperm788)"; exit 1;; esac
           rm -f race-events.json race-inventory.md race-inventory.err
           go test -race -count=1 -timeout 75m -json ./... > race-events.json
           status=$?
+          perm=$(ls -ld . 2>/dev/null | awk '{print $1}'); case "$perm" in ''|????????w[!t]*) echo "harness: FAIL — gate cwd is world-writable and non-sticky (mode '$perm'); anyone can replace gate log/inventory evidence by name; chmod 0755 or 1777 the workspace dir (ciparperm788)"; exit 1;; esac
           rm -f race-inventory.md race-inventory.err
           go run ./tools/testinventory -sha "$GITHUB_SHA" race-events.json > race-inventory.md 2> race-inventory.err
           inv_status=$?
@@ -540,6 +561,7 @@ jobs:
       - name: govulncheck
         run: |
           set +e
+          perm=$(ls -ld . 2>/dev/null | awk '{print $1}'); case "$perm" in ''|????????w[!t]*) echo "harness: FAIL — gate cwd is world-writable and non-sticky (mode '$perm'); anyone can replace gate log/inventory evidence by name; chmod 0755 or 1777 the workspace dir (ciparperm788)"; exit 1;; esac
           rm -f vuln-install.log vuln-scan.log vuln-inventory.md
           go install golang.org/x/vuln/cmd/govulncheck@v1.11.0 > vuln-install.log 2>&1
           install_status=$?

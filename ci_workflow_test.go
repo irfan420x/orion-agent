@@ -289,6 +289,25 @@
 // Gate commands, statuses, names, uploads and exit
 // semantics otherwise unchanged. Residual: Makefile
 // mirror writes carry the same class — named follow-up.
+//
+// P0 (ciparperm788, makeparperm785/cilink779 residual):
+// cilink779 removes planted output symlinks in all six
+// gate steps and makeparperm785 refuses a world-writable
+// non-sticky cwd in every Makefile gate recipe, but no
+// ci.yml gate step bound the workspace cwd mode. In a
+// world-writable non-sticky workspace (shared/self-hosted
+// runner, or repo code under test chmod-ing the cwd
+// during the suite) anyone can rename-replace format.log,
+// *-events.json or *-inventory.md between the rm/redirect
+// and the -s/cat/summary-append/upload read, forging
+// clean SHA-bound evidence green — the class
+// invparperm784/makeparperm785/depparperm787 closed on
+// the other surfaces. Each gate step now refuses that cwd
+// up front (fail-closed when unreadable); test/race
+// re-check after the suite before rendering, mirroring
+// the cilink779 second rm. Sticky 1777 and 0775/0755 are
+// unchanged. The contiguous blocks pin adjacency and a
+// generic count pin requires exactly eight guards.
 package orion_test
 
 import (
@@ -332,6 +351,7 @@ func TestCIWorkflow(t *testing.T) {
 			"      - name: gofmt\n" +
 			"        run: |\n" +
 			"          set +e\n" +
+			"          perm=$(ls -ld . 2>/dev/null | awk '{print $1}'); case \"$perm\" in ''|????????w[!t]*) echo \"harness: FAIL — gate cwd is world-writable and non-sticky (mode '$perm'); anyone can replace gate log/inventory evidence by name; chmod 0755 or 1777 the workspace dir (ciparperm788)\"; exit 1;; esac\n" +
 			"          rm -f format.log format-inventory.md\n" +
 			"          gofmt -l . > format.log 2>&1\n" +
 			"          gofmt_status=$?\n" +
@@ -374,9 +394,11 @@ func TestCIWorkflow(t *testing.T) {
 		{"      - name: go test\n" +
 			"        run: |\n" +
 			"          set +e\n" +
+			"          perm=$(ls -ld . 2>/dev/null | awk '{print $1}'); case \"$perm\" in ''|????????w[!t]*) echo \"harness: FAIL — gate cwd is world-writable and non-sticky (mode '$perm'); anyone can replace gate log/inventory evidence by name; chmod 0755 or 1777 the workspace dir (ciparperm788)\"; exit 1;; esac\n" +
 			"          rm -f test-events.json test-inventory.md test-inventory.err\n" +
 			"          go test -timeout 20m -shuffle=on -count=1 -json ./... > test-events.json\n" +
 			"          status=$?\n" +
+			"          perm=$(ls -ld . 2>/dev/null | awk '{print $1}'); case \"$perm\" in ''|????????w[!t]*) echo \"harness: FAIL — gate cwd is world-writable and non-sticky (mode '$perm'); anyone can replace gate log/inventory evidence by name; chmod 0755 or 1777 the workspace dir (ciparperm788)\"; exit 1;; esac\n" +
 			"          rm -f test-inventory.md test-inventory.err\n" +
 			"          go run ./tools/testinventory -sha \"$GITHUB_SHA\" test-events.json > test-inventory.md 2> test-inventory.err\n" +
 			"          inv_status=$?\n" +
@@ -432,6 +454,7 @@ func TestCIWorkflow(t *testing.T) {
 			"      - name: go vet\n" +
 			"        run: |\n" +
 			"          set +e\n" +
+			"          perm=$(ls -ld . 2>/dev/null | awk '{print $1}'); case \"$perm\" in ''|????????w[!t]*) echo \"harness: FAIL — gate cwd is world-writable and non-sticky (mode '$perm'); anyone can replace gate log/inventory evidence by name; chmod 0755 or 1777 the workspace dir (ciparperm788)\"; exit 1;; esac\n" +
 			"          rm -f vet.log vet-inventory.md\n" +
 			"          go vet ./... > vet.log 2>&1\n" +
 			"          status=$?\n" +
@@ -478,6 +501,7 @@ func TestCIWorkflow(t *testing.T) {
 			"      - name: go build\n" +
 			"        run: |\n" +
 			"          set +e\n" +
+			"          perm=$(ls -ld . 2>/dev/null | awk '{print $1}'); case \"$perm\" in ''|????????w[!t]*) echo \"harness: FAIL — gate cwd is world-writable and non-sticky (mode '$perm'); anyone can replace gate log/inventory evidence by name; chmod 0755 or 1777 the workspace dir (ciparperm788)\"; exit 1;; esac\n" +
 			"          rm -f build.log build-inventory.md\n" +
 			"          go build ./... > build.log 2>&1\n" +
 			"          status=$?\n" +
@@ -526,9 +550,11 @@ func TestCIWorkflow(t *testing.T) {
 			"      - name: go test -race\n" +
 			"        run: |\n" +
 			"          set +e\n" +
+			"          perm=$(ls -ld . 2>/dev/null | awk '{print $1}'); case \"$perm\" in ''|????????w[!t]*) echo \"harness: FAIL — gate cwd is world-writable and non-sticky (mode '$perm'); anyone can replace gate log/inventory evidence by name; chmod 0755 or 1777 the workspace dir (ciparperm788)\"; exit 1;; esac\n" +
 			"          rm -f race-events.json race-inventory.md race-inventory.err\n" +
 			"          go test -race -count=1 -timeout 75m -json ./... > race-events.json\n" +
 			"          status=$?\n" +
+			"          perm=$(ls -ld . 2>/dev/null | awk '{print $1}'); case \"$perm\" in ''|????????w[!t]*) echo \"harness: FAIL — gate cwd is world-writable and non-sticky (mode '$perm'); anyone can replace gate log/inventory evidence by name; chmod 0755 or 1777 the workspace dir (ciparperm788)\"; exit 1;; esac\n" +
 			"          rm -f race-inventory.md race-inventory.err\n" +
 			"          go run ./tools/testinventory -sha \"$GITHUB_SHA\" race-events.json > race-inventory.md 2> race-inventory.err\n" +
 			"          inv_status=$?\n" +
@@ -583,6 +609,7 @@ func TestCIWorkflow(t *testing.T) {
 			"      - name: govulncheck\n" +
 			"        run: |\n" +
 			"          set +e\n" +
+			"          perm=$(ls -ld . 2>/dev/null | awk '{print $1}'); case \"$perm\" in ''|????????w[!t]*) echo \"harness: FAIL — gate cwd is world-writable and non-sticky (mode '$perm'); anyone can replace gate log/inventory evidence by name; chmod 0755 or 1777 the workspace dir (ciparperm788)\"; exit 1;; esac\n" +
 			"          rm -f vuln-install.log vuln-scan.log vuln-inventory.md\n" +
 			"          go install golang.org/x/vuln/cmd/govulncheck@v1.11.0 > vuln-install.log 2>&1\n" +
 			"          install_status=$?\n" +
@@ -705,6 +732,15 @@ func TestCIWorkflow(t *testing.T) {
 	}
 	if runsOnCount != 6 {
 		t.Errorf("ci.yml has %d runs-on lines, want exactly 6 (one per P0.1 job) (P0 cirunpin720)", runsOnCount)
+	}
+
+	// P0 (ciparperm788): exactly eight gate-cwd mode guards
+	// — one up front in each of the six gate steps, plus the
+	// post-suite re-check in test/race. Generic like the
+	// cirunpin720 guard: dropping or weakening any guard
+	// breaks the count even if a block is edited to match.
+	if n := strings.Count(text, "          perm=$(ls -ld . 2>/dev/null | awk '{print $1}'); case \"$perm\" in ''|????????w[!t]*) echo \"harness: FAIL — gate cwd is world-writable and non-sticky (mode '$perm'); anyone can replace gate log/inventory evidence by name; chmod 0755 or 1777 the workspace dir (ciparperm788)\"; exit 1;; esac\n"); n != 8 {
+		t.Errorf("ci.yml has %d gate-cwd world-writable guards, want exactly 8 (six gate steps + test/race post-suite re-check) (P0 ciparperm788)", n)
 	}
 
 	// P0 (cicred727): checkout must not persist the workflow
