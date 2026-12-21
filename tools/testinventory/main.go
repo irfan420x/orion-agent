@@ -124,7 +124,13 @@
 // "example.com/a!b" and Test "Test-Ghost!" counting green,
 // but no real stream emits them — Package is an import path
 // (element charset/shape) and the top-level Test segment is
-// a Go identifier.
+// a Go identifier. Type/value corruption in the allowed
+// Time/Elapsed/OutputType keys is refused too (invtype837):
+// the event struct had no fields for them, so Unmarshal
+// dropped "Time":12345, "Elapsed":"soon" and
+// "OutputType":{"x":1} unchecked into a green inventory —
+// typed fields plus Elapsed >= 0 and the producer
+// OutputType vocabulary close it.
 package main
 
 import (
@@ -139,6 +145,7 @@ import (
 	"sort"
 	"strings"
 	"syscall"
+	"time"
 	"unicode"
 )
 
@@ -223,10 +230,24 @@ func (inv Inventory) HasFailures() bool {
 }
 
 type event struct {
-	Action  string
-	Package string
-	Test    string
-	Output  string
+	// Time, Elapsed and OutputType are typed exactly as
+	// cmd/internal/test2json emits them (invtype837):
+	// *time.Time (RFC3339 string), *float64 seconds and
+	// string. Without fields here Unmarshal silently
+	// dropped all three whatever their type or value, so
+	// "Time":12345 / "Elapsed":"soon" /
+	// "OutputType":{"x":1} rendered green beside real
+	// passes — the invfield771 unknown-key shape one
+	// layer down (known key, unchecked value). Pointers
+	// keep absent distinct from zero, as the producer's
+	// omitempty does.
+	Time       *time.Time
+	Action     string
+	Package    string
+	Test       string
+	Elapsed    *float64
+	Output     string
+	OutputType string
 	// ImportPath attributes build-output/build-fail events
 	// (invbuild740): cmd/go's jsonBuildEvent has no Package
 	// field, so real build failures arrive Package-empty with
@@ -331,6 +352,21 @@ func Parse(r io.Reader, hdr Header) (Inventory, error) {
 		var ev event
 		if err := json.Unmarshal([]byte(line), &ev); err != nil {
 			return Inventory{}, fmt.Errorf("testinventory: bad event line: %w", err)
+		}
+		if ev.Elapsed != nil && *ev.Elapsed < 0 {
+			// Negative elapsed is value corruption no
+			// producer emits (invtype837): Elapsed is
+			// seconds a test/package took, >= 0. The
+			// typed field alone admits -99 into a green
+			// inventory.
+			return Inventory{}, fmt.Errorf("testinventory: negative Elapsed %v for package %q (stream is unclassifiable)", *ev.Elapsed, ev.Package)
+		}
+		switch ev.OutputType {
+		case "", "frame", "error", "error-continue":
+			// The fixed cmd/test2json OutputType
+			// vocabulary (invtype837).
+		default:
+			return Inventory{}, fmt.Errorf("testinventory: unknown OutputType %q for package %q (stream is unclassifiable)", ev.OutputType, ev.Package)
 		}
 		switch ev.Action {
 		case "start", "run", "pause", "cont", "pass", "bench",

@@ -1804,3 +1804,57 @@ func TestPunctuationBearingPackageOrTestNameIsNotEvidence(t *testing.T) {
 		t.Errorf("real shapes stream: passed/subpass/HasFailures = %d/%d/%v, want 2/1/false", inv.PassedTests(), inv.SubPass, inv.HasFailures())
 	}
 }
+
+// invtype837: r836 named residual — eventKeys allows Time,
+// Elapsed and OutputType, but the event struct had no fields
+// for them, so json.Unmarshal dropped them unchecked: a
+// stream with "Time":12345, "Elapsed":"not-a-number" and
+// "OutputType":{"x":1} beside real passes rendered a
+// SHA-bound green inventory, exit 0 (probe-verified on main
+// bdb8d6fb). Real producers emit Time as an RFC3339 string
+// (*time.Time), Elapsed as float64 seconds >= 0 and
+// OutputType in {"", "frame", "error", "error-continue"}
+// (cmd/internal/test2json, cmd/test2json doc) — type/value
+// corruption in any of the three is corrupt/mixed capture,
+// refused like the invfield771 unknown key one layer out.
+func TestCorruptTimeElapsedOutputTypeAreRefused(t *testing.T) {
+	hdr := Header{SHA: "bdb8d6fb75307d64fcd20122731e7e61ca61df1f", Compiler: "go1.27.4", Platform: "linux/amd64"}
+	good := "{\"Action\":\"pass\",\"Package\":\"example.com/a\",\"Test\":\"TestAlpha\",\"Elapsed\":0.01}\n" +
+		"{\"Action\":\"pass\",\"Package\":\"example.com/a\",\"Elapsed\":0.02}\n"
+	for name, bad := range map[string]string{
+		"numeric Time":            "{\"Time\":12345,\"Action\":\"run\",\"Package\":\"example.com/a\",\"Test\":\"TestAlpha\"}\n",
+		"non-RFC3339 Time":        "{\"Time\":\"not-a-time\",\"Action\":\"pass\",\"Package\":\"example.com/a\",\"Test\":\"TestAlpha\",\"Elapsed\":0.01}\n",
+		"object Time":             "{\"Time\":{\"x\":1},\"Action\":\"pass\",\"Package\":\"example.com/a\",\"Test\":\"TestAlpha\",\"Elapsed\":0.01}\n",
+		"string Elapsed":          "{\"Action\":\"pass\",\"Package\":\"example.com/a\",\"Test\":\"TestAlpha\",\"Elapsed\":\"soon\"}\n",
+		"object Elapsed":          "{\"Action\":\"pass\",\"Package\":\"example.com/a\",\"Elapsed\":{\"x\":1}}\n",
+		"negative Elapsed":        "{\"Action\":\"pass\",\"Package\":\"example.com/a\",\"Test\":\"TestAlpha\",\"Elapsed\":-99}\n",
+		"numeric OutputType":      "{\"Action\":\"output\",\"Package\":\"example.com/a\",\"Test\":\"TestAlpha\",\"Output\":\"ok\\n\",\"OutputType\":42}\n",
+		"object OutputType":       "{\"Action\":\"output\",\"Package\":\"example.com/a\",\"Test\":\"TestAlpha\",\"Output\":\"ok\\n\",\"OutputType\":{\"x\":1}}\n",
+		"unknown OutputType":      "{\"Action\":\"output\",\"Package\":\"example.com/a\",\"Test\":\"TestAlpha\",\"Output\":\"ok\\n\",\"OutputType\":\"banana\"}\n",
+		"case-variant OutputType": "{\"Action\":\"output\",\"Package\":\"example.com/a\",\"Test\":\"TestAlpha\",\"Output\":\"ok\\n\",\"OutputType\":\"Error\"}\n",
+	} {
+		if _, err := Parse(strings.NewReader(good+bad), hdr); err == nil {
+			t.Errorf("%s beside real pass: Parse error = nil, want refusal (corrupt field must not drop into a green inventory)", name)
+		}
+		if _, err := Parse(strings.NewReader(bad), hdr); err == nil {
+			t.Errorf("%s only: Parse error = nil, want refusal", name)
+		}
+	}
+	// Controls: producer-exact shapes still classify — RFC3339
+	// Time with fraction and offset, zero Elapsed, every
+	// OutputType vocabulary value.
+	real := "{\"Time\":\"2026-12-22T06:29:54.123+08:00\",\"Action\":\"run\",\"Package\":\"example.com/a\",\"Test\":\"TestAlpha\"}\n" +
+		"{\"Time\":\"2026-12-22T06:29:54Z\",\"Action\":\"output\",\"Package\":\"example.com/a\",\"Test\":\"TestAlpha\",\"Output\":\"=== RUN TestAlpha\\n\",\"OutputType\":\"frame\"}\n" +
+		"{\"Action\":\"output\",\"Package\":\"example.com/a\",\"Test\":\"TestAlpha\",\"Output\":\"note\\n\",\"OutputType\":\"error\"}\n" +
+		"{\"Action\":\"output\",\"Package\":\"example.com/a\",\"Test\":\"TestAlpha\",\"Output\":\"more\\n\",\"OutputType\":\"error-continue\"}\n" +
+		"{\"Action\":\"output\",\"Package\":\"example.com/a\",\"Test\":\"TestAlpha\",\"Output\":\"plain\\n\"}\n" +
+		"{\"Action\":\"pass\",\"Package\":\"example.com/a\",\"Test\":\"TestAlpha\",\"Elapsed\":0}\n" +
+		"{\"Action\":\"pass\",\"Package\":\"example.com/a\",\"Elapsed\":0.02}\n"
+	inv, err := Parse(strings.NewReader(real), hdr)
+	if err != nil {
+		t.Fatalf("real-shape stream: Parse: %v", err)
+	}
+	if inv.PassedTests() != 1 || inv.HasFailures() {
+		t.Errorf("real-shape stream: passed=%d HasFailures=%v, want 1/false", inv.PassedTests(), inv.HasFailures())
+	}
+}
