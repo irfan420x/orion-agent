@@ -373,8 +373,16 @@ fi
 # ran it at install time, so a stale/mixed daemon pair (fake
 # version/commit/date) installed green — and the daemon is
 # the long-running poller. The binding is one function run
-# for both binaries (prog=orion / oriond). Residual:
-# orion-seccomp has no version command, so it stays unbound.
+# for both binaries (prog=orion / oriond).
+# P0 (secver831, instdsan829 residual): orion-seccomp had no
+# version command, so it stayed unbound — built with the same
+# LDFLAGS and installed next to the pair, yet never run at
+# install time, so a stale/mismatched helper (the binary that
+# confines code_exec/MCP and opted-in shell_exec) installed
+# green. The launcher now answers the exact single argument
+# `version` with `orion-seccomp <version.String()>`, and the
+# same binding runs for it; its install is required above, so
+# the binary is always present to bind.
 check_version_sanity() {
 	# $1 = binary path, $2 = expected program field
 	local bin="$1" prog="$2" out status got_prog rest got
@@ -408,6 +416,7 @@ check_version_sanity "$BIN_DIR/orion" orion
 if [ "$HAS_ORIOND" -eq 1 ]; then
 	check_version_sanity "$BIN_DIR/oriond" oriond
 fi
+check_version_sanity "$BIN_DIR/orion-seccomp" orion-seccomp
 if ! "$BIN_DIR/orion" config show >/dev/null 2>&1; then
 	# A config that is not valid JSON at all cannot hold usable keys
 	# — it is almost certainly a torn write from an interrupted
