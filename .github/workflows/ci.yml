@@ -274,6 +274,22 @@
 # between. Sticky 1777 and 0775/0755 are unchanged. Gate
 # commands, statuses, names and exit semantics otherwise
 # unchanged. ci_workflow_test.go guards every guard.
+# P0 (ciprov794, Vega cisub768 residual): cisub768
+# captures provenance as standalone assignments, so a
+# failing substitution folds red — but a substitution
+# exiting 0 with empty output (broken/wrapper go or date
+# on PATH) assigns empty, errexit never fires, and the
+# block publishes a SHA-bound inventory with blank
+# toolchain/checked provenance, inv_status 0, green
+# gate. Each block now guards both captures non-empty
+# under the same set -e, so empty provenance exits the
+# subshell nonzero and the inv_status fold fires;
+# inventory bytes on success are unchanged. Gate
+# commands, statuses, names, uploads and exit semantics
+# otherwise unchanged. Residual: whitespace-only output
+# still renders near-blank provenance; Makefile mirror
+# blocks carry the same empty-output class — the named
+# follow-up leg. ci_workflow_test.go guards every guard.
 name: CI
 
 on:
@@ -311,7 +327,9 @@ jobs:
           fi
           ( set -e
             toolchain=$(go version)
+            test -n "$toolchain"
             checked=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+            test -n "$checked"
             echo "# gofmt inventory"
             echo
             echo "- commit: $GITHUB_SHA"
@@ -357,7 +375,9 @@ jobs:
           status=$?
           ( set -e
             toolchain=$(go version)
+            test -n "$toolchain"
             checked=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+            test -n "$checked"
             echo "# go vet inventory"
             echo
             echo "- commit: $GITHUB_SHA"
@@ -403,7 +423,9 @@ jobs:
           status=$?
           ( set -e
             toolchain=$(go version)
+            test -n "$toolchain"
             checked=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+            test -n "$checked"
             echo "# go build inventory"
             echo
             echo "- commit: $GITHUB_SHA"
@@ -454,7 +476,9 @@ jobs:
           if [ ! -s test-inventory.md ]; then
             ( set -e
               toolchain=$(go version)
+              test -n "$toolchain"
               checked=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+              test -n "$checked"
               echo "# test failure inventory (render failed)"
               echo
               echo "- commit: $GITHUB_SHA"
@@ -514,7 +538,9 @@ jobs:
           if [ ! -s race-inventory.md ]; then
             ( set -e
               toolchain=$(go version)
+              test -n "$toolchain"
               checked=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+              test -n "$checked"
               echo "# race failure inventory (render failed)"
               echo
               echo "- commit: $GITHUB_SHA"
@@ -574,7 +600,9 @@ jobs:
           fi
           ( set -e
             toolchain=$(go version)
+            test -n "$toolchain"
             scanned=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+            test -n "$scanned"
             echo "# govulncheck inventory"
             echo
             echo "- commit: $GITHUB_SHA"
