@@ -367,30 +367,46 @@ fi
 # embedded vcs revision, or no date). Genuine lines, dirty
 # marker included, pass byte-identical.
 # install_ldprov813_test.go guards the check.
-VERSION_OUT="$("$BIN_DIR/orion" version)" && VERSION_STATUS=0 || VERSION_STATUS=$?
-[ -n "$VERSION_OUT" ] && printf '%s\n' "$VERSION_OUT"
-[ "$VERSION_STATUS" -eq 0 ] || die "version sanity check failed: $BIN_DIR/orion version exited $VERSION_STATUS — the installed binary does not report its version cleanly; do not use this install"
-case "$VERSION_OUT" in
-*$'\n'*) die "version sanity check failed: $BIN_DIR/orion version printed multiple lines ('$VERSION_OUT') — expected one 'orion <version> ...' line; do not use this install" ;;
-esac
-VERSION_PROG="${VERSION_OUT%% *}"
-VERSION_REST="${VERSION_OUT#* }"
-VERSION_GOT="${VERSION_REST%% *}"
-[ "$VERSION_PROG" = "orion" ] || die "version sanity check failed: $BIN_DIR/orion version reports '$VERSION_OUT', not an 'orion <version> ...' line; do not use this install"
-if [ "$DISPLAY_VERSION" != "unknown" ] && [ "$VERSION_GOT" != "$DISPLAY_VERSION" ]; then
-	die "version sanity check failed: $BIN_DIR/orion version reports version '$VERSION_GOT' but this install claimed '$DISPLAY_VERSION' — ldflags provenance did not land or the pair is stale; do not use this install"
-fi
-if [ "$COMMIT" != "unknown" ]; then
-	case " $VERSION_OUT " in
-	*" commit $COMMIT "*) ;;
-	*) die "version sanity check failed: $BIN_DIR/orion version reports '$VERSION_OUT' without 'commit $COMMIT' — ldflags provenance did not land or the pair is stale; do not use this install" ;;
+# P0 (instdsan829, instsanver827 residual): only orion was
+# bound. oriond is built with the same LDFLAGS and prints
+# `oriond <version.String()> ...` for `version`, but nothing
+# ran it at install time, so a stale/mixed daemon pair (fake
+# version/commit/date) installed green — and the daemon is
+# the long-running poller. The binding is one function run
+# for both binaries (prog=orion / oriond). Residual:
+# orion-seccomp has no version command, so it stays unbound.
+check_version_sanity() {
+	# $1 = binary path, $2 = expected program field
+	local bin="$1" prog="$2" out status got_prog rest got
+	out="$("$bin" version)" && status=0 || status=$?
+	[ -n "$out" ] && printf '%s\n' "$out"
+	[ "$status" -eq 0 ] || die "version sanity check failed: $bin version exited $status — the installed binary does not report its version cleanly; do not use this install"
+	case "$out" in
+	*$'\n'*) die "version sanity check failed: $bin version printed multiple lines ('$out') — expected one '$prog <version> ...' line; do not use this install" ;;
 	esac
-fi
-if [ "$BUILD_DATE" != "unknown" ]; then
-	case " $VERSION_OUT " in
-	*" built $BUILD_DATE "*) ;;
-	*) die "version sanity check failed: $BIN_DIR/orion version reports '$VERSION_OUT' without 'built $BUILD_DATE' — ldflags provenance did not land or the pair is stale; do not use this install" ;;
-	esac
+	got_prog="${out%% *}"
+	rest="${out#* }"
+	got="${rest%% *}"
+	[ "$got_prog" = "$prog" ] || die "version sanity check failed: $bin version reports '$out', not an '$prog <version> ...' line; do not use this install"
+	if [ "$DISPLAY_VERSION" != "unknown" ] && [ "$got" != "$DISPLAY_VERSION" ]; then
+		die "version sanity check failed: $bin version reports version '$got' but this install claimed '$DISPLAY_VERSION' — ldflags provenance did not land or the pair is stale; do not use this install"
+	fi
+	if [ "$COMMIT" != "unknown" ]; then
+		case " $out " in
+		*" commit $COMMIT "*) ;;
+		*) die "version sanity check failed: $bin version reports '$out' without 'commit $COMMIT' — ldflags provenance did not land or the pair is stale; do not use this install" ;;
+		esac
+	fi
+	if [ "$BUILD_DATE" != "unknown" ]; then
+		case " $out " in
+		*" built $BUILD_DATE "*) ;;
+		*) die "version sanity check failed: $bin version reports '$out' without 'built $BUILD_DATE' — ldflags provenance did not land or the pair is stale; do not use this install" ;;
+		esac
+	fi
+}
+check_version_sanity "$BIN_DIR/orion" orion
+if [ "$HAS_ORIOND" -eq 1 ]; then
+	check_version_sanity "$BIN_DIR/oriond" oriond
 fi
 if ! "$BIN_DIR/orion" config show >/dev/null 2>&1; then
 	# A config that is not valid JSON at all cannot hold usable keys
