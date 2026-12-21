@@ -1757,3 +1757,71 @@ func TestMakefileGateOutputSymlinkNeverFalseGreen(t *testing.T) {
 		}
 	}
 }
+
+// P0 (makeparperm785, invparperm784/makelink780 residual):
+// makelink780 removes planted output symlinks, but no gate
+// recipe bound the cwd mode. In a world-writable non-sticky
+// repo dir anyone can rename-replace format.log,
+// *-inventory.md or *-events.json between the rm/redirect
+// and the -s/cat/grep read, forging clean SHA-bound
+// evidence green. Every gate recipe (test/ci/race/
+// vulncheck/golden/fmt) must refuse that cwd up front;
+// sticky 1777 and group-writable 0775 stay green.
+func TestMakefileGateWorldWritableCwdNeverFalseGreen(t *testing.T) {
+	repoRoot := installTestRepoRoot(t)
+	raw, err := os.ReadFile(filepath.Join(repoRoot, "Makefile"))
+	if err != nil {
+		t.Fatalf("read Makefile: %v", err)
+	}
+	goStub := "#!/bin/sh\n" +
+		"case \"$1\" in\n" +
+		"version) echo \"go version go1.27.4 linux/amd64\" ;;\n" +
+		"test) echo '--- PASS: TestGoldenSet (0.01s)'; echo '{\"Action\":\"pass\"}' ;;\n" +
+		"run) case \"$2\" in *govulncheck*) echo \"No vulnerabilities found.\" ;; *) echo \"# stub inventory\" ;; esac ;;\n" +
+		"esac\n" +
+		"exit 0\n"
+	for _, tc := range []struct {
+		name   string
+		target string
+		mode   os.FileMode
+		wantOK bool
+	}{
+		{"fmt 0777", "fmt", 0o777, false},
+		{"golden 0777", "golden", 0o777, false},
+		{"test 0777", "test", 0o777, false},
+		{"race 0777", "race", 0o777, false},
+		{"vulncheck 0777", "vulncheck", 0o777, false},
+		{"ci 0777", "ci", 0o777, false},
+		{"fmt sticky 1777", "fmt", 0o777 | os.ModeSticky, true},
+		{"fmt 0775", "fmt", 0o775, true},
+	} {
+		dir := t.TempDir()
+		makefile := filepath.Join(dir, "Makefile")
+		if err := os.WriteFile(makefile, raw, 0o644); err != nil {
+			t.Fatalf("%s: copy Makefile: %v", tc.name, err)
+		}
+		goPath := filepath.Join(dir, "go-stub")
+		if err := os.WriteFile(goPath, []byte(goStub), 0o755); err != nil {
+			t.Fatalf("%s: write stub go: %v", tc.name, err)
+		}
+		gofmtPath := filepath.Join(dir, "gofmt-stub")
+		if err := os.WriteFile(gofmtPath, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+			t.Fatalf("%s: write stub gofmt: %v", tc.name, err)
+		}
+		if err := os.Chmod(dir, tc.mode); err != nil {
+			t.Fatalf("%s: chmod %v: %v", tc.name, tc.mode, err)
+		}
+		out, code := makeTestRun(t, dir, makefile, "GO="+goPath, "GOFMT="+gofmtPath, tc.target)
+		if tc.wantOK && code != 0 {
+			t.Errorf("%s: make %s exit %d, want 0:\n%s", tc.name, tc.target, code, out)
+		}
+		if !tc.wantOK {
+			if code == 0 {
+				t.Errorf("%s: make %s exit 0 in world-writable non-sticky cwd, want nonzero (evidence replaceable by anyone) (P0 makeparperm785):\n%s", tc.name, tc.target, out)
+			}
+			if !strings.Contains(out, "makeparperm785") {
+				t.Errorf("%s: make %s output lacks makeparperm785 refusal:\n%s", tc.name, tc.target, out)
+			}
+		}
+	}
+}

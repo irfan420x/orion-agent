@@ -401,8 +401,21 @@ install:
 # redirect and folds red via the existing status folds.
 # Gate commands, statuses, names and exit semantics
 # unchanged. rc25_makefile_test.go guards every removal.
+# P0 (makeparperm785, invparperm784/makelink780 residual):
+# makelink780 removes planted output symlinks, but no gate
+# recipe bound the cwd mode. In a world-writable non-sticky
+# repo dir anyone can rename-replace format.log,
+# *-inventory.md or *-events.json between the rm/redirect
+# and the -s/cat/grep read, forging clean SHA-bound
+# evidence green. Each gate recipe (test, ci, race,
+# vulncheck, golden, fmt) first refuses that cwd (other-
+# write without sticky in `ls -ld .`, fail-closed when
+# unreadable); sticky 1777 and 0775/0755 are unchanged.
+# Gate commands, statuses, names unchanged.
+# rc25_makefile_test.go guards every recipe.
 test:
 	@set +e; \
+	perm=$$(ls -ld . 2>/dev/null | awk '{print $$1}'); case "$$perm" in ''|????????w[!t]*) echo "harness: FAIL — gate cwd is world-writable and non-sticky (mode '$$perm'); anyone can replace gate log/inventory evidence by name; chmod 0755 or 1777 the repo dir (makeparperm785)"; exit 1;; esac; \
 	rm -f test-events.json test-inventory.md test-inventory.err; \
 	env -u DISPLAY -u WAYLAND_DISPLAY TMPDIR=/tmp $(GO) test -timeout 20m -shuffle=on -count=1 -json ./... > test-events.json; \
 	status=$$?; \
@@ -494,6 +507,7 @@ tmp-preflight:
 # fallback is makeinvfail718 (see make test above).
 ci: tmp-preflight
 	@status=0; \
+	perm=$$(ls -ld . 2>/dev/null | awk '{print $$1}'); case "$$perm" in ''|????????w[!t]*) echo "harness: FAIL — gate cwd is world-writable and non-sticky (mode '$$perm'); anyone can replace gate log/inventory evidence by name; chmod 0755 or 1777 the repo dir (makeparperm785)"; exit 1;; esac; \
 	echo "== gofmt"; \
 	rm -f format.log format-inventory.md; \
 	$(GOFMT) -l . > format.log 2>&1; \
@@ -602,6 +616,7 @@ ci: tmp-preflight
 # makeinvfail718 (see make test above).
 race:
 	@set +e; \
+	perm=$$(ls -ld . 2>/dev/null | awk '{print $$1}'); case "$$perm" in ''|????????w[!t]*) echo "harness: FAIL — gate cwd is world-writable and non-sticky (mode '$$perm'); anyone can replace gate log/inventory evidence by name; chmod 0755 or 1777 the repo dir (makeparperm785)"; exit 1;; esac; \
 	rm -f race-events.json race-inventory.md race-inventory.err; \
 	env -u DISPLAY -u WAYLAND_DISPLAY TMPDIR=/tmp CGO_ENABLED=1 $(GO) test -race -count=1 -timeout 75m -json ./... > race-events.json; \
 	status=$$?; \
@@ -643,6 +658,7 @@ race:
 # pinned scanner, same ./... scope.
 vulncheck:
 	@set +e; \
+	perm=$$(ls -ld . 2>/dev/null | awk '{print $$1}'); case "$$perm" in ''|????????w[!t]*) echo "harness: FAIL — gate cwd is world-writable and non-sticky (mode '$$perm'); anyone can replace gate log/inventory evidence by name; chmod 0755 or 1777 the repo dir (makeparperm785)"; exit 1;; esac; \
 	rm -f vuln-scan.log vuln-inventory.md; \
 	$(GO) run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./... > vuln-scan.log 2>&1; \
 	status=$$?; \
@@ -681,6 +697,7 @@ vulncheck:
 # rc25_makefile_test.go guards every shape.
 golden:
 	@set +e; \
+	perm=$$(ls -ld . 2>/dev/null | awk '{print $$1}'); case "$$perm" in ''|????????w[!t]*) echo "harness: FAIL — gate cwd is world-writable and non-sticky (mode '$$perm'); anyone can replace gate log/inventory evidence by name; chmod 0755 or 1777 the repo dir (makeparperm785)"; exit 1;; esac; \
 	rm -f golden.log; \
 	$(GO) test ./internal/core/ -run TestGoldenSet -count=1 -v > golden.log 2>&1; \
 	status=$$?; \
@@ -712,6 +729,7 @@ vet:
 # unchanged. rc25_makefile_test.go guards the print.
 fmt:
 	@set +e; \
+	perm=$$(ls -ld . 2>/dev/null | awk '{print $$1}'); case "$$perm" in ''|????????w[!t]*) echo "harness: FAIL — gate cwd is world-writable and non-sticky (mode '$$perm'); anyone can replace gate log/inventory evidence by name; chmod 0755 or 1777 the repo dir (makeparperm785)"; exit 1;; esac; \
 	rm -f format.log; \
 	$(GOFMT) -l . > format.log 2>&1; \
 	gofmt_status=$$?; \
