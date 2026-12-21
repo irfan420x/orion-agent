@@ -88,7 +88,12 @@
 // "ACTION":"pass" bound case-insensitively, both rendering
 // green beside real passes — real events carry only the
 // test2json TestEvent keys plus cmd/go's ImportPath, the
-// depfield761 class in this tool.
+// depfield761 class in this tool. The events file's
+// identity is bound like the manifest's (invevlink774,
+// Vega invread738 residual): a hardlinked events file
+// (one inode as both test and race evidence) and an
+// events path through a symlinked parent directory are
+// refused — depmanlink773 closed the deploymanifest twin.
 package main
 
 import (
@@ -98,6 +103,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"runtime"
 	"sort"
 	"strings"
@@ -788,10 +794,39 @@ func (inv Inventory) Render() string {
 // refusing (exit 2, fallback inventory). Mirror depread737:
 // Lstat + regular check, O_NOFOLLOW|O_NONBLOCK open, SameFile
 // against the handle so a swap between check and open is
-// refused. No total-size cap: Parse streams with a 16 MiB
+// refused. invevlink774 (Vega invread738 residual): the
+// identity binding extends to the inode's exclusive
+// ownership and the immediate parent directory — a
+// hardlinked events file (one inode serving as both
+// test-events.json and race-events.json, so updating
+// either name rewrites the other inventory's input) and
+// a symlinked parent directory (the invread738 redirect
+// one level up, retargeting which stream the SHA-bound
+// inventory certifies) rendered green; depmanlink773
+// closed the deploymanifest twin. Ancestors above the
+// immediate parent stay unrefused, the final-component
+// limit every prior leg carries. No total-size cap: Parse streams with a 16 MiB
 // line cap, legit race streams are large, and the job
 // timeout bounds read time.
 func openEvents(path string) (*os.File, error) {
+	// invevlink774: the immediate parent directory's
+	// identity is bound, like the final component
+	// (invread738) and the deploymanifest -dir
+	// (depmanlink773). Lstat, never Stat: the parent must
+	// be the real directory, not a link retargeting the
+	// read outside the named directory. A bare filename
+	// (parent ".") and real parents are unchanged.
+	parent := filepath.Dir(path)
+	pinfo, err := os.Lstat(parent)
+	if err != nil {
+		return nil, err
+	}
+	if pinfo.Mode()&os.ModeSymlink != 0 {
+		return nil, fmt.Errorf("parent directory %s of %s is a symlink; refusing to read events outside the named directory", parent, path)
+	}
+	if !pinfo.IsDir() {
+		return nil, fmt.Errorf("parent %s of %s is not a directory (mode %s); refusing to read events", parent, path, pinfo.Mode())
+	}
 	linfo, err := os.Lstat(path)
 	if err != nil {
 		return nil, err
@@ -811,6 +846,14 @@ func openEvents(path string) (*os.File, error) {
 	if !finfo.Mode().IsRegular() || !os.SameFile(linfo, finfo) {
 		f.Close()
 		return nil, fmt.Errorf("%s changed between check and open; refusing to read", path)
+	}
+	// invevlink774: the events inode must be exclusively
+	// owned, like the manifest (depmanlink773). The fd
+	// stat is the read inode's own link count, not a
+	// re-stat of the path.
+	if st, ok := finfo.Sys().(*syscall.Stat_t); ok && st.Nlink > 1 {
+		f.Close()
+		return nil, fmt.Errorf("%s has %d links; refusing to read events hardlinked to another name", path, st.Nlink)
 	}
 	return f, nil
 }

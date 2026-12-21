@@ -1221,3 +1221,65 @@ func TestUnknownEventKeysAreRefused(t *testing.T) {
 		t.Errorf("real-key stream: passed=%d HasFailures=%v, want 1/true (build-fail classified)", inv.PassedTests(), inv.HasFailures())
 	}
 }
+
+// invevlink774: Vega invread738 residual — openEvents bound
+// only the final component, so a hardlinked events file (one
+// inode serving as both test-events.json and race-events.json,
+// updating either name rewrites the other inventory's input)
+// and an events path through a symlinked parent directory (the
+// invread738 redirect one level up, retargeting which stream
+// the SHA-bound inventory certifies) both rendered green.
+// depmanlink773 closed the deploymanifest twin (hardlinked
+// -manifest, symlinked -dir). Real producers write a fresh
+// regular file in a real directory (nlink 1), so both shapes
+// are refused; ancestors above the immediate parent stay
+// unrefused, the final-component limit every prior leg carries.
+func TestOpenEventsRefusesHardlinkAndSymlinkedParent(t *testing.T) {
+	dir := t.TempDir()
+	regular := filepath.Join(dir, "test-events.json")
+	if err := os.WriteFile(regular, []byte("{}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Control: fresh regular file in a real directory opens.
+	f, err := openEvents(regular)
+	if err != nil {
+		t.Fatalf("openEvents(regular): %v", err)
+	}
+	f.Close()
+
+	hard := filepath.Join(dir, "race-events.json")
+	if err := os.Link(regular, hard); err != nil {
+		t.Fatal(err)
+	}
+	if f, err := openEvents(regular); err == nil {
+		f.Close()
+		t.Errorf("openEvents(hardlinked test-events) succeeded, want refusal (one inode serving as both test and race evidence)")
+	}
+	if f, err := openEvents(hard); err == nil {
+		f.Close()
+		t.Errorf("openEvents(hardlinked race-events) succeeded, want refusal")
+	}
+
+	realDir := filepath.Join(dir, "real")
+	if err := os.Mkdir(realDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	inner := filepath.Join(realDir, "events.json")
+	if err := os.WriteFile(inner, []byte("{}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Control: same file through its real parent opens.
+	f, err = openEvents(inner)
+	if err != nil {
+		t.Fatalf("openEvents(real parent): %v", err)
+	}
+	f.Close()
+	linkDir := filepath.Join(dir, "linkdir")
+	if err := os.Symlink(realDir, linkDir); err != nil {
+		t.Fatal(err)
+	}
+	if f, err := openEvents(filepath.Join(linkDir, "events.json")); err == nil {
+		f.Close()
+		t.Errorf("openEvents(symlinked parent dir) succeeded, want refusal (never read events outside the named directory)")
+	}
+}
