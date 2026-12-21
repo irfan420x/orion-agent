@@ -649,3 +649,59 @@ func TestVerifyRefusesEmptySHAOrDirFlag(t *testing.T) {
 		}
 	}
 }
+
+// depwrite752: run() discarded the error from both success-line
+// writes (create "manifest ...", verify "verified ...") and
+// returned 0. Deploy/rollback scripts redirect that line to
+// retained evidence (runbook §1/§3/§9), so a write failure —
+// ENOSPC, broken pipe, short write — left empty/truncated
+// evidence while the gate exited 0 green: deploy truth claimed,
+// proof never landed. The invout748 class in the sibling tool.
+// A success-line write failure is an output error: exit 2,
+// stderr named, never green.
+type depFailingWriter struct{ err error }
+
+func (w depFailingWriter) Write([]byte) (int, error) { return 0, w.err }
+
+// depShortWriter accepts part of the line and reports success:
+// a short write is still lost evidence.
+type depShortWriter struct{}
+
+func (depShortWriter) Write(p []byte) (int, error) { return len(p) / 2, nil }
+
+func TestSuccessLineWriteFailureIsNeverGreen(t *testing.T) {
+	dir := t.TempDir()
+	d := writeFile(t, dir, "oriond.prev-"+testSHA, "daemon-bytes")
+	c := writeFile(t, dir, "orion.prev-"+testSHA, "cli-bytes")
+	man := filepath.Join(dir, "PREV.manifest")
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"create", "-sha", testSHA, "-out", man, d, c}, &stdout, &stderr); code != 0 {
+		t.Fatalf("clean create exit %d stderr %s", code, stderr.String())
+	}
+	if want := "manifest " + man + " sha " + testSHA + " files 2\n"; stdout.String() != want {
+		t.Fatalf("clean create stdout %q, want %q", stdout.String(), want)
+	}
+	for name, bad := range map[string]interface{ Write([]byte) (int, error) }{
+		"write error": depFailingWriter{err: syscall.ENOSPC},
+		"short write": depShortWriter{},
+	} {
+		stderr.Reset()
+		if code := run([]string{"verify", "-manifest", man, "-dir", dir, "-sha", testSHA}, bad, &stderr); code != 2 || !strings.Contains(stderr.String(), "write") {
+			t.Errorf("%s verify: exit %d stderr %q, want exit 2 naming the write failure", name, code, stderr.String())
+		}
+		man2 := filepath.Join(dir, "NEXT.manifest")
+		stderr.Reset()
+		if code := run([]string{"create", "-sha", testSHA, "-out", man2, d, c}, bad, &stderr); code != 2 || !strings.Contains(stderr.String(), "write") {
+			t.Errorf("%s create: exit %d stderr %q, want exit 2 naming the write failure", name, code, stderr.String())
+		}
+	}
+	// The clean verify still verifies with its exact line.
+	stdout.Reset()
+	stderr.Reset()
+	if code := run([]string{"verify", "-manifest", man, "-dir", dir, "-sha", testSHA}, &stdout, &stderr); code != 0 {
+		t.Fatalf("clean verify exit %d stderr %s", code, stderr.String())
+	}
+	if want := "verified sha " + testSHA + " files 2\n"; stdout.String() != want {
+		t.Fatalf("clean verify stdout %q, want %q", stdout.String(), want)
+	}
+}

@@ -52,7 +52,11 @@
 // refuses an explicitly empty -sha/-dir instead of reading it
 // as "not given" — `-sha ""` (unset script variable) ran with
 // no expected-SHA check and `-dir ""` digested the pair in the
-// current directory, both exit 0 "verified"). Exit status is 1 on a verification
+// current directory, both exit 0 "verified"; depwrite752:
+// create and verify also refuse to exit 0 when the success
+// line itself cannot be written — the discarded Fprintf error
+// left empty/truncated retained evidence under a green gate,
+// the invout748 class in this sibling tool). Exit status is 1 on a verification
 // failure, 2 on usage/input errors, 0 only when every named
 // file matches.
 package main
@@ -383,6 +387,24 @@ func scanManifestValue(dec *json.Decoder, depth int) error {
 	return nil
 }
 
+// writeSuccessLine writes a create/verify success line and
+// reports whether it landed whole (depwrite752). Scripts
+// redirect the line to retained deploy evidence, so a
+// discarded write error (ENOSPC, broken pipe, short write)
+// exited 0 green over empty/truncated proof — the invout748
+// class. io.WriteString passes the count through unchecked,
+// so a short write with a nil error is checked here too.
+func writeSuccessLine(stdout, stderr io.Writer, line string) bool {
+	if n, err := io.WriteString(stdout, line); err != nil || n != len(line) {
+		if err == nil {
+			err = io.ErrShortWrite
+		}
+		fmt.Fprintln(stderr, "deploymanifest: write success line:", err)
+		return false
+	}
+	return true
+}
+
 func run(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		fmt.Fprintln(stderr, "usage: deploymanifest create|verify ...")
@@ -465,7 +487,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stderr, "create:", err)
 			return 2
 		}
-		fmt.Fprintf(stdout, "manifest %s sha %s files %d\n", *out, m.SHA, len(m.Files))
+		if !writeSuccessLine(stdout, stderr, fmt.Sprintf("manifest %s sha %s files %d\n", *out, m.SHA, len(m.Files))) {
+			return 2
+		}
 		return 0
 	case "verify":
 		fs := flag.NewFlagSet("verify", flag.ContinueOnError)
@@ -530,7 +554,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stderr, "verify FAILED:", err)
 			return 1
 		}
-		fmt.Fprintf(stdout, "verified sha %s files %d\n", m.SHA, len(m.Files))
+		if !writeSuccessLine(stdout, stderr, fmt.Sprintf("verified sha %s files %d\n", m.SHA, len(m.Files))) {
+			return 2
+		}
 		return 0
 	default:
 		fmt.Fprintf(stderr, "unknown subcommand %q (want create|verify)\n", args[0])
