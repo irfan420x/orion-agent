@@ -180,7 +180,20 @@ DATE := $(shell d=$$(date -u +%Y-%m-%dT%H:%M:%SZ 2>/dev/null); if [ "$${#d}" = 2
 # tag, explicit TAG_VERSION=/RELEASE_TAG= override.
 # rc25_makefile_test.go guards both captures.
 TAG_VERSION := $(shell t=$$(git describe --tags --exact-match 2>/dev/null | sed -E 's/^v//'); if [ "$$(printf '%s' "$$t" | grep -c .)" = 1 ] && printf '%s' "$$t" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$$' 2>/dev/null; then echo "$$t"; fi)
-VERSION_DEFAULT := $(shell grep -E '^var Version' internal/version/version.go | sed -E 's/.*"([^"]+)".*/\1/')
+# P0 (makeverdef824, maketagver819 residual): VERSION_DEFAULT
+# was the last unvalidated provenance capture — greedy sed
+# extracted the LAST quoted string on the `var Version` line,
+# no shape check, no single-line pin, so valid Go
+# `var Version = "0.2.0-rc25" // pinned "not-a-version"` made
+# `make version` publish `orion not-a-version` exit 0 while the
+# binary reports 0.2.0-rc25. Now extracts the FIRST quoted
+# string and is exact-shape-or-unknown (single-line pinned,
+# maketagver819 pattern; absent grep/sed degrades to unknown,
+# never a fake version). Genuine default byte-identical.
+# Residual: install.sh echo mirror, shape-valid wrong default,
+# explicit VERSION_DEFAULT=/EFFECTIVE_VERSION= override.
+# rc25_makefile_test.go guards the capture.
+VERSION_DEFAULT := $(shell t=$$(grep -E '^var Version' internal/version/version.go 2>/dev/null | sed -E 's/^[^"]*"([^"]+)".*/\1/' 2>/dev/null); if [ "$$(printf '%s' "$$t" | grep -c .)" = 1 ] && printf '%s' "$$t" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$$' 2>/dev/null; then echo "$$t"; else echo unknown; fi)
 EFFECTIVE_VERSION := $(if $(TAG_VERSION),$(TAG_VERSION),$(VERSION_DEFAULT))
 LDFLAGS := -X $(VERSION_PKG).Commit=$(COMMIT) -X $(VERSION_PKG).BuildDate=$(DATE) $(if $(TAG_VERSION),-X $(VERSION_PKG).Version=$(TAG_VERSION))
 

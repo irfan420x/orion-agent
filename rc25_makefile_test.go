@@ -2613,3 +2613,66 @@ func TestMakefileDateGuardCalendarValid(t *testing.T) {
 		}
 	}
 }
+
+// P0 (makeverdef824, maketagver819 residual): the Makefile
+// VERSION_DEFAULT capture was unvalidated — greedy sed extracted
+// the LAST quoted string on the `var Version` line with no shape
+// check or single-line pin, so valid Go
+// `var Version = "0.2.0-rc25" // pinned "not-a-version"` made
+// `make version` publish `orion not-a-version` exit 0 while the
+// binary reports 0.2.0-rc25 (probe-verified on main 349bdfa7).
+// VERSION_DEFAULT now extracts the first quoted string and is
+// exact-shape-or-unknown (single-line pinned, maketagver819
+// pattern); genuine default byte-identical. Residual: install.sh
+// echo mirror, shape-valid wrong default, explicit override.
+func TestMakefileVersionDefaultGuardExactShape(t *testing.T) {
+	repoRoot := installTestRepoRoot(t)
+	raw, err := os.ReadFile(filepath.Join(repoRoot, "Makefile"))
+	if err != nil {
+		t.Fatalf("read Makefile: %v", err)
+	}
+	for _, tc := range []struct {
+		name        string
+		versionGo   string
+		wantVersion string
+	}{
+		{"genuine default", "package version\n\nvar Version = \"0.2.0-rc25\"\n", "0.2.0-rc25"},
+		{"genuine plain default", "package version\n\nvar Version = \"1.2.3\"\n", "1.2.3"},
+		{"trailing quoted comment", "package version\n\nvar Version = \"0.2.0-rc25\" // pinned \"not-a-version\"\n", "0.2.0-rc25"},
+		{"trailing quoted semver comment", "package version\n\nvar Version = \"0.2.0-rc25\" // was \"9.9.9\"\n", "0.2.0-rc25"},
+		{"junk default", "package version\n\nvar Version = \"not-a-version\"\n", "unknown"},
+		{"partial default", "package version\n\nvar Version = \"1.2\"\n", "unknown"},
+		{"space default", "package version\n\nvar Version = \"0.2.0 rc25\"\n", "unknown"},
+		{"multiline default", "package version\n\nvar Version = \"0.2.0-rc25\"\nvar Version = \"9.9.9-evil\"\n", "unknown"},
+		{"no var line", "package version\n", "unknown"},
+		{"unquoted default", "package version\n\nvar Version = dev\n", "unknown"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			makefile := filepath.Join(dir, "Makefile")
+			if err := os.WriteFile(makefile, raw, 0o644); err != nil {
+				t.Fatalf("copy Makefile: %v", err)
+			}
+			if err := os.MkdirAll(filepath.Join(dir, "internal", "version"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "internal", "version", "version.go"), []byte(tc.versionGo), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			gitStub := "#!/bin/sh\ncase \"$1\" in\ndescribe) exit 1 ;;\nrev-parse) echo d85f458a ;;\n*) exit 1 ;;\nesac\nexit 0\n"
+			if err := os.WriteFile(filepath.Join(dir, "git"), []byte(gitStub), 0o755); err != nil {
+				t.Fatalf("write stub git: %v", err)
+			}
+			cmd := exec.Command("make", "-f", makefile, "version")
+			cmd.Dir = dir
+			cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"))
+			out, runErr := cmd.CombinedOutput()
+			if runErr != nil {
+				t.Fatalf("make version failed (%v):\n%s", runErr, out)
+			}
+			if want := "orion " + tc.wantVersion + " commit d85f458a built "; !strings.HasPrefix(string(out), want) {
+				t.Errorf("make version output %q lacks prefix %q, fake default version published green (P0 makeverdef824)", out, want)
+			}
+		})
+	}
+}
