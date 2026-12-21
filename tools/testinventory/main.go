@@ -591,12 +591,17 @@ func eventKeyProblem(line string) string {
 // U+FE0F variation selector render attached or not at all,
 // and Go identifiers (letters/digits/underscore) and import
 // paths admit neither, so "example.com/a\u0301" and
-// "TestGo\u034fst" counted ghost passes green. A subtest
-// segment with visible letters plus a combining mark stays
-// ordinary naming: ghostTestName only refuses a segment
-// with no visible rune at all.
+// "TestGo\u034fst" counted ghost passes green. Spacing
+// combining marks (Mc, invmc809) are the last mark class:
+// U+09BE BENGALI VOWEL SIGN AA and U+093E DEVANAGARI VOWEL
+// SIGN AA render attached to the preceding consonant and
+// are likewise no letter/digit, so "example.com/a\u09be"
+// and "Test\u09beGhost" counted ghost passes green. A
+// subtest segment with visible letters plus a combining
+// mark stays ordinary naming: ghostTestName only refuses a
+// segment with no visible rune at all.
 func invisibleRune(r rune) bool {
-	return unicode.IsSpace(r) || unicode.In(r, unicode.Cf, unicode.Cc, unicode.Mn, unicode.Me)
+	return unicode.IsSpace(r) || unicode.In(r, unicode.Cf, unicode.Cc, unicode.Mn, unicode.Me, unicode.Mc)
 }
 
 // hasLetterOrDigit reports whether s contains a unicode

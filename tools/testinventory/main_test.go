@@ -1685,3 +1685,55 @@ func TestCombiningMarkPackageOrTestNameIsNotEvidence(t *testing.T) {
 		t.Errorf("real shapes stream: passed/subpass/HasFailures = %d/%d/%v, want 2/1/false", inv.PassedTests(), inv.SubPass, inv.HasFailures())
 	}
 }
+
+// invmc809 (invcomb806 residual): invisibleRune covered
+// IsSpace+Cf+Cc+Mn+Me, but spacing combining marks
+// (category Mc: U+09BE BENGALI VOWEL SIGN AA, U+093E
+// DEVANAGARI VOWEL SIGN AA) render attached to the
+// preceding consonant and appear in no Go identifier or
+// import path, so an Mc ghost Package/Test pass rendered
+// SHA-bound green with zero real tests. Ghost pass/skip
+// uncounted, ghost fail refused; a subtest segment with
+// visible letters plus an Mc mark is ordinary naming,
+// preserved.
+func TestSpacingMarkPackageOrTestNameIsNotEvidence(t *testing.T) {
+	hdr := Header{SHA: "fa780558e24d3b55a0f23e235fb6a0c69c9c7c90", Compiler: "go1.27.4", Platform: "linux/amd64"}
+	pkgPass := "{\"Action\":\"pass\",\"Package\":\"example.com/a\",\"Elapsed\":0.02}\n"
+	for _, test := range []string{"Test\u09beGhost", "TestGo\u093est", "TestAlpha/\u09be\u093e"} {
+		ghost := "{\"Action\":\"pass\",\"Package\":\"example.com/a\",\"Test\":\"" + test + "\",\"Elapsed\":0.01}\n" + pkgPass
+		inv, err := Parse(strings.NewReader(ghost), hdr)
+		if err != nil {
+			t.Fatalf("test %q ghost stream: Parse: %v", test, err)
+		}
+		if inv.ExecutedTests() != 0 || !inv.HasFailures() {
+			t.Errorf("test %q ghost stream: executed=%d HasFailures=%v, want 0/true", test, inv.ExecutedTests(), inv.HasFailures())
+		}
+	}
+	ghostPkg := "{\"Action\":\"pass\",\"Package\":\"example.com/a\u09be\",\"Test\":\"TestAlpha\",\"Elapsed\":0.01}\n" +
+		"{\"Action\":\"pass\",\"Package\":\"example.com/a\u09be\",\"Elapsed\":0.02}\n"
+	inv, err := Parse(strings.NewReader(ghostPkg), hdr)
+	if err != nil {
+		t.Fatalf("ghost package stream: Parse: %v", err)
+	}
+	if inv.ExecutedTests() != 0 || !inv.HasFailures() {
+		t.Errorf("ghost package stream: executed=%d HasFailures=%v, want 0/true", inv.ExecutedTests(), inv.HasFailures())
+	}
+	good := "{\"Action\":\"pass\",\"Package\":\"example.com/a\",\"Test\":\"TestAlpha\",\"Elapsed\":0.01}\n" + pkgPass
+	for _, bad := range []string{
+		"{\"Action\":\"fail\",\"Package\":\"example.com/a\",\"Test\":\"Test\u09beGhost\",\"Elapsed\":0.01}\n",
+		"{\"Action\":\"fail\",\"Package\":\"example.com/a\u093e\",\"Test\":\"TestAlpha\",\"Elapsed\":0.01}\n",
+	} {
+		if _, err := Parse(strings.NewReader(good+bad), hdr); err == nil {
+			t.Errorf("spacing-mark fail %q beside real pass: Parse error = nil, want refusal", bad)
+		}
+	}
+	real := "{\"Action\":\"pass\",\"Package\":\"example.com/a\",\"Test\":\"TestAlpha/cafe\u09be\",\"Elapsed\":0.01}\n" +
+		"{\"Action\":\"pass\",\"Package\":\"example.com/a\",\"Test\":\"TestÄlpha\",\"Elapsed\":0.01}\n" + pkgPass
+	inv, err = Parse(strings.NewReader(real), hdr)
+	if err != nil {
+		t.Fatalf("real shapes stream: Parse: %v", err)
+	}
+	if inv.PassedTests() != 2 || inv.SubPass != 1 || inv.HasFailures() {
+		t.Errorf("real shapes stream: passed/subpass/HasFailures = %d/%d/%v, want 2/1/false", inv.PassedTests(), inv.SubPass, inv.HasFailures())
+	}
+}
