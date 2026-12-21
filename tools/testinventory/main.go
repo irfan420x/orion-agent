@@ -67,6 +67,12 @@
 // A whitespace-only Package is unattributed (invblank755):
 // import paths never contain whitespace, so a blank name is
 // the invpkg722 ghost with padding, never a real package.
+// Whitespace anywhere in Package is unattributed for the
+// same reason (invspace760: "a b" counted a ghost package
+// green), and a whitespace-only Test name on a terminal
+// event is an uncounted ghost — real test names are
+// identifiers, subtests "TestX/sub name", never blank —
+// with a blank-name fail refused as unclassifiable.
 package main
 
 import (
@@ -80,6 +86,7 @@ import (
 	"sort"
 	"strings"
 	"syscall"
+	"unicode"
 )
 
 // Header binds an inventory to the exact tree and toolchain that
@@ -286,16 +293,18 @@ func Parse(r io.Reader, hdr Header) (Inventory, error) {
 			// as unclassified (ciinvfail714).
 			return Inventory{}, fmt.Errorf("testinventory: unknown event action %q for package %q (stream is unclassifiable)", ev.Action, ev.Package)
 		}
-		if strings.TrimSpace(ev.Package) == "" {
-			// A whitespace-only Package is unattributed
-			// too (invblank755): the guard matched only
-			// "", so Package " " counted a ghost pass
+		if strings.IndexFunc(ev.Package, unicode.IsSpace) >= 0 {
+			// A Package containing whitespace is
+			// unattributed (invblank755, widened by
+			// invspace760): the guard matched only ""
+			// and then only all-whitespace, so Package
+			// " " and then "a b" counted a ghost pass
 			// and rendered a SHA-bound green inventory
 			// for a package that does not exist — real
 			// import paths never contain whitespace
 			// (Vega invpkg722 verdict residual). Clear
-			// the blank name so every check below sees
-			// the same unattributed event.
+			// the name so every check below sees the
+			// same unattributed event.
 			ev.Package = ""
 		}
 		if ev.Package == "" {
@@ -373,6 +382,26 @@ func Parse(r io.Reader, hdr Header) (Inventory, error) {
 		case "output":
 			inv.noteOutput(ev, outcomes, firstOutput, seedSeen)
 		case "pass", "fail", "skip":
+			if ev.Test != "" && strings.TrimSpace(ev.Test) == "" {
+				// A whitespace-only Test name is a ghost
+				// terminal (invspace760): real test names
+				// are identifiers and subtests are
+				// "TestX/sub name", never blank, but
+				// countTest counted Test " " as a real
+				// top-level pass, so one ghost beside a
+				// package pass terminal rendered green
+				// with zero real tests executed, evading
+				// invempty711/invskip713. Pass/skip ghosts
+				// stay uncounted (never a package
+				// terminal either); a blank-name fail is
+				// unclassifiable failure evidence, refused
+				// like the unattributed ghost (invghost730)
+				// instead of dropped beside real passes.
+				if ev.Action == "fail" {
+					return Inventory{}, fmt.Errorf("testinventory: whitespace-only test name on %q event for package %q (stream is unclassifiable)", ev.Action, ev.Package)
+				}
+				continue
+			}
 			if ev.Test == "" {
 				// Package terminal event. Build-fail and no-tests
 				// classifications from output/build events win over

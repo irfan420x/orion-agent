@@ -1012,3 +1012,83 @@ func TestUnattributedPanicOutputIsNotSilentlyDropped(t *testing.T) {
 		t.Errorf("ghost plain output: passed=%d HasFailures=%v, want 1/false", inv.PassedTests(), inv.HasFailures())
 	}
 }
+
+// invspace760: invblank755's premise is that real import
+// paths never contain whitespace, but its guard only cleared
+// an ALL-whitespace Package. A Package with whitespace
+// inside ("a b", "pkg\tname") still counted as a real
+// package: ghost test pass + ghost package terminal rendered
+// a SHA-bound green inventory for a package that cannot
+// exist, evading invempty711/invskip713 — the invpkg722
+// false-green shape with the padding inside the name. Same
+// field over, a whitespace-only Test name on a pass terminal
+// counted as a real top-level pass (real names are
+// identifiers; subtests are "TestX/sub name", never
+// whitespace-only), so one ghost beside a package pass
+// terminal rendered green with zero real tests executed.
+// Whitespace anywhere in Package is unattributed (failure
+// ghosts refused per invghost730, pass ghosts uncounted);
+// a whitespace-only Test terminal is an uncounted ghost,
+// never a counted pass and never a package terminal.
+func TestWhitespaceInPackageOrTestNameIsNotEvidence(t *testing.T) {
+	hdr := Header{SHA: "6de5b1a1ca4308b9b900c4f594025423decbce0c", Compiler: "go1.27.4", Platform: "linux/amd64"}
+	for _, name := range []string{"a b", `example.com/a\tb`, " example.com/a", "example.com/a "} {
+		ghost := "{\"Action\":\"pass\",\"Package\":\"" + name + "\",\"Test\":\"TestGhost\",\"Elapsed\":0.01}\n" +
+			"{\"Action\":\"pass\",\"Package\":\"" + name + "\",\"Elapsed\":0.02}\n"
+		inv, err := Parse(strings.NewReader(ghost), hdr)
+		if err != nil {
+			t.Fatalf("package %q ghost stream: Parse: %v", name, err)
+		}
+		if inv.ExecutedTests() != 0 || inv.PassedTests() != 0 {
+			t.Errorf("package %q ghost stream: executed/passed = %d/%d, want 0/0 (whitespace-name events must not count)", name, inv.ExecutedTests(), inv.PassedTests())
+		}
+		if len(inv.Packages) != 0 {
+			t.Errorf("package %q ghost stream: packages = %+v, want none (no whitespace package)", name, inv.Packages)
+		}
+		if !inv.HasFailures() {
+			t.Errorf("package %q ghost stream: HasFailures = false, want true (no package evidence is never green)", name)
+		}
+	}
+	good := "{\"Action\":\"pass\",\"Package\":\"example.com/a\",\"Test\":\"TestAlpha\",\"Elapsed\":0.01}\n" +
+		"{\"Action\":\"pass\",\"Package\":\"example.com/a\",\"Elapsed\":0.02}\n"
+	// A whitespace-name failure beside a real pass is
+	// unclassifiable evidence, refused like the blank-name
+	// ghost (invghost730/invblank755).
+	wsFail := "{\"Action\":\"fail\",\"Package\":\"a b\",\"Test\":\"TestGhost\",\"Elapsed\":0.01}\n"
+	if _, err := Parse(strings.NewReader(good+wsFail), hdr); err == nil {
+		t.Error("whitespace-name fail beside real pass: Parse error = nil, want refusal (unattributed failure is unclassifiable)")
+	}
+	// Whitespace-only Test pass beside a package pass
+	// terminal: zero real tests executed is never green.
+	for _, test := range []string{" ", `\t`, `  \t `} {
+		ghost := "{\"Action\":\"pass\",\"Package\":\"example.com/a\",\"Test\":\"" + test + "\",\"Elapsed\":0.01}\n" +
+			"{\"Action\":\"pass\",\"Package\":\"example.com/a\",\"Elapsed\":0.02}\n"
+		inv, err := Parse(strings.NewReader(ghost), hdr)
+		if err != nil {
+			t.Fatalf("test %q ghost stream: Parse: %v", test, err)
+		}
+		if inv.ExecutedTests() != 0 || inv.PassedTests() != 0 {
+			t.Errorf("test %q ghost stream: executed/passed = %d/%d, want 0/0 (whitespace-only test must not count)", test, inv.ExecutedTests(), inv.PassedTests())
+		}
+		if !inv.HasFailures() {
+			t.Errorf("test %q ghost stream: HasFailures = false, want true (zero real tests is never green)", test)
+		}
+	}
+	// A whitespace-only Test fail beside a real pass is not
+	// silently dropped either: it is unclassifiable failure
+	// evidence, refused like the unattributed ghost.
+	wsTestFail := "{\"Action\":\"fail\",\"Package\":\"example.com/a\",\"Test\":\" \",\"Elapsed\":0.01}\n"
+	if _, err := Parse(strings.NewReader(good+wsTestFail), hdr); err == nil {
+		t.Error("whitespace-only test fail beside real pass: Parse error = nil, want refusal (unclassifiable failure must not be dropped)")
+	}
+	// Real shapes preserved: a subtest name with spaces
+	// after the slash is ordinary evidence and counts.
+	sub := "{\"Action\":\"pass\",\"Package\":\"example.com/a\",\"Test\":\"TestAlpha/sub name here\",\"Elapsed\":0.01}\n" + good
+	inv, err := Parse(strings.NewReader(sub), hdr)
+	if err != nil {
+		t.Fatalf("subtest-with-spaces stream: Parse: %v", err)
+	}
+	if inv.PassedTests() != 2 || inv.SubPass != 1 || inv.HasFailures() {
+		t.Errorf("subtest-with-spaces stream: passed/subpass/HasFailures = %d/%d/%v, want 2/1/false", inv.PassedTests(), inv.SubPass, inv.HasFailures())
+	}
+}
