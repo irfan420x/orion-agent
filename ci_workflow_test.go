@@ -1402,6 +1402,138 @@ func TestCIDateGuardCalendarValid(t *testing.T) {
 	}
 }
 
+// P0 (cigoenv843, makegoflags834/gotoolchain838 +
+// install.sh 835/839 ci.yml mirror): Makefile and
+// install.sh pin GOFLAGS/GOENV/GOTOOLCHAIN/GOWORK, but
+// ci.yml pinned none of the four (only env block: race
+// CGO_ENABLED). Probe on main a917ffaf (real go1.27.4):
+// GOFLAGS=-skip=TestBroken and GOFLAGS=-overlay=<json>
+// replacing the failing test file both turned a red
+// suite exit 0 false-green; a GOENV file carrying
+// GOFLAGS=-skip won over empty env GOFLAGS (still exit
+// 0), GOENV=off + GOFLAGS= empty restored exit 1;
+// GOTOOLCHAIN=go1.27.5+path with a forged go1.27.5
+// first on PATH made the real go tool exec the forged
+// binary for go test, exit 0 forged output, while
+// GOTOOLCHAIN=local restored the real exit 1; a go.work
+// replace swapping a dependency for a clean copy turned
+// a failing test exit 0, GOWORK=off restored exit 1
+// (on this zero-dependency tree the workspace reshape
+// is red/by-design today — the pin closes the
+// hermeticity debt, same rationale as Makefile 838).
+// The workflow-level env pins the same four values as
+// Makefile/install.sh for every job. Union note: the
+// citarget842 GOOS/GOARCH leg adds its two lines to the
+// same single workflow env block, so this guard allows
+// exactly those sibling lines and nothing else there.
+// Residual: forged go first on PATH / setup-go itself
+// (operator/supply-chain seam); GOENV-reliant runners
+// fail closed red, never green.
+func TestCIGoEnvHermeticNeverFalseGreen(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("CI run steps are bash on ubuntu-24.04")
+	}
+	repoRoot := installTestRepoRoot(t)
+	raw, err := os.ReadFile(filepath.Join(repoRoot, ".github", "workflows", "ci.yml"))
+	if err != nil {
+		t.Fatalf("read ci.yml: %v", err)
+	}
+	text := string(raw)
+	pinLines := map[string]bool{
+		`  GOFLAGS: ""`:        true,
+		`  GOENV: "off"`:       true,
+		`  GOTOOLCHAIN: local`: true,
+		`  GOWORK: "off"`:      true,
+	}
+	siblingLines := map[string]bool{
+		`  GOOS: linux`:   true,
+		`  GOARCH: amd64`: true,
+	}
+
+	t.Run("workflow env pins hermetic go config", func(t *testing.T) {
+		lines := strings.Split(text, "\n")
+		inEnv := false
+		seen := map[string]bool{}
+		for _, line := range lines {
+			if line == "env:" {
+				if inEnv || len(seen) > 0 {
+					t.Errorf("ci.yml has more than one top-level env block: duplicate env keys are invalid and one pin set would be dropped (P0 cigoenv843)")
+				}
+				inEnv = true
+				continue
+			}
+			if inEnv {
+				if line == "" || !strings.HasPrefix(line, "  ") {
+					inEnv = false
+					continue
+				}
+				if pinLines[line] {
+					seen[line] = true
+				} else if !siblingLines[line] {
+					t.Errorf("ci.yml workflow env line %q is not a pinned hermetic value: only the GOFLAGS/GOENV/GOTOOLCHAIN/GOWORK pins (plus citarget842 GOOS/GOARCH) may sit in the workflow env block (P0 cigoenv843)", line)
+				}
+			}
+		}
+		for pin := range pinLines {
+			if !seen[pin] {
+				t.Errorf("ci.yml workflow env block is missing exact pin line %q: GOFLAGS/GOENV/GOTOOLCHAIN/GOWORK must be pinned for every job (P0 cigoenv843)", pin)
+			}
+		}
+	})
+
+	t.Run("no override seam", func(t *testing.T) {
+		for _, line := range strings.Split(text, "\n") {
+			trimmed := strings.TrimSpace(line)
+			if strings.HasPrefix(trimmed, "#") {
+				continue
+			}
+			if strings.Contains(line, "GITHUB_ENV") {
+				t.Errorf("ci.yml line %q writes GITHUB_ENV: a later-step env write could override the workflow hermetic pin (P0 cigoenv843)", line)
+			}
+			for _, name := range []string{"GOFLAGS", "GOENV", "GOTOOLCHAIN", "GOWORK"} {
+				if strings.Contains(line, name) && !pinLines[line] {
+					t.Errorf("ci.yml non-comment line %q mentions %s outside the workflow pin: job/step env or a run-script assignment would override it (P0 cigoenv843)", line, name)
+				}
+			}
+		}
+	})
+
+	t.Run("pin overrides hostile GOENV file", func(t *testing.T) {
+		home := t.TempDir()
+		goenvDir := filepath.Join(home, ".config", "go")
+		if err := os.MkdirAll(goenvDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(goenvDir, "env"), []byte("GOFLAGS=-skip=TestBroken\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		// Empty env GOFLAGS alone does not override the
+		// GOENV file: the hostile value wins. This is why
+		// the pin also carries GOENV=off.
+		cmd := exec.Command("go", "env", "GOFLAGS")
+		cmd.Env = append(os.Environ(), "HOME="+home, "GOFLAGS=", "GOENV=", "GOTOOLCHAIN=local", "GOWORK=off")
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatalf("go env GOFLAGS with hostile GOENV file: %v", err)
+		}
+		if got := strings.TrimSpace(string(out)); got != "-skip=TestBroken" {
+			t.Errorf("go env GOFLAGS = %q, want -skip=TestBroken from the hostile GOENV file: empty env GOFLAGS must not override it, or the GOENV=off pin leg is unproven (P0 cigoenv843)", got)
+		}
+		// The full workflow pin neutralises the file.
+		cmd = exec.Command("go", "env", "GOFLAGS", "GOENV", "GOTOOLCHAIN", "GOWORK")
+		cmd.Env = append(os.Environ(), "HOME="+home, "GOFLAGS=", "GOENV=off", "GOTOOLCHAIN=local", "GOWORK=off")
+		out, err = cmd.Output()
+		if err != nil {
+			t.Fatalf("go env with pin: %v", err)
+		}
+		// go env prints GOENV empty when it is off, so the
+		// pinned output is two empty lines, then local/off.
+		if got := strings.TrimRight(string(out), "\n"); got != "\n\nlocal\noff" {
+			t.Errorf("go env GOFLAGS/GOENV/GOTOOLCHAIN/GOWORK = %q, want empty/empty(off)/local/off: the workflow pin must override a hostile GOENV file (P0 cigoenv843)", got)
+		}
+	})
+}
+
 // P0 (citarget842, maketarget840/insttarget841 ci.yml
 // mirror): Makefile and install.sh pin GOOS/GOARCH, but
 // ci.yml pinned neither (only env block: race
@@ -1433,7 +1565,7 @@ func TestCIGoosGoarchNeverFalseGreen(t *testing.T) {
 	text := string(raw)
 
 	t.Run("workflow env pins native target", func(t *testing.T) {
-		block := "permissions:\n  contents: read\n\nenv:\n  GOOS: linux\n  GOARCH: amd64\n\njobs:\n"
+		block := "permissions:\n  contents: read\n\nenv:\n  GOOS: linux\n  GOARCH: amd64\n  GOFLAGS: \"\"\n  GOENV: \"off\"\n  GOTOOLCHAIN: local\n  GOWORK: \"off\"\n\njobs:\n"
 		if !strings.Contains(text, block) {
 			t.Errorf("ci.yml is missing the exact workflow-level env pin block %q: GOOS/GOARCH must be pinned linux/amd64 for every job (P0 citarget842)", block)
 		}

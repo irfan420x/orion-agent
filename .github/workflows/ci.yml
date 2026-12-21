@@ -381,6 +381,38 @@
 # Residual: GOFLAGS/GOENV/GOTOOLCHAIN/GOWORK mirrors.
 # ci_workflow_test.go guards the pin and its override
 # seams (job/step env, run-script assignment, GITHUB_ENV).
+# P0 (cigoenv843, makegoflags834/gotoolchain838 +
+# install.sh 835/839 mirror): Makefile and install.sh
+# pin GOFLAGS/GOENV/GOTOOLCHAIN/GOWORK, but this
+# workflow pinned none of the four (only env block:
+# race CGO_ENABLED), so an env value reaching the
+# workflow reshaped every go gate. Probe on main
+# a917ffaf (real go1.27.4): GOFLAGS=-skip=<failing
+# test> and GOFLAGS=-overlay=<json> replacing the
+# failing test file both turned a red suite
+# false-green; a GOENV file carrying GOFLAGS=-skip won
+# over empty env GOFLAGS, GOENV=off plus empty GOFLAGS
+# restored red; GOTOOLCHAIN=go1.27.5+path with a forged
+# go1.27.5 first on PATH made the real go tool exec
+# the forged binary for go test, green with forged
+# output, while GOTOOLCHAIN=local restored red; a
+# go.work replace swapping a dependency for a clean
+# copy turned a failing test green, GOWORK=off
+# restored red (zero-dependency tree: workspace
+# reshape is red/by-design today, pin closes the
+# hermeticity debt, Makefile 838 rationale). The
+# workflow-level env pins the same four values as
+# Makefile/install.sh for every job; GOTOOLCHAIN=local
+# only forbids switching away from the setup-go
+# toolchain (go-version-file: go.mod), a too-old
+# installed go fails closed red. Union note:
+# citarget842 adds GOOS/GOARCH lines to this same
+# single env block. Residual: forged go first on PATH
+# / setup-go itself (operator seam); GOENV-reliant
+# runners fail closed red, never green.
+# ci_workflow_test.go guards the pin and its override
+# seams (job/step env, run-script assignment,
+# GITHUB_ENV).
 name: CI
 
 on:
@@ -393,6 +425,10 @@ permissions:
 env:
   GOOS: linux
   GOARCH: amd64
+  GOFLAGS: ""
+  GOENV: "off"
+  GOTOOLCHAIN: local
+  GOWORK: "off"
 
 jobs:
   format:
