@@ -116,6 +116,50 @@ func TestParseInventoryClassifiesEveryOutcome(t *testing.T) {
 	}
 }
 
+// invempty711: an inventory built from no evidence must never
+// read green. Empty, noise-only and all-no-tests streams have
+// zero executed tests; RELEASE.md P0.1 forbids counting skipped
+// checks as passed, and invtruth705 already made a truncated
+// (unknown) package fail. Zero packages is the same class.
+func TestEmptyInventoryIsNeverGreen(t *testing.T) {
+	hdr := Header{SHA: "b9c6ebdeaade7feffc26a4829fc49715266b152b", Compiler: "go1.27.4", Platform: "linux/amd64"}
+	cases := map[string]string{
+		"empty":      "",
+		"noise only": "go: downloading example.com/dep\nnot json\n",
+		"all no-tests": "{\"Action\":\"output\",\"Package\":\"example.com/d\",\"Output\":\"?   \\texample.com/d\\t[no test files]\\n\"}\n" +
+			"{\"Action\":\"skip\",\"Package\":\"example.com/d\",\"Elapsed\":0}\n",
+	}
+	for name, stream := range cases {
+		inv, err := Parse(strings.NewReader(stream), hdr)
+		if err != nil {
+			t.Fatalf("%s: Parse: %v", name, err)
+		}
+		if !inv.HasFailures() {
+			t.Errorf("%s: HasFailures = false, want true (zero executed tests is not evidence)", name)
+		}
+		if out := inv.Render(); !strings.Contains(out, "INCOMPLETE") {
+			t.Errorf("%s: render does not name the incomplete stream:\n%s", name, out)
+		}
+	}
+	// A skip-outcome package (terminal skip, not [no test files])
+	// must be counted and named in the render, so the Packages
+	// line sums to the package total.
+	skipStream := "{\"Action\":\"pass\",\"Package\":\"example.com/a\",\"Test\":\"TestAlpha\",\"Elapsed\":0.01}\n" +
+		"{\"Action\":\"pass\",\"Package\":\"example.com/a\",\"Elapsed\":0.02}\n" +
+		"{\"Action\":\"skip\",\"Package\":\"example.com/s\",\"Elapsed\":0}\n"
+	inv, err := Parse(strings.NewReader(skipStream), hdr)
+	if err != nil {
+		t.Fatalf("skip stream: Parse: %v", err)
+	}
+	out := inv.Render()
+	if !strings.Contains(out, "1 skip") || !strings.Contains(out, "example.com/s") {
+		t.Errorf("render omits skip-outcome package count/name:\n%s", out)
+	}
+	if strings.Contains(out, "INCOMPLETE") {
+		t.Errorf("render calls a stream with executed tests incomplete:\n%s", out)
+	}
+}
+
 func TestParseRequiresSHABinding(t *testing.T) {
 	if _, err := Parse(strings.NewReader(fixture), Header{}); err == nil {
 		t.Error("Parse without SHA succeeded; counts must be SHA-bound only")

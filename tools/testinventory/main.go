@@ -12,8 +12,9 @@
 //	go test -json -shuffle=on -count=1 ./... > events.json
 //	testinventory -sha <full-sha> events.json
 //
-// Exit status is 1 when the inventory contains any test failure or
-// build failure, 0 otherwise, 2 on usage/input errors. The inventory
+// Exit status is 1 when the inventory contains any test failure,
+// build failure or zero executed tests (empty/incomplete stream,
+// invempty711), 0 otherwise, 2 on usage/input errors. The inventory
 // is always printed before exiting so CI can publish it either way.
 package main
 
@@ -70,8 +71,23 @@ type Inventory struct {
 	DataRaces int
 }
 
-// HasFailures reports whether any test or build failed.
+// ExecutedTests counts test terminal events (top-level and
+// subtests, pass/fail/skip).
+func (inv Inventory) ExecutedTests() int {
+	return inv.TopPass + inv.TopFail + inv.TopSkip +
+		inv.SubPass + inv.SubFail + inv.SubSkip
+}
+
+// HasFailures reports whether any test or build failed. An
+// inventory with zero executed tests — empty, noise-only or
+// all-no-tests stream — also fails (invempty711): it is no
+// evidence of health, and counting it green would publish a
+// SHA-bound pass for a run that may never have happened
+// (RELEASE.md P0.1, never count skipped checks as passed).
 func (inv Inventory) HasFailures() bool {
+	if inv.ExecutedTests() == 0 {
+		return true
+	}
 	if len(inv.Failures) > 0 || inv.DataRaces > 0 {
 		return true
 	}
@@ -265,15 +281,18 @@ func (inv Inventory) Render() string {
 	if inv.DataRaces > 0 {
 		fmt.Fprintf(&b, "\nData races: %d\n", inv.DataRaces)
 	}
-	fmt.Fprintf(&b, "\nPackages: %d pass, %d fail, %d build-fail, %d no-tests, %d unknown (of %d).\n",
-		counts["pass"], counts["fail"], counts["build-fail"], counts["no-tests"], counts["unknown"], len(inv.Packages))
+	fmt.Fprintf(&b, "\nPackages: %d pass, %d fail, %d build-fail, %d no-tests, %d skip, %d unknown (of %d).\n",
+		counts["pass"], counts["fail"], counts["build-fail"], counts["no-tests"], counts["skip"], counts["unknown"], len(inv.Packages))
+	if inv.ExecutedTests() == 0 {
+		fmt.Fprintf(&b, "\nINCOMPLETE: zero executed tests in this stream — not evidence of a passing suite (invempty711).\n")
+	}
 	if len(inv.Failures) > 0 {
 		fmt.Fprintf(&b, "\n## Failures (%d)\n\n", len(inv.Failures))
 		for _, f := range inv.Failures {
 			fmt.Fprintf(&b, "- `%s` `%s` — %s\n", f.Package, f.Test, f.Signature)
 		}
 	}
-	for _, outcome := range []string{"build-fail", "no-tests", "unknown"} {
+	for _, outcome := range []string{"build-fail", "no-tests", "skip", "unknown"} {
 		var names []string
 		for _, p := range inv.Packages {
 			if p.Outcome == outcome {
