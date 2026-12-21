@@ -20,7 +20,12 @@ coverage.out
 
 # P0 (makeinv707): local SHA-bound inventory outputs of
 # make test / make race — evidence files, never committed.
+# P0 (makegateinv715): same for the make ci gofmt/vet/build
+# leg inventories (their .log captures match *.log above).
 /test-events.json
 /test-inventory.md
 /race-events.json
 /race-inventory.md
+/format-inventory.md
+/vet-inventory.md
+/build-inventory.md

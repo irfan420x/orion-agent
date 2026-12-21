@@ -105,10 +105,17 @@ func TestMakefileCIParity(t *testing.T) {
 	}
 	for _, want := range []string{
 		// P0 (makecisplit709): make ci gates run in one recipe
-		// collecting each status (|| status=1), so no gate
-		// suppresses a later one; exact lines anchored.
-		"\t$(GO) vet ./... || status=1; \\",
-		"\t$(GO) build ./... || status=1; \\",
+		// collecting each status, so no gate suppresses a
+		// later one; exact lines anchored. P0
+		// (makegateinv715): the gofmt/vet/build legs capture
+		// their output for the SHA-bound inventories CI
+		// publishes (cigateinv710); gate commands unchanged.
+		"\tgofmt -l . > format.log 2>&1; \\",
+		"\t$(GO) vet ./... > vet.log 2>&1; \\",
+		"\t$(GO) build ./... > build.log 2>&1; \\",
+		"\t} > format-inventory.md; \\",
+		"\t} > vet-inventory.md; \\",
+		"\t} > build-inventory.md; \\",
 		// S6 (census entry 10, D8): /tmp ENOSPC preflight —
 		// exact recipe, named harness error, floor variable.
 		"ORION_TMP_MIN_FREE_KB ?= 262144",
@@ -347,6 +354,116 @@ func TestMakefileVulncheckInventory(t *testing.T) {
 		}
 		if !strings.Contains(string(logRaw), "run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...") {
 			t.Errorf("%s: pinned scanner gate never ran; stub log:\n%s", tc.name, logRaw)
+		}
+	}
+}
+
+// TestMakefileCIGateInventories pins P0 (makegateinv715): the
+// local `make ci` gofmt/vet/build legs must publish the same
+// SHA-bound inventories CI publishes (cigateinv710) — commit,
+// toolchain, UTC check time, exact exit status, captured gate
+// output — mirroring make test/race/vulncheck (makeinv707,
+// makevulninv712). They were the last local P0.1 legs still
+// raw-only, so a local reproduction of a red format/vet/build
+// job left no classifiable evidence (RELEASE.md P0.1 classify
+// each failure). Worse, the gofmt leg captured only stdout and
+// discarded gofmt's exit status: a syntax-error file makes
+// gofmt exit 2 with empty stdout, so the local gofmt gate
+// passed green on an unparseable tree. Behavioural: scratch
+// dir (not a git checkout, so commit degrades to "unknown",
+// never a fabricated SHA), stub GO; red gofmt+vet+build first,
+// then the syntax-error case with every stub gate green.
+func TestMakefileCIGateInventories(t *testing.T) {
+	if _, err := exec.LookPath("gofmt"); err != nil {
+		t.Skip("gofmt not on PATH; make ci gofmt gate cannot run here")
+	}
+	repoRoot := installTestRepoRoot(t)
+	raw, err := os.ReadFile(filepath.Join(repoRoot, "Makefile"))
+	if err != nil {
+		t.Fatalf("read Makefile: %v", err)
+	}
+	for _, tc := range []struct {
+		name      string
+		file      string
+		content   string
+		vetExit   string
+		buildExit string
+		wantInv   map[string][]string
+	}{
+		{
+			name:      "red gofmt vet build",
+			file:      "bad.go",
+			content:   "package bad\n\nfunc  F( ) {}\n",
+			vetExit:   "3",
+			buildExit: "5",
+			wantInv: map[string][]string{
+				"format-inventory.md": {"# gofmt inventory", "- exit status: 1", "bad.go"},
+				"vet-inventory.md":    {"# go vet inventory", "- exit status: 3", "vet stub failure"},
+				"build-inventory.md":  {"# go build inventory", "- exit status: 5", "build stub failure"},
+			},
+		},
+		{
+			name:      "gofmt error never green",
+			file:      "broken.go",
+			content:   "package bad\n\nfunc F( {\n",
+			vetExit:   "0",
+			buildExit: "0",
+			wantInv: map[string][]string{
+				"format-inventory.md": {"# gofmt inventory", "- exit status: 2", "broken.go"},
+				"vet-inventory.md":    {"# go vet inventory", "- exit status: 0"},
+				"build-inventory.md":  {"# go build inventory", "- exit status: 0"},
+			},
+		},
+	} {
+		dir := t.TempDir()
+		makefile := filepath.Join(dir, "Makefile")
+		if err := os.WriteFile(makefile, raw, 0o644); err != nil {
+			t.Fatalf("%s: copy Makefile: %v", tc.name, err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, tc.file), []byte(tc.content), 0o644); err != nil {
+			t.Fatalf("%s: write %s: %v", tc.name, tc.file, err)
+		}
+		logPath := filepath.Join(dir, "stub.log")
+		stub := "#!/bin/sh\n" +
+			"echo \"$@\" >> \"" + logPath + "\"\n" +
+			"case \"$1\" in\n" +
+			"version) echo \"go version go1.27.4 linux/amd64\" ;;\n" +
+			"vet) echo \"vet stub failure\" >&2; exit " + tc.vetExit + " ;;\n" +
+			"build) echo \"build stub failure\" >&2; exit " + tc.buildExit + " ;;\n" +
+			"test) echo '{\"Action\":\"pass\",\"Package\":\"stub\"}' ;;\n" +
+			"run) echo \"# stub inventory\" ;;\n" +
+			"esac\n" +
+			"exit 0\n"
+		stubPath := filepath.Join(dir, "go-stub")
+		if err := os.WriteFile(stubPath, []byte(stub), 0o755); err != nil {
+			t.Fatalf("%s: write stub go: %v", tc.name, err)
+		}
+		out, code := makeTestRun(t, dir, makefile, "GO="+stubPath, "ci")
+		if code == 0 {
+			t.Errorf("%s: make ci exit 0, want nonzero (a red gate must fail the target):\n%s", tc.name, out)
+		}
+		for invName, wants := range tc.wantInv {
+			invRaw, err := os.ReadFile(filepath.Join(dir, invName))
+			if err != nil {
+				t.Errorf("%s: read %s: %v (make ci output:\n%s)", tc.name, invName, err, out)
+				continue
+			}
+			inv := string(invRaw)
+			for _, want := range append([]string{
+				"- commit: unknown",
+				"- toolchain: go version go1.27.4 linux/amd64",
+				"- checked (UTC): ",
+			}, wants...) {
+				if !strings.Contains(inv, want) {
+					t.Errorf("%s: %s missing %q:\n%s", tc.name, invName, want, inv)
+				}
+			}
+			if !strings.Contains(out, wants[0]) {
+				t.Errorf("%s: make ci did not print %s:\n%s", tc.name, invName, out)
+			}
+		}
+		if !strings.Contains(out, "stub inventory") {
+			t.Errorf("%s: make ci did not print the SHA-bound test inventory (gates must stay independent):\n%s", tc.name, out)
 		}
 	}
 }

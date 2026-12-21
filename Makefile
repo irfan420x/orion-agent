@@ -12,7 +12,8 @@
 #                  build, test — same gates, same order, same
 #                  flags, reference env; every gate runs even
 #                  when an earlier one fails (makecisplit709),
-#                  test leg publishes the SHA-bound inventory
+#                  every leg publishes its SHA-bound inventory
+#                  with provenance (makegateinv715)
 #   make race      local mirror of the CI race job
 #                  (ciracevuln702): full suite under the race
 #                  detector, same flags, reference env
@@ -302,15 +303,75 @@ tmp-preflight:
 # inventory-tool failure on a green suite fails the target.
 # race/vulncheck stay separate targets (Atlas's owed decision,
 # cimirror703 — not taken here).
+# P0 (makegateinv715): the gofmt/vet/build legs mirror the CI
+# jobs' SHA-bound inventories too (cigateinv710), same shape as
+# make vulncheck (makevulninv712): capture the gate output, head
+# format/vet/build-inventory.md with commit (unknown outside a
+# checkout, never a fabricated SHA), toolchain, UTC check time
+# and the exact exit status, print it, and fail the target if
+# any gate failed. They were the last local P0.1 legs still
+# raw-only, so a local reproduction of a red format/vet/build
+# job left no classifiable evidence. The gofmt leg also stops
+# discarding gofmt's exit status: it captured only stdout, so a
+# syntax-error file (gofmt exit 2, error on stderr, empty
+# stdout) passed the local gofmt gate green on an unparseable
+# tree — gofmt's own nonzero status now wins, else 1 when files
+# are listed, else 0, same semantics as the CI format job.
+# Gate commands unchanged.
 ci: tmp-preflight
 	@status=0; \
 	echo "== gofmt"; \
-	unformatted="$$(gofmt -l .)"; \
-	if [ -n "$$unformatted" ]; then echo "gofmt: these files need formatting:"; echo "$$unformatted"; status=1; fi; \
+	gofmt -l . > format.log 2>&1; \
+	gofmt_status=$$?; \
+	if [ $$gofmt_status -ne 0 ]; then fstatus=$$gofmt_status; elif [ -s format.log ]; then fstatus=1; else fstatus=0; fi; \
+	{ \
+	echo "# gofmt inventory"; \
+	echo; \
+	echo "- commit: $$(git rev-parse HEAD 2>/dev/null || echo unknown)"; \
+	echo "- toolchain: $$($(GO) version)"; \
+	echo "- checked (UTC): $$(date -u +%Y-%m-%dT%H:%M:%SZ)"; \
+	echo "- exit status: $$fstatus"; \
+	echo; \
+	echo '```'; \
+	cat format.log; \
+	echo '```'; \
+	} > format-inventory.md; \
+	cat format-inventory.md; \
+	if [ $$fstatus -ne 0 ]; then status=1; fi; \
 	echo "== vet"; \
-	$(GO) vet ./... || status=1; \
+	$(GO) vet ./... > vet.log 2>&1; \
+	vstatus=$$?; \
+	{ \
+	echo "# go vet inventory"; \
+	echo; \
+	echo "- commit: $$(git rev-parse HEAD 2>/dev/null || echo unknown)"; \
+	echo "- toolchain: $$($(GO) version)"; \
+	echo "- checked (UTC): $$(date -u +%Y-%m-%dT%H:%M:%SZ)"; \
+	echo "- exit status: $$vstatus"; \
+	echo; \
+	echo '```'; \
+	cat vet.log; \
+	echo '```'; \
+	} > vet-inventory.md; \
+	cat vet-inventory.md; \
+	if [ $$vstatus -ne 0 ]; then status=1; fi; \
 	echo "== build"; \
-	$(GO) build ./... || status=1; \
+	$(GO) build ./... > build.log 2>&1; \
+	bstatus=$$?; \
+	{ \
+	echo "# go build inventory"; \
+	echo; \
+	echo "- commit: $$(git rev-parse HEAD 2>/dev/null || echo unknown)"; \
+	echo "- toolchain: $$($(GO) version)"; \
+	echo "- checked (UTC): $$(date -u +%Y-%m-%dT%H:%M:%SZ)"; \
+	echo "- exit status: $$bstatus"; \
+	echo; \
+	echo '```'; \
+	cat build.log; \
+	echo '```'; \
+	} > build-inventory.md; \
+	cat build-inventory.md; \
+	if [ $$bstatus -ne 0 ]; then status=1; fi; \
 	echo "== test"; \
 	env -u DISPLAY -u WAYLAND_DISPLAY TMPDIR=/tmp $(GO) test -timeout 20m -shuffle=on -count=1 -json ./... > test-events.json; \
 	tstatus=$$?; \
