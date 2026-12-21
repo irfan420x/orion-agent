@@ -406,7 +406,7 @@ func TestCIWorkflow(t *testing.T) {
 			"            checked=$(date -u +%Y-%m-%dT%H:%M:%SZ)\n" +
 			"            case \"$checked\" in *[A-Za-z0-9]*) ;; *) exit 1;; esac\n" +
 			"            commit=$GITHUB_SHA\n" +
-			"            case \"$commit\" in *[A-Za-z0-9]*) ;; *) exit 1;; esac\n" +
+			"            case \"$commit\" in *[!0-9a-f]*) exit 1;; esac; [ \"${#commit}\" -eq 40 ] || exit 1\n" +
 			"            echo \"# gofmt inventory\"\n" +
 			"            echo\n" +
 			"            echo \"- commit: $commit\"\n" +
@@ -451,7 +451,7 @@ func TestCIWorkflow(t *testing.T) {
 			"              checked=$(date -u +%Y-%m-%dT%H:%M:%SZ)\n" +
 			"              case \"$checked\" in *[A-Za-z0-9]*) ;; *) exit 1;; esac\n" +
 			"              commit=$GITHUB_SHA\n" +
-			"              case \"$commit\" in *[A-Za-z0-9]*) ;; *) exit 1;; esac\n" +
+			"              case \"$commit\" in *[!0-9a-f]*) exit 1;; esac; [ \"${#commit}\" -eq 40 ] || exit 1\n" +
 			"              echo \"# test failure inventory (render failed)\"\n" +
 			"              echo\n" +
 			"              echo \"- commit: $commit\"\n" +
@@ -510,7 +510,7 @@ func TestCIWorkflow(t *testing.T) {
 			"            checked=$(date -u +%Y-%m-%dT%H:%M:%SZ)\n" +
 			"            case \"$checked\" in *[A-Za-z0-9]*) ;; *) exit 1;; esac\n" +
 			"            commit=$GITHUB_SHA\n" +
-			"            case \"$commit\" in *[A-Za-z0-9]*) ;; *) exit 1;; esac\n" +
+			"            case \"$commit\" in *[!0-9a-f]*) exit 1;; esac; [ \"${#commit}\" -eq 40 ] || exit 1\n" +
 			"            echo \"# go vet inventory\"\n" +
 			"            echo\n" +
 			"            echo \"- commit: $commit\"\n" +
@@ -561,7 +561,7 @@ func TestCIWorkflow(t *testing.T) {
 			"            checked=$(date -u +%Y-%m-%dT%H:%M:%SZ)\n" +
 			"            case \"$checked\" in *[A-Za-z0-9]*) ;; *) exit 1;; esac\n" +
 			"            commit=$GITHUB_SHA\n" +
-			"            case \"$commit\" in *[A-Za-z0-9]*) ;; *) exit 1;; esac\n" +
+			"            case \"$commit\" in *[!0-9a-f]*) exit 1;; esac; [ \"${#commit}\" -eq 40 ] || exit 1\n" +
 			"            echo \"# go build inventory\"\n" +
 			"            echo\n" +
 			"            echo \"- commit: $commit\"\n" +
@@ -619,7 +619,7 @@ func TestCIWorkflow(t *testing.T) {
 			"              checked=$(date -u +%Y-%m-%dT%H:%M:%SZ)\n" +
 			"              case \"$checked\" in *[A-Za-z0-9]*) ;; *) exit 1;; esac\n" +
 			"              commit=$GITHUB_SHA\n" +
-			"              case \"$commit\" in *[A-Za-z0-9]*) ;; *) exit 1;; esac\n" +
+			"              case \"$commit\" in *[!0-9a-f]*) exit 1;; esac; [ \"${#commit}\" -eq 40 ] || exit 1\n" +
 			"              echo \"# race failure inventory (render failed)\"\n" +
 			"              echo\n" +
 			"              echo \"- commit: $commit\"\n" +
@@ -684,7 +684,7 @@ func TestCIWorkflow(t *testing.T) {
 			"            scanned=$(date -u +%Y-%m-%dT%H:%M:%SZ)\n" +
 			"            case \"$scanned\" in *[A-Za-z0-9]*) ;; *) exit 1;; esac\n" +
 			"            commit=$GITHUB_SHA\n" +
-			"            case \"$commit\" in *[A-Za-z0-9]*) ;; *) exit 1;; esac\n" +
+			"            case \"$commit\" in *[!0-9a-f]*) exit 1;; esac; [ \"${#commit}\" -eq 40 ] || exit 1\n" +
 			"            echo \"# govulncheck inventory\"\n" +
 			"            echo\n" +
 			"            echo \"- commit: $commit\"\n" +
@@ -1046,16 +1046,24 @@ func TestCIWorkflow(t *testing.T) {
 	// value published near-blank commit provenance in the
 	// SHA-bound inventory and the green gate exited 0.
 	// Each block must capture commit=$GITHUB_SHA and guard
-	// it with the ASCII-alphanumeric case under set -e
-	// (fail-red, ciprov794 form: CI SHA is mandatory, no
-	// unknown fallback). Generic like the guards above.
+	// it under set -e (fail-red, ciprov794 form: CI SHA is
+	// mandatory, no unknown fallback). Generic like the
+	// guards above.
+	// P0 (cisha807, cicommit804/invsha717 residual): the
+	// alphanumeric case accepted commit=a / unknown /
+	// deadbeef / uppercase, publishing a "SHA-bound"
+	// inventory whose commit line is not a SHA, green.
+	// testinventory already refuses non-full-SHA binding
+	// (invsha717: exactly 40 lower-hex); every block now
+	// guards exactly that shape. Residual: Makefile
+	// mirror blocks carry the same any-alnum class.
 	commitCaptureCount, commitGuardCount := 0, 0
 	for _, line := range ciLines {
 		trimmed := strings.TrimSpace(line)
 		if trimmed == "commit=$GITHUB_SHA" {
 			commitCaptureCount++
 		}
-		if trimmed == `case "$commit" in *[A-Za-z0-9]*) ;; *) exit 1;; esac` {
+		if trimmed == `case "$commit" in *[!0-9a-f]*) exit 1;; esac; [ "${#commit}" -eq 40 ] || exit 1` {
 			commitGuardCount++
 		}
 		if strings.Contains(trimmed, `echo "- commit: $GITHUB_SHA"`) {
@@ -1063,7 +1071,7 @@ func TestCIWorkflow(t *testing.T) {
 		}
 	}
 	if commitCaptureCount != 6 || commitGuardCount != 6 {
-		t.Errorf("ci.yml has %d commit captures and %d commit non-blank guards, want exactly 6 each (one per P0.1 job) (P0 cicommit804)", commitCaptureCount, commitGuardCount)
+		t.Errorf("ci.yml has %d commit captures and %d commit exact-40-hex guards, want exactly 6 each (one per P0.1 job): a non-SHA commit value renders unbound provenance and exits green (P0 cisha807)", commitCaptureCount, commitGuardCount)
 	}
 
 	// P0 (cilink779): every gate step must remove its
