@@ -115,6 +115,19 @@
 # (RELEASE.md P0.1 immutable tree; ROADMAP P0 "locked exact
 # tooling"). A bump is a deliberate reviewed SHA change;
 # ci_workflow_test.go guards every action line.
+# P0 (cirunpin720): cipin716 pinned the action code, but every
+# job still ran on the floating latest runner alias, which
+# GitHub repoints to a newer Ubuntu release over time — the OS,
+# glibc, system compiler (race is cgo) and preinstalled tools
+# under a fixed commit changed without any commit here, so a
+# red/green difference between two runs of the same SHA was
+# not classifiable base-vs-candidate (RELEASE.md P0.1 immutable
+# tree). All six jobs now pin ubuntu-24.04, the release the
+# alias currently resolves to: no intended environment change,
+# only freezing it. A deliberate release bump is a reviewed
+# label change; ci_workflow_test.go guards every runner line.
+# Honest limit: the label still receives weekly image updates;
+# hosted runners offer no image digest pin.
 name: CI
 
 on:
@@ -126,7 +139,7 @@ permissions:
 
 jobs:
   format:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -170,7 +183,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
   vet:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -207,7 +220,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -244,7 +257,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
   test:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -291,7 +304,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
   race:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 90
     env:
       CGO_ENABLED: "1"
@@ -340,7 +353,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
   vulncheck:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4

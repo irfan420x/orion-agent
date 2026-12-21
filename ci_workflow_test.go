@@ -152,6 +152,20 @@
 // upgrade), with a trailing "# vN" comment; a generic guard
 // requires EVERY uses: line to carry a 40-hex pin, so a new
 // unpinned action or a tag regression fails the suite.
+// P0 (cirunpin720): cipin716 pinned the action code, but every
+// job still ran on `ubuntu-latest`, a floating alias GitHub
+// repoints to a newer Ubuntu release over time. The OS, glibc,
+// system compiler (the race job is cgo) and preinstalled tools
+// under a fixed commit then change without any commit here, so
+// a red/green difference between two runs of the same SHA is
+// not classifiable base-vs-candidate (RELEASE.md P0.1 immutable
+// tree) — the cipin716 class one layer down. All six jobs now
+// pin `ubuntu-24.04`, the release the alias currently resolves
+// to (no intended environment change, only freezing it), and a
+// generic guard requires every runs-on line to carry exactly
+// that label. Honest limit: a release label still receives
+// GitHub's weekly image updates; hosted runners offer no image
+// digest pin, so this freezes the OS release, not the image.
 package orion_test
 
 import (
@@ -182,7 +196,7 @@ func TestCIWorkflow(t *testing.T) {
 		{"permissions:\n  contents: read\n",
 			"permissions must be exactly least-privilege contents: read, nothing more"},
 		{"  format:\n" +
-			"    runs-on: ubuntu-latest\n" +
+			"    runs-on: ubuntu-24.04\n" +
 			"    timeout-minutes: 10\n" +
 			"    steps:\n" +
 			"      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4\n" +
@@ -267,7 +281,7 @@ func TestCIWorkflow(t *testing.T) {
 			"          retention-days: 14\n",
 			"the SHA-bound inventory must be uploaded as a retained artifact named by exact SHA, inventory file only (never raw test-events.json), even on a red suite (P0 ciartifact700)"},
 		{"  vet:\n" +
-			"    runs-on: ubuntu-latest\n" +
+			"    runs-on: ubuntu-24.04\n" +
 			"    timeout-minutes: 10\n" +
 			"    steps:\n" +
 			"      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4\n" +
@@ -305,7 +319,7 @@ func TestCIWorkflow(t *testing.T) {
 			"          retention-days: 14\n",
 			"vet must be its own independent mandatory job with the exact gate command, publishing the SHA-bound inventory with toolchain/check-time/exit-status provenance to the job summary and as a retained SHA-named artifact even on failure, exiting with the gate status, so a vet failure cannot suppress build or the shuffled suite and its evidence stays classifiable (P0 civetsplit708, cigateinv710)"},
 		{"  build:\n" +
-			"    runs-on: ubuntu-latest\n" +
+			"    runs-on: ubuntu-24.04\n" +
 			"    timeout-minutes: 10\n" +
 			"    steps:\n" +
 			"      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4\n" +
@@ -343,7 +357,7 @@ func TestCIWorkflow(t *testing.T) {
 			"          retention-days: 14\n",
 			"build must be its own independent mandatory job with the exact gate command, publishing the SHA-bound inventory with toolchain/check-time/exit-status provenance to the job summary and as a retained SHA-named artifact even on failure, exiting with the gate status, so a build failure cannot suppress the shuffled suite and its evidence stays classifiable (P0 civetsplit708, cigateinv710)"},
 		{"  race:\n" +
-			"    runs-on: ubuntu-latest\n" +
+			"    runs-on: ubuntu-24.04\n" +
 			"    timeout-minutes: 90\n" +
 			"    env:\n" +
 			"      CGO_ENABLED: \"1\"\n" +
@@ -393,7 +407,7 @@ func TestCIWorkflow(t *testing.T) {
 			"          retention-days: 14\n",
 			"the race job must be an independent mandatory job running the full suite under the race detector, uncached, with cgo explicitly enabled (the detector requires it) and a timeout sized for race instrumentation, publishing the SHA-bound failure inventory to the job summary and as a retained SHA-named artifact even on failure, exiting with the race status (P0 ciracevuln702, ciraceinv704)"},
 		{"  vulncheck:\n" +
-			"    runs-on: ubuntu-latest\n" +
+			"    runs-on: ubuntu-24.04\n" +
 			"    timeout-minutes: 20\n" +
 			"    steps:\n" +
 			"      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4\n" +
@@ -503,6 +517,23 @@ func TestCIWorkflow(t *testing.T) {
 	}
 	if usesCount == 0 {
 		t.Errorf("ci.yml has no uses: lines: the workflow must check out the repo, set up Go and upload inventories (P0 cipin716)")
+	}
+
+	// P0 (cirunpin720): every job must run on the pinned runner
+	// release, never a floating `-latest` alias. Generic like
+	// the cipin716 uses guard: a new job on a floating label
+	// fails here even though no exact block names it yet.
+	runsOnCount := 0
+	for _, line := range strings.Split(text, "\n") {
+		if strings.Contains(line, "runs-on:") {
+			runsOnCount++
+			if strings.TrimSpace(line) != "runs-on: ubuntu-24.04" {
+				t.Errorf("ci.yml runner line %q is not the pinned ubuntu-24.04 release: a floating runner alias changes the OS/compiler under a fixed SHA and makes results unclassifiable (P0 cirunpin720)", line)
+			}
+		}
+	}
+	if runsOnCount != 6 {
+		t.Errorf("ci.yml has %d runs-on lines, want exactly 6 (one per P0.1 job) (P0 cirunpin720)", runsOnCount)
 	}
 
 	// P0-01 (cisplit694) + P0 (ciracevuln702, civetsplit708):
