@@ -47,7 +47,13 @@
 // non-regular path — symlink/FIFO/device — refused, never
 // followed or blocked on; the depread737 class). The
 // inventory is always printed before exiting so CI can
-// publish it either way. A render write failure is an
+// publish it either way. An explicitly empty -compiler or
+// -platform is refused (invhdr750): the flags default to the
+// runtime toolchain, but `-compiler ""` (unset script
+// variable) overwrote the default and rendered blank
+// provenance in the SHA-bound inventory, exit 0 — counts no
+// longer bound to the toolchain that produced them, the
+// depempty749 class in this tool. A render write failure is an
 // output error, exit 2 (invout748): callers redirect stdout
 // to the retained evidence file, so discarding the write
 // error exited 0 green over a truncated/empty SHA-bound
@@ -664,6 +670,27 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		if err == flag.ErrHelp {
 			return 0
 		}
+		return 2
+	}
+	// invhdr750: an explicitly empty -compiler/-platform is
+	// not "use the default". `-compiler ""` (unset TOOLCHAIN
+	// in a publish script) overwrote the runtime default and
+	// rendered blank provenance in the SHA-bound inventory,
+	// exit 0 — a toolchain change became indistinguishable
+	// from a code change in the retained evidence, the
+	// depempty749 class. Whitespace-only collapses to blank
+	// in mdCodeSpan the same way. Visit distinguishes
+	// given-empty from omitted: omitted keeps the runtime
+	// defaults, explicit non-empty is unchanged.
+	emptyFlag := ""
+	fs.Visit(func(f *flag.Flag) {
+		if (f.Name == "compiler" && strings.TrimSpace(*compiler) == "") ||
+			(f.Name == "platform" && strings.TrimSpace(*platform) == "") {
+			emptyFlag = f.Name
+		}
+	})
+	if emptyFlag != "" {
+		fmt.Fprintf(stderr, "testinventory: -%s is empty (unset variable?); refusing to publish counts with blank provenance\n", emptyFlag)
 		return 2
 	}
 

@@ -828,3 +828,49 @@ func TestRenderWriteFailureIsNeverGreen(t *testing.T) {
 		t.Errorf("writable stdout: render missing SHA binding:\n%s", out.String())
 	}
 }
+
+// invhdr750: run() defaults -compiler/-platform to the runtime
+// toolchain, but an explicitly empty value (unset script
+// variable) overwrote the default and rendered blank
+// toolchain/platform provenance in the SHA-bound inventory,
+// exit 0 green — the header no longer binds the counts to the
+// toolchain that produced them (depempty749 class, sibling
+// tool). Whitespace-only collapses to blank in mdCodeSpan the
+// same way. Given-empty is a usage error; omitted keeps the
+// runtime defaults, explicit non-empty is unchanged.
+func TestRunRefusesEmptyCompilerOrPlatformFlag(t *testing.T) {
+	green := "{\"Action\":\"pass\",\"Package\":\"example.com/a\",\"Test\":\"TestAlpha\",\"Elapsed\":0.01}\n" +
+		"{\"Action\":\"pass\",\"Package\":\"example.com/a\",\"Elapsed\":0.02}\n"
+	sha := []string{"-sha", "34218714a5d5affd68ea09e66440489855a14125"}
+	for name, extra := range map[string][]string{
+		"empty compiler":      {"-compiler", ""},
+		"empty platform":      {"-platform", ""},
+		"whitespace compiler": {"-compiler", "  "},
+		"whitespace platform": {"-platform", "\t"},
+	} {
+		var out, errOut strings.Builder
+		code := run(append(append([]string{}, sha...), extra...),
+			strings.NewReader(green), &out, &errOut)
+		if code != 2 || !strings.Contains(errOut.String(), "empty") {
+			t.Errorf("%s: run exit %d stdout %q stderr %q, want exit 2 refusing the empty flag value",
+				name, code, out.String(), errOut.String())
+		}
+	}
+	// Controls: omitted flags render runtime provenance, explicit
+	// non-empty values render as given; both exit 0.
+	for name, extra := range map[string][]string{
+		"omitted":  {},
+		"explicit": {"-compiler", "go1.27.4", "-platform", "linux/amd64"},
+	} {
+		var out, errOut strings.Builder
+		code := run(append(append([]string{}, sha...), extra...),
+			strings.NewReader(green), &out, &errOut)
+		if code != 0 {
+			t.Errorf("%s: run exit %d stderr %q, want 0", name, code, errOut.String())
+		}
+		if strings.Contains(out.String(), "- Compiler: ``") ||
+			strings.Contains(out.String(), "- Platform: ``") {
+			t.Errorf("%s: render has blank provenance:\n%s", name, out.String())
+		}
+	}
+}
