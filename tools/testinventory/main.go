@@ -47,7 +47,12 @@
 // non-regular path — symlink/FIFO/device — refused, never
 // followed or blocked on; the depread737 class). The
 // inventory is always printed before exiting so CI can
-// publish it either way.
+// publish it either way. A render write failure is an
+// output error, exit 2 (invout748): callers redirect stdout
+// to the retained evidence file, so discarding the write
+// error exited 0 green over a truncated/empty SHA-bound
+// inventory — the cipub743/makeinvpub746 publish-failure
+// class inside the tool itself.
 package main
 
 import (
@@ -641,32 +646,62 @@ func openEvents(path string) (*os.File, error) {
 	return f, nil
 }
 
-func main() {
-	sha := flag.String("sha", "", "full commit SHA the event stream was produced from (required)")
-	compiler := flag.String("compiler", runtime.Version(), "compiler that produced the stream")
-	platform := flag.String("platform", runtime.GOOS+"/"+runtime.GOARCH, "platform that produced the stream")
-	flag.Parse()
+// run is the CLI seam (invout748, deploymanifest pattern):
+// exit 1 when the inventory has failures, 2 on usage/input/
+// output errors, 0 otherwise. The render write is checked —
+// callers redirect stdout to the retained evidence file, so a
+// discarded write error (ENOSPC mid-render, broken pipe, short
+// write) exited 0 green over a truncated/empty SHA-bound
+// inventory, bypassing the callers' empty-file fallback on a
+// partial write and leaving inv_status 0 on a total one.
+func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("testinventory", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	sha := fs.String("sha", "", "full commit SHA the event stream was produced from (required)")
+	compiler := fs.String("compiler", runtime.Version(), "compiler that produced the stream")
+	platform := fs.String("platform", runtime.GOOS+"/"+runtime.GOARCH, "platform that produced the stream")
+	if err := fs.Parse(args); err != nil {
+		if err == flag.ErrHelp {
+			return 0
+		}
+		return 2
+	}
 
-	var in io.Reader = os.Stdin
-	if flag.NArg() == 1 {
-		f, err := openEvents(flag.Arg(0))
+	in := stdin
+	if fs.NArg() == 1 {
+		f, err := openEvents(fs.Arg(0))
 		if err != nil {
-			fmt.Fprintln(os.Stderr, "testinventory:", err)
-			os.Exit(2)
+			fmt.Fprintln(stderr, "testinventory:", err)
+			return 2
 		}
 		defer f.Close()
 		in = f
-	} else if flag.NArg() > 1 {
-		fmt.Fprintln(os.Stderr, "usage: testinventory -sha <full-sha> [events.json]")
-		os.Exit(2)
+	} else if fs.NArg() > 1 {
+		fmt.Fprintln(stderr, "usage: testinventory -sha <full-sha> [events.json]")
+		return 2
 	}
 	inv, err := Parse(in, Header{SHA: *sha, Compiler: *compiler, Platform: *platform})
 	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(2)
+		fmt.Fprintln(stderr, err)
+		return 2
 	}
-	fmt.Print(inv.Render())
+	rendered := inv.Render()
+	if n, err := io.WriteString(stdout, rendered); err != nil || n != len(rendered) {
+		// io.WriteString passes the count through unchecked,
+		// so a short write with a nil error is checked here:
+		// either way part of the evidence never landed.
+		if err == nil {
+			err = io.ErrShortWrite
+		}
+		fmt.Fprintln(stderr, "testinventory: write inventory:", err)
+		return 2
+	}
 	if inv.HasFailures() {
-		os.Exit(1)
+		return 1
 	}
+	return 0
+}
+
+func main() {
+	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 }

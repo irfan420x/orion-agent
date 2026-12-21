@@ -779,3 +779,52 @@ func TestUnattributedBuildOutputIsNotSilentlyDropped(t *testing.T) {
 		t.Errorf("test-quoted marker: passed=%d HasFailures=%v, want 1/false", inv.PassedTests(), inv.HasFailures())
 	}
 }
+
+// invout748: main rendered the inventory with fmt.Print and
+// discarded the write error, exiting 0 on a green stream.
+// Callers redirect stdout to the retained evidence file, so a
+// write failure (ENOSPC mid-render, broken pipe) left a
+// truncated/empty SHA-bound inventory while the gate stayed
+// green — partial writes bypass the callers' empty-file
+// render-failure fallback, total failures trigger it with
+// inv_status still 0. A render write error is an output error:
+// exit 2, stderr named, never green.
+type failingWriter struct{ err error }
+
+func (w failingWriter) Write([]byte) (int, error) { return 0, w.err }
+
+// shortWriter accepts part of the render and reports success:
+// a short write is still lost evidence.
+type shortWriter struct{}
+
+func (shortWriter) Write(p []byte) (int, error) { return len(p) / 2, nil }
+
+func TestRenderWriteFailureIsNeverGreen(t *testing.T) {
+	green := "{\"Action\":\"pass\",\"Package\":\"example.com/a\",\"Test\":\"TestAlpha\",\"Elapsed\":0.01}\n" +
+		"{\"Action\":\"pass\",\"Package\":\"example.com/a\",\"Elapsed\":0.02}\n"
+	args := []string{"-sha", "6143e71fa1c63132c90dbfb81d5d5fe83abcab35"}
+	for name, stdout := range map[string]failingWriter{
+		"write error": {err: syscall.ENOSPC},
+	} {
+		var stderr strings.Builder
+		code := run(args, strings.NewReader(green), stdout, &stderr)
+		if code != 2 {
+			t.Errorf("%s: run exit = %d, want 2 (render write failure must not exit green)", name, code)
+		}
+		if !strings.Contains(stderr.String(), "write") {
+			t.Errorf("%s: stderr = %q, want it to name the write failure", name, stderr.String())
+		}
+	}
+	var stderr strings.Builder
+	if code := run(args, strings.NewReader(green), shortWriter{}, &stderr); code != 2 {
+		t.Errorf("short write: run exit = %d, want 2", code)
+	}
+	// Control: a writable stdout still renders green exit 0.
+	var out, errOut strings.Builder
+	if code := run(args, strings.NewReader(green), &out, &errOut); code != 0 {
+		t.Errorf("writable stdout: run exit = %d, want 0 (stderr %q)", code, errOut.String())
+	}
+	if !strings.Contains(out.String(), "6143e71fa1c63132c90dbfb81d5d5fe83abcab35") {
+		t.Errorf("writable stdout: render missing SHA binding:\n%s", out.String())
+	}
+}
