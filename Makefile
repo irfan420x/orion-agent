@@ -87,6 +87,22 @@ ifneq ($(_NEEDS_GO),)
 $(error Go toolchain not found or not runnable: checked 'go' on PATH, $(HOME)/go1.27.4/bin/go, /usr/local/go/bin/go and $(HOME)/workspace/orion-audit/toolchain/go/bin/go (need Go 1.27+); install Go from https://go.dev/dl or pass a working toolchain with make GO=/path/to/go)
 endif
 endif
+# P0 (gofmtpin724): the format gates must run the resolved
+# toolchain's gofmt, not bare `gofmt` from PATH. When GO fell
+# back to a toolchain path above (go not on PATH), PATH gofmt
+# is absent (gate cannot run on exactly the hosts the fallback
+# exists for) or a different toolchain's formatter, while
+# format-inventory.md provenance claims `toolchain: $(GO)
+# version` — a verdict attributed to a compiler that never
+# produced it. Derive GOFMT as the sibling gofmt next to a
+# path GO when it exists (real installs ship bin/gofmt); with
+# no sibling (GO=go on PATH, or a wrapper GO) fall back to
+# PATH gofmt. An explicit GOFMT is honoured as-is.
+ifeq ($(findstring /,$(GO)),)
+GOFMT ?= gofmt
+else
+GOFMT ?= $(if $(wildcard $(dir $(GO))gofmt),$(dir $(GO))gofmt,gofmt)
+endif
 VERSION_PKG := github.com/irfan/orion/internal/version
 COMMIT := $(shell git rev-parse --short HEAD 2>/dev/null || echo unknown)
 DATE := $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
@@ -350,7 +366,7 @@ tmp-preflight:
 ci: tmp-preflight
 	@status=0; \
 	echo "== gofmt"; \
-	gofmt -l . > format.log 2>&1; \
+	$(GOFMT) -l . > format.log 2>&1; \
 	gofmt_status=$$?; \
 	if [ $$gofmt_status -ne 0 ]; then fstatus=$$gofmt_status; elif [ -s format.log ]; then fstatus=1; else fstatus=0; fi; \
 	{ \
@@ -517,9 +533,11 @@ vet:
 # `test -z "$$(gofmt -l .)"` discarded the status and captured
 # stdout only, so a syntax-error tree (gofmt exit 2, diagnostic
 # on stderr, empty stdout) or an absent gofmt passed green.
+# $(GOFMT) is the resolved toolchain's sibling gofmt
+# (gofmtpin724), same as the make ci leg.
 fmt:
 	@set +e; \
-	gofmt -l . > format.log 2>&1; \
+	$(GOFMT) -l . > format.log 2>&1; \
 	gofmt_status=$$?; \
 	cat format.log; \
 	if [ $$gofmt_status -ne 0 ]; then exit $$gofmt_status; fi; \

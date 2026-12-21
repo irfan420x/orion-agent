@@ -110,7 +110,7 @@ func TestMakefileCIParity(t *testing.T) {
 		// (makegateinv715): the gofmt/vet/build legs capture
 		// their output for the SHA-bound inventories CI
 		// publishes (cigateinv710); gate commands unchanged.
-		"\tgofmt -l . > format.log 2>&1; \\",
+		"\t$(GOFMT) -l . > format.log 2>&1; \\",
 		"\t$(GO) vet ./... > vet.log 2>&1; \\",
 		"\t$(GO) build ./... > build.log 2>&1; \\",
 		"\t} > format-inventory.md; \\",
@@ -141,7 +141,7 @@ func TestMakefileCIParity(t *testing.T) {
 	if ciAt < 0 {
 		t.Fatal("Makefile has no ci: tmp-preflight target (S3 mirror + S6 preflight first)")
 	}
-	order := []string{"gofmt -l .", "$(GO) vet ./...", "$(GO) build ./...", "$(GO) test -timeout 20m -shuffle=on -count=1 -json ./..."}
+	order := []string{"$(GOFMT) -l .", "$(GO) vet ./...", "$(GO) build ./...", "$(GO) test -timeout 20m -shuffle=on -count=1 -json ./..."}
 	pos := ciAt
 	for _, needle := range order {
 		found := -1
@@ -667,5 +667,91 @@ func TestMakefileFmtGateNeverFalseGreen(t *testing.T) {
 	}
 	if code == 0 {
 		t.Errorf("absent gofmt: make fmt exit 0, want nonzero (false green):\n%s", outRaw)
+	}
+}
+
+// P0 (gofmtpin724): toolchain resolution resolves GO to a
+// fallback path (~/go1.27.4/bin/go etc.) when `go` is not on
+// PATH, but the make ci gofmt leg and make fmt called bare
+// `gofmt` from PATH. On a fallback host the format gate either
+// could not run (gofmt absent — fmtgate721's red, permanent on
+// exactly the hosts the fallback exists for) or silently ran a
+// different toolchain's gofmt while format-inventory.md
+// provenance claimed `toolchain: $(GO) version` — a verdict
+// attributed to a compiler that never produced it, not
+// classifiable base-vs-candidate (RELEASE.md P0.1 exact
+// tooling; cipin716/cirunpin720 class one layer down). GOFMT
+// now derives from the resolved GO: the sibling gofmt next to
+// a path GO when it exists (real installs ship bin/gofmt),
+// else PATH gofmt (GO=go or a wrapper/stub GO with no
+// sibling). Behavioural: stub toolchain with a sibling gofmt
+// whose verdict contradicts PATH gofmt in both directions,
+// plus the no-sibling PATH fallback.
+func TestMakefileGofmtFromResolvedToolchain(t *testing.T) {
+	if _, err := exec.LookPath("gofmt"); err != nil {
+		t.Skip("gofmt not on PATH; PATH-contrast cases cannot run here")
+	}
+	repoRoot := installTestRepoRoot(t)
+	raw, err := os.ReadFile(filepath.Join(repoRoot, "Makefile"))
+	if err != nil {
+		t.Fatalf("read Makefile: %v", err)
+	}
+	for _, tc := range []struct {
+		name      string
+		file      string
+		content   string
+		sibling   string // sibling gofmt stub body; "" = no sibling
+		wantOK    bool
+		wantNamed string
+	}{
+		// Sibling gofmt lists bad.go; PATH gofmt sees a clean
+		// tree. The resolved toolchain's verdict must win:
+		// red naming bad.go, never PATH-green.
+		{"sibling verdict red wins", "good.go", "package good\n\nfunc F() {}\n",
+			"#!/bin/sh\necho bad.go\nexit 0\n", false, "bad.go"},
+		// Sibling gofmt is clean; PATH gofmt would list the
+		// unformatted file. The resolved toolchain's verdict
+		// must win: green.
+		{"sibling verdict green wins", "bad.go", "package bad\n\nfunc  F( ) {}\n",
+			"#!/bin/sh\nexit 0\n", true, ""},
+		// No sibling (wrapper/stub GO): PATH gofmt fallback
+		// still gates, unformatted tree red naming the file.
+		{"no sibling falls back to PATH", "bad.go", "package bad\n\nfunc  F( ) {}\n",
+			"", false, "bad.go"},
+	} {
+		dir := t.TempDir()
+		makefile := filepath.Join(dir, "Makefile")
+		if err := os.WriteFile(makefile, raw, 0o644); err != nil {
+			t.Fatalf("%s: copy Makefile: %v", tc.name, err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, tc.file), []byte(tc.content), 0o644); err != nil {
+			t.Fatalf("%s: write %s: %v", tc.name, tc.file, err)
+		}
+		binDir := filepath.Join(dir, "toolchain", "bin")
+		if err := os.MkdirAll(binDir, 0o755); err != nil {
+			t.Fatalf("%s: mkdir toolchain bin: %v", tc.name, err)
+		}
+		goStub := filepath.Join(binDir, "go")
+		stub := "#!/bin/sh\necho \"go version go1.27.4 linux/amd64\"\nexit 0\n"
+		if err := os.WriteFile(goStub, []byte(stub), 0o755); err != nil {
+			t.Fatalf("%s: write stub go: %v", tc.name, err)
+		}
+		if tc.sibling != "" {
+			if err := os.WriteFile(filepath.Join(binDir, "gofmt"), []byte(tc.sibling), 0o755); err != nil {
+				t.Fatalf("%s: write sibling gofmt: %v", tc.name, err)
+			}
+		}
+		out, code := makeTestRun(t, dir, makefile, "GO="+goStub, "fmt")
+		if tc.wantOK && code != 0 {
+			t.Errorf("%s: make fmt exit %d, want 0 (resolved toolchain gofmt is clean):\n%s", tc.name, code, out)
+		}
+		if !tc.wantOK {
+			if code == 0 {
+				t.Errorf("%s: make fmt exit 0, want nonzero (PATH gofmt verdict used, not resolved toolchain):\n%s", tc.name, out)
+			}
+			if tc.wantNamed != "" && !strings.Contains(out, tc.wantNamed) {
+				t.Errorf("%s: make fmt output does not name %s:\n%s", tc.name, tc.wantNamed, out)
+			}
+		}
 	}
 }
