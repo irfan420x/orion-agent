@@ -27,8 +27,8 @@
 # summary/log expiry. Only test-inventory.md (already in the job
 # summary) is uploaded, never raw test-events.json. if: always()
 # so a red suite still uploads; if-no-files-found: ignore because
-# a vet/build failure before the test step produces no inventory
-# and that red gate already fails the workflow.
+# a checkout/setup failure before the test step produces no
+# inventory and that red gate already fails the workflow.
 # P0 (ciracevuln702): RELEASE.md P0.1 exit evidence also requires
 # independent race and vulnerability results; both were absent,
 # so data races and reachable vulnerabilities were invisible in
@@ -68,6 +68,15 @@
 # raw logs), and exits with the scan status (install status
 # on install failure). Gate unchanged: same pinned scanner,
 # same ./... scope.
+# P0 (civetsplit708): vet and build were sequential steps inside
+# the test job, before the suite step — a vet failure skipped
+# build and the shuffled suite with its SHA-bound inventory, a
+# build failure skipped the suite, the same suppression class
+# cisplit694 fixed for gofmt one level down (RELEASE.md P0.1
+# independent formatting/build/vet/suite/race/vulnerability
+# results). Vet and build are now their own independent
+# mandatory jobs with the same exact gate commands; the test
+# job keeps only the suite and its inventory upload.
 name: CI
 
 on:
@@ -95,6 +104,28 @@ jobs:
             echo "$unformatted"
             exit 1
           fi
+  vet:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: go vet
+        run: go vet ./...
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: go build
+        run: go build ./...
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -104,10 +135,6 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
-      - name: go vet
-        run: go vet ./...
-      - name: go build
-        run: go build ./...
       - name: go test
         run: |
           set +e

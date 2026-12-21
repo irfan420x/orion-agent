@@ -42,10 +42,10 @@
 // published to the summary) is uploaded — never raw
 // test-events.json full output. The upload step is the ONE allowed
 // conditional (`if: always()`, so a red suite still uploads);
-// if-no-files-found: ignore because a vet/build failure before the
-// test step legitimately produces no inventory and that red gate
-// already fails the workflow — the upload must not add a second,
-// misleading failure, nor mask the first.
+// if-no-files-found: ignore because a checkout/setup failure
+// before the test step legitimately produces no inventory and
+// that red gate already fails the workflow — the upload must not
+// add a second, misleading failure, nor mask the first.
 //
 // P0 (ciracevuln702): RELEASE.md P0.1 exit evidence requires
 // independent formatting, build, vet, shuffled suite, race and
@@ -94,6 +94,17 @@
 // (install status if the install failed) so publishing can
 // never mask the gate. Gate unchanged: same pinned scanner,
 // same ./... scope, mandatory independent job.
+//
+// P0 (civetsplit708): vet and build still ran as sequential steps
+// inside the test job, before the suite step — a vet failure
+// skipped build and the shuffled suite with its SHA-bound
+// inventory, a build failure skipped the suite. Same suppression
+// class cisplit694 fixed for gofmt, one level down, against
+// RELEASE.md P0.1's independent formatting/build/vet/suite/race/
+// vulnerability results. Vet and build are now their own
+// independent mandatory jobs with the same exact gate commands;
+// the test job keeps only the suite and its inventory upload, so
+// no gate's failure can suppress another gate's evidence.
 package orion_test
 
 import (
@@ -153,6 +164,30 @@ func TestCIWorkflow(t *testing.T) {
 			"          if-no-files-found: ignore\n" +
 			"          retention-days: 14\n",
 			"the SHA-bound inventory must be uploaded as a retained artifact named by exact SHA, inventory file only (never raw test-events.json), even on a red suite (P0 ciartifact700)"},
+		{"  vet:\n" +
+			"    runs-on: ubuntu-latest\n" +
+			"    timeout-minutes: 10\n" +
+			"    steps:\n" +
+			"      - uses: actions/checkout@v4\n" +
+			"      - uses: actions/setup-go@v5\n" +
+			"        with:\n" +
+			"          go-version-file: go.mod\n" +
+			"          cache: false\n" +
+			"      - name: go vet\n" +
+			"        run: go vet ./...\n",
+			"vet must be its own independent mandatory job with the exact gate command, so a vet failure cannot suppress build or the shuffled suite and its inventory (P0 civetsplit708)"},
+		{"  build:\n" +
+			"    runs-on: ubuntu-latest\n" +
+			"    timeout-minutes: 10\n" +
+			"    steps:\n" +
+			"      - uses: actions/checkout@v4\n" +
+			"      - uses: actions/setup-go@v5\n" +
+			"        with:\n" +
+			"          go-version-file: go.mod\n" +
+			"          cache: false\n" +
+			"      - name: go build\n" +
+			"        run: go build ./...\n",
+			"build must be its own independent mandatory job with the exact gate command, so a build failure cannot suppress the shuffled suite and its inventory (P0 civetsplit708)"},
 		{"  race:\n" +
 			"    runs-on: ubuntu-latest\n" +
 			"    timeout-minutes: 90\n" +
@@ -276,50 +311,18 @@ func TestCIWorkflow(t *testing.T) {
 		}
 	}
 
-	// P0-01 (cisplit694): formatting and the Go checks are two
-	// independent mandatory jobs. In one sequential job a gofmt
-	// failure skips vet/build/test, which hid every downstream
-	// result for 15 CI runs (upgrade/audit/CI.md). The gofmt
-	// step must live in the format job only, vet/build/test in
-	// the test job only, and neither job may depend on the
-	// other (the `needs:` spelling is forbidden below).
-	formatIdx := strings.Index(text, "\n  format:\n")
-	testIdx := strings.Index(text, "\n  test:\n")
-	if formatIdx < 0 {
-		t.Errorf("ci.yml has no `format` job: gofmt must run as its own job so its failure cannot suppress vet/build/test (P0-01)")
-	}
-	if testIdx < 0 {
-		t.Errorf("ci.yml has no `test` job: vet/build/test must run as their own job, independent of formatting (P0-01)")
-	}
-	if formatIdx >= 0 && testIdx >= 0 {
-		var formatSection, testSection string
-		if formatIdx < testIdx {
-			formatSection, testSection = text[formatIdx:testIdx], text[testIdx:]
-		} else {
-			testSection, formatSection = text[testIdx:formatIdx], text[formatIdx:]
-		}
-		if !strings.Contains(formatSection, "unformatted=\"$(gofmt -l .)\"") {
-			t.Errorf("ci.yml format job does not contain the gofmt step (P0-01)")
-		}
-		if strings.Contains(testSection, "gofmt -l") {
-			t.Errorf("ci.yml test job contains the gofmt step: a formatting failure would again skip vet/build/test (P0-01)")
-		}
-		for _, gate := range []string{"run: go vet ./...", "run: go build ./...", "go test -timeout 20m"} {
-			if !strings.Contains(testSection, gate) {
-				t.Errorf("ci.yml test job is missing %q (P0-01)", gate)
-			}
-			if strings.Contains(formatSection, gate) {
-				t.Errorf("ci.yml format job contains %q: Go checks belong in the independent test job (P0-01)", gate)
-			}
-		}
-	}
-
-	// P0 (ciracevuln702): race and vulncheck are their own jobs,
-	// and their gate commands live only there — moving the race
-	// run into the test job would let a vet/build failure skip
-	// it, and moving govulncheck into any other job would couple
-	// its result to that job's earlier steps. Sections are cut
-	// at the next job header so job order cannot mask a move.
+	// P0-01 (cisplit694) + P0 (ciracevuln702, civetsplit708):
+	// every P0.1 result — formatting, vet, build, shuffled suite,
+	// race, vulnerability — comes from its own independent
+	// mandatory job, and its gate command lives only there. In
+	// one sequential job a gofmt failure skipped vet/build/test
+	// for 15 CI runs (upgrade/audit/CI.md); vet/build steps
+	// inside the test job likewise let a vet failure skip build
+	// and the suite inventory. Sections are cut at the next job
+	// header so job order cannot mask a move, and no job may
+	// depend on another (the `needs:` spelling is forbidden
+	// below).
+	jobNames := []string{"format", "vet", "build", "test", "race", "vulncheck"}
 	jobSection := func(name string) string {
 		start := strings.Index(text, "\n  "+name+":\n")
 		if start < 0 {
@@ -327,7 +330,7 @@ func TestCIWorkflow(t *testing.T) {
 		}
 		rest := text[start+1:]
 		end := len(rest)
-		for _, other := range []string{"format", "test", "race", "vulncheck"} {
+		for _, other := range jobNames {
 			if other == name {
 				continue
 			}
@@ -338,20 +341,24 @@ func TestCIWorkflow(t *testing.T) {
 		return rest[:end]
 	}
 	for _, job := range []struct{ name, gate string }{
+		{"format", "unformatted=\"$(gofmt -l .)\""},
+		{"vet", "run: go vet ./..."},
+		{"build", "run: go build ./..."},
+		{"test", "go test -timeout 20m -shuffle=on -count=1 -json ./... > test-events.json"},
 		{"race", "go test -race -count=1 -timeout 75m -json ./... > race-events.json"},
 		{"vulncheck", "go install golang.org/x/vuln/cmd/govulncheck@v1.11.0"},
 	} {
 		section := jobSection(job.name)
 		if section == "" {
-			t.Errorf("ci.yml has no `%s` job: race and vulnerability results must be independent mandatory jobs (P0.1 ciracevuln702)", job.name)
+			t.Errorf("ci.yml has no `%s` job: each P0.1 result must come from its own independent mandatory job (P0-01 cisplit694, ciracevuln702, civetsplit708)", job.name)
 			continue
 		}
 		if !strings.Contains(section, job.gate) {
-			t.Errorf("ci.yml %s job does not contain its gate %q (P0 ciracevuln702)", job.name, job.gate)
+			t.Errorf("ci.yml %s job does not contain its gate %q (P0-01 cisplit694, ciracevuln702, civetsplit708)", job.name, job.gate)
 		}
-		for _, other := range []string{"format", "test", "race", "vulncheck"} {
+		for _, other := range jobNames {
 			if other != job.name && strings.Contains(jobSection(other), job.gate) {
-				t.Errorf("ci.yml %s job contains the %s gate %q: each P0.1 result must come from its own independent job (ciracevuln702)", other, job.name, job.gate)
+				t.Errorf("ci.yml %s job contains the %s gate %q: a gate inside another job lets that job's earlier failure suppress it (P0-01 cisplit694, ciracevuln702, civetsplit708)", other, job.name, job.gate)
 			}
 		}
 	}
