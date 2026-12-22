@@ -222,6 +222,12 @@ func (s *toolTurnState) weatherAPIFinal681(result string) (string, bool) {
 		}
 		dayLabel += "বিকেলে "
 	}
+	if s.wx663.partLabel != "" {
+		if !s.wx663.tomorrow && s.wx663.dayLabel == "" {
+			dayLabel = "আজ "
+		}
+		dayLabel += s.wx663.partLabel
+	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "🌦️ %s%s-এর আবহাওয়া (Open-Meteo, সর্বশেষ তথ্য):", dayLabel, s.wx663.location)
 	if idx == 0 && api.Current != nil && weatherNumOK681(api.Current.Temperature, -60, 60) {

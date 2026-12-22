@@ -150,6 +150,40 @@ func weatherEvening670(input string) bool {
 	return containsAny379(s, "evening", "বিকেল", "সন্ধ্যা", "bikel", "sondha", "shondha")
 }
 
+// r877 wxpart877: morning/noon/night are part-of-day classes
+// like evening (r670) — before, "kal shokale brishti hobe?"
+// flattened to plain tomorrow (part-less query, label-less
+// final). Exactly one part rides the query and the Bengali
+// label; a range ask (morning+night) stays plain-day, a
+// "good morning" greeting is not a morning ask, and Banglish
+// rate/raate is word-boundaried so "accurate" never arms
+// night. Pure string logic, Windows-ready.
+var weatherRate877 = regexp.MustCompile(`\b(?:rate|raate)\b`)
+
+func weatherPart877(input string) (queryPart, labelBN string) {
+	s := strings.ReplaceAll(strings.ToLower(input), "good morning", " ")
+	parts := []struct {
+		query, label string
+		hit          bool
+	}{
+		{"morning", "সকালে ", containsAny379(s, "morning", "সকাল", "shokal", "sokal")},
+		{"afternoon", "দুপুরে ", containsAny379(s, "afternoon", "noon", "দুপুর", "dupur")},
+		{"night", "রাতে ", containsAny379(s, "tonight", "night", "রাত") ||
+			weatherRate877.MatchString(s)},
+	}
+	found := 0
+	for _, p := range parts {
+		if p.hit {
+			found++
+			queryPart, labelBN = p.query, p.label
+		}
+	}
+	if found != 1 {
+		return "", ""
+	}
+	return queryPart, labelBN
+}
+
 func weatherIntent663(input string) bool {
 	s := strings.ToLower(input)
 	if weatherMultiIntent670(s) {
@@ -462,6 +496,8 @@ type weatherState663 struct {
 	location  string
 	tomorrow  bool   // r666
 	evening   bool   // r670
+	partQuery string // r877: morning/afternoon/night query part, "" = plain day
+	partLabel string // r877: Bengali label for partQuery
 	dayQuery  string // r679: parshu/next-week query day, "" = today/tomorrow
 	dayLabel  string // r679: Bengali label for dayQuery
 	query     string
@@ -515,6 +551,9 @@ func (s *toolTurnState) armWeather663(input string) bool {
 	s.wx663.location = weatherLocation663(input)
 	s.wx663.tomorrow = weatherTomorrow666(input)
 	s.wx663.evening = weatherEvening670(input)
+	if !s.wx663.evening {
+		s.wx663.partQuery, s.wx663.partLabel = weatherPart877(input)
+	}
 	s.wx663.dayQuery, s.wx663.dayLabel = weatherDay679(input)
 	// r671 FIX3: only a weather-ish https URL becomes the fetch
 	// target; any other URL (incl. 127.0.0.1) is ignored and
@@ -530,6 +569,9 @@ func (s *toolTurnState) armWeather663(input string) bool {
 	}
 	if s.wx663.evening {
 		day += " evening"
+	}
+	if s.wx663.partQuery != "" {
+		day += " " + s.wx663.partQuery
 	}
 	s.wx663.query = s.wx663.location + " weather " + day + " rain forecast temperature"
 	if u := weatherURL663.FindString(input); u != "" && weatherFetchURL671(u) {
@@ -661,6 +703,12 @@ func (s *toolTurnState) recordWeatherOutcome663(toolName string, failed, gateDen
 			dayLabel = "আজ "
 		}
 		dayLabel += "বিকেলে "
+	}
+	if s.wx663.partLabel != "" {
+		if !s.wx663.tomorrow && s.wx663.dayLabel == "" {
+			dayLabel = "আজ "
+		}
+		dayLabel += s.wx663.partLabel
 	}
 	fmt.Fprintf(&b, "🌦️ %s%s-এর আবহাওয়া (সর্বশেষ পাওয়া তথ্য অনুযায়ী):", dayLabel, s.wx663.location)
 	rainSeen := false
