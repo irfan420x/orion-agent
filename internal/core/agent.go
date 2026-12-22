@@ -981,7 +981,7 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 	// results→first-video→watch chain (mediachain583.go).
 	turnState.armMediaChain583(input)
 	if mediaSteer580 {
-		messages = append(messages, model.Message{Role: "system", Content: mediaPlayFirstActionSteer580})
+		messages = append(messages, model.Message{Role: "system", Content: mediaPlaySteer878(input)})
 	}
 	// r581 mediacontrol581: media-control turns (gan bondho /
 	// pause / volume) pre-reveal the same bundle + control

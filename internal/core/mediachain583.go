@@ -90,7 +90,9 @@ func mediaQuery583(input string) string {
 
 // armMediaChain583 arms the chain on a media-play turn only.
 func (s *toolTurnState) armMediaChain583(input string) {
-	if mediaPlayIntent580(input) {
+	// r878 spotifyplay878: this chain is YouTube-only; an
+	// explicit Spotify ask must never arm it.
+	if mediaPlayIntent580(input) && !mediaSpotify878(input) {
 		s.mc583.query = mediaQuery583(input)
 	}
 }

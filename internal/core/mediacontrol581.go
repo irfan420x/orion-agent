@@ -36,7 +36,7 @@ import (
 // as substrings.
 var (
 	mediaControlVerb581 = regexp.MustCompile(`\b(?:pause|stop|mute|unmute|resume|bondho|thamau|thamao|barhao|komao|next|porer|previous)\b`)
-	mediaControlNoun581 = regexp.MustCompile(`\b(?:gan|song|songs|music|video|volume|sound|youtube)\b`)
+	mediaControlNoun581 = regexp.MustCompile(`\b(?:gan|song|songs|music|video|volume|sound|youtube|spotify)\b`)
 )
 
 // mediaControlIntent581 reports whether input asks to control
@@ -55,7 +55,7 @@ func mediaControlIntent581(input string) bool {
 		return false
 	}
 	return mediaControlNoun581.MatchString(s) ||
-		containsAny379(s, "গান", "মিউজিক", "ভিডিও", "ভলিউম", "ইউটিউব")
+		containsAny379(s, "গান", "মিউজিক", "ভিডিও", "ভলিউম", "ইউটিউব", "স্পটিফাই")
 }
 
 // mediaControlFirstActionSteer581 rides after the history on a
