@@ -476,7 +476,7 @@ func (a *Agent) executePreparedToolCall(ctx context.Context, p *preparedToolCall
 		if res.Usage != nil {
 			// Tool-incurred spend (aux vision): count it in the
 			// turn budget via side-channel usage.
-			a.AddSideChannelUsage(*res.Usage)
+			a.recordToolUsage860(*res.Usage)
 		}
 	}
 	// M-I4: attribute the executed tool call (and its error,

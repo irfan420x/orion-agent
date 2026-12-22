@@ -26,8 +26,12 @@ func (a *Agent) AddSubagentUsage(tokens int) {
 		return
 	}
 	a.subagentMu.Lock()
-	defer a.subagentMu.Unlock()
 	a.subagentTokens = saturatingAdd(a.subagentTokens, tokens)
+	a.subagentMu.Unlock()
+	// Round 860: book the child leg under the current task so
+	// the ledger total carries delegated spend once.
+	a.budgetLedger().Record(a.currentBudgetTask(), BudgetLegChild,
+		a.nextBudgetLegID860("child"), model.Usage{TotalTokens: tokens})
 }
 
 // saturatingAdd adds two non-negative token counts, saturating at
@@ -129,6 +133,13 @@ func (a *Agent) resetSubagentUsage() {
 // turn finished (extraction) are folded into the NEXT turn instead
 // of being dropped, so side-channel spend is never silently lost.
 func (a *Agent) AddSideChannelUsage(u model.Usage) {
+	// Round 860: book the leg in the task ledger first —
+	// missing usage reconciles UNKNOWN there instead of
+	// vanishing as zero — then fold reported spend as before.
+	// Callers that book their own leg (runSideCall, vision)
+	// use addSideChannelUsage860 directly, never both.
+	a.budgetLedger().Record(a.currentBudgetTask(), BudgetLegSide,
+		a.nextBudgetLegID860("side"), u)
 	u = sanitiseSideUsage(u)
 	if u.TotalTokens <= 0 {
 		return
@@ -225,6 +236,15 @@ func (a *Agent) checkTurnUsageLimit(usage model.Usage) error {
 	// report). Saturating fold, same as finishTurn: a wrapped
 	// negative total would slip under any budget (P3-6).
 	addUsageSaturating(&usage, a.sideChannelUsageSoFar())
+	// Round 860: the child leg and in-flight reservations are
+	// real committed spend — pre-860 the limit check folded
+	// side only, so delegated work was invisible to the daily
+	// budget and a reserved side leg counted for nothing until
+	// it reconciled. Outstanding estimates are unreconciled by
+	// definition, so they cannot double-count the side fold.
+	usage.TotalTokens = saturatingAdd(usage.TotalTokens, a.subagentUsageSoFar())
+	usage.TotalTokens = saturatingAdd(usage.TotalTokens,
+		a.budgetLedger().OutstandingEstimate(a.currentBudgetTask()))
 	return fn(usage)
 }
 

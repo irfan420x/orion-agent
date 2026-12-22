@@ -124,11 +124,23 @@ func (a *Agent) runSideCall(ctx context.Context, task string, req model.ChatRequ
 	if !routed {
 		validate = nil
 	}
+	// Round 860: reserve before the leg (prompt estimate), so
+	// in-flight side spend is visible to budget checks, then
+	// reconcile actuals — or UNKNOWN when no usage came back,
+	// never a silent zero. Attempts already sum into
+	// res.Usage (RunSideCall), so retry spend counts once.
+	est := 0
+	for _, m := range req.Messages {
+		est = saturatingAdd(est, model.CountTokens(m.Content))
+	}
+	reservation := a.budgetLedger().Reserve(a.currentBudgetTask(),
+		budgetLegForSideTask860(task), a.nextBudgetLegID860(task), est)
 	res, err := model.RunSideCall(ctx, primary, escalation, req, validate)
 	// Meter even on error: attempts that reported usage spent
 	// real tokens (the selector's parse-failure rule, F-A5-5,
 	// generalised to every side task and both attempts).
-	a.AddSideChannelUsage(res.Usage)
+	a.budgetLedger().Reconcile(reservation, &res.Usage)
+	a.addSideChannelUsage860(res.Usage)
 	if res.Escalated {
 		a.logf("side-call %s: cheap tier failed (%v); escalated to main model", task, res.PrimaryErr)
 	}

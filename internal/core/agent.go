@@ -210,6 +210,15 @@ type Agent struct {
 	// dropped by the reset that clears subagentTokens.
 	sideMu    sync.Mutex
 	sideUsage model.Usage
+	// budgetMu860 guards the round-860 task budget ledger and
+	// its current task key (taskbudget860.go): every leg —
+	// main, side, vision, child — booked once under one task
+	// ID, reserved before the leg, reconciled after.
+	budgetMu860     sync.Mutex
+	budgetLedger860 *TaskBudgetLedger
+	budgetTask860   string
+	budgetSeq860    int
+	budgetLegSeq860 int
 	// sideRoute is the M-H5 cheap tier for mechanical side
 	// calls (selector/extraction/compaction/compress), built
 	// from config side_calls in NewAgent or injected with
@@ -587,6 +596,11 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 	// subagent that finished after the previous turn ended must not
 	// leak into this turn's accounting (see AddSubagentUsage).
 	a.resetSubagentUsage()
+	// Round 860: a new turn is a new budget task; legs booked
+	// from here (compaction, selector, main steps, vision,
+	// child) share its ID. Late legs from the previous task
+	// keep that task's key until this point.
+	a.beginBudgetTask860(ctx)
 
 	// A new turn starts with no skill active: a skill invoked last
 	// turn does not carry its tool restriction into this one — the
@@ -1700,6 +1714,7 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 			}
 		}
 		usage.Add(resp.Usage)
+		a.recordMainUsage860(step, resp.Usage)
 		// Remember this step's prompt size for the next step's
 		// ceiling projection. A provider reporting only a total
 		// contributes that total (slight overestimate,
