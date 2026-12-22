@@ -1375,9 +1375,9 @@ func TestMakefileInventoryProvenanceSubstitution(t *testing.T) {
 		"\techo \"- toolchain: $$toolchain\"; \\":       7,
 		"\techo \"- checked (UTC): $$checked\"; \\":     6,
 		"\techo \"- scanned (UTC): $$scanned\"; \\":     1,
-		"	printf '%s' \"$$toolchain\" | grep -Eq '^go version (go[0-9]+\\.[0-9]+(\\.[0-9]+)?([a-z]+[0-9]*)?|devel go[0-9]+\\.[0-9]+-[0-9a-f]+) [a-z0-9]+/[a-z0-9]+$$' || exit 1; \\":           7,
-		"\t[ \"$${#checked}\" -eq 20 ] && printf '%s' \"$$checked\" | grep -Eq '^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]Z$$' || exit 1; \\": 6,
-		"\t[ \"$${#scanned}\" -eq 20 ] && printf '%s' \"$$scanned\" | grep -Eq '^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]Z$$' || exit 1; \\": 1,
+		"	printf '%s' \"$$toolchain\" | grep -Eq '^go version (go[0-9]+\\.[0-9]+(\\.[0-9]+)?([a-z]+[0-9]*)?|devel go[0-9]+\\.[0-9]+-[0-9a-f]+) [a-z0-9]+/[a-z0-9]+$$' || exit 1; \\":                                                                                                                                                                                                                         7,
+		"\t[ \"$${#checked}\" -eq 20 ] && printf '%s' \"$$checked\" | grep -Eq '^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]Z$$' && printf '%s' \"$$checked\" | awk -F'[-T:]' '{y=$$1+0;m=$$2+0;d=$$3+0;if(y<1)exit 1;if(m==4||m==6||m==9||m==11){if(d>30)exit 1}else if(m==2){leap=(y%4==0&&(y%100!=0||y%400==0));if(d>(leap?29:28))exit 1}}' || exit 1; \\": 6,
+		"\t[ \"$${#scanned}\" -eq 20 ] && printf '%s' \"$$scanned\" | grep -Eq '^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]Z$$' && printf '%s' \"$$scanned\" | awk -F'[-T:]' '{y=$$1+0;m=$$2+0;d=$$3+0;if(y<1)exit 1;if(m==4||m==6||m==9||m==11){if(d>30)exit 1}else if(m==2){leap=(y%4==0&&(y%100!=0||y%400==0));if(d>(leap?29:28))exit 1}}' || exit 1; \\": 1,
 		"\tcommit=$$(git rev-parse HEAD 2>/dev/null || echo unknown); \\":                                             7,
 		"\tcase \"$$commit\" in *[!0-9a-f]*) commit=unknown;; esac; [ \"$${#commit}\" -eq 40 ] || commit=unknown; \\": 7,
 		"\techo \"- commit: $$commit\"; \\":                                                                           7,
@@ -2653,6 +2653,8 @@ func TestMakefileDateGuardCalendarValid(t *testing.T) {
 		{"year 0000 date", "echo 0000-01-01T00:00:00Z", false, "unknown"},
 		{"leap feb 29 date", "echo 2024-02-29T04:55:00Z", true, "2024-02-29T04:55:00Z"},
 		{"genuine date", "echo 2026-12-22T04:55:00Z", true, "2026-12-22T04:55:00Z"},
+		{"absent date exit1", "exit 1", false, "unknown"},
+		{"absent date empty exit0", "exit 0", false, "unknown"},
 	} {
 		dir := t.TempDir()
 		makefile := filepath.Join(dir, "Makefile")
@@ -2689,6 +2691,19 @@ func TestMakefileDateGuardCalendarValid(t *testing.T) {
 		}
 		if !tc.wantOK && code == 0 {
 			t.Errorf("%s: make vulncheck exit 0, want nonzero (impossible timestamp provenance published green) (P0 makedatecal821):\n%s", tc.name, out)
+		}
+		// P1 finding 10 (makedate857): exit status alone does not
+		// prove the generated manifest. Valid/leap dates must be
+		// published as the scanned provenance; invalid/absent
+		// provenance must publish no scanned line at all
+		// (fail-closed before the echo), never a fake timestamp.
+		manifest, _ := os.ReadFile(filepath.Join(dir, "vuln-inventory.md"))
+		if tc.wantOK {
+			if want := "- scanned (UTC): " + tc.wantDate + "\n"; !strings.Contains(string(manifest), want) {
+				t.Errorf("%s: vuln-inventory.md lacks %q (P1 makedate857):\n%s", tc.name, want, manifest)
+			}
+		} else if strings.Contains(string(manifest), "- scanned (UTC):") {
+			t.Errorf("%s: vuln-inventory.md publishes scanned provenance for invalid/absent date (P1 makedate857):\n%s", tc.name, manifest)
 		}
 		out, code = run("version")
 		if code != 0 {
