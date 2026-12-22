@@ -1023,7 +1023,9 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 	// Downloads before any open claim; see dlopen865.go).
 	dlOpenSteer865 := a.preRevealDlOpen865(input)
 	if dlOpenSteer865 && !mediaSteer580 && !mediaControlSteer581 && !winStateSteer587 && !browserSteer561 {
-		messages = append(messages, model.Message{Role: "system", Content: dlOpenFirstActionSteer865})
+		// r896 folder896: steer picker names the asked
+		// standard folder (Downloads steer byte-identical).
+		messages = append(messages, model.Message{Role: "system", Content: dlOpenSteer896(input)})
 	}
 	// r582 applaunch582: named-app launch turns (calculator /
 	// terminal kholo) pre-reveal launch+ground+input + launch

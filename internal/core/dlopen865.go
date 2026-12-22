@@ -33,6 +33,23 @@ package core
 // owns it (applaunch582/winstate587 exclude "download",
 // computeruse561 needs desktop ctx). Negated go-to and
 // download-page (browser) asks stay unarmed.
+//
+// r896 folder896: standard-folder open beyond Downloads.
+// "documents folder kholo" / "pictures folder dekhao" /
+// "home folder kholo" / "ডকুমেন্টস ফোল্ডার খোলো" armed
+// nothing at main e79afaaf — the noun set was
+// downloads-only, applaunch582 has no documents/
+// pictures/home-folder noun, computeruse561 needs
+// app/window/screen ctx. Same failure class as r865:
+// launch/ground/input deferred, tool_search/shell
+// detours, open claim with no window/path evidence.
+// The launch tool already resolves a bare standard-
+// folder name under home, so documents/pictures nouns
+// and the home-folder qualifier (bare "home"/"home
+// page" stays unowned/browser) join the noun set and
+// the steer picker names the asked folder, Downloads
+// steer byte-identical. Music/Videos folders stay out:
+// the media guard owns those nouns.
 
 import (
 	"regexp"
@@ -40,7 +57,10 @@ import (
 )
 
 var (
-	dlOpenNoun865 = regexp.MustCompile(`\bdownloads?\b`)
+	dlOpenNoun865 = regexp.MustCompile(`\b(?:downloads?|documents|pictures|(?:document|picture|home)\s+folder)\b`)
+	folderDoc896  = regexp.MustCompile(`\b(?:documents|document\s+folder)\b`)
+	folderPic896  = regexp.MustCompile(`\b(?:pictures|picture\s+folder)\b`)
+	folderHome896 = regexp.MustCompile(`\bhome\s+folder\b`)
 	dlOpenHow865  = regexp.MustCompile(`\bhow\b`)
 	dlOpenVerb865 = regexp.MustCompile(`\b(?:kholo|khulo|khule|dekhao|dekhiye|dekha|open|launch|show|jao)\b`)
 )
@@ -60,6 +80,9 @@ func dlOpenIntent865(input string) bool {
 		"don't show", "do not show", "দেখাও না", "খোলো না",
 		"jao na", "যাও না", "don't go", "do not go",
 		"download page", "downloads page",
+		"documents page", "document page", "pictures page",
+		"picture page", "home page", "google docs",
+		"google drive",
 		"download it", "http://", "https://") {
 		return false
 	}
@@ -70,13 +93,35 @@ func dlOpenIntent865(input string) bool {
 		return false
 	}
 	return dlOpenNoun865.MatchString(s) ||
-		containsAny379(s, "ডাউনলোডস", "ডাউনলোড ফোল্ডার")
+		containsAny379(s, "ডাউনলোডস", "ডাউনলোড ফোল্ডার",
+			"ডকুমেন্ট", "পিকচার্স", "হোম ফোল্ডার")
 }
 
 // dlOpenFirstActionSteer865 rides after the history on a
 // Downloads-open turn only. Proof rule: launch is not proof;
 // ground showing the file-manager window on Downloads is.
 const dlOpenFirstActionSteer865 = "Downloads folder task: the launch, ground and input tools are already available — do not tool_search for them, do not invoke a skill for this, and do not open the folder with shell_exec (no xdg-open). Make your first tool call launch with kind=file and the Downloads folder as target, then ground to verify a file-manager window actually shows Downloads. Claim Downloads is open only if ground showed that window/path; if ground shows a different folder or no window, say exactly that instead of guessing, and do not launch a second copy. Report only what ground showed."
+
+// dlOpenSteer896 picks the first-action steer for a
+// folder-open turn (mediaPlaySteer878 precedent):
+// Downloads asks keep the r865 steer byte-identical,
+// other standard folders get the same launch+ground
+// proof steer naming the asked folder, never Downloads.
+func dlOpenSteer896(input string) string {
+	s := strings.ToLower(input)
+	folder := ""
+	switch {
+	case folderDoc896.MatchString(s) || strings.Contains(s, "ডকুমেন্ট"):
+		folder = "Documents"
+	case folderPic896.MatchString(s) || strings.Contains(s, "পিকচার্স"):
+		folder = "Pictures"
+	case folderHome896.MatchString(s) || strings.Contains(s, "হোম ফোল্ডার"):
+		folder = "Home"
+	default:
+		return dlOpenFirstActionSteer865
+	}
+	return "Folder task: the launch, ground and input tools are already available — do not tool_search for them, do not invoke a skill for this, and do not open the folder with shell_exec (no xdg-open). Make your first tool call launch with kind=file and the " + folder + " folder as target, then ground to verify a file-manager window actually shows " + folder + ". Claim " + folder + " is open only if ground showed that window/path; if ground shows a different folder or no window, say exactly that instead of guessing, and do not launch a second copy. Report only what ground showed."
+}
 
 // preRevealDlOpen865 reveals launch+ground+input for this
 // session when the turn is a Downloads-open task and the
