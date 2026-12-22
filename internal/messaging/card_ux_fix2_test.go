@@ -62,25 +62,17 @@ func TestCardFix2NoCardStreamedLeftoverVisualOrder(t *testing.T) {
 		return len(sent) > 0 && sent[len(sent)-1].Text == "LEFTOVER FINAL"
 	})
 	sent, edits, _ := fake.snapshot()
-	mainIdx, leftoverIdx := -1, -1
-	for i, m := range sent {
+	for _, m := range sent {
 		if m.ParseMode == "HTML" {
 			t.Fatalf("card created in a no-tool turn: %+v", sent)
 		}
-		switch m.Text {
-		case "MAIN FINAL":
-			mainIdx = i
-		case "LEFTOVER FINAL":
-			leftoverIdx = i
-		}
 	}
-	if mainIdx < 0 || leftoverIdx < 0 || mainIdx > leftoverIdx {
-		t.Fatalf("visual order wrong: MAIN at %d, LEFTOVER at %d in sent: %+v", mainIdx, leftoverIdx, sent)
-	}
-	for _, e := range edits {
-		if strings.Contains(e.Text, "LEFTOVER FINAL") || strings.Contains(e.Text, "MAIN FINAL") {
-			t.Fatalf("final delivered as in-place edit (does not move the message): %q", e.Text)
-		}
+	// turnmsg863: the leftover's streamed message is the owner;
+	// MAIN FINAL replaces it in place (position 0) and LEFTOVER
+	// FINAL lands fresh after — visual order main, leftover.
+	vis := visible863(sent, edits)
+	if len(vis) != 2 || vis[0].Text != "MAIN FINAL" || vis[1].Text != "LEFTOVER FINAL" {
+		t.Fatalf("visual order wrong: %+v, want [MAIN FINAL LEFTOVER FINAL]", vis)
 	}
 }
 
@@ -138,9 +130,10 @@ func TestCardFix2PanicInLeftoverKeepsReplies(t *testing.T) {
 		return false
 	})
 	time.Sleep(150 * time.Millisecond) // let any trailing sends land
-	sent, _, _ := fake.snapshot()
+	sent, edits, _ := fake.snapshot()
+	vis := visible863(sent, edits)
 	idx := map[string]int{"MAIN FINAL": -1, "LEFTOVER1 FINAL": -1, "kaboom-leftover": -1}
-	for i, m := range sent {
+	for i, m := range vis {
 		for k := range idx {
 			if strings.Contains(m.Text, k) {
 				idx[k] = i
@@ -148,10 +141,10 @@ func TestCardFix2PanicInLeftoverKeepsReplies(t *testing.T) {
 		}
 	}
 	if idx["MAIN FINAL"] < 0 || idx["LEFTOVER1 FINAL"] < 0 {
-		t.Fatalf("panic in leftover lost replies: indices %v, sent %+v", idx, sent)
+		t.Fatalf("panic in leftover lost replies: indices %v, visible %+v", idx, vis)
 	}
 	if !(idx["MAIN FINAL"] < idx["LEFTOVER1 FINAL"] && idx["LEFTOVER1 FINAL"] < idx["kaboom-leftover"]) {
-		t.Fatalf("delivery order wrong: indices %v, sent %+v", idx, sent)
+		t.Fatalf("delivery order wrong: indices %v, visible %+v", idx, vis)
 	}
 }
 

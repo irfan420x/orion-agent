@@ -275,6 +275,23 @@ func (f *streamFake) audioSnapshot() []string {
 	return append([]string(nil), f.audios...)
 }
 
+// visible863 is the chat's visible state under turnmsg863: sent
+// messages in position order with every edit applied by MsgID
+// (the first final replaces the owner progress message in place,
+// so finals are edits, not fresh sends).
+func visible863(sent []streamSent, edits []streamEdit) []streamSent {
+	out := append([]streamSent(nil), sent...)
+	for _, e := range edits {
+		for i := range out {
+			if out[i].MsgID == e.MessageID {
+				out[i].Text = e.Text
+				out[i].ParseMode = e.ParseMode
+			}
+		}
+	}
+	return out
+}
+
 func (f *streamFake) snapshot() (sent []streamSent, edits []streamEdit, actions []string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -422,21 +439,18 @@ func TestPollStreamCardEndToEnd(t *testing.T) {
 	cancel, errCh := runPollStream(t, g, scriptedTurn(stats))
 	defer stopPollStream(t, cancel, errCh)
 
-	// Wait for the plain reply (the last thing the turn sends).
+	// turnmsg863: the final replaces the owner progress message
+	// in place — wait for it in the visible state, not as a
+	// fresh send.
 	waitFor(t, "final reply", func() bool {
-		sent, _, _ := fake.snapshot()
-		for _, m := range sent {
+		sent, edits, _ := fake.snapshot()
+		for _, m := range visible863(sent, edits) {
 			if m.ParseMode == "" && strings.HasPrefix(m.Text, "done: 396") {
 				return true
 			}
 		}
 		return false
 	})
-	// Card sync is async (card-UX fix round 1): the final card
-	// state may arrive as the creation send itself when the
-	// worker coalesces a fast turn, or as a final edit. Either
-	// way it precedes the reply (Flush before final send), so
-	// no extra wait is needed here.
 
 	sent, edits, actions := fake.snapshot()
 
@@ -456,33 +470,31 @@ func TestPollStreamCardEndToEnd(t *testing.T) {
 		t.Fatal("no card message was sent")
 	}
 
-	// The exact final card HTML is the last edit (or the last card send
-	// when no edit happened).
-	finalCard := ""
-	if len(edits) > 0 {
-		finalCard = edits[len(edits)-1].Text
-	} else {
-		finalCard = cardSends[len(cardSends)-1].Text
-	}
-	want := "💻 <b>terminal</b> · 5 tools\n" +
+	// The progress card render was shown during the turn (send
+	// or edit), then the final replaced it: ONE visible message,
+	// only the response + footer (owner order 2026-12-16).
+	wantCard := "💻 <b>terminal</b> · 5 tools\n" +
 		"🖥 <code>echo hello</code>\n" +
 		"✍️ Writing /home/irfan/bin/pulse.sh\n" +
 		"🖥 <code>chmod +x ~/bin/pulse.sh &amp;&amp; ~/bin/pulse.sh</code> (×2)\n" +
 		"🧮 17*23+5"
-	if finalCard != want {
-		t.Fatalf("final card = %q, want %q", finalCard, want)
+	shown := false
+	for _, m := range cardSends {
+		shown = shown || m.Text == wantCard
 	}
-
-	// The footer is appended to the plain reply.
-	for _, m := range sent {
-		if m.ParseMode == "" && strings.HasPrefix(m.Text, "done: 396") {
-			if want := "done: 396\n\n— 1,240 tokens"; m.Text != want {
-				t.Fatalf("reply = %q, want %q", m.Text, want)
-			}
-			return
-		}
+	for _, e := range edits {
+		shown = shown || e.Text == wantCard
 	}
-	t.Fatal("final reply not found")
+	if !shown {
+		t.Fatalf("progress card %q never shown; sent=%+v edits=%+v", wantCard, sent, edits)
+	}
+	vis := visible863(sent, edits)
+	if len(vis) != 1 {
+		t.Fatalf("visible messages = %d, want exactly 1 (one task, one message): %+v", len(vis), vis)
+	}
+	if want := "done: 396\n\n— 1,240 tokens"; vis[0].Text != want {
+		t.Fatalf("final visible = %q, want %q", vis[0].Text, want)
+	}
 }
 
 // TestPollStreamNoFooterWhenStatsNil verifies no footer is appended
@@ -589,15 +601,15 @@ func TestPollStreamEditFailureFallsBackToFreshCard(t *testing.T) {
 	defer stopPollStream(t, cancel, errCh)
 
 	waitFor(t, "reply after edit failure", func() bool {
-		sent, _, _ := fake.snapshot()
-		for _, m := range sent {
+		sent, edits, _ := fake.snapshot()
+		for _, m := range visible863(sent, edits) {
 			if m.ParseMode == "" && strings.HasPrefix(m.Text, "done: 396") {
 				return true
 			}
 		}
 		return false
 	})
-	sent, _, _ := fake.snapshot()
+	sent, edits, _ := fake.snapshot()
 	var cardSends []streamSent
 	for _, m := range sent {
 		if m.ParseMode == "HTML" {
@@ -611,10 +623,16 @@ func TestPollStreamEditFailureFallsBackToFreshCard(t *testing.T) {
 	if cardSends[0].MsgID == cardSends[len(cardSends)-1].MsgID {
 		t.Fatalf("fallback card reused message id %d, want a fresh message", cardSends[0].MsgID)
 	}
-	// The fallback card carries the full final render.
+	// The fallback card carries the full final render, then the
+	// final replaces the fallback owner message in place
+	// (turnmsg863; the stale first card is the named residual).
 	last := cardSends[len(cardSends)-1].Text
 	if !strings.Contains(last, "🧮 17*23+5") || !strings.Contains(last, "(×2)") {
 		t.Fatalf("fallback card = %q, want the full final render", last)
+	}
+	vis := visible863(sent, edits)
+	if got := vis[len(vis)-1].Text; got != "done: 396" {
+		t.Fatalf("final visible = %q, want %q", got, "done: 396")
 	}
 }
 
@@ -638,8 +656,8 @@ func TestPollStreamHandlerError(t *testing.T) {
 	defer stopPollStream(t, cancel, errCh)
 
 	waitFor(t, "error reply", func() bool {
-		sent, _, _ := fake.snapshot()
-		for _, m := range sent {
+		sent, edits, _ := fake.snapshot()
+		for _, m := range visible863(sent, edits) {
 			if strings.Contains(m.Text, "Sorry, I hit an error: kaboom") {
 				return true
 			}
@@ -647,31 +665,23 @@ func TestPollStreamHandlerError(t *testing.T) {
 		return false
 	})
 	sent, edits, _ := fake.snapshot()
-	// Async card sync may coalesce creation+final into one send;
-	// the final card state (last edit, else last card send) must
-	// show the failed marker either way.
-	finalCard := ""
-	if len(edits) > 0 {
-		finalCard = edits[len(edits)-1].Text
-	} else {
-		for _, m := range sent {
-			if m.ParseMode == "HTML" {
-				finalCard = m.Text
-			}
-		}
-	}
-	if finalCard == "" {
-		t.Fatal("no card after handler error; want a final card showing the failed state")
-	}
-	if !strings.Contains(finalCard, " — failed") {
-		t.Fatalf("final card = %q, want the failed marker", finalCard)
-	}
+	// The card's failed state was shown during the turn (send or
+	// edit) before the apology replaced the owner message
+	// (turnmsg863).
+	failedShown := false
 	for _, m := range sent {
-		if strings.Contains(m.Text, "Sorry, I hit an error: kaboom") {
-			return
-		}
+		failedShown = failedShown || strings.Contains(m.Text, " — failed")
 	}
-	t.Fatal("error apology not sent")
+	for _, e := range edits {
+		failedShown = failedShown || strings.Contains(e.Text, " — failed")
+	}
+	if !failedShown {
+		t.Fatalf("failed card state never shown; sent=%+v edits=%+v", sent, edits)
+	}
+	vis := visible863(sent, edits)
+	if len(vis) != 1 || !strings.Contains(vis[0].Text, "Sorry, I hit an error: kaboom") {
+		t.Fatalf("visible = %+v, want one message with the apology", vis)
+	}
 }
 
 // TestPollStreamNilHandler verifies PollStream rejects a nil handler.

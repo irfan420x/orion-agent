@@ -58,6 +58,29 @@ type rc8ProofFake struct {
 	nextID   int64
 }
 
+// replyVisible863 reports whether a reply with prefix is visible
+// in chatID as a fresh send OR as an edit into the turn's owner
+// message (turnmsg863: first final replaces progress in place).
+// Approval-card edits carry reply_markup / non-reply text and
+// never match a reply prefix.
+func replyVisible863(sent []rc8Sent, edits []string, chatID int64, prefix string) bool {
+	for _, s := range sent {
+		if s.ChatID == chatID && s.Keyboard == "" && strings.HasPrefix(s.Text, prefix) {
+			return true
+		}
+	}
+	for _, e := range edits {
+		var body struct {
+			ChatID int64  `json:"chat_id"`
+			Text   string `json:"text"`
+		}
+		if json.Unmarshal([]byte(e), &body) == nil && body.ChatID == chatID && strings.HasPrefix(body.Text, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
 type rc8Sent struct {
 	ChatID    int64
 	Text      string
@@ -274,12 +297,7 @@ func TestScratchProofGateAndIsolation(t *testing.T) {
 	replyTo := func(chatID int64, prefix string) {
 		t.Helper()
 		waitFor(fmt.Sprintf("reply to chat %d", chatID), func() bool {
-			for _, s := range fake.sent {
-				if s.ChatID == chatID && s.Keyboard == "" && strings.HasPrefix(s.Text, prefix) {
-					return true
-				}
-			}
-			return false
+			return replyVisible863(fake.sent, fake.edits, chatID, prefix)
 		})
 	}
 

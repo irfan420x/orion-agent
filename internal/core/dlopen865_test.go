@@ -18,6 +18,8 @@ func TestDlOpen865IntentTable(t *testing.T) {
 	yes := []string{
 		"downloads folder kholo",
 		"open downloads",
+		"show downloads",
+		"show the downloads folder",
 		"open the downloads folder",
 		"download folder ta kholo",
 		"ডাউনলোডস ফোল্ডার খোলো",
@@ -28,6 +30,8 @@ func TestDlOpen865IntentTable(t *testing.T) {
 		"download this song",
 		"downloads folder e gan kholo",
 		"how do i open downloads?",
+		"how to show downloads?",
+		"how to download a file?",
 		"downloads kivabe khulbo?",
 		"downloads folder bondho koro",
 		"open youtube",

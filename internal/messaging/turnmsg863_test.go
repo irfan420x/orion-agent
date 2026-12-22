@@ -101,3 +101,16 @@ func TestTurnMsg863LongFinalExtraChunksOnly(t *testing.T) {
 		t.Fatalf("extra message is not exactly chunk 2")
 	}
 }
+
+// Vega turnmsg863 probe residual: an empty final must not burn
+// (finalise) the owner message.
+func TestTurnMsg863EmptyFinalDoesNotFinalise(t *testing.T) {
+	o := newTurnMessage863(nil, context.Background(), 863)
+	o.msgID = 42
+	if o.finalPlain("") {
+		t.Fatal("empty final reported delivered")
+	}
+	if o.isFinalised() {
+		t.Fatal("empty final finalised the owner message")
+	}
+}

@@ -206,9 +206,11 @@ func TestCardFix1BlockedCardSendDoesNotStallEmit(t *testing.T) {
 		t.Fatal("emit/sink stalled behind blocked card send (synchronous network I/O under locks)")
 	}
 	close(release)
+	// turnmsg863: final replaces the owner message in place.
 	waitFor(t, "final reply last after release", func() bool {
-		sent, _, _ := fake.snapshot()
-		return len(sent) > 0 && sent[len(sent)-1].Text == "final after block"
+		sent, edits, _ := fake.snapshot()
+		vis := visible863(sent, edits)
+		return len(vis) > 0 && vis[len(vis)-1].Text == "final after block"
 	})
 }
 
@@ -251,40 +253,38 @@ func TestCardFix1LeftoverChildOrderingFinalLast(t *testing.T) {
 	cancel, errCh := runPollStream(t, g, handler)
 	defer stopPollStream(t, cancel, errCh)
 
+	// turnmsg863: MAIN FINAL replaces the owner card message in
+	// place (position 0), LEFTOVER FINAL goes fresh after it.
 	waitFor(t, "leftover final last", func() bool {
-		sent, _, _ := fake.snapshot()
-		return len(sent) > 0 && sent[len(sent)-1].Text == "LEFTOVER FINAL"
+		sent, edits, _ := fake.snapshot()
+		vis := visible863(sent, edits)
+		return len(vis) > 0 && vis[len(vis)-1].Text == "LEFTOVER FINAL"
 	})
 	sent, edits, _ := fake.snapshot()
-	mainIdx, leftoverIdx, cardIdx := -1, -1, -1
-	for i, m := range sent {
+	vis := visible863(sent, edits)
+	mainIdx, leftoverIdx := -1, -1
+	for i, m := range vis {
 		switch m.Text {
 		case "MAIN FINAL":
 			mainIdx = i
 		case "LEFTOVER FINAL":
 			leftoverIdx = i
 		}
-		if m.ParseMode == "HTML" {
-			cardIdx = i
-		}
 	}
 	if mainIdx < 0 || leftoverIdx < 0 || mainIdx > leftoverIdx {
-		t.Fatalf("final order wrong: MAIN at %d, LEFTOVER at %d (want main first, leftover last): %+v", mainIdx, leftoverIdx, sent)
+		t.Fatalf("final order wrong: MAIN at %d, LEFTOVER at %d (want main first, leftover last): %+v", mainIdx, leftoverIdx, vis)
 	}
-	if cardIdx > mainIdx {
-		t.Fatalf("card created after main final (card %d, main %d)", cardIdx, mainIdx)
-	}
-	finalCard := ""
+	// Child grep was folded into the card render shown before
+	// the finals replaced it.
+	folded := false
 	for _, m := range sent {
-		if m.ParseMode == "HTML" {
-			finalCard = m.Text
-		}
+		folded = folded || (strings.Contains(m.Text, "↳") && strings.Contains(m.Text, "grep"))
 	}
-	if len(edits) > 0 {
-		finalCard = edits[len(edits)-1].Text
+	for _, e := range edits {
+		folded = folded || (strings.Contains(e.Text, "↳") && strings.Contains(e.Text, "grep"))
 	}
-	if !strings.Contains(finalCard, "↳") || !strings.Contains(finalCard, "grep") {
-		t.Fatalf("final card = %q, want leftover child grep folded in before finals", finalCard)
+	if !folded {
+		t.Fatalf("leftover child grep never folded into card; sent=%+v edits=%+v", sent, edits)
 	}
 
 	// Late child after all finals: no card creation, no edit.
@@ -320,9 +320,11 @@ func TestCardFix1StoppedReplyFreshLastWithCard(t *testing.T) {
 	cancel, errCh := runPollStream(t, g, handler)
 	defer stopPollStream(t, cancel, errCh)
 
-	waitFor(t, "stopped note fresh last", func() bool {
-		sent, _, _ := fake.snapshot()
-		return len(sent) > 0 && strings.Contains(sent[len(sent)-1].Text, "(stopped)")
+	// turnmsg863: stopped note replaces the owner message.
+	waitFor(t, "stopped note visible last", func() bool {
+		sent, edits, _ := fake.snapshot()
+		vis := visible863(sent, edits)
+		return len(vis) > 0 && strings.Contains(vis[len(vis)-1].Text, "(stopped)")
 	})
 }
 
@@ -345,15 +347,15 @@ func TestCardFix1PanicApologyFreshLastWithCard(t *testing.T) {
 	cancel, errCh := runPollStream(t, g, handler)
 	defer stopPollStream(t, cancel, errCh)
 
-	waitFor(t, "panic apology fresh last", func() bool {
-		sent, _, _ := fake.snapshot()
-		return len(sent) > 0 && strings.Contains(sent[len(sent)-1].Text, "kaboom-cardux")
+	// turnmsg863: panic apology replaces the owner message —
+	// one visible message, apology only.
+	waitFor(t, "panic apology visible", func() bool {
+		sent, edits, _ := fake.snapshot()
+		vis := visible863(sent, edits)
+		return len(vis) > 0 && strings.Contains(vis[len(vis)-1].Text, "kaboom-cardux")
 	})
 	sent, edits, _ := fake.snapshot()
-	for _, e := range edits {
-		if strings.Contains(e.Text, "kaboom-cardux") {
-			t.Fatalf("panic apology delivered as in-place edit: %q", e.Text)
-		}
+	if vis := visible863(sent, edits); len(vis) != 1 {
+		t.Fatalf("visible = %+v, want exactly one message", vis)
 	}
-	_ = sent
 }
