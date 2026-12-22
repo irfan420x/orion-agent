@@ -82,10 +82,16 @@ func (t *browserTool) browserMediaChain583(ctx context.Context, conn browserSess
 			URL   string `json:"url"`
 		}
 		if json.Unmarshal([]byte(rawTitle), &tres) == nil {
-			landed := strings.TrimSpace(strings.TrimSuffix(tres.Title, " - YouTube"))
-			if landed != "" && landed != "YouTube" {
-				title = sanitizeSessionField(landed, 120)
+			// livetitle866: bind the readback to the watch
+			// page — landed URL must be the same video and
+			// the landed title must match the extracted
+			// result title. A consent/sign-in redirect or a
+			// different video is NOT opened, never verified.
+			switch mediaTitleVerdict866(res.Title, watch, tres.Title, tres.URL) {
+			case mediaTitleVerified866:
 				verified = " (title verified on the watch page)"
+			case mediaTitleLandedElsewhere866:
+				return head + "; media chain NOT opened: watch navigate landed on a different page (title readback did not match the watch page); navigate results with a different search_query to retry.", nil
 			}
 		}
 	}
@@ -108,4 +114,63 @@ func canonicalWatchURL583(href string) (string, bool) {
 		return "", false
 	}
 	return "https://www.youtube.com/watch?v=" + url.QueryEscape(v), true
+}
+
+// livetitle866 pure core (platform-independent, Windows-ready):
+// title verification is bound to the watch page it claims to
+// verify. Previously tres.URL was ignored and any non-empty
+// landed title != "YouTube" verified, so a consent/sign-in
+// redirect, a different video, or "Video unavailable" read as
+// title-verified and overwrote the extracted result title.
+type mediaTitleOutcome866 int
+
+const (
+	mediaTitleUnverified866 mediaTitleOutcome866 = iota
+	mediaTitleVerified866
+	mediaTitleLandedElsewhere866
+)
+
+// mediaTitleVerdict866 classifies the landed title readback.
+// Landed URL present but not the same canonical watch URL is
+// landed-elsewhere (fail-closed NOT opened). Same watch URL
+// verifies only when the normalized landed title equals the
+// extracted result title; anything else is unverified and the
+// caller keeps the extracted title. Playback is never claimed.
+func mediaTitleVerdict866(extractedTitle, watch, landedTitle, landedURL string) mediaTitleOutcome866 {
+	if strings.TrimSpace(landedURL) == "" {
+		return mediaTitleUnverified866
+	}
+	landed, ok := canonicalWatchURL583(landedURL)
+	if !ok || landed != watch {
+		return mediaTitleLandedElsewhere866
+	}
+	want := normalizeMediaTitle866(extractedTitle)
+	if want == "" || normalizeMediaTitle866(landedTitle) != want {
+		return mediaTitleUnverified866
+	}
+	return mediaTitleVerified866
+}
+
+// normalizeMediaTitle866 strips the " - YouTube" suffix and a
+// leading "(n)" notification-count prefix, collapses whitespace
+// and case-folds, so the live document title compares equal to
+// the results-page anchor title for the same video.
+func normalizeMediaTitle866(s string) string {
+	s = strings.TrimSpace(s)
+	s = strings.TrimSpace(strings.TrimSuffix(s, "- YouTube"))
+	if strings.HasPrefix(s, "(") {
+		if i := strings.Index(s, ")"); i > 1 && i <= 6 {
+			digits := true
+			for _, r := range s[1:i] {
+				if r < '0' || r > '9' {
+					digits = false
+					break
+				}
+			}
+			if digits {
+				s = strings.TrimSpace(s[i+1:])
+			}
+		}
+	}
+	return strings.ToLower(strings.Join(strings.Fields(s), " "))
 }

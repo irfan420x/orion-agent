@@ -102,3 +102,61 @@ func TestBrowserMediaChain583NoResultCompactVerdict(t *testing.T) {
 		t.Errorf("out must state not opened:\n%s", out)
 	}
 }
+
+// livetitle866: title readback must be bound to the watch page.
+// A consent/sign-in redirect or a different video must never read
+// as "(title verified on the watch page)".
+func mediaChain866(t *testing.T, landed string) string {
+	t.Helper()
+	swapResolver(t, fakeResolver{"www.youtube.com": {net.ParseIP("142.250.72.14")}})
+	tool := sessionTool(1)
+	conn := &stubMediaConn583{
+		loc: "https://www.youtube.com/results?search_query=bangla+song",
+		replies: []string{
+			`{"ok":true,"href":"https://www.youtube.com/watch?v=abc123XYZ","title":"Bangla Song One"}`,
+			landed,
+		},
+	}
+	out, err := tool.browserNavigateChain379b(context.Background(), conn, mediaArgs583(), func() error { return nil })
+	if err != nil {
+		t.Fatalf("media chain: %v", err)
+	}
+	return out
+}
+
+func TestLiveTitle866ConsentRedirectNotVerified(t *testing.T) {
+	out := mediaChain866(t, `{"title":"Before you continue to YouTube","url":"https://consent.youtube.com/m?continue=https://www.youtube.com/watch?v=abc123XYZ"}`)
+	if strings.Contains(out, "title verified") {
+		t.Errorf("consent redirect claimed title verified:\n%s", out)
+	}
+	if !strings.Contains(out, "media chain NOT opened:") {
+		t.Errorf("consent redirect must be NOT opened:\n%s", out)
+	}
+	if strings.Contains(out, "Before you continue") {
+		t.Errorf("landed interstitial title replaced result title:\n%s", out)
+	}
+}
+
+func TestLiveTitle866DifferentVideoNotVerified(t *testing.T) {
+	out := mediaChain866(t, `{"title":"Totally Other Video - YouTube","url":"https://www.youtube.com/watch?v=zzz999ZZZ"}`)
+	if strings.Contains(out, "title verified") || !strings.Contains(out, "media chain NOT opened:") {
+		t.Errorf("different video must be NOT opened/unverified:\n%s", out)
+	}
+}
+
+func TestLiveTitle866SameURLTitleMismatchUnverified(t *testing.T) {
+	out := mediaChain866(t, `{"title":"Video unavailable - YouTube","url":"https://www.youtube.com/watch?v=abc123XYZ"}`)
+	if strings.Contains(out, "title verified") {
+		t.Errorf("unavailable title claimed verified:\n%s", out)
+	}
+	if !strings.Contains(out, "media chain opened first video result \"Bangla Song One\"") {
+		t.Errorf("same watch URL keeps extracted title, opened unverified:\n%s", out)
+	}
+}
+
+func TestLiveTitle866NotificationCountTitleVerified(t *testing.T) {
+	out := mediaChain866(t, `{"title":"(3) Bangla Song One - YouTube","url":"https://www.youtube.com/watch?v=abc123XYZ&t=4s"}`)
+	if !strings.Contains(out, "title verified") {
+		t.Errorf("matching title with notification count must verify:\n%s", out)
+	}
+}
