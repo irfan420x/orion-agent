@@ -413,6 +413,32 @@
 # ci_workflow_test.go guards the pin and its override
 # seams (job/step env, run-script assignment,
 # GITHUB_ENV).
+# P0 (cigoroot847, makegoroot845/instgoroot846 mirror):
+# Makefile and install.sh pin GOROOT empty so go
+# resolves its baked-in root, but this workflow pinned
+# no GOROOT. Probe on main f6af74b1: the GOENV-file
+# leg is already dead (GOENV=off pinned above) and a
+# forged runner/workflow-env GOROOT does not reach the
+# go steps -- every job runs checkout, then setup-go,
+# then the go step, and setup-go exports GOROOT via
+# GITHUB_ENV, which overrides workflow/job env for
+# later steps. That precedence also makes a
+# workflow-env GOROOT: "" pin dead: setup-go's export
+# would overwrite it before every go invocation. The
+# genuine residual is that each go invocation still
+# trusts the setup-go-exported GOROOT env value
+# instead of the binary's baked-in root (a planted
+# root supplies std/pkg/tool, 845 probe). Step-level
+# env beats GITHUB_ENV, so each go run step pins
+# GOROOT: "" (empty = baked-in root; GOENV=off above
+# stops a GOENV file refilling it, since empty env
+# GOROOT alone loses to a GOENV-file GOROOT).
+# Residual: setup-go itself / forged go on PATH
+# (operator/supply-chain seam); GOROOT-reliant runners
+# fail closed red, never green.
+# ci_workflow_test.go guards every step pin and its
+# override seams (workflow/job env, run-script
+# assignment, GITHUB_ENV).
 name: CI
 
 on:
@@ -443,6 +469,8 @@ jobs:
           go-version-file: go.mod
           cache: false
       - name: gofmt
+        env:
+          GOROOT: ""
         run: |
           set +e
           perm=$(ls -ld . 2>/dev/null | awk '{print $1}'); case "$perm" in ''|????????w[!t]*) echo "harness: FAIL — gate cwd is world-writable and non-sticky (mode '$perm'); anyone can replace gate log/inventory evidence by name; chmod 0755 or 1777 the workspace dir (ciparperm788)"; exit 1;; esac
@@ -500,6 +528,8 @@ jobs:
           go-version-file: go.mod
           cache: false
       - name: go vet
+        env:
+          GOROOT: ""
         run: |
           set +e
           perm=$(ls -ld . 2>/dev/null | awk '{print $1}'); case "$perm" in ''|????????w[!t]*) echo "harness: FAIL — gate cwd is world-writable and non-sticky (mode '$perm'); anyone can replace gate log/inventory evidence by name; chmod 0755 or 1777 the workspace dir (ciparperm788)"; exit 1;; esac
@@ -550,6 +580,8 @@ jobs:
           go-version-file: go.mod
           cache: false
       - name: go build
+        env:
+          GOROOT: ""
         run: |
           set +e
           perm=$(ls -ld . 2>/dev/null | awk '{print $1}'); case "$perm" in ''|????????w[!t]*) echo "harness: FAIL — gate cwd is world-writable and non-sticky (mode '$perm'); anyone can replace gate log/inventory evidence by name; chmod 0755 or 1777 the workspace dir (ciparperm788)"; exit 1;; esac
@@ -600,6 +632,8 @@ jobs:
           go-version-file: go.mod
           cache: false
       - name: go test
+        env:
+          GOROOT: ""
         run: |
           set +e
           perm=$(ls -ld . 2>/dev/null | awk '{print $1}'); case "$perm" in ''|????????w[!t]*) echo "harness: FAIL — gate cwd is world-writable and non-sticky (mode '$perm'); anyone can replace gate log/inventory evidence by name; chmod 0755 or 1777 the workspace dir (ciparperm788)"; exit 1;; esac
@@ -664,6 +698,8 @@ jobs:
           go-version-file: go.mod
           cache: false
       - name: go test -race
+        env:
+          GOROOT: ""
         run: |
           set +e
           perm=$(ls -ld . 2>/dev/null | awk '{print $1}'); case "$perm" in ''|????????w[!t]*) echo "harness: FAIL — gate cwd is world-writable and non-sticky (mode '$perm'); anyone can replace gate log/inventory evidence by name; chmod 0755 or 1777 the workspace dir (ciparperm788)"; exit 1;; esac
@@ -726,6 +762,8 @@ jobs:
           go-version-file: go.mod
           cache: false
       - name: govulncheck
+        env:
+          GOROOT: ""
         run: |
           set +e
           perm=$(ls -ld . 2>/dev/null | awk '{print $1}'); case "$perm" in ''|????????w[!t]*) echo "harness: FAIL — gate cwd is world-writable and non-sticky (mode '$perm'); anyone can replace gate log/inventory evidence by name; chmod 0755 or 1777 the workspace dir (ciparperm788)"; exit 1;; esac
