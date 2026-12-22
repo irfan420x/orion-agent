@@ -1017,6 +1017,14 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 	} else if browserSteer561 && !mediaSteer580 && !mediaControlSteer581 && !winStateSteer587 {
 		messages = append(messages, model.Message{Role: "system", Content: browserFirstActionSteer379})
 	}
+	// r865 dlopen865: Downloads-folder-open turns pre-reveal
+	// launch+ground+input + proof steer (launch kind=file,
+	// then ground must show the file-manager window on
+	// Downloads before any open claim; see dlopen865.go).
+	dlOpenSteer865 := a.preRevealDlOpen865(input)
+	if dlOpenSteer865 && !mediaSteer580 && !mediaControlSteer581 && !winStateSteer587 && !browserSteer561 {
+		messages = append(messages, model.Message{Role: "system", Content: dlOpenFirstActionSteer865})
+	}
 	// r582 applaunch582: named-app launch turns (calculator /
 	// terminal kholo) pre-reveal launch+ground+input + launch
 	// first-action steer, so step 1 is the launch itself, not
@@ -1024,7 +1032,7 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 	// The steer rides only when neither steer above already
 	// does; the bundle still reveals as the fallback path.
 	appLaunchSteer582 := a.preRevealAppLaunch582(input)
-	if appLaunchSteer582 && !mediaSteer580 && !mediaControlSteer581 && !winStateSteer587 && !browserSteer561 {
+	if appLaunchSteer582 && !dlOpenSteer865 && !mediaSteer580 && !mediaControlSteer581 && !winStateSteer587 && !browserSteer561 {
 		messages = append(messages, model.Message{Role: "system", Content: appLaunchFirstActionSteer582})
 	}
 	// r585 winclose585: window/app close+minimize turns
@@ -1034,7 +1042,7 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 	// winclose585.go). The steer rides only when no steer
 	// above already does; the bundle still reveals.
 	winCloseSteer585 := a.preRevealWinClose585(input)
-	if winCloseSteer585 && !mediaSteer580 && !mediaControlSteer581 && !winStateSteer587 && !browserSteer561 && !appLaunchSteer582 {
+	if winCloseSteer585 && !dlOpenSteer865 && !mediaSteer580 && !mediaControlSteer581 && !winStateSteer587 && !browserSteer561 && !appLaunchSteer582 {
 		messages = append(messages, model.Message{Role: "system", Content: winCloseFirstActionSteer585})
 	}
 	// r588 appinput588: named-app interact turns (notepad e
@@ -1046,7 +1054,7 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 	// steer yields to winStateSteer587. The bundle still
 	// reveals.
 	appInputSteer588 := a.preRevealAppInput588(input)
-	if appInputSteer588 && !mediaSteer580 && !mediaControlSteer581 && !winStateSteer587 && !browserSteer561 && !appLaunchSteer582 && !winCloseSteer585 {
+	if appInputSteer588 && !dlOpenSteer865 && !mediaSteer580 && !mediaControlSteer581 && !winStateSteer587 && !browserSteer561 && !appLaunchSteer582 && !winCloseSteer585 {
 		messages = append(messages, model.Message{Role: "system", Content: appInputFirstActionSteer588})
 	}
 	// r549 shot549: screenshot-intent turns pre-reveal screenshot
@@ -1063,7 +1071,7 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 	// pivot 4b193ee7; see computeruse561.go). The bundle reveals
 	// even on browser/screenshot turns (fallback path); the steer
 	// rides only when neither steer above already does.
-	if a.preRevealComputerUse561(input) && !browserSteer561 && !mediaSteer580 && !mediaControlSteer581 && !winStateSteer587 && !appLaunchSteer582 && !winCloseSteer585 && !appInputSteer588 && !turnState.shot549.armed {
+	if a.preRevealComputerUse561(input) && !dlOpenSteer865 && !browserSteer561 && !mediaSteer580 && !mediaControlSteer581 && !winStateSteer587 && !appLaunchSteer582 && !winCloseSteer585 && !appInputSteer588 && !turnState.shot549.armed {
 		messages = append(messages, model.Message{Role: "system", Content: computerUseFirstActionSteer561})
 	}
 	userMsg := model.Message{Role: "user", Content: input, Images: images}
