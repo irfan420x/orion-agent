@@ -118,8 +118,13 @@ func verifyState650(expected, origin, snap string) (string, bool) {
 		return fmt.Sprintf("VERIFY FAIL: expected state %q NOT verified on %s — page evidence does not show it; do not claim success, snapshot and check what state the page is actually in.",
 			sanitizeSessionField(expected, 200), origin), false
 	}
+	// r867 penddate867: PASS omits the snapshot dump in both
+	// callers (r690/r682), so a pending-change effective date
+	// in the body must ride the verdict line itself or the
+	// owner is told "verified Free" while the paid plan
+	// remains until that date.
 	return fmt.Sprintf("VERIFY PASS: page on %s shows %q (deterministic evidence match, not a model claim).",
-		origin, sanitizeSessionField(expected, 200)), true
+		origin, sanitizeSessionField(expected, 200)) + pendChangeSuffix867(snap), true
 }
 
 // verifySpoofLine659 reports a page-supplied verdict line.

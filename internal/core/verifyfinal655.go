@@ -202,6 +202,24 @@ func anchoredChainVerdict683(content, origin, target string) (verdict string, pa
 	case strings.HasSuffix(line, " "+failSuffix):
 		return failSuffix, false, true
 	}
+	// r867 penddate867: the executor may append exactly one
+	// pending-change suffix after the PASS template (quoted
+	// page excerpt + fixed tail). Only that shape is
+	// accepted, parsed from the LAST PASS-template occurrence
+	// so page-supplied labels earlier in the line cannot
+	// forge it; the excerpt carries no quote (executor
+	// strips them), keeping the anchor unambiguous.
+	pendMark := " " + passSuffix + " Pending change shown on page: \""
+	pendTail := "\" (current plan may remain until that date)."
+	if i := strings.LastIndex(line, pendMark); i >= 0 &&
+		strings.HasSuffix(line, pendTail) {
+		excerpt := line[i+len(pendMark) : len(line)-len(pendTail)]
+		if excerpt != "" && len(excerpt) <= 200 &&
+			!strings.Contains(excerpt, "\"") {
+			return passSuffix + " Pending change shown on page: \"" +
+				excerpt + pendTail, true, true
+		}
+	}
 	return "", false, false
 }
 
