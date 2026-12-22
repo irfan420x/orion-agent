@@ -1059,6 +1059,19 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 	if appInputSteer588 && !dlOpenSteer865 && !mediaSteer580 && !mediaControlSteer581 && !winStateSteer587 && !browserSteer561 && !appLaunchSteer582 && !winCloseSteer585 {
 		messages = append(messages, model.Message{Role: "system", Content: appInputFirstActionSteer588})
 	}
+	// r900 dark900: dark-mode/night-light toggle turns
+	// (dark mode on koro / night light chalu koro)
+	// pre-reveal launch+ground+input + toggle first-action
+	// steer, so step 1 is ground, not tool_search/skill/
+	// shell-gsettings detours (see dark900.go). Wiring sits
+	// before bright894 so nettoggle899's pending agent.go
+	// hunk (after bright894) stays disjoint. The steer
+	// rides only when no steer above already does; the
+	// bundle still reveals.
+	darkSteer900 := a.preRevealDark900(input)
+	if darkSteer900 && !dlOpenSteer865 && !mediaSteer580 && !mediaControlSteer581 && !winStateSteer587 && !browserSteer561 && !appLaunchSteer582 && !winCloseSteer585 && !appInputSteer588 {
+		messages = append(messages, model.Message{Role: "system", Content: darkFirstActionSteer900})
+	}
 	// r894 bright894: display-brightness turns (brightness
 	// baraw / screen er alo komao) pre-reveal launch+ground+
 	// input + brightness first-action steer, so step 1 is
@@ -1083,7 +1096,17 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 	// pivot 4b193ee7; see computeruse561.go). The bundle reveals
 	// even on browser/screenshot turns (fallback path); the steer
 	// rides only when neither steer above already does.
-	if a.preRevealComputerUse561(input) && !dlOpenSteer865 && !browserSteer561 && !mediaSteer580 && !mediaControlSteer581 && !winStateSteer587 && !appLaunchSteer582 && !winCloseSteer585 && !appInputSteer588 && !brightSteer894 && !turnState.shot549.armed {
+	// r899 nettoggle899: wifi/bluetooth toggle turns (wifi
+	// bondho koro / bluetooth on koro) pre-reveal launch+
+	// ground+input + toggle first-action steer, so step 1
+	// is ground, not tool_search/skill/shell-nmcli detours
+	// (see nettoggle899.go). The steer rides only when no
+	// steer above already does; the bundle still reveals.
+	netToggleSteer899 := a.preRevealNetToggle899(input)
+	if netToggleSteer899 && !dlOpenSteer865 && !mediaSteer580 && !mediaControlSteer581 && !winStateSteer587 && !browserSteer561 && !appLaunchSteer582 && !winCloseSteer585 && !appInputSteer588 && !brightSteer894 {
+		messages = append(messages, model.Message{Role: "system", Content: netToggleFirstActionSteer899})
+	}
+	if a.preRevealComputerUse561(input) && !dlOpenSteer865 && !browserSteer561 && !mediaSteer580 && !mediaControlSteer581 && !winStateSteer587 && !appLaunchSteer582 && !winCloseSteer585 && !appInputSteer588 && !brightSteer894 && !netToggleSteer899 && !turnState.shot549.armed {
 		messages = append(messages, model.Message{Role: "system", Content: computerUseFirstActionSteer561})
 	}
 	userMsg := model.Message{Role: "user", Content: input, Images: images}
