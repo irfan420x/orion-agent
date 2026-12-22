@@ -185,10 +185,19 @@ func (h *busyHarness) sentTexts() []string {
 	return out
 }
 
-// sentContaining reports whether any sent text contains substr.
+// sentContaining reports whether any visible text contains
+// substr: a sendMessage, or an edit into the turn's owner
+// message (turnmsg863 final replaces progress in place).
 func (h *busyHarness) sentContaining(substr string) bool {
 	for _, s := range h.sentTexts() {
 		if strings.Contains(s, substr) {
+			return true
+		}
+	}
+	h.fake.mu.Lock()
+	defer h.fake.mu.Unlock()
+	for _, e := range h.fake.edits {
+		if strings.Contains(e.Text, substr) {
 			return true
 		}
 	}
@@ -599,15 +608,16 @@ func TestBusyAckCoalescingAndQueueOrdering(t *testing.T) {
 	if got := h.turnsSnapshot(); len(got) != 3 || got[0].text != "first" || got[1].text != "second" || got[2].text != "third" {
 		t.Errorf("turns = %v, want [first second third] in order", got)
 	}
-	if got := h.sentTexts(); len(got) != 5 {
-		t.Errorf("sent = %q, want [card queue-ack first-done reply-second reply-third]", got)
-	} else {
-		// got[0] is the terminal card the blocking turn's tool
-		// event created (emit feeds the card); got[1] is the
-		// single coalesced queue ack.
-		if !strings.Contains(got[0], "terminal") || !strings.Contains(got[1], "Queued") || got[2] != "first-done" || got[3] != "reply-second" || got[4] != "reply-third" {
-			t.Errorf("sent = %q, want [card queue-ack first-done reply-second reply-third]", got)
-		}
+	// turnmsg863: first-done replaces the card owner message in
+	// place (an edit), so sent is [card queue-ack reply-second
+	// reply-third] and the final state carries first-done.
+	if got := h.sentTexts(); len(got) != 4 {
+		t.Errorf("sent = %q, want [card queue-ack reply-second reply-third]", got)
+	} else if !strings.Contains(got[0], "terminal") || !strings.Contains(got[1], "Queued") || got[2] != "reply-second" || got[3] != "reply-third" {
+		t.Errorf("sent = %q, want [card queue-ack reply-second reply-third]", got)
+	}
+	if !h.sentContaining("first-done") {
+		t.Errorf("first-done not delivered as owner-message final state")
 	}
 }
 

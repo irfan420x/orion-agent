@@ -91,12 +91,17 @@ type replyStreamer struct {
 	// onMessageID, when set, is told the id of the streamed message
 	// as soon as it exists (S2: a reply to it steers the run).
 	onMessageID func(int64)
-	shown       string    // text last successfully shown
-	lastFlush   time.Time // last successful send/edit
-	broken      bool      // a send/edit failed: stop streaming
-	done        bool      // finalised: no more flushes
-	tickerStop  chan struct{}
-	tickerDone  chan struct{}
+	// owner863, when set, is the turn's single message owner
+	// (turnmsg863): creation/edits go through it so streamed text
+	// and the terminal card share ONE message, and finalisation
+	// never edits it after the owner final landed.
+	owner863   *turnMessage863
+	shown      string    // text last successfully shown
+	lastFlush  time.Time // last successful send/edit
+	broken     bool      // a send/edit failed: stop streaming
+	done       bool      // finalised: no more flushes
+	tickerStop chan struct{}
+	tickerDone chan struct{}
 }
 
 func newReplyStreamer(g *TelegramGateway, ctx context.Context, chatID int64) *replyStreamer {
@@ -204,7 +209,11 @@ func (s *replyStreamer) flush(force bool) {
 		if !force && len([]rune(s.buf.String())) < s.firstRunes && now.Sub(s.firstAt) < s.firstDelay {
 			return
 		}
-		id, err := s.g.SendMessageReturningID(s.ctx, s.chatID, display)
+		send := s.g.SendMessageReturningID
+		if s.owner863 != nil {
+			send = func(_ context.Context, _ int64, text string) (int64, error) { return s.owner863.sendPlain(text) }
+		}
+		id, err := send(s.ctx, s.chatID, display)
 		if err != nil {
 			s.broken = true
 			return
@@ -217,7 +226,11 @@ func (s *replyStreamer) flush(force bool) {
 		if !force && now.Sub(s.lastFlush) < s.throttle {
 			return // coalesce; the ticker or a later delta catches up
 		}
-		if err := s.g.EditMessageTextPlain(s.ctx, s.chatID, s.msgID, display); err != nil {
+		edit := s.g.EditMessageTextPlain
+		if s.owner863 != nil {
+			edit = func(_ context.Context, _ int64, id int64, text string) error { return s.owner863.editPlain(id, text) }
+		}
+		if err := edit(s.ctx, s.chatID, s.msgID, display); err != nil {
 			s.broken = true
 			return
 		}
@@ -264,6 +277,10 @@ func (s *replyStreamer) stopLocked() {
 // failure after chunk 1 landed still returns true: re-sending the
 // whole reply would duplicate chunk 1.
 func (s *replyStreamer) finish(finalText string) bool {
+	if s.owner863 != nil && s.owner863.isFinalised() {
+		s.stopOnly863()
+		return false
+	}
 	s.mu.Lock()
 	s.stopLocked()
 	msgID, broken, shown := s.msgID, s.broken, s.shown
@@ -316,6 +333,10 @@ func (s *replyStreamer) finishError(note string) bool {
 // stopped instead of leaving it dangling; if nothing was shown,
 // send nothing, exactly as before streaming existed.
 func (s *replyStreamer) finishStopped() {
+	if s.owner863 != nil && s.owner863.isFinalised() {
+		s.stopOnly863()
+		return
+	}
 	if !s.started() {
 		s.mu.Lock()
 		s.stopLocked()
@@ -332,6 +353,14 @@ func (s *replyStreamer) finishStopped() {
 	}
 }
 
+// stopOnly863 ends streaming without touching the message: the
+// turn-message owner (or a fresh final) owns the final state.
+func (s *replyStreamer) stopOnly863() {
+	s.mu.Lock()
+	s.stopLocked()
+	s.mu.Unlock()
+}
+
 // retireToPointer ends streaming and, when a streamed message is
 // visible, edits it down to a short pointer. It is the card-UX
 // final-reply-last path: when a terminal card exists, the final
@@ -341,6 +370,12 @@ func (s *replyStreamer) finishStopped() {
 // it. The pointer keeps the early message honest (it was a partial)
 // without duplicating the full answer above the card.
 func (s *replyStreamer) retireToPointer() {
+	if s.owner863 != nil {
+		// turnmsg863: no pointer message — the owner message
+		// becomes the final response itself.
+		s.stopOnly863()
+		return
+	}
 	s.mu.Lock()
 	s.stopLocked()
 	msgID, broken, shown := s.msgID, s.broken, s.shown

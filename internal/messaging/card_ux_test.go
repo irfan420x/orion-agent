@@ -80,10 +80,10 @@ func TestCardUXChildEntriesFoldIntoParentCard(t *testing.T) {
 	}
 }
 
-// TestCardUXFinalReplyLastFreshAfterCard: streamed preamble creates
-// the reply message early, then tool cards land below it. The final
-// answer must arrive LAST as a fresh message (never an in-place edit
-// of the buried early message), after the card's final edit.
+// TestCardUXFinalReplyLastFreshAfterCard: streamed preamble and
+// tool progress share ONE owner message (turnmsg863, owner order
+// 2026-12-16 superseding fresh-last); the final answer replaces
+// it in place — only the response remains, no card/pointer left.
 func TestCardUXFinalReplyLastFreshAfterCard(t *testing.T) {
 	fake := &streamFake{updates: []Update{
 		{UpdateID: 1, Message: &TGMessage{MessageID: 1, Chat: TGChat{ID: 77}, Text: "audit", From: &TGUser{ID: 77}}},
@@ -108,34 +108,28 @@ func TestCardUXFinalReplyLastFreshAfterCard(t *testing.T) {
 	cancel, errCh := runPollStream(t, g, handler)
 	defer stopPollStream(t, cancel, errCh)
 
-	waitFor(t, "final answer as fresh last message", func() bool {
-		sent, _, _ := fake.snapshot()
-		if len(sent) == 0 {
-			return false
-		}
-		last := sent[len(sent)-1]
-		return last.ParseMode == "" && strings.HasPrefix(last.Text, "FINAL ANSWER: all clear")
+	waitFor(t, "final answer as owner message final state", func() bool {
+		_, edits, _ := fake.snapshot()
+		return len(edits) > 0 && strings.HasPrefix(edits[len(edits)-1].Text, "FINAL ANSWER: all clear")
 	})
 	sent, edits, _ := fake.snapshot()
-	// Exactly one card message, and it is not the last message.
-	cards := 0
+	if len(sent) != 1 {
+		t.Fatalf("sent messages = %d, want exactly 1 owner message per turn", len(sent))
+	}
 	for _, m := range sent {
-		if m.ParseMode == "HTML" {
-			cards++
-		}
 		if strings.Contains(m.Text, "<blockquote>") {
 			t.Fatalf("sent message contains Shell blockquote: %q", m.Text)
 		}
 	}
-	if cards != 1 {
-		t.Fatalf("card sends = %d, want exactly 1 (one edit-in-place card per turn)", cards)
-	}
 	for _, e := range edits {
+		if e.MessageID != sent[0].MsgID {
+			t.Fatalf("edit to message %d, want only owner %d", e.MessageID, sent[0].MsgID)
+		}
 		if strings.Contains(e.Text, "<blockquote>") {
 			t.Fatalf("card edit contains Shell blockquote: %q", e.Text)
 		}
-		if strings.HasPrefix(e.Text, "FINAL ANSWER") {
-			t.Fatalf("final answer delivered as in-place edit of buried message: %q", e.Text)
+		if strings.Contains(e.Text, "Final answer below") {
+			t.Fatalf("pointer remains: %q", e.Text)
 		}
 	}
 }
@@ -181,9 +175,9 @@ func TestCardUXEditFailureFallbackCapped(t *testing.T) {
 	}
 }
 
-// TestCardUXMaxStepsDeliversPartialFindings: a max-steps turn sends
-// its partial findings as the last fresh message instead of a bare
-// "max steps exceeded" apology.
+// TestCardUXMaxStepsDeliversPartialFindings: a max-steps turn's
+// partial findings replace the owner progress message instead of
+// a bare "max steps exceeded" apology (turnmsg863).
 func TestCardUXMaxStepsDeliversPartialFindings(t *testing.T) {
 	fake := &streamFake{updates: []Update{
 		{UpdateID: 1, Message: &TGMessage{MessageID: 1, Chat: TGChat{ID: 79}, Text: "audit", From: &TGUser{ID: 79}}},
@@ -209,16 +203,15 @@ func TestCardUXMaxStepsDeliversPartialFindings(t *testing.T) {
 	cancel, errCh := runPollStream(t, g, handler)
 	defer stopPollStream(t, cancel, errCh)
 
-	waitFor(t, "partial findings last", func() bool {
-		sent, _, _ := fake.snapshot()
-		if len(sent) == 0 {
-			return false
-		}
-		last := sent[len(sent)-1].Text
-		return strings.Contains(last, "Lexer TODO is the risky one.")
+	waitFor(t, "partial findings final state", func() bool {
+		_, edits, _ := fake.snapshot()
+		return len(edits) > 0 && strings.Contains(edits[len(edits)-1].Text, "Lexer TODO is the risky one.")
 	})
-	sent, _, _ := fake.snapshot()
-	last := sent[len(sent)-1].Text
+	sent, edits, _ := fake.snapshot()
+	if len(sent) != 1 {
+		t.Fatalf("sent messages = %d, want exactly 1 owner message", len(sent))
+	}
+	last := edits[len(edits)-1].Text
 	if !strings.Contains(last, "Found 3 TODOs") {
 		t.Fatalf("partial findings = %q, want earlier finding kept", last)
 	}
@@ -266,30 +259,25 @@ func TestCardUXChildActivityFoldsIntoParentCardAndStopsAtFinal(t *testing.T) {
 	cancel, errCh := runPollStream(t, g, handler)
 	defer stopPollStream(t, cancel, errCh)
 
-	waitFor(t, "parent final answer last", func() bool {
-		sent, _, _ := fake.snapshot()
-		return len(sent) > 0 && sent[len(sent)-1].Text == "parent final answer"
+	waitFor(t, "parent final answer final state", func() bool {
+		_, edits, _ := fake.snapshot()
+		return len(edits) > 0 && edits[len(edits)-1].Text == "parent final answer"
 	})
 	sent, edits, _ := fake.snapshot()
-	cards := 0
-	finalCard := ""
-	for _, m := range sent {
-		if m.ParseMode == "HTML" {
-			cards++
-			finalCard = m.Text
-		}
+	if len(sent) != 1 {
+		t.Fatalf("sent messages = %d, want exactly 1 owner message", len(sent))
 	}
-	if len(edits) > 0 {
-		finalCard = edits[len(edits)-1].Text
+	// Child activity folded into the owner progress edits before
+	// the final replaced them (turnmsg863).
+	progress := sent[0].Text + "\n"
+	for _, e := range edits[:len(edits)-1] {
+		progress += e.Text + "\n"
 	}
-	if cards != 1 {
-		t.Fatalf("card sends = %d, want exactly 1 parent card", cards)
+	if !strings.Contains(progress, "↳") || !strings.Contains(progress, "grep") {
+		t.Fatalf("progress edits = %q, want folded child grep entry", progress)
 	}
-	if !strings.Contains(finalCard, "↳") || !strings.Contains(finalCard, "grep") {
-		t.Fatalf("final card = %q, want folded child grep entry", finalCard)
-	}
-	if !strings.Contains(finalCard, "1 subagent") {
-		t.Fatalf("final card = %q, want subagent count", finalCard)
+	if !strings.Contains(progress, "1 subagent") {
+		t.Fatalf("progress edits = %q, want subagent count", progress)
 	}
 
 	// Late child activity after the final reply: nothing sent/edited.

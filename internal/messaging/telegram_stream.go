@@ -670,13 +670,10 @@ func (g *TelegramGateway) PollStream(ctx context.Context, handler TurnFunc) erro
 		// apology instead of leaving a dangling half reply above
 		// a separate apology message (P2-3).
 		var panicStream *replyStreamer
-		// panicCardCreated reports whether the terminal card
-		// exists, set once the turn's card syncer is created: a
-		// panic apology with a card must land fresh-last after
-		// the card's final edit (the deferred stopTyping flushes
-		// it before this recover runs), never as an in-place edit
-		// of the buried streamed message (card-UX fix round 1).
-		var panicCardCreated func() bool
+		// panicOwner is the turn's single message owner
+		// (turnmsg863): a panic apology replaces the progress
+		// message in place instead of pointer + fresh.
+		var panicOwner *turnMessage863
 		// A panic in the handler (the agent loop) must not kill the
 		// daemon: report it to the chat like any other handler error
 		// and keep polling.
@@ -694,13 +691,15 @@ func (g *TelegramGateway) PollStream(ctx context.Context, handler TurnFunc) erro
 					msg = RedactDisplayText(msg)
 				}
 				// Best effort: a failed apology must not kill polling.
-				if panicCardCreated != nil && panicCardCreated() && panicStream != nil {
+				if panicOwner != nil && panicOwner.claimed() && panicStream != nil {
 					text := msg
 					if partial := panicStream.partialText(); partial != "" {
 						text = partial + "\n\n⚠️ " + msg
 					}
-					panicStream.retireToPointer()
-					g.sendFinalReply(ctx, upd.Message.Chat.ID, "panic apology", text)
+					panicStream.stopOnly863()
+					if !panicOwner.finalPlain(text) {
+						g.sendFinalReply(ctx, upd.Message.Chat.ID, "panic apology", text)
+					}
 				} else if panicStream == nil || !panicStream.finishError(msg) {
 					g.sendFinalReply(ctx, upd.Message.Chat.ID, "panic apology", msg)
 				}
@@ -863,7 +862,13 @@ func (g *TelegramGateway) PollStream(ctx context.Context, handler TurnFunc) erro
 		// swaps in its own streamer for its handler call so its
 		// deltas never mix into the main turn's message, then
 		// restores mainStream for the main reply's finalisation.
+		// turnmsg863: ONE owner message for this turn — card
+		// progress and streamed text edit the same message, the
+		// first final replaces it (owner order 2026-12-16).
+		turnOwner := newTurnMessage863(g, ctx, chatID)
+		panicOwner = turnOwner
 		mainStream := newReplyStreamer(g, ctx, chatID)
+		mainStream.owner863 = turnOwner
 		curStream := mainStream
 		panicStream = mainStream
 		// busySt is this turn's busy-input state, registered
@@ -879,12 +884,11 @@ func (g *TelegramGateway) PollStream(ctx context.Context, handler TurnFunc) erro
 		// Only the final Flush (stopTyping, after the sink
 		// closes) waits on card network I/O.
 		cardSync := newCardSyncer(
-			func(text string) (int64, error) { return g.SendMessageHTML(ctx, chatID, text) },
-			func(msgID int64, text string) error { return g.EditMessageText(ctx, chatID, msgID, text) },
+			turnOwner.sendHTML,
+			turnOwner.editHTML,
 			cardEditThrottle,
 		)
 		cardCreated := cardSync.Created
-		panicCardCreated = cardSync.Created
 		emit := func(ev core.ProgressEvent) {
 			// Streamed reply text (P2-3) goes to the current
 			// turn's reply streamer; step boundaries reset its
@@ -1053,6 +1057,7 @@ func (g *TelegramGateway) PollStream(ctx context.Context, handler TurnFunc) erro
 		// (merge-reconcile: main noted ids in its synchronous
 		// syncCard, card-UX moved card I/O to the worker).
 		mainStream.onMessageID = busySt.noteMessageID
+		turnOwner.onID = busySt.noteMessageID
 		cardSync.setOnMessageID(busySt.noteMessageID)
 		reply, stats, herr := handler(turnCtx, chatID, text, images, emit)
 		// NOTE: stopTyping is deliberately NOT called here. It
@@ -1092,6 +1097,17 @@ func (g *TelegramGateway) PollStream(ctx context.Context, handler TurnFunc) erro
 		// visual order wrong. With leftovers, main and
 		// leftover finals all go fresh, in order.
 		forceFresh := false
+		// deliverFinal863 lands one final: the first final
+		// replaces the owner progress message in place (only
+		// the response remains); later leftover finals and
+		// no-owner/failed-edit finals go fresh in order.
+		deliverFinal863 := func(stream *replyStreamer, text, label string) {
+			stream.stopOnly863()
+			if turnOwner.finalPlain(text) {
+				return
+			}
+			g.sendFinalReply(ctx, chatID, label, text)
+		}
 		sendTurnResult := func(reply string, stats *core.TurnStats, herr error, stream *replyStreamer) bool {
 			if herr != nil {
 				// Max-steps wrap-up (card-UX fix): deliver the
@@ -1111,8 +1127,7 @@ func (g *TelegramGateway) PollStream(ctx context.Context, handler TurnFunc) erro
 					if stats != nil {
 						text += "\n\n" + FormatFooter(stats)
 					}
-					stream.retireToPointer()
-					g.sendFinalReply(ctx, chatID, "token-ceiling partial findings", text)
+					deliverFinal863(stream, text, "token-ceiling partial findings")
 					return false
 				}
 				var provErr *core.ProviderStepError
@@ -1123,8 +1138,7 @@ func (g *TelegramGateway) PollStream(ctx context.Context, handler TurnFunc) erro
 						if stats != nil {
 							text += "\n\n" + FormatFooter(stats)
 						}
-						stream.retireToPointer()
-						g.sendFinalReply(ctx, chatID, "provider-error partial findings", text)
+						deliverFinal863(stream, text, "provider-error partial findings")
 						return false
 					}
 				}
@@ -1136,36 +1150,20 @@ func (g *TelegramGateway) PollStream(ctx context.Context, handler TurnFunc) erro
 						if stats != nil {
 							text += "\n\n" + FormatFooter(stats)
 						}
-						stream.retireToPointer()
-						g.sendFinalReply(ctx, chatID, "max-steps partial findings", text)
+						deliverFinal863(stream, text, "max-steps partial findings")
 						return false
 					}
 				}
 				msg := userErrorMessage(herr)
-				if cardCreated() || forceFresh {
-					// Final message LAST, fresh (card-UX fix):
-					// the card (and any approval cards) landed
-					// after the early streamed message, so an
-					// in-place final edit would bury the
-					// outcome. Partial text rides along in the
-					// fresh message; the early message becomes
-					// a pointer.
-					text := msg
-					if partial := stream.partialText(); partial != "" {
-						text = partial + "\n\n⚠️ " + msg
-					}
-					stream.retireToPointer()
-					g.sendFinalReply(ctx, chatID, "error reply", text)
-					return false
+				// turnmsg863: partial + note replaces the owner
+				// progress message in place (first final), or
+				// goes fresh when no owner message exists / a
+				// leftover final follows the main final.
+				text := msg
+				if partial := stream.partialText(); partial != "" {
+					text = partial + "\n\n⚠️ " + msg
 				}
-				// Mid-stream failure: the streamed message's
-				// final state is partial text + this note
-				// (finishError); with no partial it declines
-				// and the plain apology goes out whole, as
-				// before streaming (P2-3).
-				if !stream.finishError(msg) {
-					g.sendFinalReply(ctx, chatID, "error reply", msg)
-				}
+				deliverFinal863(stream, text, "error reply")
 				return false
 			}
 			if reply == "" {
@@ -1179,13 +1177,12 @@ func (g *TelegramGateway) PollStream(ctx context.Context, handler TurnFunc) erro
 				// must not conjure a stopped note for a turn
 				// that showed nothing (fix round 3, P3).
 				partial := stream.partialText()
-				if cardCreated() || (forceFresh && strings.TrimSpace(partial) != "") {
+				if cardCreated() || turnOwner.claimed() && !turnOwner.isFinalised() || (forceFresh && strings.TrimSpace(partial) != "") {
 					text := "⏹ (stopped)"
 					if partial != "" {
 						text = partial + "\n\n" + text
 					}
-					stream.retireToPointer()
-					g.sendFinalReply(ctx, chatID, "stopped reply", text)
+					deliverFinal863(stream, text, "stopped reply")
 					return false
 				}
 				stream.finishStopped()
@@ -1198,25 +1195,11 @@ func (g *TelegramGateway) PollStream(ctx context.Context, handler TurnFunc) erro
 			if report != "" {
 				reply += "\n\n" + report
 			}
-			if cardCreated() || forceFresh {
-				// Final reply LAST as a fresh message (card-UX
-				// fix): stopTyping already did the card's
-				// final edit, so this send is the last thing
-				// in the chat — never buried above the card
-				// or approval messages. The early streamed
-				// message (if any) retires to a pointer.
-				stream.retireToPointer()
-				g.sendFinalReply(ctx, chatID, "final reply", reply)
-				return audioDelivered
-			}
-			// No card: final edit of the streamed message when
-			// one exists (chunk 1; later chunks as new messages —
-			// the whole-path split); otherwise, or when the
-			// final edit failed, the whole reply as a new
-			// message, exactly as before streaming (P2-3).
-			if !stream.finish(reply) {
-				g.sendFinalReply(ctx, chatID, "final reply", reply)
-			}
+			// turnmsg863: first final replaces the owner
+			// progress message — only the response remains.
+			// No owner message (short/fast turn) or a later
+			// leftover final goes fresh whole, as before.
+			deliverFinal863(stream, reply, "final reply")
 			return audioDelivered
 		}
 
@@ -1280,6 +1263,7 @@ func (g *TelegramGateway) PollStream(ctx context.Context, handler TurnFunc) erro
 				// call, finalise it, then restore the main
 				// turn's streamer.
 				lfStream := newReplyStreamer(g, ctx, chatID)
+				lfStream.owner863 = turnOwner
 				lfStream.onMessageID = busySt.noteMessageID
 				curStream = lfStream
 				panicStream = lfStream
