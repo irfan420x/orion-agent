@@ -26,6 +26,13 @@ package core
 // no show form armed: "show" also contains the "how"
 // how-to exclusion substring, so that exclusion is now
 // word-boundary (\bhow\b). Negated asks stay unarmed.
+//
+// r889 dlgo889: go-to forms (jao / niye jao / go to /
+// take me to / যাও / নিয়ে যাও) join the verb set —
+// "downloads folder e jao" armed nothing and no sibling
+// owns it (applaunch582/winstate587 exclude "download",
+// computeruse561 needs desktop ctx). Negated go-to and
+// download-page (browser) asks stay unarmed.
 
 import (
 	"regexp"
@@ -35,7 +42,7 @@ import (
 var (
 	dlOpenNoun865 = regexp.MustCompile(`\bdownloads?\b`)
 	dlOpenHow865  = regexp.MustCompile(`\bhow\b`)
-	dlOpenVerb865 = regexp.MustCompile(`\b(?:kholo|khulo|khule|dekhao|dekhiye|dekha|open|launch|show)\b`)
+	dlOpenVerb865 = regexp.MustCompile(`\b(?:kholo|khulo|khule|dekhao|dekhiye|dekha|open|launch|show|jao)\b`)
 )
 
 // dlOpenIntent865 reports whether input asks to open the
@@ -51,11 +58,14 @@ func dlOpenIntent865(input string) bool {
 		"download koro", "download kore", "download this",
 		"dekhao na", "kholo na", "don't open", "do not open",
 		"don't show", "do not show", "দেখাও না", "খোলো না",
+		"jao na", "যাও না", "don't go", "do not go",
+		"download page", "downloads page",
 		"download it", "http://", "https://") {
 		return false
 	}
 	verb := dlOpenVerb865.MatchString(s) ||
-		containsAny379(s, "খোলো", "খুলো", "খুলে", "দেখাও", "দেখিয়ে")
+		containsAny379(s, "খোলো", "খুলো", "খুলে", "দেখাও", "দেখিয়ে",
+			"go to ", "take me to ", "যাও")
 	if !verb {
 		return false
 	}

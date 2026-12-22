@@ -100,7 +100,40 @@ var (
 	// keep today's path. Negation mirrors seek880.
 	mediaSpeedVerb887 = regexp.MustCompile(`\b(?:speed|playback\s+rate|slow\s+down|slower|faster|slow\s+(?:koro|kor|kore|korte))\b`)
 	mediaSpeedNeg887  = regexp.MustCompile(`\b(?:don't|do not|dont|never)\s+(?:\w+\s+){0,12}?(?:speed|slow|faster|slower)\b|\b(?:speed|slow|faster|slower)(?:\s+\w+){0,3}?\s+(?:koro|koris|korish|korio|chalio)\s+na\b`)
+	// r891 medialib891: library follow-ups ("gan ta like
+	// koro", "gan ta playlist e save koro", "queue the
+	// song", "গানটা লাইক করো") armed nothing at main
+	// 7808bc0e — no like/save/queue class existed in any
+	// pre-reveal intent. Bare "like koro" (no media noun)
+	// and file saves (no playlist/queue/watch-later
+	// target) keep today's path; statements ("i like this
+	// song") and negations never arm.
+	mediaLibVerb891 = regexp.MustCompile(`\blike\s+(?:koro|kor|dao|de|button|the|this|that)\b|\bqueue\s+(?:the|this|that|koro|kor|te)\b|\b(?:save|add)\b[^.]{0,40}?\b(?:playlist|queue|watch\s+later)\b|\b(?:playlist|queue|watch\s+later)\b[^.]{0,30}?\b(?:save|add)\b`)
+	mediaLibNeg891  = regexp.MustCompile(`\b(?:i|we|they|he|she|you)\s+(?:really\s+|also\s+)?like\b|\b(?:don't|do not|dont|never)\s+(?:\w+\s+){0,12}?(?:like|save|add|queue)\b|\b(?:like|save|add|queue)(?:\s+\w+){0,4}?\s+(?:koro|koris|korish|korio)\s+na\b`)
 )
+
+// mediaLibArm891 reports whether lowercased s is a library
+// follow-up (like / save-or-add to playlist, queue or
+// watch-later / queue) on named media or a named library
+// target. Statement and negated shapes return false.
+func mediaLibArm891(s string) bool {
+	verb := mediaLibVerb891.MatchString(s) ||
+		containsAny379(s, "লাইক কর", "লাইক দা", "প্লেলিস্টে সেভ",
+			"প্লেলিস্টে যোগ", "প্লেলিস্টে অ্যাড", "কিউতে যোগ",
+			"কিউতে অ্যাড", "ওয়াচ লেটারে সেভ", "ওয়াচ লেটারে যোগ")
+	if !verb {
+		return false
+	}
+	if mediaLibNeg891.MatchString(strings.ReplaceAll(s, "’", "'")) ||
+		containsAny379(s, "লাইক করো না", "লাইক কোরো না",
+			"সেভ করো না", "যোগ করো না") {
+		return false
+	}
+	return mediaControlNoun581.MatchString(s) ||
+		containsAny379(s, "গান", "মিউজিক", "ভিডিও", "ভলিউম",
+			"ইউটিউব", "স্পটিফাই", "প্লেলিস্ট", "কিউ",
+			"queue", "watch later")
+}
 
 // mediaSpeedArm887 reports whether lowercased s is a
 // playback-speed follow-up on named media. It also disarms
@@ -153,6 +186,7 @@ func mediaControlIntent581(input string) bool {
 		mediaRepeatVerb882.MatchString(s) || mediaFullVerb883.MatchString(s) ||
 		mediaSubVerb884.MatchString(s) || mediaPipVerb885.MatchString(s) ||
 		mediaQualVerb886.MatchString(s) || mediaSpeedArm887(s) ||
+		mediaLibArm891(s) ||
 		containsAny379(s, "থামাও", "বন্ধ কর", "পরের", "ভলিউম বাড়া", "ভলিউম কমা", "শব্দ বাড়া", "শব্দ কমা",
 			"এগাও", "পিছাও", "স্কিপ কর", "রিপিট কর", "লুপ কর", "শাফল কর",
 			"ফুলস্ক্রিন", "ফুল স্ক্রিন",
@@ -163,6 +197,13 @@ func mediaControlIntent581(input string) bool {
 	if !verb {
 		return false
 	}
+	// r891: the library arm already required a media noun
+	// or a playlist/queue/watch-later target, so it does
+	// not need the noun check below ("save this to watch
+	// later" carries no media noun).
+	if mediaLibArm891(s) {
+		return true
+	}
 	return mediaControlNoun581.MatchString(s) ||
 		containsAny379(s, "গান", "মিউজিক", "ভিডিও", "ভলিউম", "ইউটিউব", "স্পটিফাই", "প্লেলিস্ট")
 }
@@ -170,7 +211,7 @@ func mediaControlIntent581(input string) bool {
 // mediaControlFirstActionSteer581 rides after the history on a
 // media-control turn only. It names the exact first move (act
 // on the already-playing page/window) and the detours to skip.
-const mediaControlFirstActionSteer581 = "Media control task: the browser, launch, ground and input tools are already available — do not tool_search for them, do not invoke a skill for this, and do not probe with shell_exec first. Make your first tool call the control action itself on the already-playing page or window (browser snapshot/click the pause, next, volume, seek/skip, repeat/loop/shuffle, fullscreen, subtitle/caption, miniplayer/picture-in-picture, quality/resolution or playback-speed control, or ground then input snapshot click/key on what ground showed) — do not restart the song or open a new search unless asked. Verify the new playback state (paused/stopped/volume/next track/seek position/repeat-loop-shuffle/fullscreen/subtitle-caption/miniplayer-pip/quality-resolution/playback speed) before answering."
+const mediaControlFirstActionSteer581 = "Media control task: the browser, launch, ground and input tools are already available — do not tool_search for them, do not invoke a skill for this, and do not probe with shell_exec first. Make your first tool call the control action itself on the already-playing page or window (browser snapshot/click the pause, next, volume, seek/skip, repeat/loop/shuffle, fullscreen, subtitle/caption, miniplayer/picture-in-picture, quality/resolution, playback-speed or like/save-to-playlist-queue-watch-later control, or ground then input snapshot click/key on what ground showed) — do not restart the song or open a new search unless asked. Verify the new playback state (paused/stopped/volume/next track/seek position/repeat-loop-shuffle/fullscreen/subtitle-caption/miniplayer-pip/quality-resolution/playback speed/liked-saved-queued) before answering."
 
 // preRevealMediaControl581 reveals browser+input+ground+launch
 // for this session when the turn is a media-control task and

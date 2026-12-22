@@ -41,13 +41,13 @@ func TestWeather879ExplicitDate(t *testing.T) {
 			t.Errorf("%q final=%q quoted today evidence for a dated ask", in, s.wx663.final)
 		}
 	}
-	// Innocents: plain, invalid-date and bare-month asks
-	// keep today's query byte-identical.
+	// Innocents: plain and invalid-date asks keep today's
+	// query byte-identical. (Bare-month asks are their own
+	// day class since r888 wxmonth888.)
 	plain := map[string]string{
 		"weather in Dhaka today":               "Dhaka weather today rain forecast temperature",
 		"32 december dhaka te brishti hobe ki": "Dhaka weather today rain forecast temperature",
 		"30 february dhaka weather":            "Dhaka weather today rain forecast temperature",
-		"december e dhaka te brishti hobe ki":  "Dhaka weather today rain forecast temperature",
 	}
 	for in, want := range plain {
 		s := &toolTurnState{}

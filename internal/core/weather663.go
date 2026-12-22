@@ -118,9 +118,10 @@ var weatherWeekday876 = []struct {
 // date math, so a dated ask takes the lean search lane
 // (weather681 already search-lanes unknown dayQuery
 // classes); the date rides the query, the Bengali label and
-// the evidence day class. Bare month (no day) and invalid
-// dates (32 december, 30 february) keep today's path.
-// Pure token logic, Windows-ready.
+// the evidence day class. Invalid dates (32 december, 30
+// february) keep today's path; a marked bare month is its
+// own class since r888 (below). Pure token logic,
+// Windows-ready.
 var weatherMonths879 = []struct {
 	en, label string
 	days      int
@@ -215,6 +216,59 @@ func weatherDate879(input string) (queryDay, labelBN string) {
 	return "", ""
 }
 
+// r888 wxmonth888: a marked bare month (no day number) is
+// its own day class like an explicit date — before,
+// "december e dhaka te brishti hobe ki" flattened to today
+// (today query, Open-Meteo index 0, today evidence under
+// the আজ label). The locative marker is required so modal
+// "may i know the weather" and invalid dates ("32 december
+// dhaka...", no marker) keep today's path byte-identical.
+// Pure token logic, Windows-ready.
+func weatherBareMonths888(input string) []int {
+	s := weatherNormalizeDigits679(strings.ToLower(input))
+	fields := strings.FieldsFunc(s, func(r rune) bool {
+		return r == ' ' || r == '\t' || r == '?' || r == '।' ||
+			r == ',' || r == '.' || r == '!' || r == ':' || r == ';'
+	})
+	var out []int
+	for i, f := range fields {
+		m := weatherMonth879(f)
+		if m < 0 {
+			continue
+		}
+		marked := i > 0 && fields[i-1] == "in"
+		if i+1 < len(fields) {
+			switch fields[i+1] {
+			case "te", "e", "mashe", "mash", "month", "er",
+				"মাসে", "মাস", "মাসের":
+				marked = true
+			}
+		}
+		// BN month token carrying a case suffix
+		// (ডিসেম্বরে); the two-rune মে alias is excluded —
+		// মেয়ে (girl) shares its prefix.
+		for _, a := range weatherMonths879[m].aliases {
+			if a != "মে" && !isASCIILetter679(a[0]) &&
+				f != a && strings.HasPrefix(f, a) {
+				marked = true
+			}
+		}
+		if marked {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+func weatherBareMonth888(input string) (queryDay, labelBN string) {
+	months := weatherBareMonths888(input)
+	if len(months) == 0 {
+		return "", ""
+	}
+	m := weatherMonths879[months[0]]
+	return m.en, m.label
+}
+
 func weatherDay679(input string) (queryDay, labelBN string) {
 	// r879: a named date is more specific than any other
 	// day class riding along ("friday 25 december").
@@ -238,6 +292,11 @@ func weatherDay679(input string) (queryDay, labelBN string) {
 		containsAny379(s, "agami soptaho", "agami shoptaho",
 			"আগামী সপ্তাহ", "সামনের সপ্তাহ"):
 		return "next week", "আগামী সপ্তাহে "
+	}
+	// r888: a marked bare month is the least specific day
+	// class — explicit date, weekday and next-week win.
+	if qd, label := weatherBareMonth888(input); qd != "" {
+		return qd, label
 	}
 	return "", ""
 }
@@ -1132,8 +1191,24 @@ func weatherLineDays691(low string) map[string]bool {
 	// r879: each explicit date is its own day class, so a
 	// today line never quotes for a dated ask and a dated
 	// line never quotes as today (mixed lines drop, r873).
-	for _, d := range weatherDates879(low) {
+	dates := weatherDates879(low)
+	for _, d := range dates {
 		days[d] = true
+	}
+	// r888: a marked bare month is its own day class too,
+	// unless the line already names an explicit date in
+	// that month (the date class alone decides then).
+	for _, m := range weatherBareMonths888(low) {
+		en := weatherMonths879[m].en
+		dated := false
+		for _, d := range dates {
+			if strings.HasSuffix(d, " "+en) {
+				dated = true
+			}
+		}
+		if !dated {
+			days[en] = true
+		}
 	}
 	return days
 }
