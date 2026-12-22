@@ -1270,8 +1270,8 @@ func TestInputFrameworkIntegration(t *testing.T) {
 		t.Fatalf("definition has no op property")
 	}
 	enums, _ := op["enum"].([]string)
-	if fmt.Sprint(enums) != fmt.Sprint([]string{"move", "click", "type", "key", "scroll", "drag"}) {
-		t.Errorf("op enum = %v, want [move click type key scroll drag]", enums)
+	if fmt.Sprint(enums) != fmt.Sprint([]string{"move", "click", "type", "key", "scroll", "drag", "set_text"}) {
+		t.Errorf("op enum = %v, want [move click type key scroll drag set_text]", enums)
 	}
 	// Execute (text-only) delegates to ExecuteResult: the same
 	// move returns the same JSON text through both entry points.

@@ -202,17 +202,25 @@ func TestGroundPostCaptureKWinSensitiveRefuses(t *testing.T) {
 
 func TestInputXdotoolOnlySensitiveRefusesAllOps(t *testing.T) {
 	// Clean tree, sensitive window visible only to xdotool
-	// (Qt, no AT-SPI bridge), KWin unverified: every guarded
-	// op refuses; move stays allowed (position is not an
-	// effect).
-	ops := []string{
-		`{"op": "type", "text": "secret"}`,
-		`{"op": "key", "key": "Return"}`,
-		`{"op": "click", "x": 1500, "y": 900}`,
-		`{"op": "scroll", "x": 1500, "y": 900, "delta_y": 3}`,
-		`{"op": "drag", "from_x": 1500, "from_y": 900, "to_x": 1600, "to_y": 950}`,
+	// (Qt, no AT-SPI bridge) on GNOME: every guarded op
+	// refuses with a true, title-free reason and zero
+	// dispatch. type/key reach the sensitive check and name
+	// the category; cursor click/scroll/drag cannot dispatch
+	// on GNOME at all (atspiclick560), so the earlier
+	// desktop-capability gate is the true reason — demanding
+	// the password-manager wording there would force a
+	// pointless AT-SPI walk for an op that can never run.
+	// Move stays allowed beside a verified sensitive window
+	// on a cursor-oracle desktop (position is not an effect).
+	ops := []struct{ args, want string }{
+		{`{"op": "type", "text": "secret"}`, "password manager"},
+		{`{"op": "key", "key": "Return"}`, "password manager"},
+		{`{"op": "click", "x": 1500, "y": 900}`, "not available on this desktop"},
+		{`{"op": "scroll", "x": 1500, "y": 900, "delta_y": 3}`, "not available on this desktop"},
+		{`{"op": "drag", "from_x": 1500, "from_y": 900, "to_x": 1600, "to_y": 950}`, "not available on this desktop"},
 	}
-	for _, args := range ops {
+	for _, op := range ops {
+		args := op.args
 		resetGroundSnapshots()
 		registerFreshGrounding()
 		env := newFakeInputEnv(t)
@@ -220,8 +228,8 @@ func TestInputXdotoolOnlySensitiveRefusesAllOps(t *testing.T) {
 		t.Setenv("XDG_CURRENT_DESKTOP", "GNOME")
 		env.xdotoolTitles = []string{"Firefox", "Bitwarden — Vault"}
 		err := env.callErr(t, args)
-		if !strings.Contains(err.Error(), "password manager") {
-			t.Errorf("ExecuteResult(%s) err = %v, want the password-manager refusal", args, err)
+		if !strings.Contains(err.Error(), op.want) {
+			t.Errorf("ExecuteResult(%s) err = %v, want refusal containing %q", args, err, op.want)
 		}
 		if strings.Contains(err.Error(), "Bitwarden") {
 			t.Errorf("ExecuteResult(%s) refusal names the title: %v", args, err)

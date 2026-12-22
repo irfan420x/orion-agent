@@ -289,7 +289,7 @@ var inputKeyCodes = map[string]int{
 
 // inputArgs is the tool's JSON arguments.
 type inputArgs struct {
-	Op         string `json:"op"`             // move | click | type | key | scroll | drag
+	Op         string `json:"op"`             // move | click | type | key | scroll | drag | set_text
 	X          *int   `json:"x"`              // move / click / scroll by coordinates
 	Y          *int   `json:"y"`              // move / click / scroll by coordinates
 	Button     string `json:"button"`         // click / drag: left | right | middle
@@ -608,13 +608,13 @@ func (t *inputTool) Definition() model.ToolDefinition {
 			"type": "object",
 			"properties": map[string]any{
 				"op":             map[string]any{"type": "string", "enum": []string{"move", "click", "type", "key", "scroll", "drag", "set_text"}, "description": "Which input action to perform."},
-				"x":              map[string]any{"type": "integer", "description": "Target x in screen pixels (move, or click by coordinates — a coordinate click needs a grounding from the last 60 s, 10 min in full access)."},
-				"y":              map[string]any{"type": "integer", "description": "Target y in screen pixels (move, or click by coordinates — a coordinate click needs a grounding from the last 60 s, 10 min in full access)."},
+				"x":              map[string]any{"type": "integer", "description": "Target x in screen pixels (move/click/scroll by coordinates — coordinate click/scroll needs a grounding from the last 60 s, 10 min in full access)."},
+				"y":              map[string]any{"type": "integer", "description": "Target y in screen pixels (move/click/scroll by coordinates — coordinate click/scroll needs a grounding from the last 60 s, 10 min in full access)."},
 				"button":         map[string]any{"type": "string", "enum": []string{"left", "right", "middle"}, "description": "Click button (default left)."},
 				"clicks":         map[string]any{"type": "integer", "minimum": 1, "maximum": 2, "description": "Number of clicks: 1 (default) or 2 for a double-click."},
-				"snapshot_id":    map[string]any{"type": "string", "description": "Click by element: the snapshot_id from a ground call (with element_id). The snapshot must be the newest grounding and under 60 s old (10 min in full access), or the click is refused — ground again."},
-				"element_id":     map[string]any{"type": "integer", "description": "Click by element: the element id from that grounding's element list."},
-				"text":           map[string]any{"type": "string", "description": "Text to type (type only): printable characters, at most 1000 runes, no control characters — a newline or tab in the text is refused; use key Return / Tab instead. The typed text is never echoed back in the result."},
+				"snapshot_id":    map[string]any{"type": "string", "description": "Element target: snapshot_id from a ground call (with element_id) for click/scroll/drag-from/set_text. Must be the newest grounding, under 60 s old (10 min in full access), or refused — ground again."},
+				"element_id":     map[string]any{"type": "integer", "description": "Element target: the element id from that grounding's element list."},
+				"text":           map[string]any{"type": "string", "description": "Text for type/set_text: printable, at most 1000 runes, no control characters (newline/tab refused; use key Return/Tab). Never echoed back."},
 				"key":            map[string]any{"type": "string", "description": "Key to press (key only): one allowlisted key (Return, Escape, Tab, BackSpace, Delete, Home, End, PageUp, PageDown, Up, Down, Left, Right, Space, F1–F12) or a chord of up to 3 modifiers (ctrl/alt/shift/super) + such a key, a letter, or a digit, e.g. ctrl+c. Denied: session/lock/close/terminal/launcher/move-resize chords (ctrl+alt+delete, super+l, alt+f4, alt+f2, super+digit). No raw keycodes."},
 				"delta_x":        map[string]any{"type": "integer", "minimum": -20, "maximum": 20, "description": "Scroll only: horizontal wheel notches (positive = right). At least one of delta_x/delta_y must be non-zero."},
 				"delta_y":        map[string]any{"type": "integer", "minimum": -20, "maximum": 20, "description": "Scroll only: vertical wheel notches (positive = down, negative = up)."},
