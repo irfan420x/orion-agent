@@ -28,13 +28,40 @@ import (
 var drainTimeoutDecl = regexp.MustCompile(
 	`const\s+drainTimeout\s*=\s*(\d+)\s*\*\s*time\.(Second|Millisecond|Minute|Hour)`)
 
-func drainTimeoutFromFile(t *testing.T, path string) time.Duration {
+// stripFullLineComments drops lines whose first non-space bytes are
+// "//" so the pin cannot pass on a comment mention (pollerlock1176,
+// same pattern as the dlopen1175 union pin). Trailing inline comments
+// are not stripped.
+func stripFullLineComments(src string) string {
+	lines := strings.Split(src, "\n")
+	kept := lines[:0]
+	for _, line := range lines {
+		if strings.HasPrefix(strings.TrimSpace(line), "//") {
+			continue
+		}
+		kept = append(kept, line)
+	}
+	return strings.Join(kept, "\n")
+}
+
+// drainWiringPin is one exact-count wiring leg: substr must occur
+// exactly count times in comment-stripped source.
+type drainWiringPin struct {
+	substr string
+	count  int
+}
+
+func drainTimeoutFromFile(t *testing.T, path string, wiring []drainWiringPin) time.Duration {
 	t.Helper()
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatalf("read %s: %v", path, err)
 	}
-	m := drainTimeoutDecl.FindSubmatch(raw)
+	src := stripFullLineComments(string(raw))
+	if n := len(drainTimeoutDecl.FindAllString(src, -1)); n != 1 {
+		t.Fatalf("%s: want exactly 1 `const drainTimeout` declaration, found %d", path, n)
+	}
+	m := drainTimeoutDecl.FindStringSubmatch(src)
 	if m == nil {
 		t.Fatalf("%s: no `const drainTimeout = <n> * time.<Unit>` declaration found — "+
 			"the drain bound must stay a single named const in each entrypoint", path)
@@ -55,21 +82,20 @@ func drainTimeoutFromFile(t *testing.T, path string) time.Duration {
 		unit = time.Hour
 	}
 	// The const must also bound the wait: a declaration nothing
-	// uses is a dead pin. Two wiring forms count (drainpin868):
-	// direct a.Drain(drainTimeout), or the shared-deadline form
-	// pollerlock855 introduced — deadline := time.Now().
-	// Add(drainTimeout) with Drain/WaitTurns bounded by the
-	// remaining budget. Either way the const must reach the
-	// shutdown wait, and a Drain call must exist to be bounded.
-	src := string(raw)
-	direct := strings.Contains(src, "Drain(drainTimeout)")
-	deadline := strings.Contains(src, "Add(drainTimeout)") &&
-		strings.Contains(src, ".Drain(")
-	if !direct && !deadline {
-		t.Errorf("%s: drainTimeout is declared but never bounds the "+
-			"shutdown wait (no Drain(drainTimeout), no "+
-			"Add(drainTimeout) deadline feeding Drain) — "+
-			"the pin is dead; wire the const into the shutdown path", path)
+	// uses is a dead pin. pollerlock855 wired every shutdown path
+	// as one shared deadline — time.Now().Add(drainTimeout) with
+	// Drain(remaining)/WaitTurns(remaining) bounded by the same
+	// budget. Pin each leg with an exact count over
+	// comment-stripped source (pollerlock1176): the drainpin868
+	// Contains form passed on a comment mention, never required
+	// the WaitTurns tail-join, and counted cmd/oriond's two paths
+	// once, so dropping a leg stayed green.
+	for _, pin := range wiring {
+		if got := strings.Count(src, pin.substr); got != pin.count {
+			t.Errorf("%s: wiring leg %q occurs %d times, want exactly %d — "+
+				"drainTimeout must bound Drain+WaitTurns under one shared "+
+				"deadline in every shutdown path", path, pin.substr, got, pin.count)
+		}
 	}
 	return time.Duration(n) * unit
 }
@@ -79,8 +105,20 @@ func TestDrainTimeoutEqualAcrossEntrypoints(t *testing.T) {
 	oriond := filepath.Join(root, "cmd", "oriond", "main.go")
 	orion := filepath.Join(root, "cmd", "orion", "main.go")
 
-	dOriond := drainTimeoutFromFile(t, oriond)
-	dOrion := drainTimeoutFromFile(t, orion)
+	// cmd/oriond has two shutdown paths (/restart + SIGTERM), each
+	// with its own deadline and remaining-budget closure.
+	dOriond := drainTimeoutFromFile(t, oriond, []drainWiringPin{
+		{"Add(drainTimeout)", 2},
+		{".Drain(restartRemaining())", 1},
+		{".WaitTurns(restartRemaining())", 1},
+		{".Drain(shutdownRemaining())", 1},
+		{".WaitTurns(shutdownRemaining())", 1},
+	})
+	dOrion := drainTimeoutFromFile(t, orion, []drainWiringPin{
+		{"Add(drainTimeout)", 1},
+		{".Drain(remaining())", 1},
+		{".WaitTurns(remaining())", 1},
+	})
 
 	if dOriond != dOrion {
 		t.Fatalf("drainTimeout disagrees: cmd/oriond/main.go=%s, cmd/orion/main.go=%s — "+
