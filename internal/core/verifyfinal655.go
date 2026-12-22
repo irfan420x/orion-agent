@@ -48,8 +48,11 @@ package core
 // provider final path.
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
+
+	"github.com/irfan/orion/internal/taskid"
 
 	"github.com/irfan/orion/internal/model"
 	"github.com/irfan/orion/internal/security"
@@ -221,6 +224,13 @@ func anchoredChainVerdict683(content, origin, target string) (verdict string, pa
 // closed. PASS terminal / FAIL recoverable semantics are
 // unchanged for both sources.
 func authenticatedLatestVerdict660(msgs []model.Message) (verdict string, pass, ok bool) {
+	verdict, pass, _, ok = authenticatedLatestVerdictRaw862(msgs)
+	return verdict, pass, ok
+}
+
+// authenticatedLatestVerdictRaw862 is authenticatedLatestVerdict660
+// plus the newest tool result's raw content (verify862 stamp check).
+func authenticatedLatestVerdictRaw862(msgs []model.Message) (verdict string, pass bool, content string, ok bool) {
 	turn := turnMessages660(msgs)
 	last := -1
 	for i, m := range turn {
@@ -229,7 +239,7 @@ func authenticatedLatestVerdict660(msgs []model.Message) (verdict string, pass, 
 		}
 	}
 	if last < 0 || turn[last].ToolCallID == "" {
-		return "", false, false
+		return "", false, "", false
 	}
 	matches, verifyMatches := 0, 0
 	origin, target := "", ""
@@ -240,7 +250,7 @@ func authenticatedLatestVerdict660(msgs []model.Message) (verdict string, pass, 
 			}
 			matches++
 			if tc.Name != "browser" {
-				return "", false, false
+				return "", false, "", false
 			}
 			if isVerifyAction660(tc.Arguments) {
 				verifyMatches++
@@ -248,21 +258,23 @@ func authenticatedLatestVerdict660(msgs []model.Message) (verdict string, pass, 
 			}
 			o, tg, cok := chainAssert683(tc.Arguments)
 			if !cok || (origin != "" && (o != origin || tg != target)) {
-				return "", false, false
+				return "", false, "", false
 			}
 			origin, target = o, tg
 		}
 	}
 	if matches == 0 {
-		return "", false, false
+		return "", false, "", false
 	}
 	if verifyMatches == matches {
-		return anchoredVerifyVerdict655(turn[last].Content)
+		v, p, vok := anchoredVerifyVerdict655(turn[last].Content)
+		return v, p, turn[last].Content, vok
 	}
 	if verifyMatches != 0 {
-		return "", false, false
+		return "", false, "", false
 	}
-	return anchoredChainVerdict683(turn[last].Content, origin, target)
+	v, p, vok := anchoredChainVerdict683(turn[last].Content, origin, target)
+	return v, p, turn[last].Content, vok
 }
 
 func verifyFinalText655(verdict string, pass bool) string {
@@ -295,6 +307,47 @@ func latestVerifyPassFinal655(msgs []model.Message) string {
 func deterministicVerifyFinal655(msgs []model.Message) string {
 	verdict, pass, ok := authenticatedLatestVerdict660(msgs)
 	if !ok {
+		return ""
+	}
+	return verifyFinalText655(verdict, pass)
+}
+
+// r862 verify862: identity-bound deterministic finals. When
+// the turn ctx carries a task identity, the authenticated
+// verdict must also carry that task's stamp line (executor-
+// stamped, browser_verify862.go) as the line right after the
+// verdict line (after the external-begin delimiter when
+// present). A verdict stamped for another task, or unstamped
+// (pre-862 result, journal replay residual), fails closed to
+// the provider final — never a deterministic claim for the
+// wrong task. Identity-less turns (CLI/cron/child, identity
+// cleared by taskid859 wiring) keep the legacy anchored path.
+func verifyStampOK862(ctx context.Context, content string) bool {
+	id, has := TaskIdentityFromContext(ctx)
+	if !has {
+		return true
+	}
+	lines := strings.Split(content, "\n")
+	i := 0
+	if i < len(lines) && strings.TrimSpace(lines[i]) == externalBegin655 {
+		i++
+	}
+	// lines[i] is the verdict line; stamp must be next, exact.
+	return i+1 < len(lines) &&
+		strings.TrimSpace(lines[i+1]) == "[orion-task "+taskid.Stamp(id)+"]"
+}
+
+func latestVerifyPassFinal862(ctx context.Context, msgs []model.Message) string {
+	verdict, pass, content, ok := authenticatedLatestVerdictRaw862(msgs)
+	if !ok || !pass || !verifyStampOK862(ctx, content) {
+		return ""
+	}
+	return verifyFinalText655(verdict, true)
+}
+
+func deterministicVerifyFinal862(ctx context.Context, msgs []model.Message) string {
+	verdict, pass, content, ok := authenticatedLatestVerdictRaw862(msgs)
+	if !ok || !verifyStampOK862(ctx, content) {
 		return ""
 	}
 	return verifyFinalText655(verdict, pass)

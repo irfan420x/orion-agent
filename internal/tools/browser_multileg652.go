@@ -97,9 +97,9 @@ func (t *browserTool) browserChain652(ctx context.Context, conn browserSessionCo
 			text = fmt.Sprintf("%s: %d/%d legs done.%s%s %s",
 				head, done+1, len(a.Steps652), verdict.String(), browserDialogEvidence319(conn), v)
 			if pass {
-				return text, nil
+				return stampVerifyTask862(ctx, text), nil
 			}
-			return text + "\n" + snap, nil
+			return stampVerifyTask862(ctx, text) + "\n" + snap, nil
 		}
 		return text + verifyPending682 + "\n" + snap, nil
 	}

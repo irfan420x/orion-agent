@@ -1241,7 +1241,7 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 		// rephrasing of a deterministic verdict. FAIL is not
 		// terminal here; a recovery leg may still fix it.
 		if step > 0 {
-			if answer := latestVerifyPassFinal655(messages); answer != "" {
+			if answer := latestVerifyPassFinal862(ctx, messages); answer != "" {
 				assistantMsg := model.Message{Role: "assistant", Content: answer}
 				messages = append(messages, assistantMsg)
 				a.recordMessage(assistantMsg)
@@ -1309,7 +1309,7 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 		if step > 0 && (simpleBrowserFlow || turnState.armedBudgetBinds439()) && a.simpleBrowserBudgetActive() { // r434: armed legs undone keep 25k even after a failed complex latch
 			used := a.simpleBrowserUsedSoFar(usage)
 			switch {
-			case used >= simpleBrowserBudgetTokens && (turnState.cf.chainDone || deterministicVerifyFinal655(messages) != "" || (simpleBrowserFlow && detfinalSimpleOK459 && !turnState.armedUndone434() && deterministicChainFinal454(messages) != "")):
+			case used >= simpleBrowserBudgetTokens && (turnState.cf.chainDone || deterministicVerifyFinal862(ctx, messages) != "" || (simpleBrowserFlow && detfinalSimpleOK459 && !turnState.armedUndone434() && deterministicChainFinal454(messages) != "")):
 				// r439 passcap: legs already done (a synth leg may
 				// legitimately execute past 25k, r434) — deliver
 				// the tool-free final with the evidence in hand
@@ -1427,7 +1427,7 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 				withholdExpensive = used >= simpleBrowserCheckpoint75
 			}
 		}
-		if forceFinalStep && (turnState.cf.chainDone || deterministicVerifyFinal655(messages) != "" || (simpleBrowserFlow && detfinalSimpleOK459 && !turnState.armedUndone434())) {
+		if forceFinalStep && (turnState.cf.chainDone || deterministicVerifyFinal862(ctx, messages) != "" || (simpleBrowserFlow && detfinalSimpleOK459 && !turnState.armedUndone434())) {
 			// r454 detfinal: budget already forces evidence-
 			// only synthesis and the chain legs are done; a
 			// tool-free provider final can 400 on request
@@ -1448,7 +1448,7 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 			// r655: a VERIFY verdict in hand (PASS or honest
 			// FAIL) outranks the Title final — it is the
 			// end-state evidence the task was judged on.
-			answer := deterministicVerifyFinal655(messages)
+			answer := deterministicVerifyFinal862(ctx, messages)
 			if answer == "" {
 				answer = deterministicChainFinal454(messages)
 				if turnState.chainDeniedUndone473() {

@@ -8,7 +8,12 @@
 // wiring, the same core on any surface (Windows-ready).
 package taskid
 
-import "context"
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"strconv"
+)
 
 // Identity is one user task: which surface it arrived on, which
 // chat or session, who sent it, and the surface's message/update
@@ -95,4 +100,20 @@ func Clear(ctx context.Context) context.Context {
 		ctx = context.Background()
 	}
 	return context.WithValue(ctx, identityKey{}, Identity{})
+}
+
+// Stamp is the opaque task stamp stamped into verify verdict
+// results (verify862): truncated sha256 over the SameTask
+// fields (surface, chat, update — sender excluded), so a
+// verdict produced for one task cannot satisfy another and
+// no raw chat/update id leaks into history or the final.
+// Invalid identity stamps empty: nothing may scope on it.
+func Stamp(id Identity) string {
+	if !id.Valid() {
+		return ""
+	}
+	sum := sha256.Sum256([]byte("orion-task-v1|" + id.Surface + "|" +
+		strconv.FormatInt(id.ChatID, 10) + "|" +
+		strconv.FormatInt(id.UpdateID, 10)))
+	return hex.EncodeToString(sum[:8])
 }
