@@ -37,6 +37,17 @@ import (
 var (
 	mediaControlVerb581 = regexp.MustCompile(`\b(?:pause|stop|mute|unmute|resume|bondho|thamau|thamao|barhao|komao|next|porer|previous)\b`)
 	mediaControlNoun581 = regexp.MustCompile(`\b(?:gan|song|songs|music|video|volume|sound|youtube|spotify)\b`)
+	// r880 mediaseek880: seek/skip follow-ups ("gan ta 30
+	// second agao", "gan ta skip koro", "rewind the song")
+	// armed nothing at main 66ffc788 — no seek/skip class
+	// existed in any pre-reveal intent. Bare "forward" is
+	// excluded (share/forward ambiguity); "fast forward"
+	// and "seek forward" are the seek shapes.
+	mediaSeekVerb880 = regexp.MustCompile(`\b(?:seek|rewind|skip|agao|agaw|pichao|pichaw|fast[\s-]+forward)\b`)
+	// Negation for the new class only (r672 covers the old
+	// verbs): "skip koro na" / "don't skip the song" keep
+	// today's path.
+	mediaSeekNeg880 = regexp.MustCompile(`\b(?:don't|do not|dont|never)\s+(?:\w+\s+){0,12}?(?:seek|rewind|skip|agao|pichao)\b|\b(?:seek|rewind|skip|agao|agaw|pichao|pichaw)\s+(?:koro|koris|korish|korio)\s+na\b|\b(?:agao|pichao)\s+na\b`)
 )
 
 // mediaControlIntent581 reports whether input asks to control
@@ -49,8 +60,13 @@ func mediaControlIntent581(input string) bool {
 	if containsAny379(s, "lyrics", "লিরিক") || mediaDisarm672(s, false) {
 		return false
 	}
-	verb := mediaControlVerb581.MatchString(s) ||
-		containsAny379(s, "থামাও", "বন্ধ কর", "পরের", "ভলিউম বাড়া", "ভলিউম কমা", "শব্দ বাড়া", "শব্দ কমা")
+	if mediaSeekNeg880.MatchString(strings.ReplaceAll(s, "’", "'")) ||
+		containsAny379(s, "এগিও না", "পিছিও না", "স্কিপ করো না") {
+		return false
+	}
+	verb := mediaControlVerb581.MatchString(s) || mediaSeekVerb880.MatchString(s) ||
+		containsAny379(s, "থামাও", "বন্ধ কর", "পরের", "ভলিউম বাড়া", "ভলিউম কমা", "শব্দ বাড়া", "শব্দ কমা",
+			"এগাও", "পিছাও", "স্কিপ কর")
 	if !verb {
 		return false
 	}
@@ -61,7 +77,7 @@ func mediaControlIntent581(input string) bool {
 // mediaControlFirstActionSteer581 rides after the history on a
 // media-control turn only. It names the exact first move (act
 // on the already-playing page/window) and the detours to skip.
-const mediaControlFirstActionSteer581 = "Media control task: the browser, launch, ground and input tools are already available — do not tool_search for them, do not invoke a skill for this, and do not probe with shell_exec first. Make your first tool call the control action itself on the already-playing page or window (browser snapshot/click the pause, next or volume control, or ground then input snapshot click/key on what ground showed) — do not restart the song or open a new search unless asked. Verify the new playback state (paused/stopped/volume/next track) before answering."
+const mediaControlFirstActionSteer581 = "Media control task: the browser, launch, ground and input tools are already available — do not tool_search for them, do not invoke a skill for this, and do not probe with shell_exec first. Make your first tool call the control action itself on the already-playing page or window (browser snapshot/click the pause, next, volume or seek/skip control, or ground then input snapshot click/key on what ground showed) — do not restart the song or open a new search unless asked. Verify the new playback state (paused/stopped/volume/next track/seek position) before answering."
 
 // preRevealMediaControl581 reveals browser+input+ground+launch
 // for this session when the turn is a media-control task and
