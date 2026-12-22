@@ -90,6 +90,27 @@ export GOTOOLCHAIN GOWORK
 GOOS=""
 GOARCH=""
 export GOOS GOARCH
+# P0 (instgoroot846, makegoroot845 install.sh-mirror
+# residual): GOFLAGS/GOENV/GOTOOLCHAIN/GOWORK/GOOS/
+# GOARCH are pinned above, but GOROOT still reached the
+# go tool itself. Probe on main f6af74b1 (stub-go
+# harness, real install.sh): GOROOT=/tmp/forged-goroot
+# reached all 3 build_one builds unneutralised, install
+# exit 0 green; real go1.27.4 resolves std/pkg/tool
+# under the env GOROOT (forged root: cannot find GOROOT
+# directory; a reshaped root = foreign std/toolchain)
+# while the ldflags version sanity still passes if the
+# binaries print the expected line. Pin empty, exported,
+# in this block ahead of every go invocation (empty =
+# baked-in root, go env verified; GOENV=off already
+# pinned above, so no GOENV file value can refill it —
+# empty GOROOT alone loses to a GOENV-file GOROOT).
+# Residual: ci.yml GOROOT mirror; forged go on PATH
+# (operator seam); GOROOT-reliant hosts fail closed
+# red, never green. install_ldprov813_test.go guards
+# every build.
+GOROOT=""
+export GOROOT
 
 PROG="install.sh"
 PREFIX=""
