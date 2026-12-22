@@ -33,6 +33,8 @@ import (
 var (
 	mediaNoun580 = regexp.MustCompile(`\b(?:gan|song|songs|music|video)\b`)
 	mediaVerb580 = regexp.MustCompile(`\b(?:chalao|chalaw|bajao|bajaw|lagao|shunao|shonaw|play)\b`)
+	// r874: roman listen-ask verbs (want-to-listen / will-listen).
+	mediaListen874 = regexp.MustCompile(`\b(?:shunte\s+chai|shunbo|shunmu)\b`)
 )
 
 // r672 media672: negation/how/mention/multi-intent guard.
@@ -103,8 +105,13 @@ func mediaPlayIntent580(input string) bool {
 	if containsAny379(s, "lyrics", "লিরিক") || mediaDisarm672(s, true) {
 		return false
 	}
-	verb := mediaVerb580.MatchString(s) ||
-		containsAny379(s, "চালাও", "বাজাও", "লাগাও", "শোনাও", "প্লে কর")
+	// r874 medialisten874: the natural listen ask ("gan shunte
+	// chai", "গান শুনতে চাই", "gan shunbo") carried no play verb
+	// and never armed. Negation ("shunte chai na" / "শুনতে চাই
+	// না") is already disarmed above; how/multi guards apply.
+	verb := mediaVerb580.MatchString(s) || mediaListen874.MatchString(s) ||
+		containsAny379(s, "চালাও", "বাজাও", "লাগাও", "শোনাও", "প্লে কর",
+			"শুনতে চাই", "শুনবো", "শুনব")
 	if !verb {
 		return false
 	}
