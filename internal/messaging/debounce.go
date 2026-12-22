@@ -251,7 +251,6 @@ func (d *debouncer) close() {
 		return
 	}
 	d.mu.Lock()
-	defer d.mu.Unlock()
 	d.closed = true
 	for key, p := range d.pending {
 		if p.timer != nil {
@@ -259,6 +258,15 @@ func (d *debouncer) close() {
 		}
 		delete(d.pending, key)
 	}
+	d.mu.Unlock()
+	// Wait out a flush already in progress (flushGen/flushKey hold
+	// flushMu across onFlush): after close returns, no onFlush can
+	// spawn a turn behind shutdown's back — a timer that lost the
+	// Stop race sees closed and drops its buffer undecided
+	// (pollerlock855). onFlush only spawns, so this never blocks
+	// on a turn itself.
+	d.flushMu.Lock()
+	d.flushMu.Unlock()
 }
 
 // mergeDebouncedUpdates folds buffered parts into the single

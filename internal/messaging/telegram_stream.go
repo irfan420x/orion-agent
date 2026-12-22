@@ -238,6 +238,64 @@ func (g *TelegramGateway) downloadFile(ctx context.Context, fileID string, maxBy
 	}
 }
 
+// trackTurn registers one unit of in-flight turn work (a dispatched
+// handle, a debounce flush, a detached turn body) and returns its
+// completion func. Unlike a sync.WaitGroup, registering is safe
+// concurrently with WaitTurns even when the count is zero (oriond
+// waits while PollStream may still dispatch), so shutdown can join
+// turn tails without a WaitGroup Add/Wait race (pollerlock855).
+func (g *TelegramGateway) trackTurn() func() {
+	g.turnMu.Lock()
+	if g.turnCount == 0 {
+		g.turnIdle = make(chan struct{})
+	}
+	g.turnCount++
+	g.turnMu.Unlock()
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			g.turnMu.Lock()
+			g.turnCount--
+			if g.turnCount == 0 && g.turnIdle != nil {
+				close(g.turnIdle)
+				g.turnIdle = nil
+			}
+			g.turnMu.Unlock()
+		})
+	}
+}
+
+// WaitTurns waits, up to timeout, for all tracked turn work to
+// finish — including the handle tail after the turn handler returns
+// (reply send, inbox finish, markDecided offset persistence,
+// detached turn-job update). It reports true when idle; false means
+// the timeout hit with turn work still in flight and the caller
+// proceeds anyway. A zero timeout returns at once. PollStream
+// itself never waits for turns (prompt return on cancel is its
+// contract); the entrypoints call WaitTurns after PollStream/Drain
+// so no writer races data-dir teardown or process exit.
+func (g *TelegramGateway) WaitTurns(timeout time.Duration) bool {
+	if g == nil {
+		return true
+	}
+	g.turnMu.Lock()
+	if g.turnCount == 0 {
+		g.turnMu.Unlock()
+		return true
+	}
+	idle := g.turnIdle
+	g.turnMu.Unlock()
+	if timeout <= 0 {
+		return false
+	}
+	select {
+	case <-idle:
+		return true
+	case <-time.After(timeout):
+		return false
+	}
+}
+
 func (g *TelegramGateway) PollStream(ctx context.Context, handler TurnFunc) error {
 	if handler == nil {
 		return errors.New("messaging: telegram PollStream: handler must not be nil")
@@ -274,10 +332,14 @@ func (g *TelegramGateway) PollStream(ctx context.Context, handler TurnFunc) erro
 	// capture() swap of the global os.Stderr — g.logf reads that
 	// global at call time). PollStream waits for these handlers
 	// before returning (defer handlers.Wait()), so no handler logs
-	// after return. The turn handler (handle) is NOT tracked: it
-	// runs the full turn and never calls g.logf, so it cannot race
-	// on os.Stderr, and waiting for it would delay shutdown for
-	// the whole turn.
+	// after return. The turn handler (handle) is NOT in this
+	// WaitGroup: waiting for it here would delay PollStream's
+	// return for the whole turn. It is tracked separately
+	// (trackTurn/WaitTurns, pollerlock855) so the entrypoints can
+	// join its state-writing tail with a bound at shutdown —
+	// Drain alone unregisters at handler return, before
+	// markDecided persists the offset, and that tail raced
+	// data-dir teardown (TempDir "directory not empty").
 	var handlers sync.WaitGroup
 	defer handlers.Wait()
 	var chatLocks [64]sync.Mutex
@@ -1284,7 +1346,9 @@ func (g *TelegramGateway) PollStream(ctx context.Context, handler TurnFunc) erro
 		done := make(chan struct{})
 		chatID := upd.Message.Chat.ID
 		var detached atomic.Bool
+		turnDone := g.trackTurn()
 		go func() {
+			defer turnDone()
 			defer close(done)
 			var once sync.Once
 			handleTurnBody(upd, text, images, voiceOrigin, func() { once.Do(func() { close(started) }) }, func(reply string) {
@@ -1323,8 +1387,12 @@ func (g *TelegramGateway) PollStream(ctx context.Context, handler TurnFunc) erro
 	// handleTurn. It owns the confirmation discipline (markDecided
 	// on completion, never at spawn — F-A8-2) and the semaphore
 	// slot; handleTurn owns the lock, the card and the recovery.
-	handle := func(upd Update) {
-		// Registered first, so it runs LAST (LIFO): after the
+	handle := func(upd Update, turnDone func()) {
+		// Registered first, so it runs LAST (LIFO): after
+		// markDecided persists the offset, the turn-work tracker
+		// (registered before spawn, pollerlock855) completes.
+		defer turnDone()
+		// markDecided runs after the
 		// reply/apology is sent, after the panic recovery, and
 		// after the semaphore slot is released. The update is
 		// confirmed only once this handler has fully completed
@@ -1355,7 +1423,9 @@ func (g *TelegramGateway) PollStream(ctx context.Context, handler TurnFunc) erro
 	deb := newDebouncer(g.debounceWindow, func(key debounceKey, parts []Update) {
 		merged := mergeDebouncedUpdates(parts)
 		g.stampDispatch(merged.UpdateID, key.chatID)
+		turnDone := g.trackTurn()
 		go func() {
+			defer turnDone()
 			select {
 			case sem <- struct{}{}:
 			case <-ctx.Done():
@@ -2148,7 +2218,7 @@ func (g *TelegramGateway) PollStream(ctx context.Context, handler TurnFunc) erro
 			// taken for it would never be released, stalling
 			// the queue behind a handle that does not exist.
 			g.stampDispatch(upd.UpdateID, upd.Message.Chat.ID)
-			go handle(upd)
+			go handle(upd, g.trackTurn())
 			// No markDecided here: the update is confirmed only
 			// when handle completes (its defer, F-A8-2).
 			progress++

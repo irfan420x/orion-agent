@@ -1755,7 +1755,20 @@ func pollTelegram(a *app.App, gw *messaging.TelegramGateway, ctx context.Context
 	signal.Ignore(syscall.SIGHUP)
 	fmt.Fprintln(os.Stderr, "orion: ignoring SIGHUP (terminal close will not stop polling; use SIGTERM/Ctrl+C to stop)")
 	err := gw.PollStream(ctx, daemonTurnHandlerWithGateway(a, gw))
-	if !a.Drain(drainTimeout) {
+	// Drain joins the registered turn handlers; WaitTurns then joins
+	// the handle tails Drain cannot see (reply send, inbox finish,
+	// markDecided offset persistence, detached turn-job update) —
+	// without it those writers race data-dir teardown after this
+	// command returns (pollerlock855, TempDir "directory not
+	// empty"). One shared deadline bounds both waits.
+	deadline := time.Now().Add(drainTimeout)
+	remaining := func() time.Duration {
+		if d := time.Until(deadline); d > 0 {
+			return d
+		}
+		return 0
+	}
+	if !a.Drain(remaining()) || !gw.WaitTurns(remaining()) {
 		fmt.Fprintf(os.Stderr, "orion: poll stopped; cancelled turns had not wound down after %s; exiting anyway (their replies are lost)\n", drainTimeout)
 	}
 	return err

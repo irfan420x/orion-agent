@@ -158,14 +158,23 @@ func TestTranscriptAppendWaitsForBriefLock(t *testing.T) {
 	if err := syscall.Flock(int(holder.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		t.Fatalf("holder flock: %v", err)
 	}
+	// Capture the fd before spawning and JOIN the releaser before
+	// returning: the kernel flock unlock is not a happens-before
+	// edge the race detector can see, so an unjoined releaser
+	// reading holder.Fd() raced the deferred holder.Close()
+	// (pollerlock855, race-enabled failure at this test).
+	holderFD := int(holder.Fd())
+	released := make(chan struct{})
 	go func() {
+		defer close(released)
 		time.Sleep(120 * time.Millisecond)
-		syscall.Flock(int(holder.Fd()), syscall.LOCK_UN)
+		syscall.Flock(holderFD, syscall.LOCK_UN)
 	}()
 	start := time.Now()
 	if err := tr.AppendMessage(model.Message{Role: "user", Content: "waited"}); err != nil {
 		t.Fatalf("AppendMessage with brief external lock: %v", err)
 	}
+	<-released
 	if elapsed := time.Since(start); elapsed < 100*time.Millisecond {
 		t.Errorf("append returned in %v; it should have waited for the flock", elapsed)
 	}

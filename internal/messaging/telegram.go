@@ -241,6 +241,16 @@ type TelegramGateway struct {
 	detachAcked sync.Map
 	// turnJobsRecovered guards S9-5 recovery to once per process.
 	turnJobsRecovered atomic.Bool
+	// turnMu guards turnCount/turnIdle: the in-flight turn-work
+	// tracker WaitTurns joins at shutdown (pollerlock855). Turn
+	// handlers are deliberately NOT joined by PollStream itself
+	// (prompt return on cancel), but their tails write state
+	// (offset/inbox/turn-job persistence) after the app-level
+	// Drain unregisters the turn, so shutdown needs a bounded
+	// join of the whole handle, not just the handler.
+	turnMu    sync.Mutex
+	turnCount int
+	turnIdle  chan struct{}
 	// debounceWindow, when >0 (WithMessageDebounce; production
 	// wirings pass MessageDebounceFromEnv(), default 2s), is the
 	// quiet window rapid plain-text messages from one

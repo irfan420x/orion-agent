@@ -1068,7 +1068,18 @@ func run(args []string) int {
 			// waits for the cancelled turns to wind down and finish
 			// writing state; it does not let them finish replying.
 			fmt.Fprintf(os.Stderr, "oriond: restart requested; waiting up to %s for cancelled in-flight turns to wind down...\n", drainTimeout)
-			if !a.Drain(drainTimeout) {
+			// WaitTurns joins the handle tails after Drain
+			// (offset/inbox/turn-job persistence) under the same
+			// deadline, so no writer races exit/re-exec
+			// (pollerlock855).
+			restartDeadline := time.Now().Add(drainTimeout)
+			restartRemaining := func() time.Duration {
+				if d := time.Until(restartDeadline); d > 0 {
+					return d
+				}
+				return 0
+			}
+			if !a.Drain(restartRemaining()) || !gw.WaitTurns(restartRemaining()) {
 				fmt.Fprintf(os.Stderr, "oriond: restart: some turns had not wound down after %s; exiting anyway (their replies are lost)\n", drainTimeout)
 			}
 			// F-A17-2 (conformed by M-B2b): /restart exits 42
@@ -1169,7 +1180,14 @@ func run(args []string) int {
 			// F-A17-17: same bound as /restart (drainTimeout), and honest
 			// language — Drain only waits for the cancelled turns to
 			// wind down; their replies are already lost.
-			if !a.Drain(drainTimeout) {
+			shutdownDeadline := time.Now().Add(drainTimeout)
+			shutdownRemaining := func() time.Duration {
+				if d := time.Until(shutdownDeadline); d > 0 {
+					return d
+				}
+				return 0
+			}
+			if !a.Drain(shutdownRemaining()) || !gw.WaitTurns(shutdownRemaining()) {
 				fmt.Fprintf(os.Stderr, "oriond: shutdown: some turns had not wound down after %s; exiting anyway (their replies are lost)\n", drainTimeout)
 			}
 			// r243: a clean signal shutdown (deploy/operator
