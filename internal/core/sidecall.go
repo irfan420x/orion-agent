@@ -64,6 +64,9 @@ func (a *Agent) SetSideCallProvider(p model.Provider, tasks []string, escalate b
 		a.sideTasks[strings.ToLower(strings.TrimSpace(task))] = true
 	}
 	a.sideEscalate = escalate
+	// r1183: a routing change invalidates any tools-shape
+	// suppression recorded against the old route.
+	a.sideBreakerUntil1183 = nil
 }
 
 // sideCallRoute snapshots the routing decision for one task:
@@ -124,6 +127,12 @@ func (a *Agent) runSideCall(ctx context.Context, task string, req model.ChatRequ
 	if !routed {
 		validate = nil
 	}
+	// r1183: a toolcall-only route 400s deterministically on
+	// this no-tools request; inside the breaker cooldown do
+	// not call the provider or reserve budget at all.
+	if err := a.sideCallSuppressed1183(task); err != nil {
+		return nil, err
+	}
 	// Round 860: reserve before the leg (prompt estimate), so
 	// in-flight side spend is visible to budget checks, then
 	// reconcile actuals — or UNKNOWN when no usage came back,
@@ -136,6 +145,7 @@ func (a *Agent) runSideCall(ctx context.Context, task string, req model.ChatRequ
 	reservation := a.budgetLedger().Reserve(a.currentBudgetTask(),
 		budgetLegForSideTask860(task), a.nextBudgetLegID860(task), est)
 	res, err := model.RunSideCall(ctx, primary, escalation, req, validate)
+	a.noteSideCallResult1183(task, err)
 	// Meter even on error: attempts that reported usage spent
 	// real tokens (the selector's parse-failure rule, F-A5-5,
 	// generalised to every side task and both attempts).

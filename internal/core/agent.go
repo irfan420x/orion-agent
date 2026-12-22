@@ -230,6 +230,11 @@ type Agent struct {
 	sideProvider model.Provider
 	sideTasks    map[string]bool
 	sideEscalate bool
+	// sideBreaker1183 suppresses a side task after a
+	// deterministic tools-shape 400 (toolcall-only route);
+	// see sidecall1183.go. Guarded by sideRouteMu.
+	sideBreakerUntil1183        map[string]time.Time
+	sideCallBreakerCooldown1183 time.Duration // 0 = default
 	// turnUsageLimit, when set via SetTurnUsageLimitCheck, is
 	// consulted after every provider response in the loop
 	// (F-A5-6): it reports whether the turn's cumulative usage
