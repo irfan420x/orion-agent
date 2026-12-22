@@ -6,7 +6,8 @@ package tools
 // on loopback (default 9222: `firefox --remote-debugging-port
 // 9222`). Deleted by construction in this round: session
 // screenshot, Chromium CDP session path, engine selection and
-// tab selection (first tab only) — whole fail-open classes from
+// model tab selection (r875: unique approved-origin tab held,
+// else first tab) — whole fail-open classes from
 // the frozen slice are impossible, not patched. Search is done
 // by navigating to a search URL; screen capture is the separate
 // desktop screenshot slice, not this tool.
@@ -1047,7 +1048,7 @@ func (c *bidiConn) handleBiDiEvent(method string, params json.RawMessage) {
 	}
 }
 
-func connectBiDi(ctx, handlerCtx context.Context, port int, guard *browserGuard, intercept bool) (browserSessionConn, error) {
+func connectBiDi(ctx, handlerCtx context.Context, port int, guard *browserGuard, intercept bool, wantOrigin string) (browserSessionConn, error) {
 	ws, err := dialCDPWebSocket(ctx, fmt.Sprintf("ws://127.0.0.1:%d/session", port))
 	if err != nil {
 		return nil, err
@@ -1078,17 +1079,15 @@ func connectBiDi(ctx, handlerCtx context.Context, port int, guard *browserGuard,
 	// session.new may refuse when a BiDi session already exists on
 	// this browser; a working getTree proves reuse is fine.
 	var tree struct {
-		Contexts []struct {
-			Context string `json:"context"`
-			URL     string `json:"url"`
-		} `json:"contexts"`
+		Contexts []tabContext875 `json:"contexts"`
 	}
 	if err := json.Unmarshal(raw, &tree); err != nil || len(tree.Contexts) == 0 {
 		return fail(fmt.Errorf("BiDi reported no browsing contexts (no tab open?)"))
 	}
-	// First tab only: no tab selection (deleted surface), so the
-	// tab acted on is the one navigate left in front.
-	chosen := tree.Contexts[0]
+	// r875 tabhold875: no model tab selection — the unique tab
+	// already on this action's approved origin is held, else
+	// first tab exactly as before (browser_tabhold875.go).
+	chosen := chooseTab875(tree.Contexts, wantOrigin)
 	conn.contextID, conn.url = chosen.Context, chosen.URL
 	// Every session action subscribes the dialog event (r326b):
 	// a dialog raised during any evaluate blocks page JS, and

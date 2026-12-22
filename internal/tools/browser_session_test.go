@@ -44,6 +44,7 @@ type fakeSessionServer struct {
 	subscribed326 map[string]bool // r326b: events from session.subscribe
 	verdicts      int             // network.fail/continueRequest calls recorded
 	contErr328    bool            // r328b: error reply to network.continueRequest
+	treeURLs875   []string        // r875: getTree context URLs (ctx-1..n); nil = default pair
 }
 
 func (f *fakeSessionServer) port(t *testing.T) int {
@@ -236,6 +237,15 @@ func (f *fakeSessionServer) serveWS(w http.ResponseWriter, r *http.Request) {
 		case "browsingContext.getTree":
 			if f.bidiErr {
 				sendJSON(map[string]any{"id": msg.ID, "type": "error", "error": "unknown error", "message": "no contexts"})
+				continue
+			}
+			if f.treeURLs875 != nil {
+				ctxs := make([]map[string]any, len(f.treeURLs875))
+				for i, u := range f.treeURLs875 {
+					ctxs[i] = map[string]any{
+						"context": fmt.Sprintf("ctx-%d", i+1), "url": u, "children": []any{}}
+				}
+				reply(map[string]any{"contexts": ctxs})
 				continue
 			}
 			page := f.pageURL
