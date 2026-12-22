@@ -55,22 +55,51 @@ func (a *Agent) sideCallSuppressed1183(task string) error {
 		return nil
 	}
 	if time.Now().Before(until) {
-		return fmt.Errorf("side call %s suppressed until %s after tools-shape 400 (toolcall-only route); degrading without provider call",
+		return fmt.Errorf("side call %s suppressed until %s after tools-shape 400/unusable empty content (toolcall-only route); degrading without provider call",
 			task, until.Format(time.RFC3339))
 	}
 	delete(a.sideBreakerUntil1183, task)
 	return nil
 }
 
+// unusableSideContent1187 reports whether a successful reply
+// is unusable for its task in the deterministic empty shape
+// the toolcall-only route returns (song1185): selector with
+// no parseable JSON array, compaction empty after trim.
+// Extraction empty is valid ("nothing durable") and never
+// counts; selector hallucinated-names-only parses, so it is
+// model quality, not this shape; compaction non-empty-but-
+// rejected stays under its own 3-fail breaker.
+func unusableSideContent1187(task, content string) bool {
+	switch task {
+	case SideTaskSelector:
+		_, _, err := parseSelectorResponseCounted(content, nil)
+		return err != nil
+	case SideTaskCompaction:
+		return strings.TrimSpace(content) == ""
+	default:
+		return false
+	}
+}
+
 // noteSideCallResult1183 trips the breaker on a tools-shape
-// 400 and clears it on success. Other errors leave it alone.
-func (a *Agent) noteSideCallResult1183(task string, err error) {
-	if err != nil && !isToolsShapeError1183(err) {
+// 400 or (r1187) unusable-content success, and clears it on
+// usable success. Other errors leave it alone. The tripping
+// call still returns its response/error as before; only the
+// repeat burn stops.
+func (a *Agent) noteSideCallResult1183(task, content string, err error) {
+	reason := ""
+	switch {
+	case err != nil && isToolsShapeError1183(err):
+		reason = "tools-shape 400 (toolcall-only route)"
+	case err != nil:
 		return
+	case unusableSideContent1187(task, content):
+		reason = "unusable empty content (toolcall-only route)"
 	}
 	a.sideRouteMu.Lock()
 	defer a.sideRouteMu.Unlock()
-	if err == nil {
+	if reason == "" {
 		delete(a.sideBreakerUntil1183, task)
 		return
 	}
@@ -82,5 +111,5 @@ func (a *Agent) noteSideCallResult1183(task string, err error) {
 		a.sideBreakerUntil1183 = make(map[string]time.Time)
 	}
 	a.sideBreakerUntil1183[task] = time.Now().Add(cooldown)
-	a.logf("side-call %s: tools-shape 400 (toolcall-only route); suppressing for %s to stop repeat burn", task, cooldown)
+	a.logf("side-call %s: %s; suppressing for %s to stop repeat burn", task, reason, cooldown)
 }

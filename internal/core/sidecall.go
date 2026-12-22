@@ -145,7 +145,11 @@ func (a *Agent) runSideCall(ctx context.Context, task string, req model.ChatRequ
 	reservation := a.budgetLedger().Reserve(a.currentBudgetTask(),
 		budgetLegForSideTask860(task), a.nextBudgetLegID860(task), est)
 	res, err := model.RunSideCall(ctx, primary, escalation, req, validate)
-	a.noteSideCallResult1183(task, err)
+	content := ""
+	if res.Response != nil {
+		content = res.Response.Message.Content
+	}
+	a.noteSideCallResult1183(task, content, err)
 	// Meter even on error: attempts that reported usage spent
 	// real tokens (the selector's parse-failure rule, F-A5-5,
 	// generalised to every side task and both attempts).
