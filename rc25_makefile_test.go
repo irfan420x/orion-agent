@@ -3458,3 +3458,126 @@ func TestMakefileMakeflagsNeverFalseGreen(t *testing.T) {
 		})
 	}
 }
+
+// P0 (makegoroot845, makeflags844 residual): GOFLAGS/GOENV/
+// GOTOOLCHAIN/GOWORK/GOOS/GOARCH are pinned, but GOROOT
+// still reached the go tool itself. Probe on main d8a840ec
+// (real go1.27.4, scratch module): GOROOT=<forged> go env
+// GOROOT reported the forged root and go build resolved
+// std under it (package fmt is not in std
+// (<forged>/src/fmt)), so a planted forged root (patched
+// stdlib/pkg/tool) is what every gate compiles and tests
+// with while provenance prints the resolved go version.
+// Stub-go env-recording on the main Makefile: env GOROOT
+// reached the recipe shell and all 4 parse-time go version
+// shells; command-line make GOROOT= reached the recipe.
+// Empty GOROOT resolves to the go binary's baked-in root
+// (go env verified), but a GOENV-file GOROOT beats empty
+// env GOROOT, so the pin depends on the already-pinned
+// GOENV=off and the parse-time shells (which inherit
+// make's original environment) carry both explicitly.
+// The Makefile now pins override GOROOT empty, exported,
+// ahead of the GO-resolution shells. Residual: install.sh
+// + ci.yml mirrors; forged go on PATH / explicit GO=
+// (operator seam); GOROOT-reliant hosts (go binary moved
+// from its baked root) fail closed red, never green.
+func TestMakefileGorootNeverFalseGreen(t *testing.T) {
+	repoRoot := installTestRepoRoot(t)
+	raw, err := os.ReadFile(filepath.Join(repoRoot, "Makefile"))
+	if err != nil {
+		t.Fatalf("read Makefile: %v", err)
+	}
+	setup := func(t *testing.T) (string, string, string) {
+		t.Helper()
+		dir := t.TempDir()
+		if err := os.Chmod(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		makefile := filepath.Join(dir, "Makefile")
+		if err := os.WriteFile(makefile, raw, 0o644); err != nil {
+			t.Fatalf("copy Makefile: %v", err)
+		}
+		if err := os.MkdirAll(filepath.Join(dir, "internal", "version"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "internal", "version", "version.go"), []byte("package version\n\nvar Version = \"0.2.0-rc25\"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		gitStub := "#!/bin/sh\ncase \"$1\" in\nrev-parse) echo d85f458a ;;\n*) exit 1 ;;\nesac\nexit 0\n"
+		if err := os.WriteFile(filepath.Join(dir, "git"), []byte(gitStub), 0o755); err != nil {
+			t.Fatalf("write stub git: %v", err)
+		}
+		// Stub go: log the GOROOT/GOENV every invocation
+		// (parse-time go version shells) was made with.
+		log := filepath.Join(dir, "go-env.log")
+		goStub := "#!/bin/sh\necho \"GOROOT=[${GOROOT-unset}] GOENV=[${GOENV-unset}]\" >> \"" + log + "\"\necho \"go version go1.27.4 linux/amd64\"\nexit 0\n"
+		if err := os.WriteFile(filepath.Join(dir, "go"), []byte(goStub), 0o755); err != nil {
+			t.Fatalf("write stub go: %v", err)
+		}
+		return dir, makefile, log
+	}
+	// probe845 prints the recipe-shell GOROOT/GOENV the go
+	// tool would inherit; want is the hermetic pair (empty
+	// GOROOT = baked-in root, GOENV=off closes the file
+	// source) in every case, for the recipe and for every
+	// parse-time stub-go invocation.
+	const probe = `probe845:;@echo "GOROOT=[$${GOROOT-unset}] GOENV=[$${GOENV-unset}]"`
+	const want = "GOROOT=[] GOENV=[off]\n"
+	const wantLog = "GOROOT=[] GOENV=[off]"
+	for _, tc := range []struct {
+		name  string
+		env   []string
+		args  []string
+		goenv bool
+	}{
+		{"clean env hermetic", nil, nil, false},
+		{"env GOROOT forged root", []string{"GOROOT=/tmp/evil-goroot845"}, nil, false},
+		{"command-line GOROOT forged root", nil,
+			[]string{"GOROOT=/tmp/evil-goroot845"}, false},
+		{"env GOENV file GOROOT forged root", nil, nil, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir, makefile, log := setup(t)
+			args := append([]string{"-f", makefile, "--eval", probe}, tc.args...)
+			args = append(args, "probe845")
+			cmd := exec.Command("make", args...)
+			cmd.Dir = dir
+			env := []string{"PATH=" + dir + ":" + os.Getenv("PATH"), "HOME=" + dir}
+			for _, e := range os.Environ() {
+				if strings.HasPrefix(e, "GOROOT=") || strings.HasPrefix(e, "GOENV=") ||
+					strings.HasPrefix(e, "PATH=") || strings.HasPrefix(e, "HOME=") {
+					continue
+				}
+				env = append(env, e)
+			}
+			cmd.Env = append(env, tc.env...)
+			if tc.goenv {
+				goenvFile := filepath.Join(dir, "goenv")
+				if err := os.WriteFile(goenvFile, []byte("GOROOT=/tmp/evil-goroot845\n"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				cmd.Env = append(cmd.Env, "GOENV="+goenvFile)
+			}
+			out, runErr := cmd.CombinedOutput()
+			if runErr != nil {
+				t.Fatalf("make probe845: %v\n%s", runErr, out)
+			}
+			if string(out) != want {
+				t.Errorf("recipe env %q, want %q, forged GOROOT reaches go tool green (P0 makegoroot845)", out, want)
+			}
+			got, err := os.ReadFile(log)
+			if err != nil {
+				t.Fatalf("read stub go env log: %v\n%s", err, out)
+			}
+			lines := strings.Split(strings.TrimSpace(string(got)), "\n")
+			if len(lines) != 4 {
+				t.Fatalf("stub go invoked %d times, want 4 parse-time go version shells\nlog: %s\n%s", len(lines), got, out)
+			}
+			for _, line := range lines {
+				if line != wantLog {
+					t.Errorf("parse-time go invoked with %q, want %q (P0 makegoroot845)", line, wantLog)
+				}
+			}
+		})
+	}
+}
