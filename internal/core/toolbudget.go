@@ -153,6 +153,9 @@ type toolTurnState struct {
 	// call count (invalidargs594.go); any non-failed outcome
 	// resets it.
 	invalidArgs594 int
+	// rs1182 is the r1182 consecutive identical-success
+	// streak (repeat1182.go).
+	rs1182 repeatSuccessState1182
 	// deniedCalls596 is the r596 consecutive denied call
 	// count (deniedcall596.go); any non-failed outcome
 	// resets it.
@@ -229,6 +232,13 @@ type FailLoopError struct {
 	// evading the identical-call/same-error guards. Attempts
 	// is how many consecutive denied calls preceded the stop.
 	DeniedCall596 bool
+	// RepeatSuccess1182 marks the r1182 stop: an eligible tool
+	// succeeded identically (same canonical arguments, same
+	// result, consecutively) maxIdenticalSuccesses1182 times,
+	// was refused once with a steering stub, and was requested
+	// again unchanged. Attempts is how many identical
+	// successes preceded the stop.
+	RepeatSuccess1182 bool
 }
 
 func (e *FailLoopError) Error() string {
@@ -267,6 +277,10 @@ func (e *FailLoopError) Error() string {
 	if e.DeniedCall596 {
 		return fmt.Sprintf("core: stopped a denied-call loop: %d consecutive tool calls were refused by policy and never executed (last from tool %q); last failure: %s — do not retry denied actions with varied payloads, change the approach, or ask the owner how to proceed",
 			e.Attempts, e.Tool, e.LastError)
+	}
+	if e.RepeatSuccess1182 {
+		return fmt.Sprintf("core: stopped a repeat-success loop: tool %q succeeded %d times with identical arguments and an unchanged result and was requested again unchanged after a no-repeat warning — use the result already gathered, change the approach, or ask the owner how to proceed",
+			e.Tool, e.Attempts)
 	}
 	if e.SameError {
 		return fmt.Sprintf("core: stopped a fail loop: the identical tool error occurred %d times this turn (last from tool %q); last failure: %s — change the approach or ask the owner how to proceed",
@@ -663,6 +677,10 @@ func (s *toolTurnState) recordOutcome(toolName, arguments string, countAsFailure
 	key := failKey(toolName, arguments)
 	s.recordChainForceOutcome404(toolName, arguments)
 	if countAsFailure {
+		// r1182: a failure is a different outcome; the
+		// identical-failure guard owns it, so the success
+		// streak resets rather than going stale.
+		s.rs1182 = repeatSuccessState1182{}
 		// r432: second invalid browser call trips terminally.
 		s.recordInvalidBrowser432(toolName, arguments, resultText)
 		// r592: third consecutive invalid-argument call (any
@@ -700,6 +718,9 @@ func (s *toolTurnState) recordOutcome(toolName, arguments string, countAsFailure
 	// dedup guard (a plain navigate arms it; any other success
 	// is intervening observation/progress and resets it).
 	s.recordNavDedupSuccess400b(toolName, arguments)
+	// r1182: fold the success into the consecutive
+	// identical-success streak (repeat1182.go).
+	s.recordRepeatSuccess1182(toolName, arguments, resultText)
 	// Round 221 dedup bookkeeping on success: a dedupable
 	// success arms the stub for an identical repeat; any other
 	// success may have changed the world (a write, a launch, a

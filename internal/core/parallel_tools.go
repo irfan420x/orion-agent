@@ -213,11 +213,12 @@ func (a *Agent) executeToolBatch(ctx context.Context, step int, toolCalls []mode
 				if inWave[key] >= state.identicalAllowance(toolCalls[end].Name, toolCalls[end].Arguments) {
 					break
 				}
-				// Round 221: identical dedupable calls cap at one
+				// Round 221/r1182: identical dedupable or
+				// repeat-guard-eligible calls cap at one
 				// per wave, so a sibling repeat is decided after
 				// the first outcome is recorded and gets the stub
 				// instead of executing concurrently.
-				if dedupableTool(toolCalls[end].Name) && inWave[key] >= 1 {
+				if (dedupableTool(toolCalls[end].Name) || repeatSuccessEligible1182(toolCalls[end].Name)) && inWave[key] >= 1 {
 					break
 				}
 				inWave[key]++
@@ -347,6 +348,35 @@ func (a *Agent) executeToolWave(ctx context.Context, step int, wave []model.Tool
 			prepared[i] = &preparedToolCall{
 				tc: tc, eventName: tc.Name,
 				result:  tools.TextOnly(dedupStubResult(tc.Name)),
+				done:    true,
+				deduped: true,
+			}
+			continue
+		}
+		// Repeat-success guard (r1182): an eligible tool that
+		// already succeeded identically twice consecutively
+		// (same canonical arguments, unchanged result) is
+		// stub-steered here, before the gate and execution —
+		// no repeat approval card, no repeated side effect,
+		// no full prompt resend per loop step. First refusal
+		// is a steering stub, not a failure (deduped
+		// bookkeeping); a further unchanged request trips
+		// the typed loop error and ends the turn.
+		if stub, loopErr := state.checkRepeatSuccess1182(tc.Name, tc.Arguments); loopErr != nil {
+			a.logf("step %d: repeat-success guard stopped the turn: tool %q requested again after identical-success stub (%d identical successes)", step, tools.BoundEchoedName(foldedName), loopErr.Attempts)
+			prepared[i] = &preparedToolCall{
+				tc: tc, eventName: tc.Name,
+				result:      tools.TextOnly(fmt.Sprintf("Error: tool %q was not executed: the turn was stopped by the repeat-success guard (identical arguments succeeded %d times with an unchanged result and were requested again after a no-repeat warning). Use the result already gathered or report to the owner.", tools.BoundEchoedName(foldedName), loopErr.Attempts)),
+				failed:      true,
+				done:        true,
+				loopRefused: true,
+			}
+			continue
+		} else if stub {
+			a.logf("step %d: repeat-success guard refused identical repeat of tool %q (unchanged result, no intervening call)", step, tools.BoundEchoedName(foldedName))
+			prepared[i] = &preparedToolCall{
+				tc: tc, eventName: tc.Name,
+				result:  tools.TextOnly(repeatSuccessStubResult1182(tc.Name)),
 				done:    true,
 				deduped: true,
 			}

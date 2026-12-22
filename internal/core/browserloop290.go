@@ -214,5 +214,8 @@ func trippedGuardReason(e *FailLoopError) string {
 	if e != nil && e.ObservationLoop {
 		return fmt.Sprintf("the observation-loop guard (%d consecutive screenshot/ground captures returned unchanged evidence with no intervening action)", e.Attempts)
 	}
+	if e != nil && e.RepeatSuccess1182 {
+		return fmt.Sprintf("the repeat-success guard (tool %q already succeeded %d times this turn with identical arguments and an unchanged result)", e.Tool, e.Attempts)
+	}
 	return fmt.Sprintf("the fail-loop guard (tool %q already failed %d times this turn with identical arguments)", e.Tool, e.Attempts)
 }
