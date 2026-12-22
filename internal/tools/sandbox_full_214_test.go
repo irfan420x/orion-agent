@@ -85,10 +85,12 @@ func TestSandboxDefaultModesStillRefuse(t *testing.T) {
 }
 
 // Full mode does not widen the denylist: critical commands stay
-// hard-blocked, and the env scrub still applies.
+// hard-blocked, and the env scrub still applies. The denylist leg
+// is checked at the pure seam (egress852): a destructive fixture
+// must never be handed to Execute on a real host.
 func TestSandboxFullModeDenylistAndScrubUnchanged(t *testing.T) {
 	tool := &shellExecTool{sandboxCfg: unusableSandboxCfg(), mode: accessmode.Full}
-	if _, err := tool.Execute(context.Background(), mustJSON(t, map[string]any{"command": "rm -rf /"})); err == nil {
+	if !security.IsBlockedCommandMode("rm -rf /", accessmode.Full) {
 		t.Fatal("full mode: rm -rf / must stay hard-blocked")
 	}
 	t.Setenv("ORION_TEST_API_KEY", "sk-testsecretvalue")

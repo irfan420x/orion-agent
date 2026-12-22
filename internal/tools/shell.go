@@ -4,10 +4,10 @@
 // consulting the canonical security denylist (security.IsBlockedCommand).
 // Output is capped; the exit code is reported in the result string.
 //
-// In default mode the child does NOT inherit the agent's secrets: the
+// The child does NOT inherit the agent's secrets in any mode: the
 // environment is scrubbed before exec. In full access (main user) the
-// child gets the owner's own environment and output redaction is the
-// credential guard (see scrubEnvMode).
+// child keeps the owner's session environment, but secret-named and
+// secret-shaped variables still drop (egress852; see scrubEnvMode).
 package tools
 
 import (
@@ -307,12 +307,13 @@ const (
 // terminal keeps its agent untouched.
 //
 // Full access (P0-7, r215) is the owner's explicit main-user
-// mode: shell_exec/code_exec get the owner's own environment
-// verbatim (scrubEnvMode) — SSH_AUTH_SOCK, GPG_AGENT_INFO,
-// session vars and secret-named vars alike, exactly as the
-// owner's terminal has them. Credential-value protection then
-// sits on output: the registry RedactSecrets every tool result
-// and error before the model or Telegram sees it. Launched apps
+// mode: shell_exec/code_exec get the owner's session environment
+// (scrubEnvMode) — SSH_AUTH_SOCK, GPG_AGENT_INFO and session vars
+// exactly as the owner's terminal has them. Secret-named and
+// secret-shaped variables still drop in full (egress852, P0
+// finding 4): a model-driven shell can exfiltrate its environment
+// over the network before output redaction ever sees it, so
+// redaction alone is not the credential guard. Launched apps
 // (launch child, real-browser fallback, Full-gated Firefox
 // autolaunch) also get the verbatim env in full (r305 recipe).
 // Every other child keeps the scrub even in full, by named
@@ -834,31 +835,34 @@ func scrubEnvKeeping(keep ...string) []string {
 
 // scrubEnvKeepingMode is scrubEnvKeeping under an access mode
 // (r305): full access returns os.Environ() intact — the owner's
-// desktop session env exactly as a manual launch inherits it;
-// scrubEnvModeKeep already implements that leg, this seam just
-// stops launch sites forcing Default in full mode.
+// desktop session env exactly as a manual launch inherits it.
+// This verbatim leg is launch-only; model-driven shell/code
+// children go through scrubEnvMode, which drops secret legs in
+// every mode (egress852).
 func scrubEnvKeepingMode(mode accessmode.Mode, keep ...string) []string {
 	set := make(map[string]bool, len(keep))
 	for _, k := range keep {
 		set[strings.ToUpper(k)] = true
 	}
-	return scrubEnvModeKeep(mode, set)
+	return scrubEnvModeKeep(mode, set, true)
 }
 
-// scrubEnvMode is scrubEnv under an access mode (see above).
+// scrubEnvMode is scrubEnv under an access mode (see above):
+// full keeps the owner's session/residual variables verbatim but
+// still drops the secret-name/value legs below.
 func scrubEnvMode(mode accessmode.Mode) []string {
-	return scrubEnvModeKeep(mode, nil)
+	return scrubEnvModeKeep(mode, nil, false)
 }
 
-func scrubEnvModeKeep(mode accessmode.Mode, keep map[string]bool) []string {
-	if mode.Full() {
+func scrubEnvModeKeep(mode accessmode.Mode, keep map[string]bool, verbatimFull bool) []string {
+	if mode.Full() && verbatimFull {
 		return os.Environ()
 	}
 	out := make([]string, 0, len(os.Environ()))
 	for _, kv := range os.Environ() {
 		key, value, _ := strings.Cut(kv, "=")
 		upper := strings.ToUpper(key)
-		if (scrubExactEnvNames[upper] && !keep[upper]) || scrubEnvNamePrefix(upper) {
+		if !mode.Full() && ((scrubExactEnvNames[upper] && !keep[upper]) || scrubEnvNamePrefix(upper)) {
 			continue
 		}
 		if upper != "XAUTHORITY" && (strings.HasPrefix(upper, "ORION_") ||
