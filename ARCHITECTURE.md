@@ -149,6 +149,12 @@ internal/skills  Registry loading Markdown skill files (*.md) with
 internal/subagent  Manager: spawn tasks with timeouts, concurrency
                limit, cancel, Wait/WaitAll, panic recovery. Executor
                is injected (the agent loop) to avoid import cycles.
+internal/taskid  Leaf home of the task identity (surface/chat/
+               sender/message id of one user task), below core
+               and permissions so budget, permission grants,
+               verification and the single-message owner key on
+               the same identity without an import cycle. Pure,
+               platform-independent.
 internal/tools   Registry + 45 classified tools (shell, files, web, calculator,
                datetime, process list, skill, grep, glob, todo/task,
                subagent; MCP tools register dynamically). Central
