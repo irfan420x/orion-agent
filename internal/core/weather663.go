@@ -110,7 +110,117 @@ var weatherWeekday876 = []struct {
 	{"sunday", "রবিবারে ", []string{"রবিবার", "robibar", "robibaar"}},
 }
 
+// r879 wxdate879: an explicit calendar date is its own day
+// class like a named weekday (r876) — before, "25 december
+// dhaka te brishti hobe?" flattened to today (query "today",
+// Open-Meteo daily index 0, today evidence quoted under a
+// plain label). No daily index is a calendar date without
+// date math, so a dated ask takes the lean search lane
+// (weather681 already search-lanes unknown dayQuery
+// classes); the date rides the query, the Bengali label and
+// the evidence day class. Bare month (no day) and invalid
+// dates (32 december, 30 february) keep today's path.
+// Pure token logic, Windows-ready.
+var weatherMonths879 = []struct {
+	en, label string
+	days      int
+	aliases   []string
+}{
+	{"january", "জানুয়ারিতে ", 31, []string{"jan", "জানুয়ারি"}},
+	{"february", "ফেব্রুয়ারিতে ", 29, []string{"feb", "ফেব্রুয়ারি"}},
+	{"march", "মার্চে ", 31, []string{"mar", "মার্চ"}},
+	{"april", "এপ্রিলে ", 30, []string{"apr", "এপ্রিল"}},
+	{"may", "মে মাসে ", 31, []string{"মে"}},
+	{"june", "জুনে ", 30, []string{"jun", "জুন"}},
+	{"july", "জুলাইয়ে ", 31, []string{"jul", "জুলাই"}},
+	{"august", "আগস্টে ", 31, []string{"aug", "আগস্ট"}},
+	{"september", "সেপ্টেম্বরে ", 30, []string{"sep", "sept", "সেপ্টেম্বর"}},
+	{"october", "অক্টোবরে ", 31, []string{"oct", "অক্টোবর"}},
+	{"november", "নভেম্বরে ", 30, []string{"nov", "নভেম্বর"}},
+	{"december", "ডিসেম্বরে ", 31, []string{"dec", "ডিসেম্বর"}},
+}
+
+func weatherMonth879(tok string) int {
+	for i, m := range weatherMonths879 {
+		if tok == m.en {
+			return i
+		}
+		for _, a := range m.aliases {
+			// BN month tokens carry case suffixes
+			// (ডিসেম্বরে/ডিসেম্বরের); latin aliases are exact.
+			if tok == a || (!isASCIILetter679(a[0]) && strings.HasPrefix(tok, a)) {
+				return i
+			}
+		}
+	}
+	return -1
+}
+
+func weatherDayNum879(tok string) int {
+	for _, suf := range []string{"st", "nd", "rd", "th"} {
+		tok = strings.TrimSuffix(tok, suf)
+	}
+	n, err := strconv.Atoi(tok)
+	if err != nil || n < 1 || n > 31 {
+		return 0
+	}
+	return n
+}
+
+// weatherDates879 returns every valid explicit date in input
+// as canonical "25 december" query days, in order.
+func weatherDates879(input string) []string {
+	s := weatherNormalizeDigits679(strings.ToLower(input))
+	fields := strings.FieldsFunc(s, func(r rune) bool {
+		return r == ' ' || r == '\t' || r == '?' || r == '।' ||
+			r == ',' || r == '.' || r == '!' || r == ':' || r == ';'
+	})
+	var out []string
+	add := func(day, month int) {
+		if day >= 1 && month >= 0 && day <= weatherMonths879[month].days {
+			out = append(out, strconv.Itoa(day)+" "+weatherMonths879[month].en)
+		}
+	}
+	for i, f := range fields {
+		if i+1 < len(fields) {
+			add(weatherDayNum879(f), weatherMonth879(fields[i+1]))
+			add(weatherDayNum879(fields[i+1]), weatherMonth879(f))
+		}
+		// "december er 25 tarikh" / "25 tarikh december".
+		if i+2 < len(fields) &&
+			(fields[i+1] == "er" || fields[i+1] == "এর" ||
+				fields[i+1] == "tarikh" || fields[i+1] == "তারিখ") {
+			add(weatherDayNum879(fields[i+2]), weatherMonth879(f))
+			add(weatherDayNum879(f), weatherMonth879(fields[i+2]))
+		}
+	}
+	return out
+}
+
+var weatherBNDigits879 = strings.NewReplacer(
+	"0", "০", "1", "১", "2", "২", "3", "৩", "4", "৪",
+	"5", "৫", "6", "৬", "7", "৭", "8", "৮", "9", "৯")
+
+func weatherDate879(input string) (queryDay, labelBN string) {
+	dates := weatherDates879(input)
+	if len(dates) == 0 {
+		return "", ""
+	}
+	parts := strings.SplitN(dates[0], " ", 2)
+	for _, m := range weatherMonths879 {
+		if m.en == parts[1] {
+			return dates[0], weatherBNDigits879.Replace(parts[0]) + " " + m.label
+		}
+	}
+	return "", ""
+}
+
 func weatherDay679(input string) (queryDay, labelBN string) {
+	// r879: a named date is more specific than any other
+	// day class riding along ("friday 25 december").
+	if qd, label := weatherDate879(input); qd != "" {
+		return qd, label
+	}
 	s := strings.ToLower(input)
 	switch {
 	case containsAny379(s, "weekend", "সপ্তাহান্ত"):
@@ -1018,6 +1128,12 @@ func weatherLineDays691(low string) map[string]bool {
 		if containsAny379(low, append([]string{d.en}, d.aliases...)...) {
 			days[d.en] = true
 		}
+	}
+	// r879: each explicit date is its own day class, so a
+	// today line never quotes for a dated ask and a dated
+	// line never quotes as today (mixed lines drop, r873).
+	for _, d := range weatherDates879(low) {
+		days[d] = true
 	}
 	return days
 }
