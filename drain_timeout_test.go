@@ -54,10 +54,21 @@ func drainTimeoutFromFile(t *testing.T, path string) time.Duration {
 	case "Hour":
 		unit = time.Hour
 	}
-	// The const must also be used: a declaration nothing calls is a
-	// dead pin. Both entrypoints drain through a.Drain(drainTimeout).
-	if !strings.Contains(string(raw), "Drain(drainTimeout)") {
-		t.Errorf("%s: drainTimeout is declared but never passed to Drain — "+
+	// The const must also bound the wait: a declaration nothing
+	// uses is a dead pin. Two wiring forms count (drainpin868):
+	// direct a.Drain(drainTimeout), or the shared-deadline form
+	// pollerlock855 introduced — deadline := time.Now().
+	// Add(drainTimeout) with Drain/WaitTurns bounded by the
+	// remaining budget. Either way the const must reach the
+	// shutdown wait, and a Drain call must exist to be bounded.
+	src := string(raw)
+	direct := strings.Contains(src, "Drain(drainTimeout)")
+	deadline := strings.Contains(src, "Add(drainTimeout)") &&
+		strings.Contains(src, ".Drain(")
+	if !direct && !deadline {
+		t.Errorf("%s: drainTimeout is declared but never bounds the "+
+			"shutdown wait (no Drain(drainTimeout), no "+
+			"Add(drainTimeout) deadline feeding Drain) — "+
 			"the pin is dead; wire the const into the shutdown path", path)
 	}
 	return time.Duration(n) * unit
