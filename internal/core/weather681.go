@@ -115,7 +115,11 @@ func (s *toolTurnState) weatherAPIURL681() string {
 	// under the সপ্তাহান্তে label. Weekend asks take the one
 	// lean web_search instead (query carries "weekend",
 	// evidence day-class weekend enforced by weather691/699).
-	if s.wx663.dayQuery == "weekend" {
+	// r876 wxweekday876: same for a named weekday — no daily
+	// index is "Friday" without date math, so weekday asks
+	// take the lean search lane too.
+	if s.wx663.dayQuery != "" && s.wx663.dayQuery != "day after tomorrow" &&
+		s.wx663.dayQuery != "next week" {
 		return ""
 	}
 	c, ok := weatherCoords681[s.wx663.location]

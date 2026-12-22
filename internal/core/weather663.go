@@ -90,6 +90,26 @@ func weatherTomorrow666(input string) bool {
 // future asks beyond tomorrow (Vega ff523312 FIX7): parshu/পরশু
 // and next week/agami soptaho armed as "today" before. "" day
 // means today/tomorrow handling as before.
+// r876 wxweekday876: named weekdays (EN/BN/Banglish) are
+// their own day class — before, "friday te brishti hobe?"
+// armed as today (API daily index 0, query "today", Friday
+// evidence quoted as today's). No single daily index is a
+// weekday without date math, so like weekend (r864) a
+// weekday ask takes the lean search lane; the weekday rides
+// the query, the Bengali label and the evidence day class.
+var weatherWeekday876 = []struct {
+	en, label string
+	aliases   []string
+}{
+	{"monday", "সোমবারে ", []string{"সোমবার", "sombar", "shombar"}},
+	{"tuesday", "মঙ্গলবারে ", []string{"মঙ্গলবার", "mongolbar"}},
+	{"wednesday", "বুধবারে ", []string{"বুধবার", "budhbar"}},
+	{"thursday", "বৃহস্পতিবারে ", []string{"বৃহস্পতিবার", "brihoshpotibar", "brihospotibar"}},
+	{"friday", "শুক্রবারে ", []string{"শুক্রবার", "shukrobar", "sukrobar"}},
+	{"saturday", "শনিবারে ", []string{"শনিবার", "shonibar", "sonibar"}},
+	{"sunday", "রবিবারে ", []string{"রবিবার", "robibar", "robibaar"}},
+}
+
 func weatherDay679(input string) (queryDay, labelBN string) {
 	s := strings.ToLower(input)
 	switch {
@@ -97,6 +117,13 @@ func weatherDay679(input string) (queryDay, labelBN string) {
 		return "weekend", "সপ্তাহান্তে "
 	case containsAny379(s, "parshu", "পরশু", "day after tomorrow"):
 		return "day after tomorrow", "পরশু "
+	}
+	for _, d := range weatherWeekday876 {
+		if containsAny379(s, append([]string{d.en}, d.aliases...)...) {
+			return d.en, d.label
+		}
+	}
+	switch {
 	case weatherNextWeek699.MatchString(s) ||
 		containsAny379(s, "agami soptaho", "agami shoptaho",
 			"আগামী সপ্তাহ", "সামনের সপ্তাহ"):
@@ -897,6 +924,10 @@ func weatherAskedDay691(w *weatherState663) string {
 	case "next week":
 		return "nextweek"
 	}
+	// r876: a named weekday is its own asked day class.
+	if w.dayQuery != "" {
+		return w.dayQuery
+	}
 	if w.tomorrow {
 		return "tomorrow"
 	}
@@ -931,6 +962,14 @@ func weatherLineDays691(low string) map[string]bool {
 	// next-week and never undated.
 	if containsAny379(low, "weekend", "সপ্তাহান্ত") {
 		days["weekend"] = true
+	}
+	// r876: each named weekday is its own day class, so a
+	// Friday line never quotes as today (or under another
+	// weekday), and a mixed Friday+today line drops (r873).
+	for _, d := range weatherWeekday876 {
+		if containsAny379(low, append([]string{d.en}, d.aliases...)...) {
+			days[d.en] = true
+		}
 	}
 	return days
 }
