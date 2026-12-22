@@ -12,7 +12,7 @@ package permissions
 //
 // Now: in full access only, when the owner approves a mutating
 // browser call in a chat, further mutating calls on the SAME
-// origin in the SAME chat auto-allow for browserGrant647TTL,
+// origin in the SAME task auto-allow for browserGrant647TTL,
 // at most browserGrant647Uses times, recorded with source
 // "browser-grant647". The first card announces the grant
 // (browserSummary). Deny rules (checked before this leg),
@@ -20,8 +20,21 @@ package permissions
 // calls, other chats, chatless turns (F-25: no chat, no grant),
 // default mode and expired/exhausted grants all behave exactly
 // as before. A decline revokes any grant for that origin.
+//
+// perm861: the grant is bound to the task identity
+// (surface+chat+update), not chat alone. Before, the key was
+// {chatID, origin}, so an approval in one task auto-allowed
+// click/type in a DIFFERENT task/turn in the same chat for 10
+// minutes — cross-task grant reuse. A turn with no identity
+// (CLI, cron, child) or an identity whose chat differs from
+// the approval chat neither creates nor rides a grant: it
+// prompts exactly as before the grant existed. A steered
+// leftover carries a rebound update id, so it is a new task
+// and gets a fresh card.
 // Residual, named: subsequent type values on the granted origin
-// are not card-shown; bounded by origin+chat+TTL+uses+full-only.
+// are not card-shown; bounded by
+// origin+task+TTL+uses+full-only. Standing always-allow rules
+// remain per-chat user decisions, not task grants.
 // Platform-independent: no OS wiring, same core on any surface.
 
 import (
@@ -29,6 +42,7 @@ import (
 	"time"
 
 	"github.com/irfan/orion/internal/browserargs"
+	"github.com/irfan/orion/internal/taskid"
 )
 
 const (
@@ -37,8 +51,26 @@ const (
 )
 
 type browserGrant647Key struct {
-	chatID int64
-	origin string
+	surface  string
+	chatID   int64
+	updateID int64
+	origin   string
+}
+
+// browserGrant647KeyFor binds a grant to one task identity and
+// origin. ok is false when the turn carries no valid identity
+// or the identity's chat is not the approval chat — a grant
+// must never be created or ridden on a partial/mismatched key.
+func browserGrant647KeyFor(chatID int64, id taskid.Identity, origin string) (browserGrant647Key, bool) {
+	if chatID == 0 || origin == "" || !id.Valid() || id.ChatID != chatID {
+		return browserGrant647Key{}, false
+	}
+	return browserGrant647Key{
+		surface:  id.Surface,
+		chatID:   id.ChatID,
+		updateID: id.UpdateID,
+		origin:   origin,
+	}, true
 }
 
 type browserGrant647 struct {
@@ -79,14 +111,15 @@ func browserMutatingOrigin647(tool, argsJSON string) (string, bool) {
 }
 
 // browserGrant647Covers consumes one use of a live grant for
-// (chatID, origin). Full-access and chat checks are the caller's.
-func (g *Gate) browserGrant647Covers(chatID int64, origin string) bool {
-	if g == nil || chatID == 0 || origin == "" {
+// this task on this origin. Full-access and unattended checks
+// are the caller's.
+func (g *Gate) browserGrant647Covers(chatID int64, id taskid.Identity, origin string) bool {
+	key, ok := browserGrant647KeyFor(chatID, id, origin)
+	if g == nil || !ok {
 		return false
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	key := browserGrant647Key{chatID: chatID, origin: origin}
 	grant, ok := g.browserGrants647[key]
 	if !ok {
 		return false
@@ -104,13 +137,13 @@ func (g *Gate) browserGrant647Covers(chatID int64, origin string) bool {
 
 // browserGrant647Record installs/refreshes a grant after an
 // explicit owner approval. A decline revokes instead.
-func (g *Gate) browserGrant647Record(chatID int64, origin string, approved bool) {
-	if g == nil || chatID == 0 || origin == "" {
+func (g *Gate) browserGrant647Record(chatID int64, id taskid.Identity, origin string, approved bool) {
+	key, ok := browserGrant647KeyFor(chatID, id, origin)
+	if g == nil || !ok {
 		return
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	key := browserGrant647Key{chatID: chatID, origin: origin}
 	if !approved {
 		delete(g.browserGrants647, key)
 		return

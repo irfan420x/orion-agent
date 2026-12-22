@@ -80,6 +80,7 @@ import (
 	"github.com/irfan/orion/internal/browserargs"
 	"github.com/irfan/orion/internal/launchargs"
 	"github.com/irfan/orion/internal/security"
+	"github.com/irfan/orion/internal/taskid"
 )
 
 // Class is the risk class of a tool.
@@ -1153,7 +1154,7 @@ func browserSummary(argsJSON string) string {
 	// conditional: the summary does not know the access mode,
 	// and default mode never grants.
 	if _, mutating := browserMutatingOrigin647("browser", argsJSON); mutating {
-		detail += "; in full-access mode approving also allows further click/type on this origin in this chat for 10 minutes without another card"
+		detail += "; in full-access mode approving also allows further click/type on this origin in this task for 10 minutes without another card"
 	}
 	return detail
 }
@@ -1841,14 +1842,16 @@ func (g *Gate) check(ctx context.Context, tool, args string) (bool, string, stri
 		return true, "", "full-access-browser", nil
 	}
 	// r647: a live task-scoped grant (owner already approved a
-	// mutating call on this origin in this chat, full access)
-	// covers repeat click/type/chained-navigate on that origin,
-	// so a multi-step task is one card per origin, not per step.
+	// mutating call on this origin in THIS task, full access;
+	// perm861 binds the key to the task identity) covers repeat
+	// click/type/chained-navigate on that origin, so a
+	// multi-step task is one card per origin, not per step.
 	// After the rules lookup (deny still denies) and never in
 	// unattended turns; see gate_browsergrant647.go.
+	taskID, _ := taskid.FromContext(ctx)
 	if !unattended && g.accessMode.Full() {
 		if origin, mutating := browserMutatingOrigin647(tool, args); mutating &&
-			g.browserGrant647Covers(chatID, origin) {
+			g.browserGrant647Covers(chatID, taskID, origin) {
 			return true, "", "browser-grant647", nil
 		}
 	}
@@ -1906,7 +1909,7 @@ func (g *Gate) check(ctx context.Context, tool, args string) (bool, string, stri
 		// only; chatless turns never grant (F-25).
 		if g.accessMode.Full() {
 			if origin, mutating := browserMutatingOrigin647(tool, args); mutating {
-				g.browserGrant647Record(req.ChatID, origin, approved)
+				g.browserGrant647Record(req.ChatID, taskID, origin, approved)
 			}
 		}
 		if approved {

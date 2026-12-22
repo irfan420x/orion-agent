@@ -36,7 +36,7 @@ func TestBrowserGrant647SameOriginRepeatsSkipPrompt(t *testing.T) {
 		`{"action":"navigate","url":"https://accounts.example.com/account","text":"Cancel plan"}`,
 	}
 	for _, args := range steps {
-		if ok, reason, _ := g.Check(ctxWithChat(t), "browser", args); !ok {
+		if ok, reason, _ := g.Check(taskCtx861(42, 42, 1001), "browser", args); !ok {
 			t.Fatalf("args %s denied: %s", args, reason)
 		}
 	}
@@ -44,14 +44,14 @@ func TestBrowserGrant647SameOriginRepeatsSkipPrompt(t *testing.T) {
 		t.Errorf("%d prompts for 4 same-origin steps, want 1", got)
 	}
 	// Cross-origin still prompts (and then grants that origin).
-	if ok, reason, _ := g.Check(ctxWithChat(t), "browser", `{"action":"click","text":"Cancel","expect_origin":"https://www.example.com"}`); !ok {
+	if ok, reason, _ := g.Check(taskCtx861(42, 42, 1001), "browser", `{"action":"click","text":"Cancel","expect_origin":"https://www.example.com"}`); !ok {
 		t.Fatalf("cross-origin denied: %s", reason)
 	}
 	if got := prompts.Load(); got != 2 {
 		t.Errorf("%d prompts after cross-origin step, want 2", got)
 	}
 	// Other chat still prompts on a granted origin.
-	other := WithApprovalContext(context.Background(), 99, 99)
+	other := taskCtx861(99, 99, 1001)
 	if ok, _, _ := g.Check(other, "browser", steps[1]); !ok {
 		t.Fatal("other-chat step denied")
 	}
@@ -64,7 +64,7 @@ func TestBrowserGrant647DefaultModeAndChatlessNeverGrant(t *testing.T) {
 	click := `{"action":"click","text":"Continue","expect_origin":"https://accounts.example.com"}`
 	g, prompts := grant647Gate(t, accessmode.Default, true)
 	for i := 0; i < 2; i++ {
-		if ok, reason, _ := g.Check(ctxWithChat(t), "browser", click); !ok {
+		if ok, reason, _ := g.Check(taskCtx861(42, 42, 1001), "browser", click); !ok {
 			t.Fatalf("default-mode click denied: %s", reason)
 		}
 	}
@@ -85,10 +85,10 @@ func TestBrowserGrant647DefaultModeAndChatlessNeverGrant(t *testing.T) {
 func TestBrowserGrant647DeclineAndUnattendedAndCardNotice(t *testing.T) {
 	click := `{"action":"click","text":"Continue","expect_origin":"https://accounts.example.com"}`
 	g, prompts := grant647Gate(t, accessmode.Full, false)
-	if ok, _, _ := g.Check(ctxWithChat(t), "browser", click); ok {
+	if ok, _, _ := g.Check(taskCtx861(42, 42, 1001), "browser", click); ok {
 		t.Fatal("declined click approved")
 	}
-	if ok, _, _ := g.Check(ctxWithChat(t), "browser", click); ok {
+	if ok, _, _ := g.Check(taskCtx861(42, 42, 1001), "browser", click); ok {
 		t.Fatal("click after decline approved without grant")
 	}
 	if got := prompts.Load(); got != 2 {
@@ -96,10 +96,10 @@ func TestBrowserGrant647DeclineAndUnattendedAndCardNotice(t *testing.T) {
 	}
 	// Unattended never rides a grant.
 	g2, _ := grant647Gate(t, accessmode.Full, true)
-	if ok, _, _ := g2.Check(ctxWithChat(t), "browser", click); !ok {
+	if ok, _, _ := g2.Check(taskCtx861(42, 42, 1001), "browser", click); !ok {
 		t.Fatal("seed click denied")
 	}
-	if ok, _, _ := g2.Check(unattendedCtx(t), "browser", click); ok {
+	if ok, _, _ := g2.Check(WithUnattendedContext(taskCtx861(42, 42, 1001)), "browser", click); ok {
 		t.Error("unattended click rode the grant")
 	}
 	// Card announces the grant on mutating calls only.
