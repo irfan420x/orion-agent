@@ -110,6 +110,14 @@ func (s *toolTurnState) weatherDayIndex681() int {
 // a known place, or "" when the place has no coordinates
 // (search lane). forecast_days covers exactly the asked day.
 func (s *toolTurnState) weatherAPIURL681() string {
+	// r864 wxwknd864: no single daily index is "the weekend";
+	// dayIndex fell through to 0, quoting today's numbers
+	// under the সপ্তাহান্তে label. Weekend asks take the one
+	// lean web_search instead (query carries "weekend",
+	// evidence day-class weekend enforced by weather691/699).
+	if s.wx663.dayQuery == "weekend" {
+		return ""
+	}
 	c, ok := weatherCoords681[s.wx663.location]
 	if !ok {
 		return ""
