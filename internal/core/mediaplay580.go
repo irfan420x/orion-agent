@@ -105,6 +105,14 @@ func mediaPlayIntent580(input string) bool {
 	if containsAny379(s, "lyrics", "লিরিক") || mediaDisarm672(s, true) {
 		return false
 	}
+	// r887 mediaspeed887: a playback-speed follow-up with a
+	// play verb ("video ta 1.5x speed e chalao") is a control
+	// turn on the playing media, not a new play — disarm so
+	// the deterministic chain never restart-searches the
+	// speed words and the control steer owns the turn.
+	if mediaSpeedArm887(s) {
+		return false
+	}
 	// r874 medialisten874: the natural listen ask ("gan shunte
 	// chai", "গান শুনতে চাই", "gan shunbo") carried no play verb
 	// and never armed. Negation ("shunte chai na" / "শুনতে চাই

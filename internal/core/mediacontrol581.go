@@ -63,7 +63,64 @@ var (
 	// open/click/type verb. Negation mirrors seek880.
 	mediaFullVerb883 = regexp.MustCompile(`\b(?:fullscreen|full[\s-]+screen)\b`)
 	mediaFullNeg883  = regexp.MustCompile(`\b(?:don't|do not|dont|never)\s+(?:\w+\s+){0,12}?(?:fullscreen|full[\s-]+screen)\b|\b(?:fullscreen|full[\s-]+screen)\s+(?:koro|koris|korish|korio)\s+na\b`)
+	// r884 mediasub884: subtitle/caption toggle follow-ups
+	// ("video te subtitle on koro", "turn on subtitles for
+	// the video") armed nothing at main cbf6b323 — no
+	// subtitle/caption class existed in any pre-reveal
+	// intent. Bare "cc" excluded (email ambiguity).
+	// Negation mirrors seek880.
+	mediaSubVerb884 = regexp.MustCompile(`\b(?:subtitles?|captions?)\b`)
+	mediaSubNeg884  = regexp.MustCompile(`\b(?:don't|do not|dont|never)\s+(?:\w+\s+){0,12}?(?:subtitles?|captions?)\b|\b(?:subtitles?|captions?)(?:\s+\w+){0,3}?\s+(?:koro|koris|korish|korio)\s+na\b`)
+	// r885 mediapip885: picture-in-picture / miniplayer
+	// follow-ups ("youtube video ta miniplayer e nao",
+	// "ভিডিওটা মিনিপ্লেয়ারে নাও") armed nothing at main
+	// 91dae80b — no pip/miniplayer class existed in any
+	// pre-reveal intent. Negation mirrors seek880; BN
+	// নাও না / করো না shapes are in the containsAny list.
+	mediaPipVerb885 = regexp.MustCompile(`\b(?:mini[\s-]?player|picture[\s-]+in[\s-]+picture|pip)\b`)
+	mediaPipNeg885  = regexp.MustCompile(`\b(?:don't|do not|dont|never)\s+(?:\w+\s+){0,12}?(?:mini[\s-]?player|picture[\s-]+in[\s-]+picture|pip)\b|\b(?:mini[\s-]?player|picture[\s-]+in[\s-]+picture|pip)\s+(?:e\s+)?(?:nao|dao|koro|koris|korish|korio)\s+na\b`)
+	// r886 mediaqual886: video-quality follow-ups ("youtube
+	// video ta 720p te koro", "set the video quality to
+	// 1080p", "ভিডিওটা ৭২০পি তে করো") armed nothing at main
+	// 91dae80b — no quality/resolution class existed in any
+	// pre-reveal intent. Media noun still required, so bare
+	// "720p te koro" / photo/camera quality keep today's
+	// path. Negation mirrors seek880.
+	mediaQualVerb886 = regexp.MustCompile(`\b(?:quality|\d{3,4}p|4k|full[\s-]?hd|hd)\b`)
+	mediaQualNeg886  = regexp.MustCompile(`\b(?:don't|do not|dont|never)\s+(?:\w+\s+){0,12}?(?:quality|\d{3,4}p|4k|hd)\b|\b(?:quality|\d{3,4}p|4k|hd)(?:\s+\w+){0,3}?\s+(?:koro|koris|korish|korio)\s+na\b|(?:১৪৪|২৪০|৩৬০|৪৮০|৭২০|১০৮০)পি(?:\s+\S+){0,2}?\s+করো না`)
+	// r887 mediaspeed887: playback-speed follow-ups ("gan ta
+	// slow koro", "set the video speed to 1.5x", "ভিডিওটা
+	// ২x স্পিডে চালাও") armed nothing at main 91dae80b — no
+	// speed/rate/slow class existed in any pre-reveal intent,
+	// and the chalao shapes armed mediaPlayIntent580 + the
+	// deterministic chain instead (restart search). Bare
+	// "slow" is excluded (adjective: "ekta slow gan chalao"
+	// stays a play ask); slow needs down/kor* next to it.
+	// Media noun still required, so internet/download speed
+	// keep today's path. Negation mirrors seek880.
+	mediaSpeedVerb887 = regexp.MustCompile(`\b(?:speed|playback\s+rate|slow\s+down|slower|faster|slow\s+(?:koro|kor|kore|korte))\b`)
+	mediaSpeedNeg887  = regexp.MustCompile(`\b(?:don't|do not|dont|never)\s+(?:\w+\s+){0,12}?(?:speed|slow|faster|slower)\b|\b(?:speed|slow|faster|slower)(?:\s+\w+){0,3}?\s+(?:koro|koris|korish|korio|chalio)\s+na\b`)
 )
+
+// mediaSpeedArm887 reports whether lowercased s is a
+// playback-speed follow-up on named media. It also disarms
+// mediaPlayIntent580 (mediaplay580.go) so the chalao shapes
+// ride the control steer, not the play chain. Negated speed
+// asks return false, leaving a following play ask armed.
+func mediaSpeedArm887(s string) bool {
+	verb := mediaSpeedVerb887.MatchString(s) ||
+		containsAny379(s, "স্পিড", "স্লো কর", "ধীরে কর")
+	if !verb {
+		return false
+	}
+	if mediaSpeedNeg887.MatchString(strings.ReplaceAll(s, "’", "'")) ||
+		containsAny379(s, "স্পিডে চালিও না", "স্পিড করো না",
+			"স্লো করো না", "স্পিড বাড়িও না", "ধীরে করো না") {
+		return false
+	}
+	return mediaControlNoun581.MatchString(s) ||
+		containsAny379(s, "গান", "মিউজিক", "ভিডিও", "ভলিউম", "ইউটিউব", "স্পটিফাই", "প্লেলিস্ট")
+}
 
 // mediaControlIntent581 reports whether input asks to control
 // playing media (pause/stop/volume/next), as opposed to
@@ -78,16 +135,31 @@ func mediaControlIntent581(input string) bool {
 	if mediaSeekNeg880.MatchString(strings.ReplaceAll(s, "’", "'")) ||
 		mediaRepeatNeg882.MatchString(strings.ReplaceAll(s, "’", "'")) ||
 		mediaFullNeg883.MatchString(strings.ReplaceAll(s, "’", "'")) ||
+		mediaSubNeg884.MatchString(strings.ReplaceAll(s, "’", "'")) ||
+		mediaPipNeg885.MatchString(strings.ReplaceAll(s, "’", "'")) ||
+		mediaQualNeg886.MatchString(strings.ReplaceAll(s, "’", "'")) ||
+		mediaSpeedNeg887.MatchString(strings.ReplaceAll(s, "’", "'")) ||
 		containsAny379(s, "এগিও না", "পিছিও না", "স্কিপ করো না",
 			"রিপিট করো না", "শাফল করো না", "লুপ করো না",
-			"ফুলস্ক্রিন করো না", "ফুল স্ক্রিন করো না") {
+			"ফুলস্ক্রিন করো না", "ফুল স্ক্রিন করো না",
+			"সাবটাইটেল অন করো না", "সাবটাইটেল চালু করো না",
+			"সাবটাইটেল অফ করো না", "মিনিপ্লেয়ারে নাও না", "মিনিপ্লেয়ার করো না",
+			"পিকচার ইন পিকচার করো না", "কোয়ালিটি করো না", "কোয়ালিটি বদলিও না",
+			"স্পিডে চালিও না", "স্পিড করো না", "স্লো করো না",
+			"স্পিড বাড়িও না", "ধীরে করো না") {
 		return false
 	}
 	verb := mediaControlVerb581.MatchString(s) || mediaSeekVerb880.MatchString(s) ||
 		mediaRepeatVerb882.MatchString(s) || mediaFullVerb883.MatchString(s) ||
+		mediaSubVerb884.MatchString(s) || mediaPipVerb885.MatchString(s) ||
+		mediaQualVerb886.MatchString(s) || mediaSpeedArm887(s) ||
 		containsAny379(s, "থামাও", "বন্ধ কর", "পরের", "ভলিউম বাড়া", "ভলিউম কমা", "শব্দ বাড়া", "শব্দ কমা",
 			"এগাও", "পিছাও", "স্কিপ কর", "রিপিট কর", "লুপ কর", "শাফল কর",
-			"ফুলস্ক্রিন", "ফুল স্ক্রিন")
+			"ফুলস্ক্রিন", "ফুল স্ক্রিন",
+			"সাবটাইটেল অন", "সাবটাইটেল চালু", "সাবটাইটেল অফ",
+			"ক্যাপশন অন", "ক্যাপশন চালু", "ক্যাপশন অফ",
+			"মিনিপ্লেয়ার", "পিকচার ইন পিকচার",
+			"কোয়ালিটি", "১৪৪পি", "২৪০পি", "৩৬০পি", "৪৮০পি", "৭২০পি", "১০৮০পি")
 	if !verb {
 		return false
 	}
@@ -98,7 +170,7 @@ func mediaControlIntent581(input string) bool {
 // mediaControlFirstActionSteer581 rides after the history on a
 // media-control turn only. It names the exact first move (act
 // on the already-playing page/window) and the detours to skip.
-const mediaControlFirstActionSteer581 = "Media control task: the browser, launch, ground and input tools are already available — do not tool_search for them, do not invoke a skill for this, and do not probe with shell_exec first. Make your first tool call the control action itself on the already-playing page or window (browser snapshot/click the pause, next, volume, seek/skip, repeat/loop/shuffle or fullscreen control, or ground then input snapshot click/key on what ground showed) — do not restart the song or open a new search unless asked. Verify the new playback state (paused/stopped/volume/next track/seek position/repeat-loop-shuffle on/fullscreen) before answering."
+const mediaControlFirstActionSteer581 = "Media control task: the browser, launch, ground and input tools are already available — do not tool_search for them, do not invoke a skill for this, and do not probe with shell_exec first. Make your first tool call the control action itself on the already-playing page or window (browser snapshot/click the pause, next, volume, seek/skip, repeat/loop/shuffle, fullscreen, subtitle/caption, miniplayer/picture-in-picture, quality/resolution or playback-speed control, or ground then input snapshot click/key on what ground showed) — do not restart the song or open a new search unless asked. Verify the new playback state (paused/stopped/volume/next track/seek position/repeat-loop-shuffle/fullscreen/subtitle-caption/miniplayer-pip/quality-resolution/playback speed) before answering."
 
 // preRevealMediaControl581 reveals browser+input+ground+launch
 // for this session when the turn is a media-control task and
