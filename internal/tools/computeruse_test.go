@@ -172,8 +172,9 @@ func TestGroundVisionGateRefused(t *testing.T) {
 	}
 }
 
-// TestScreenshotVisionGateRefused: aux-vision supersedes
-// F-M2R-3 — capture first, deny only when no vision route exists.
+// TestScreenshotVisionGateRefused: D11 pre-denial
+// (shotlock850) — blind model + no aux + no send_to_user
+// denies before capture, zero captures.
 func TestScreenshotVisionGateRefused(t *testing.T) {
 	env := newFakeScreenshotEnv(t)
 	ctx := WithVisionInfo(context.Background(), "openai", "gpt-3.5-turbo")
@@ -185,8 +186,8 @@ func TestScreenshotVisionGateRefused(t *testing.T) {
 	if !errors.As(err, &terr) || terr.Kind != "denied" {
 		t.Errorf("error = %v, want denied ToolError", err)
 	}
-	if env.captures != 1 {
-		t.Errorf("captures = %d, want 1 (capture first; deny only no vision route)", env.captures)
+	if env.captures != 0 {
+		t.Errorf("captures = %d, want 0 (D11 pre-denial)", env.captures)
 	}
 	env.advance()
 	visionCtx := WithVisionInfo(context.Background(), "openai", "gpt-4o")

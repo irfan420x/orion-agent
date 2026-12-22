@@ -177,6 +177,30 @@ type sensitiveUnionSources struct {
 //     the content component.
 //   - Lock: locked is reported for the caller's failed-kind
 //     refusal/discard; lock-unknown caps the tuple at partial.
+//
+// withPriorLockEvidence merges an earlier lock probe (the
+// caller's pre-union locked check) into the pre union's lock
+// leg, retaining the strongest evidence: a prior known-unlocked
+// result ranks the pre tuple known even when the union's own
+// probe can no longer answer, so a known->unknown transition
+// across capture is a downgrade discard instead of comparing
+// unknown==unknown and leaking a possibly-locked screen
+// (shotlock850). A locked result from either probe wins.
+// Callers apply this to the PRE union only — wrapping the post
+// leg would mask exactly the downgrade it must detect.
+func withPriorLockEvidence(probe func(ctx context.Context) (bool, bool), priorLocked, priorChecked bool) func(ctx context.Context) (bool, bool) {
+	return func(ctx context.Context) (bool, bool) {
+		locked, checked := probe(ctx)
+		if locked || priorLocked {
+			return true, checked || priorChecked
+		}
+		if checked || priorChecked {
+			return false, true
+		}
+		return false, false
+	}
+}
+
 func runSensitiveUnion(ctx context.Context, src sensitiveUnionSources) sensitiveUnionResult {
 	var res sensitiveUnionResult
 

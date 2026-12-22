@@ -178,6 +178,23 @@ func TestGroundPostLockDiscards(t *testing.T) {
 	scap4Discard(t, env, res, err, "execution", "")
 }
 
+func TestGroundLockKnownOnlyFirstProbeDiscards(t *testing.T) {
+	// shotlock850: known-unlocked only on ground's early probe,
+	// unknown on pre+post union probes. Retaining the first
+	// probe makes pre known, so post unknown is a downgrade
+	// discard — pre-fix this compared unknown==unknown and the
+	// (possibly locked) capture proceeded.
+	resetGroundSnapshots()
+	env := newFakeGroundEnv(t)
+	calls := 0
+	env.tool.shot.screenLocked = func(ctx context.Context) (bool, bool) {
+		calls++
+		return false, calls == 1
+	}
+	res, err := env.tool.ExecuteResult(context.Background(), json.RawMessage(`{}`))
+	scap4Discard(t, env, res, err, "denied", "")
+}
+
 func TestGroundPostNonPlasmaDowngradeDiscards(t *testing.T) {
 	// NonPlasma: pre advisory xdotool list, post list fails and
 	// only the active title answers: advisory -> active-only is
@@ -587,22 +604,41 @@ func TestGroundSalvageDeletesInnerFile(t *testing.T) {
 }
 
 func TestScreenshotNoVisionDenialDeletesFinal(t *testing.T) {
-	// D9 screenshot leg: residual post-write no-vision denial
-	// deletes its own final file before returning.
+	// D9 screenshot leg (shotlock850): the residual POST-WRITE
+	// no-vision denial — blind main, no aux, send_to_user but
+	// staging fails (symlink into ~/.orion) so no media_tag —
+	// deletes its own final file before returning. The plain
+	// no-send_to_user case now pre-denies with zero captures
+	// (D11, aux_vision_test.go) and writes nothing.
 	env := newFakeScreenshotEnv(t)
+	orionDir := filepath.Join(env.home, ".orion")
+	if err := os.MkdirAll(orionDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	pics := filepath.Join(env.home, "Pictures")
+	if err := os.MkdirAll(pics, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(orionDir, filepath.Join(pics, "orion-screenshots")); err != nil {
+		t.Fatal(err)
+	}
 	ctx := WithVisionInfo(context.Background(), "or-free", "or-free")
-	_, err := env.tool.ExecuteResult(ctx, json.RawMessage(`{}`))
+	res, err := env.tool.ExecuteResult(ctx, json.RawMessage(`{"send_to_user":true}`))
 	if err == nil {
 		t.Fatal("no-vision screenshot = nil, want denial")
+	}
+	if env.captures != 1 {
+		t.Errorf("captures = %d, want 1 (post-write leg)", env.captures)
+	}
+	if len(res.Images) != 0 {
+		t.Errorf("denial returned %d image(s), want 0", len(res.Images))
 	}
 	entries, rerr := os.ReadDir(filepath.Join(env.home, ".orion", "screenshots"))
 	if rerr != nil {
 		t.Fatal(rerr)
 	}
 	for _, e := range entries {
-		if strings.HasPrefix(e.Name(), "screenshot-") {
-			t.Errorf("no-vision denial left final file %s", e.Name())
-		}
+		t.Errorf("no-vision denial left file %s", e.Name())
 	}
 }
 

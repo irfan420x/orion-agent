@@ -174,20 +174,26 @@ func TestScreenshotPlasmaKWinPostFailureDiscards(t *testing.T) {
 
 // S3 negative (X11): screen locking mid-capture discards with
 // the failed kind matching the pre-capture lock refusal.
+// Probes: 1 pre-lock check, 2 pre union, 3 post union — locked
+// only from the post probe (shotlock850 fixture correction;
+// calls>1 locked at the pre union and never captured).
 func TestScreenshotLockMidCaptureDiscards(t *testing.T) {
 	env := newFakeScreenshotEnv(t) // X11
 	calls := 0
 	env.tool.screenLocked = func(ctx context.Context) (bool, bool) {
 		calls++
-		return calls > 1, true
+		return calls >= 3, true
 	}
-	_, err := env.tool.ExecuteResult(context.Background(), json.RawMessage(`{}`))
+	res, err := env.tool.ExecuteResult(context.Background(), json.RawMessage(`{}`))
 	if err == nil {
 		t.Fatal("lock mid-capture = nil, want discard")
 	}
 	var terr *ToolError
 	if !errors.As(err, &terr) || terr.Kind != "execution" {
 		t.Errorf("error = %v, want execution (failed) ToolError", err)
+	}
+	if env.captures != 1 || len(res.Images) != 0 {
+		t.Errorf("captures=%d images=%d, want 1/0", env.captures, len(res.Images))
 	}
 	assertNoCaptureFiles(t, env)
 }
@@ -206,6 +212,62 @@ func TestScreenshotLockUnknownPostDowngradeDiscards(t *testing.T) {
 		t.Fatal("lock-unknown post after known pre = nil, want discard denial")
 	}
 	assertNoCaptureFiles(t, env)
+}
+
+// shotlock850 negative (X11->Wayland): session flips during
+// capture; pre/post verdicts described the old session, so the
+// capture discards with no image or file escaping.
+func TestScreenshotSessionChangeMidCaptureDiscards(t *testing.T) {
+	env := newFakeScreenshotEnv(t) // X11
+	flipped := false
+	env.tool.getenv = func(key string) string {
+		switch key {
+		case "DISPLAY":
+			return ":1"
+		case "WAYLAND_DISPLAY":
+			if flipped {
+				return "wayland-1"
+			}
+		}
+		return ""
+	}
+	origExec := env.tool.execCmd
+	env.tool.execCmd = func(ctx context.Context, name string, args ...string) (string, error) {
+		out, err := origExec(ctx, name, args...)
+		if name == "spectacle" && len(args) > 1 {
+			flipped = true // session changes as capture returns
+		}
+		return out, err
+	}
+	res, err := env.tool.ExecuteResult(context.Background(), json.RawMessage(`{"send_to_user":true}`))
+	if err == nil {
+		t.Fatal("session change mid-capture = nil, want discard denial")
+	}
+	var terr *ToolError
+	if !errors.As(err, &terr) || terr.Kind != "denied" {
+		t.Errorf("error = %v, want denied ToolError", err)
+	}
+	if len(res.Images) != 0 {
+		t.Errorf("discard returned %d image(s), want 0", len(res.Images))
+	}
+	if env.captures != 1 {
+		t.Errorf("captures = %d, want 1", env.captures)
+	}
+	assertNoCaptureFiles(t, env)
+}
+
+// shotlock850 innocent pin (X11): lock unknown on every probe
+// is the D8 partial proceed (label partial, never ok) — only a
+// KNOWN pre state downgrading to unknown discards.
+func TestScreenshotLockUnknownThroughoutPartial(t *testing.T) {
+	env := newFakeScreenshotEnv(t) // X11
+	env.tool.screenLocked = func(ctx context.Context) (bool, bool) {
+		return false, false
+	}
+	s := parseSummary(t, env.call(t, `{}`))
+	if s.SensitiveCheck != "partial" {
+		t.Errorf("sensitive_check = %q, want partial (lock unknown)", s.SensitiveCheck)
+	}
 }
 
 // S3 negative (X11): parent cancel at the post union surfaces

@@ -49,16 +49,24 @@ func TestScreenshotAuxVisionDescribesForTextModel(t *testing.T) {
 	}
 }
 
-func TestScreenshotNoVisionRouteDeniesAfterCapture(t *testing.T) {
+func TestScreenshotNoVisionRouteDeniesBeforeCapture(t *testing.T) {
+	// D11 pre-denial (shotlock850): blind main + no aux + not
+	// send_to_user denies BEFORE capture — zero captures, no
+	// image, no file. (Was DeniesAfterCapture/captures=1,
+	// stale against the D11 pre-check.)
 	env := newFakeScreenshotEnv(t)
 	ctx := WithVisionInfo(context.Background(), "or-free", "or-free")
-	_, err := env.tool.ExecuteResult(ctx, json.RawMessage(`{}`))
+	res, err := env.tool.ExecuteResult(ctx, json.RawMessage(`{}`))
 	if err == nil || !strings.Contains(err.Error(), "aux_vision") {
 		t.Fatalf("err = %v, want denial naming aux_vision config", err)
 	}
-	if env.captures != 1 {
-		t.Errorf("captures=%d, want 1 (capture first; deny only when no vision route)", env.captures)
+	if env.captures != 0 {
+		t.Errorf("captures=%d, want 0 (pre-denial, nothing captured)", env.captures)
 	}
+	if len(res.Images) != 0 {
+		t.Errorf("denial returned %d image(s), want 0", len(res.Images))
+	}
+	assertNoCaptureFiles(t, env)
 }
 
 func TestScreenshotSensitiveRefusalBeforeAux(t *testing.T) {

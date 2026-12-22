@@ -777,6 +777,7 @@ func (t *screenshotTool) executeCaptureInner(ctx context.Context, args json.RawM
 	// never "ok" (D8 matrix).
 	var sensitiveCheck string
 	var preUnion *sensitiveUnionResult
+	preClass := screenshotSessionClass(session, sessionGetenv549(t.getenv))
 	if label, verified := SensitiveVerifiedFromContext(ctx); verified {
 		// Ground's own label, carried on the mark — never a
 		// hardcoded "ok" (M-J1 fix round 2, P2-3).
@@ -797,12 +798,19 @@ func (t *screenshotTool) executeCaptureInner(ctx context.Context, args json.RawM
 			return denied("%v", noVisionRouteError(ctx, "screenshot"))
 		}
 		// Lock check before the union (D11, matching ground): a
-		// locked screen pays no AT-SPI walk. The union's own lock
-		// leg still ranks the tuple pre and post.
-		if locked, _ := t.screenLocked(ctx); locked {
+		// locked screen pays no AT-SPI walk. Its known/checked
+		// flag is retained into the pre union's lock leg
+		// (shotlock850): discarding it lost the first probe's
+		// state, so known-unlocked -> unknown -> unknown
+		// compared equal post-capture and a screen that locked
+		// meanwhile could leak. Post leg stays unwrapped.
+		locked, lockChecked := t.screenLocked(ctx)
+		if locked {
 			return failed("the screen is locked (or the display is off): unlock it and ask again — I will not retry on my own")
 		}
-		pre := runSensitiveUnion(ctx, t.unionSources(session, a.Region))
+		preSrc := t.unionSources(session, a.Region)
+		preSrc.screenLocked = withPriorLockEvidence(t.screenLocked, locked, lockChecked)
+		pre := runSensitiveUnion(ctx, preSrc)
 		preUnion = &pre
 		if pre.cancelled {
 			return captureOutcome{}, &ToolError{Tool: t.Name(), Kind: "timeout",
@@ -891,6 +899,23 @@ func (t *screenshotTool) executeCaptureInner(ctx context.Context, args json.RawM
 			return discard("execution", "the screen is locked (or the display is off): unlock it and ask again — I will not retry on my own")
 		case preUnion.tuple.downgradedBy(post.tuple):
 			return discard("denied", "the visible windows could no longer be verified after capture: I will not keep this capture")
+		}
+	}
+
+	// Session change mid-capture (shotlock850): the pre/post
+	// unions verified the session resolved at Execute start; if
+	// the graphical session (kind or desktop class) changed
+	// during capture, those verdicts no longer describe the
+	// pixels — discard before crop/encode/write/stage/aux.
+	if preUnion != nil {
+		nowSession := t.sessionKind()
+		if nowSession != session ||
+			screenshotSessionClass(nowSession, sessionGetenv549(t.getenv)) != preClass {
+			msg := "the graphical session changed during capture: I will not keep this capture"
+			if rerr := t.removeFile(rawPath); rerr != nil && !errors.Is(rerr, os.ErrNotExist) {
+				msg += fmt.Sprintf(" (cleanup failed: could not delete the raw capture %s: %v)", rawPath, rerr)
+			}
+			return captureOutcome{}, &ToolError{Tool: t.Name(), Kind: "denied", Err: errors.New(msg)}
 		}
 	}
 

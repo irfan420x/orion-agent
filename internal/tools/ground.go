@@ -1583,6 +1583,21 @@ func (t *groundTool) Execute(ctx context.Context, args json.RawMessage) (string,
 	return res.Text, nil
 }
 
+// groundSessionClassNow classifies the current graphical
+// session from the process env (shotlock850: re-checked after
+// capture so a mid-grounding session change discards).
+func groundSessionClassNow() sessionClass {
+	switch {
+	case os.Getenv("WAYLAND_DISPLAY") == "" && os.Getenv("DISPLAY") != "":
+		return sessionX11
+	case os.Getenv("WAYLAND_DISPLAY") != "" &&
+		desktopKind(os.Getenv("XDG_CURRENT_DESKTOP")) == "non-plasma":
+		return sessionNonPlasma
+	default:
+		return sessionPlasma
+	}
+}
+
 // ExecuteResult grounds the screen and returns the JSON summary
 // plus the marker image.
 func (t *groundTool) ExecuteResult(ctx context.Context, args json.RawMessage) (ToolResult, error) {
@@ -1664,7 +1679,9 @@ func (t *groundTool) ExecuteResult(ctx context.Context, args json.RawMessage) (T
 	// check, so a locked screen still paid for a full window
 	// enumeration first. The union's own lock leg re-checks as
 	// part of the tuple (pre and post).
-	locked, _ := t.shot.screenLocked(ctx)
+	// shotlock850: retain this probe's known flag into the pre
+	// union (below), same leak shape as screenshot.
+	locked, lockChecked := t.shot.screenLocked(ctx)
 	if locked {
 		return failed("the screen is locked (or the display is off): unlock it and ask again — I will not retry on my own")
 	}
@@ -1681,13 +1698,7 @@ func (t *groundTool) ExecuteResult(ctx context.Context, args json.RawMessage) (T
 	x11Session := os.Getenv("WAYLAND_DISPLAY") == "" && os.Getenv("DISPLAY") != ""
 	nonPlasma := os.Getenv("WAYLAND_DISPLAY") != "" &&
 		desktopKind(os.Getenv("XDG_CURRENT_DESKTOP")) == "non-plasma"
-	class := sessionPlasma
-	switch {
-	case x11Session:
-		class = sessionX11
-	case nonPlasma:
-		class = sessionNonPlasma
-	}
+	class := groundSessionClassNow()
 	var walkTime time.Duration
 	walkEnd := time.Now()
 	walkRecorded := false
@@ -1761,7 +1772,10 @@ func (t *groundTool) ExecuteResult(ctx context.Context, args json.RawMessage) (T
 		// correction/minimized/geometry (pre-union behaviour).
 		kwinOptional: class == sessionX11 && kwinPrecheck(),
 	}
+	rawLockProbe := src.screenLocked
+	src.screenLocked = withPriorLockEvidence(rawLockProbe, locked, lockChecked)
 	pre := runSensitiveUnion(ctx, src)
+	src.screenLocked = rawLockProbe // post leg unwrapped (shotlock850)
 	preWalkDone = true
 	switch {
 	case pre.cancelled:
@@ -1905,6 +1919,10 @@ func (t *groundTool) ExecuteResult(ctx context.Context, args json.RawMessage) (T
 		return postDiscard("execution", "the screen is locked (or the display is off): unlock it and ask again — I will not retry on my own")
 	case pre.tuple.downgradedBy(post.tuple):
 		return postDiscard("denied", "the visible windows could no longer be verified after capture: I will not keep this capture")
+	case groundSessionClassNow() != class:
+		// shotlock850: session changed mid-grounding; pre/post
+		// verdicts no longer describe the pixels.
+		return postDiscard("denied", "the graphical session changed during capture: I will not keep this capture")
 	}
 	// Geometry re-check (F-M2R-11) on the post union's KWin
 	// list: a window that moved between walk and capture
