@@ -20,6 +20,12 @@ package core
 // window on Downloads; otherwise it says what ground showed.
 // Download-a-file, media, how-to and close asks keep today's
 // path. Non-downloads turns are byte-identical.
+//
+// r881 dlshow881: Banglish/Bengali show forms (dekhao /
+// dekhiye dao / দেখাও / দেখিয়ে দাও) join the verb set —
+// no show form armed: "show" also contains the "how"
+// how-to exclusion substring, so that exclusion is now
+// word-boundary (\bhow\b). Negated asks stay unarmed.
 
 import (
 	"regexp"
@@ -28,7 +34,8 @@ import (
 
 var (
 	dlOpenNoun865 = regexp.MustCompile(`\bdownloads?\b`)
-	dlOpenVerb865 = regexp.MustCompile(`\b(?:kholo|khulo|khule|open|launch|show)\b`)
+	dlOpenHow865  = regexp.MustCompile(`\bhow\b`)
+	dlOpenVerb865 = regexp.MustCompile(`\b(?:kholo|khulo|khule|dekhao|dekhiye|dekha|open|launch|show)\b`)
 )
 
 // dlOpenIntent865 reports whether input asks to open the
@@ -38,15 +45,17 @@ var (
 // the steer; a false negative keeps today's tool_search path.
 func dlOpenIntent865(input string) bool {
 	s := strings.ToLower(input)
-	if containsAny379(s, "how", "kivabe", "ki bhabe", "কীভাবে",
+	if dlOpenHow865.MatchString(s) || containsAny379(s, "kivabe", "ki bhabe", "কীভাবে",
 		"bondho", "close", "gan", "song", "music", "video",
 		"youtube", "গান", "ভিডিও", "বন্ধ কর",
 		"download koro", "download kore", "download this",
+		"dekhao na", "kholo na", "don't open", "do not open",
+		"don't show", "do not show", "দেখাও না", "খোলো না",
 		"download it", "http://", "https://") {
 		return false
 	}
 	verb := dlOpenVerb865.MatchString(s) ||
-		containsAny379(s, "খোলো", "খুলো", "খুলে")
+		containsAny379(s, "খোলো", "খুলো", "খুলে", "দেখাও", "দেখিয়ে")
 	if !verb {
 		return false
 	}
