@@ -48,9 +48,12 @@ type TurnFunc func(ctx context.Context, chatID int64, text string, images []mode
 // every reply. An estimated count is marked "(est.)" and
 // subagent tokens are broken out ("incl. 300 subagent"): both
 // are part of the token number itself, so the footer total stays
-// honest about what it includes. A cache split renders only
-// when the provider reported one with a non-zero hit — never
-// "0 cached" for an unreported or zero split. Returns "" when
+// honest about what it includes. A cache split renders
+// whenever the provider reported one — including a measured
+// zero hit ("0 cached", footer1179: owner footer = tokens +
+// cache hit; hiding reported-zero left the r1178 live footer
+// tokens-only). An UNREPORTED split stays tokens-only: unknown
+// is not zero, never fabricate "0 cached". Returns "" when
 // stats is nil.
 func FormatFooter(stats *core.TurnStats) string {
 	if stats == nil {
@@ -63,7 +66,7 @@ func FormatFooter(stats *core.TurnStats) string {
 	if stats.SubagentTokens > 0 {
 		tokens += fmt.Sprintf(" (incl. %s subagent)", formatThousands(stats.SubagentTokens))
 	}
-	if stats.CacheReported && stats.CacheHitTokens > 0 {
+	if stats.CacheReported {
 		tokens += fmt.Sprintf(" (prompt %s, %s cached)", formatThousands(stats.PromptTokens), formatThousands(stats.CacheHitTokens))
 	}
 	// hcnauto515/523: a custom aggregator turn names the routed

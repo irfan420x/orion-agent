@@ -26,6 +26,14 @@ func TestRenderCLITurnFooterUnchangedFormat(t *testing.T) {
 	if !strings.HasSuffix(got, "— 10,534 tokens (prompt 10,530, 10,527 cached)") {
 		t.Fatalf("renderCLITurn cache footer = %q, want unchanged tokens+cache format", got)
 	}
+	// footer1179: a provider-REPORTED zero hit still shows the
+	// cache leg (exact r1178 live shape: cache_reported=1
+	// cached=0 rendered tokens only). Unreported stays above.
+	stats = &core.TurnStats{Tokens: 7084, PromptTokens: 6929, CacheHitTokens: 0, CacheReported: true}
+	got = renderCLITurn("done", stats, nil)
+	if !strings.HasSuffix(got, "— 7,084 tokens (prompt 6,929, 0 cached)") {
+		t.Fatalf("renderCLITurn reported-zero cache footer = %q, want tokens+cache format", got)
+	}
 	// Innocent: no stats, no footer invented.
 	if got := renderCLITurn("plain", nil, nil); got != "plain" {
 		t.Fatalf("renderCLITurn no-stats = %q, want plain reply", got)

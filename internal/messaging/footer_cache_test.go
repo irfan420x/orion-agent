@@ -40,9 +40,10 @@ func TestFormatFooterWithoutCacheReport(t *testing.T) {
 }
 
 // TestFormatFooterWithReportedZeroCacheHit: a provider that measured
-// 0 cache hits (first turn, nothing cached yet) also renders as
-// before — the footer only breaks out a hit when there is one to
-// show.
+// 0 cache hits (first turn, nothing cached yet) still breaks the
+// prompt out — footer = tokens + cache hit (owner order; r1178 live
+// CLI turn cache_reported=1 cached=0 rendered tokens only). Only an
+// UNREPORTED split (above) stays tokens-only: unknown is not zero.
 func TestFormatFooterWithReportedZeroCacheHit(t *testing.T) {
 	turn := &core.TurnStats{
 		Provider: "deepseek", Model: "deepseek-flash",
@@ -50,7 +51,7 @@ func TestFormatFooterWithReportedZeroCacheHit(t *testing.T) {
 		CacheHitTokens: 0, CacheReported: true,
 		Steps: 1, Duration: 2400 * time.Millisecond,
 	}
-	want := "— 10,534 tokens"
+	want := "— 10,534 tokens (prompt 10,530, 0 cached)"
 	if got := FormatFooter(turn); got != want {
 		t.Fatalf("FormatFooter = %q, want %q", got, want)
 	}
