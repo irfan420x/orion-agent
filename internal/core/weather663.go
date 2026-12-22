@@ -793,7 +793,20 @@ func weatherEvidenceLines663(result, location, askedDay string) []string {
 		// day — next-week/parshu evidence no longer quotes
 		// as today, tomorrow evidence no longer quotes under
 		// আগামী সপ্তাহে. Undated lines keep as before.
-		if days := weatherLineDays691(low); len(days) > 0 && !days[askedDay] {
+		// r873 wxmix873: a MIXED line naming the asked day
+		// AND another day drops too — kept whole, the rain
+		// summary took the first percent and stated the
+		// wrong day's number under the asked label (weekend
+		// asks always take this search lane, r864). Same
+		// precedent as the other-city drop below: honest
+		// no-info beats a wrong-day number.
+		mixedDay := false
+		for d := range weatherLineDays691(low) {
+			if d != askedDay {
+				mixedDay = true
+			}
+		}
+		if mixedDay {
 			continue
 		}
 		// Any other known city in the line drops it, even when
