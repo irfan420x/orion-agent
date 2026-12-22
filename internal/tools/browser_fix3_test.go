@@ -107,8 +107,16 @@ func TestBrowserGuardSecretEscapeFix3Scripts(t *testing.T) {
 		t.Error("click script does not re-validate guard+escape after scrollIntoView")
 	}
 	// Snapshot secret collection pierces open shadow/iframe,
-	// short secrets withhold, overflow hides selectors too.
-	for _, want := range []string{"shadowRoot", "contentDocument", "overflow = true", "selector: overflow ? \"\""} {
+	// short secrets withhold, overflow hides selectors too —
+	// except r381's whitelisted non-sensitive search/text field,
+	// which keeps only a structural value-free selector
+	// (safeSel381: no id segments, sensitive hints excluded by
+	// safeSearch381, gated on overflow; behaviour pinned by
+	// TestBrowserSnapRedact381*). Every other element's
+	// selector stays blank on overflow.
+	for _, want := range []string{"shadowRoot", "contentDocument", "overflow = true",
+		"const safe = overflow ? safeSearch381(el) : null;",
+		"selector: safe ? safeSel381(el).slice(0, 512) : (overflow ? \"\" : redact(sel(el)).slice(0, 512))"} {
 		if !strings.Contains(snap, want) {
 			t.Errorf("snapshot script missing %q", want)
 		}
