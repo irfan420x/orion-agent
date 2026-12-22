@@ -1057,6 +1057,16 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 	if appInputSteer588 && !dlOpenSteer865 && !mediaSteer580 && !mediaControlSteer581 && !winStateSteer587 && !browserSteer561 && !appLaunchSteer582 && !winCloseSteer585 {
 		messages = append(messages, model.Message{Role: "system", Content: appInputFirstActionSteer588})
 	}
+	// r894 bright894: display-brightness turns (brightness
+	// baraw / screen er alo komao) pre-reveal launch+ground+
+	// input + brightness first-action steer, so step 1 is
+	// ground, not tool_search/skill/shell-brightnessctl
+	// detours (see bright894.go). The steer rides only when
+	// no steer above already does; the bundle still reveals.
+	brightSteer894 := a.preRevealBrightness894(input)
+	if brightSteer894 && !dlOpenSteer865 && !mediaSteer580 && !mediaControlSteer581 && !winStateSteer587 && !browserSteer561 && !appLaunchSteer582 && !winCloseSteer585 && !appInputSteer588 {
+		messages = append(messages, model.Message{Role: "system", Content: brightnessFirstActionSteer894})
+	}
 	// r549 shot549: screenshot-intent turns pre-reveal screenshot
 	// + first-action steer and arm the decision-phase guard, so
 	// step 1 is the capture, not tool_search/shell detours
@@ -1071,7 +1081,7 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 	// pivot 4b193ee7; see computeruse561.go). The bundle reveals
 	// even on browser/screenshot turns (fallback path); the steer
 	// rides only when neither steer above already does.
-	if a.preRevealComputerUse561(input) && !dlOpenSteer865 && !browserSteer561 && !mediaSteer580 && !mediaControlSteer581 && !winStateSteer587 && !appLaunchSteer582 && !winCloseSteer585 && !appInputSteer588 && !turnState.shot549.armed {
+	if a.preRevealComputerUse561(input) && !dlOpenSteer865 && !browserSteer561 && !mediaSteer580 && !mediaControlSteer581 && !winStateSteer587 && !appLaunchSteer582 && !winCloseSteer585 && !appInputSteer588 && !brightSteer894 && !turnState.shot549.armed {
 		messages = append(messages, model.Message{Role: "system", Content: computerUseFirstActionSteer561})
 	}
 	userMsg := model.Message{Role: "user", Content: input, Images: images}

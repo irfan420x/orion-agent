@@ -35,8 +35,16 @@ import (
 // "stopwatch" or "soundtrack" never arm; Bengali forms match
 // as substrings.
 var (
-	mediaControlVerb581 = regexp.MustCompile(`\b(?:pause|stop|mute|unmute|resume|bondho|thamau|thamao|barhao|komao|next|porer|previous)\b`)
+	// r895 volspell895: baraw/komaw spellings (bright894
+	// residual) — "volume baraw" armed nothing at main
+	// e79afaaf, only barhao/komao matched. Negation for the
+	// volume-verb class: mediaNegControl672 never covered
+	// barhao/komao either, so the neg regex covers all
+	// four spellings. Bare "baraw na" is pleading, not
+	// negation (media672 chalao-na rule), so it still arms.
+	mediaControlVerb581 = regexp.MustCompile(`\b(?:pause|stop|mute|unmute|resume|bondho|thamau|thamao|barhao|baraw|komao|komaw|next|porer|previous)\b`)
 	mediaControlNoun581 = regexp.MustCompile(`\b(?:gan|song|songs|music|video|volume|sound|youtube|spotify|playlist)\b`)
+	mediaVolNeg895      = regexp.MustCompile(`\b(?:don't|do not|dont|never)\s+(?:\w+\s+){0,12}?(?:barhao|baraw|komao|komaw)\b|\b(?:barhao|baraw|komao|komaw)\s+(?:koro|koris|korish|korio)\s+na\b`)
 	// r880 mediaseek880: seek/skip follow-ups ("gan ta 30
 	// second agao", "gan ta skip koro", "rewind the song")
 	// armed nothing at main 66ffc788 — no seek/skip class
@@ -165,7 +173,8 @@ func mediaControlIntent581(input string) bool {
 	if containsAny379(s, "lyrics", "লিরিক") || mediaDisarm672(s, false) {
 		return false
 	}
-	if mediaSeekNeg880.MatchString(strings.ReplaceAll(s, "’", "'")) ||
+	if mediaVolNeg895.MatchString(strings.ReplaceAll(s, "’", "'")) ||
+		mediaSeekNeg880.MatchString(strings.ReplaceAll(s, "’", "'")) ||
 		mediaRepeatNeg882.MatchString(strings.ReplaceAll(s, "’", "'")) ||
 		mediaFullNeg883.MatchString(strings.ReplaceAll(s, "’", "'")) ||
 		mediaSubNeg884.MatchString(strings.ReplaceAll(s, "’", "'")) ||
