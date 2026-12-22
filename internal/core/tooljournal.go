@@ -79,7 +79,17 @@ type ToolJournal struct {
 // toolJournalRecord is one completed tool call, as stored (one
 // JSON line per record).
 type toolJournalRecord struct {
-	UpdateID   int64  `json:"update_id"`
+	UpdateID int64 `json:"update_id"`
+	// Task identity stamp (taskid859): the surface/chat/sender of
+	// the task that recorded this call. Replay is scoped to the
+	// same task (LookupTask) — a bare update id is not a task:
+	// another chat, or another surface whose ids share the
+	// numeric space, must never replay this record. Records
+	// written before the stamp existed have empty fields and
+	// still replay (24h retention bounds that compat window).
+	Surface    string `json:"surface,omitempty"`
+	ChatID     int64  `json:"chat_id,omitempty"`
+	SenderID   int64  `json:"sender_id,omitempty"`
 	Occurrence int    `json:"occurrence"`
 	ToolName   string `json:"tool"`
 	Arguments  string `json:"arguments"`
@@ -315,12 +325,28 @@ func (j *ToolJournal) prune(now time.Time) {
 // canonicalArgs must already be canonicalised with
 // CanonicalToolArguments.
 func (j *ToolJournal) Lookup(updateID int64, tool, canonicalArgs string, occurrence int) (string, bool, bool) {
+	return j.LookupTask(TaskIdentity{UpdateID: updateID}, tool, canonicalArgs, occurrence)
+}
+
+// LookupTask is Lookup scoped to a task identity (taskid859): a
+// record stamped with a different surface or chat is a different
+// task's record and never replays here, even when the update id,
+// tool, arguments and occurrence all match. An unstamped
+// (pre-taskid859) record still matches — compat inside the 24h
+// retention window. An identity without a surface is the legacy
+// unscoped lookup (Lookup).
+func (j *ToolJournal) LookupTask(id TaskIdentity, tool, canonicalArgs string, occurrence int) (string, bool, bool) {
 	j.mu.RLock()
 	defer j.mu.RUnlock()
-	for _, rec := range j.byUpdate[updateID] {
-		if rec.ToolName == tool && rec.Arguments == canonicalArgs && rec.Occurrence == occurrence {
-			return rec.Result, rec.Failed, true
+	for _, rec := range j.byUpdate[id.UpdateID] {
+		if rec.ToolName != tool || rec.Arguments != canonicalArgs || rec.Occurrence != occurrence {
+			continue
 		}
+		if id.Valid() && rec.Surface != "" &&
+			!id.SameTask(TaskIdentity{Surface: rec.Surface, ChatID: rec.ChatID, UpdateID: rec.UpdateID}) {
+			continue
+		}
+		return rec.Result, rec.Failed, true
 	}
 	return "", false, false
 }
@@ -330,6 +356,15 @@ func (j *ToolJournal) Lookup(updateID int64, tool, canonicalArgs string, occurre
 // pass the same canonical arguments and occurrence index it
 // looked up with, so a later Lookup finds exactly this record.
 func (j *ToolJournal) Record(updateID int64, tool, canonicalArgs, result string, occurrence int, failed bool) error {
+	return j.RecordTask(TaskIdentity{UpdateID: updateID}, tool, canonicalArgs, result, occurrence, failed)
+}
+
+// RecordTask is Record stamped with the recording task's identity
+// (taskid859), so a later LookupTask can refuse cross-task
+// replay. An invalid identity records unstamped, exactly as the
+// legacy Record always did.
+func (j *ToolJournal) RecordTask(id TaskIdentity, tool, canonicalArgs, result string, occurrence int, failed bool) error {
+	updateID := id.UpdateID
 	rec := toolJournalRecord{
 		UpdateID:   updateID,
 		Occurrence: occurrence,
@@ -338,6 +373,9 @@ func (j *ToolJournal) Record(updateID int64, tool, canonicalArgs, result string,
 		Result:     result,
 		Failed:     failed,
 		RecordedAt: time.Now(),
+	}
+	if id.Valid() {
+		rec.Surface, rec.ChatID, rec.SenderID = id.Surface, id.ChatID, id.SenderID
 	}
 	line, err := json.Marshal(rec)
 	if err != nil {

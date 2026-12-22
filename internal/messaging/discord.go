@@ -678,14 +678,17 @@ func (g *DiscordGateway) maybeHandle(ctx context.Context, handler TurnFunc, msg 
 		turnCtx := WithSurface(WithSenderID(ctx, senderID), SurfaceDiscord)
 		turnCtx, text = injectOrigin(turnCtx, g.origins, SurfaceDiscord, sessionID, senderID, 0, text) // ownerID 0: the control-UI grant never falls back to Discord
 		// The Discord message snowflake is the turn's update id
-		// for the durable tool journal (core.WithUpdateID), the
-		// same exactly-once discipline Telegram update ids get:
-		// a turn redelivered after a restart replays recorded
-		// tool results instead of re-executing them. Snowflakes
-		// (~1e18) cannot collide with Telegram update ids
-		// (small sequential counters).
+		// for the durable tool journal, the same exactly-once
+		// discipline Telegram update ids get: a turn redelivered
+		// after a restart replays recorded tool results instead
+		// of re-executing them. The full task identity
+		// (taskid859) scopes that replay to this surface and
+		// session — no reliance on snowflake magnitude to avoid
+		// colliding with Telegram counters.
 		if uid, err := strconv.ParseInt(msg.ID, 10, 64); err == nil && uid != 0 {
-			turnCtx = core.WithUpdateID(turnCtx, uid)
+			turnCtx = core.WithTaskIdentity(turnCtx, core.TaskIdentity{
+				Surface: SurfaceDiscord, ChatID: sessionID, SenderID: senderID, UpdateID: uid,
+			})
 		}
 		reply, stats, err := handler(turnCtx, sessionID, text, nil, func(core.ProgressEvent) {})
 		if err != nil {

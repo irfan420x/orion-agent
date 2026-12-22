@@ -281,7 +281,7 @@ func (a *App) newRoleExecutor() subagent.RoleExecutor {
 				captured = ev.Usage.TotalTokens
 			}
 		})
-		out, runErr := child.Run(core.WithUpdateID(ctx, 0), brief)
+		out, runErr := child.Run(core.ClearTaskIdentity(ctx), brief)
 		_ = child.Shutdown()
 		return out, subagent.Usage{Tokens: captured}, runErr
 	}

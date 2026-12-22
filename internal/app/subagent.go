@@ -423,7 +423,7 @@ func newSubagentExecutor(provider model.Provider, cfg *config.Config, typedSrc *
 		// child is dead with the old process, so a re-delivered
 		// parent turn that re-spawns cannot duplicate the
 		// child's work.
-		out, runErr := child.Run(core.WithUpdateID(ctx, 0), brief)
+		out, runErr := child.Run(core.ClearTaskIdentity(ctx), brief)
 		// Release the child's ephemeral store. Save/Close are
 		// no-ops for the ephemeral store; the error is ignored
 		// because there is nothing durable that could fail — the

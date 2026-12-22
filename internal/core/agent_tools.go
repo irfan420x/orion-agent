@@ -155,6 +155,10 @@ type preparedToolCall struct {
 	approvedCtx context.Context
 	journal     *ToolJournal
 	journalUID  int64
+	// journalTask is the task identity scoping this call's
+	// journal record/replay (taskid859); invalid = legacy
+	// unscoped (entrypoint minted no identity).
+	journalTask TaskIdentity
 	journalArg  string
 	journalOcc  int
 }
@@ -293,9 +297,18 @@ func (a *Agent) prepareToolCall(ctx context.Context, tc model.ToolCall) *prepare
 	if !journalExcludedTool(tc.Name) {
 		if j := a.toolJournal(); j != nil {
 			if uid := UpdateIDFromContext(ctx); uid != 0 {
+				// Scope replay to the task identity when the
+				// entrypoint minted one (taskid859): a bare
+				// update id shared with another chat/surface
+				// must not replay that task's results.
+				task, _ := TaskIdentityFromContext(ctx)
+				if !task.Valid() {
+					task = TaskIdentity{UpdateID: uid}
+				}
+				p.journalTask = task
 				p.journalArg = CanonicalToolArguments(string(args))
 				p.journalOcc = a.nextJournalOccurrence(tc.Name, p.journalArg)
-				if result, failed, ok := j.Lookup(uid, tc.Name, p.journalArg, p.journalOcc); ok {
+				if result, failed, ok := j.LookupTask(task, tc.Name, p.journalArg, p.journalOcc); ok {
 					a.logf("tool %q: replaying recorded result for update %d (occurrence %d); not re-executed", tc.Name, uid, p.journalOcc)
 					p.result = tools.ToolResult{Text: result}
 					p.failed = failed
@@ -488,7 +501,7 @@ func (a *Agent) executePreparedToolCall(ctx context.Context, p *preparedToolCall
 	// loud: the turn proceeds, and a re-delivered turn may re-run
 	// this one call (the pre-journal behaviour).
 	if p.journal != nil {
-		if err := p.journal.Record(p.journalUID, tc.Name, p.journalArg, result, p.journalOcc, p.failed); err != nil {
+		if err := p.journal.RecordTask(p.journalTask, tc.Name, p.journalArg, result, p.journalOcc, p.failed); err != nil {
 			a.logf("tool %q: journal record failed for update %d: %v (a re-delivered turn may re-run this call)", tc.Name, p.journalUID, err)
 		}
 	}

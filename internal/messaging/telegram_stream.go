@@ -966,14 +966,18 @@ func (g *TelegramGateway) PollStream(ctx context.Context, handler TurnFunc) erro
 		// note on non-command text so the model can spend it via
 		// origin:"shared". No share, no note — the model asks.
 		handlerCtx, text = injectOrigin(handlerCtx, g.OriginStore(), SurfaceTelegram, chatID, senderID, g.ownerID, text)
-		// The update id travels with the turn (F-A9-1): the
-		// agent loop reads it from the context and replays
-		// recorded tool results from the durable tool journal
-		// instead of re-executing them, so a turn killed
-		// mid-execution and re-delivered after a restart runs
-		// each tool exactly once. Callbacks carry no turn and
-		// get no update id.
-		handlerCtx = core.WithUpdateID(handlerCtx, upd.UpdateID)
+		// The task identity travels with the turn (F-A9-1,
+		// taskid859): the agent loop reads it from the context
+		// and replays recorded tool results from the durable
+		// tool journal instead of re-executing them, so a turn
+		// killed mid-execution and re-delivered after a restart
+		// runs each tool exactly once — scoped to THIS task
+		// (surface+chat+update), never a bare update id another
+		// task could share. Callbacks carry no turn and get no
+		// identity.
+		handlerCtx = core.WithTaskIdentity(handlerCtx, core.TaskIdentity{
+			Surface: SurfaceTelegram, ChatID: chatID, SenderID: senderID, UpdateID: upd.UpdateID,
+		})
 		// Subagent progress sink (card-UX fix): a spawn during
 		// this turn picks the sink up from ctx (tools/subagent.go)
 		// and the child forwards its tool activity here, folding
@@ -1258,7 +1262,14 @@ func (g *TelegramGateway) PollStream(ctx context.Context, handler TurnFunc) erro
 				break
 			}
 			for _, lf := range leftovers {
-				lfCtx, lfCancel := context.WithCancel(core.WithUpdateID(handlerCtx, lf.UpdateID))
+				// A leftover is a new task (taskid859): rebind
+				// the identity to its update id, sender unknown
+				// — never the main turn's journal namespace.
+				lfID, _ := core.TaskIdentityFromContext(handlerCtx)
+				if !lfID.Valid() {
+					lfID = core.TaskIdentity{Surface: SurfaceTelegram, ChatID: chatID}
+				}
+				lfCtx, lfCancel := context.WithCancel(core.WithTaskIdentity(handlerCtx, lfID.RebindUpdate(lf.UpdateID)))
 				// Leftover steers are text-only by construction
 				// (core.SteeredMessage carries Text + UpdateID,
 				// no images — photos never enter the steer path),
