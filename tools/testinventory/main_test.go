@@ -1858,3 +1858,67 @@ func TestCorruptTimeElapsedOutputTypeAreRefused(t *testing.T) {
 		t.Errorf("real-shape stream: passed=%d HasFailures=%v, want 1/false", inv.PassedTests(), inv.HasFailures())
 	}
 }
+
+// invprefix848 (invident833 residual): the identifier guard
+// required only Go-identifier shape, so top-level names no
+// producer runs — "Ghost", "Testghost" (first letter after
+// Test lowercase; go test build-fails it via the tests vet
+// analyzer), bare "Test", "Exampleghost", "BenchmarkAlpha"
+// on a pass terminal (benchmarks emit bench/output, never
+// pass), "TestMain" (never a counted terminal) — each
+// counted 1 top-level pass beside a package pass and
+// rendered SHA-bound green, exit 0 (probe-verified on main
+// f6af74b1). Runnable shapes (real go1.27.4 go test -json
+// probe): Test/Fuzz + suffix not starting lowercase
+// (Test_Alpha, Test9Alpha, FuzzAlpha/seed#0), Example /
+// Example_suffix, and Benchmark on fail/skip terminals only.
+func TestNonRunnableTopLevelNameIsNotEvidence(t *testing.T) {
+	hdr := Header{SHA: "f6af74b1bfba3bd74cf6db7565ffbcd8466c90b3", Compiler: "go1.27.4", Platform: "linux/amd64"}
+	pkgPass := "{\"Action\":\"pass\",\"Package\":\"example.com/a\",\"Elapsed\":0.02}\n"
+	for _, test := range []string{
+		"Ghost", "Testghost", "Test", "Fuzzghost", "Fuzz",
+		"Exampleghost", "BenchmarkAlpha", "Benchmarkghost",
+		"TestMain", "testAlpha", "_TestAlpha",
+	} {
+		ghost := "{\"Action\":\"pass\",\"Package\":\"example.com/a\",\"Test\":\"" + test + "\",\"Elapsed\":0.01}\n" + pkgPass
+		inv, err := Parse(strings.NewReader(ghost), hdr)
+		if err != nil {
+			t.Fatalf("test %q ghost stream: Parse: %v", test, err)
+		}
+		if inv.ExecutedTests() != 0 || !inv.HasFailures() {
+			t.Errorf("test %q ghost stream: executed=%d HasFailures=%v, want 0/true", test, inv.ExecutedTests(), inv.HasFailures())
+		}
+	}
+	good := "{\"Action\":\"pass\",\"Package\":\"example.com/a\",\"Test\":\"TestAlpha\",\"Elapsed\":0.01}\n" + pkgPass
+	for _, test := range []string{"Ghost", "Testghost", "Benchmarkghost"} {
+		bad := "{\"Action\":\"fail\",\"Package\":\"example.com/a\",\"Test\":\"" + test + "\",\"Elapsed\":0.01}\n"
+		if _, err := Parse(strings.NewReader(good+bad), hdr); err == nil {
+			t.Errorf("ghost fail %q beside real pass: Parse error = nil, want refusal", test)
+		}
+	}
+	// Real shapes preserved: every runnable prefix shape,
+	// benchmark fail/skip terminals, fuzz seed subtest.
+	real := "{\"Action\":\"pass\",\"Package\":\"example.com/a\",\"Test\":\"Test_Alpha\",\"Elapsed\":0.01}\n" +
+		"{\"Action\":\"pass\",\"Package\":\"example.com/a\",\"Test\":\"Test9Alpha\",\"Elapsed\":0.01}\n" +
+		"{\"Action\":\"pass\",\"Package\":\"example.com/a\",\"Test\":\"FuzzAlpha/seed#0\",\"Elapsed\":0.01}\n" +
+		"{\"Action\":\"pass\",\"Package\":\"example.com/a\",\"Test\":\"FuzzAlpha\",\"Elapsed\":0.01}\n" +
+		"{\"Action\":\"pass\",\"Package\":\"example.com/a\",\"Test\":\"Example\",\"Elapsed\":0.01}\n" +
+		"{\"Action\":\"pass\",\"Package\":\"example.com/a\",\"Test\":\"Example_suffix\",\"Elapsed\":0.01}\n" +
+		"{\"Action\":\"skip\",\"Package\":\"example.com/a\",\"Test\":\"BenchmarkSkip\",\"Elapsed\":0}\n" + pkgPass
+	inv, err := Parse(strings.NewReader(real), hdr)
+	if err != nil {
+		t.Fatalf("real shapes stream: Parse: %v", err)
+	}
+	if inv.PassedTests() != 6 || inv.TopSkip != 1 || inv.HasFailures() {
+		t.Errorf("real shapes stream: passed=%d topskip=%d HasFailures=%v, want 6/1/false", inv.PassedTests(), inv.TopSkip, inv.HasFailures())
+	}
+	benchFail := "{\"Action\":\"fail\",\"Package\":\"example.com/a\",\"Test\":\"BenchmarkFail\",\"Elapsed\":0.01}\n" +
+		"{\"Action\":\"fail\",\"Package\":\"example.com/a\",\"Elapsed\":0.02}\n"
+	inv, err = Parse(strings.NewReader(benchFail), hdr)
+	if err != nil {
+		t.Fatalf("benchmark fail stream: Parse: %v", err)
+	}
+	if inv.TopFail != 1 || !inv.HasFailures() {
+		t.Errorf("benchmark fail stream: topfail=%d HasFailures=%v, want 1/true", inv.TopFail, inv.HasFailures())
+	}
+}

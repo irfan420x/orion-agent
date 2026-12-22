@@ -130,7 +130,15 @@
 // dropped "Time":12345, "Elapsed":"soon" and
 // "OutputType":{"x":1} unchecked into a green inventory —
 // typed fields plus Elapsed >= 0 and the producer
-// OutputType vocabulary close it.
+// OutputType vocabulary close it. A top-level Test name
+// must also be a runnable shape (invprefix848, invident833
+// residual): identifier shape alone let "Ghost",
+// "Testghost" (lowercase after Test — go test build-fails
+// it), bare "Test", "Exampleghost", a "BenchmarkAlpha"
+// pass (benchmarks never emit pass terminals) and
+// "TestMain" count as real passes green; only
+// Test/Fuzz/Example shapes, plus Benchmark on fail/skip,
+// are terminals a producer emits.
 package main
 
 import (
@@ -147,6 +155,7 @@ import (
 	"syscall"
 	"time"
 	"unicode"
+	"unicode/utf8"
 )
 
 // Header binds an inventory to the exact tree and toolchain that
@@ -487,7 +496,7 @@ func Parse(r io.Reader, hdr Header) (Inventory, error) {
 		case "output":
 			inv.noteOutput(ev, outcomes, firstOutput, seedSeen)
 		case "pass", "fail", "skip":
-			if ev.Test != "" && ghostTestName(ev.Test) {
+			if ev.Test != "" && ghostTestName(ev.Test, ev.Action) {
 				// A ghost Test name is a ghost terminal
 				// (invspace760, widened by invtestws765):
 				// real top-level names are identifiers
@@ -706,19 +715,53 @@ func goIdentifier(s string) bool {
 	return s != ""
 }
 
+// runnableTopName reports whether a top-level segment is a
+// name a producer emits a pass/fail/skip terminal for
+// (invprefix848): Test/Fuzz plus a suffix not starting
+// lowercase (Test_Alpha/Test9Alpha are real, bare Test and
+// Testghost are not; TestMain is never a counted terminal),
+// Example bare or with a suffix not starting lowercase
+// (Example_suffix is real, Exampleghost is not), or
+// Benchmark plus such a suffix on fail/skip only — a
+// benchmark pass terminal is never emitted (bench/output
+// instead), while b.Skip/b.Fatal do emit skip/fail.
+func runnableTopName(top, action string) bool {
+	suffixOK := func(suffix string) bool {
+		if suffix == "" {
+			return false
+		}
+		r, _ := utf8.DecodeRuneInString(suffix)
+		return !unicode.IsLower(r)
+	}
+	for _, prefix := range []string{"Test", "Fuzz"} {
+		if suffix, ok := strings.CutPrefix(top, prefix); ok {
+			return suffixOK(suffix) && top != "TestMain"
+		}
+	}
+	if suffix, ok := strings.CutPrefix(top, "Example"); ok {
+		return suffix == "" || suffixOK(suffix)
+	}
+	if suffix, ok := strings.CutPrefix(top, "Benchmark"); ok {
+		return action != "pass" && suffixOK(suffix)
+	}
+	return false
+}
+
 // ghostTestName reports a Test name no real `go test -json`
 // stream emits (invtestws765, widened by invzwsp790,
-// invpunct802 and invident833): the top-level segment
-// (before the first "/") is not a Go identifier —
+// invpunct802, invident833 and invprefix848): the top-level
+// segment (before the first "/") is not a runnable
+// Test/Fuzz/Example/Benchmark shape for this action —
 // whitespace/invisible-format, empty, letter/digit-free,
-// punctuation-bearing ("Test-Ghost!") and digit-start
-// shapes all land here — or a subtest segment has no
-// visible rune. Spaces and punctuation inside a non-blank
-// subtest segment ("TestAlpha/sub name", "TestAlpha/---")
-// are ordinary evidence.
-func ghostTestName(name string) bool {
+// punctuation-bearing ("Test-Ghost!"), digit-start and
+// non-runnable-prefix ("Ghost", "Testghost") shapes all
+// land here — or a subtest segment has no visible rune.
+// Spaces and punctuation inside a non-blank subtest segment
+// ("TestAlpha/sub name", "TestAlpha/---") are ordinary
+// evidence.
+func ghostTestName(name, action string) bool {
 	segments := strings.Split(name, "/")
-	if !goIdentifier(segments[0]) {
+	if !goIdentifier(segments[0]) || !runnableTopName(segments[0], action) {
 		return true
 	}
 	for _, seg := range segments[1:] {
