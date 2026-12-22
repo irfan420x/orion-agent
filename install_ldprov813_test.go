@@ -985,3 +985,88 @@ func TestInstallGoosGoarchNeutralised(t *testing.T) {
 		})
 	}
 }
+
+// P0 (instgoroot846, makegoroot845 install.sh-mirror
+// residual): install.sh pinned GOFLAGS/GOENV
+// (instgoflags835), GOTOOLCHAIN/GOWORK
+// (insttoolchain839) and GOOS/GOARCH (insttarget841)
+// but never GOROOT, so the environment reached every
+// build_one go build. Probe on main f6af74b1 (stub-go
+// harness, real install.sh): GOROOT=/tmp/forged-goroot
+// reached all 3 builds unneutralised, install exit 0
+// green; real go1.27.4 resolves std/pkg/tool under the
+// env GOROOT (forged root: cannot find GOROOT
+// directory; a reshaped root = foreign std/toolchain)
+// while the ldflags version sanity still passes if the
+// binaries print the expected line. install.sh must
+// export GOROOT empty (empty + GOENV=off already
+// pinned = baked-in root) before any build, so every
+// go invocation sees exactly that. Residual: ci.yml
+// GOROOT mirror; forged go on PATH (operator seam);
+// GOROOT-reliant hosts fail closed red.
+func TestInstallGorootNeutralised(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("install.sh is POSIX-only")
+	}
+	root := installTestRepoRoot(t)
+	cases := []struct {
+		name string
+		env  []string
+	}{
+		{
+			name: "forged GOROOT neutralised",
+			env:  []string{"GOROOT=/tmp/forged-goroot"},
+		},
+		{
+			name: "genuine empty environment pinned",
+			env:  []string{"GOROOT="},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			stub := filepath.Join(dir, "bin")
+			if err := os.MkdirAll(stub, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			log := filepath.Join(dir, "go-env.log")
+			write := func(name, body string) {
+				if err := os.WriteFile(filepath.Join(stub, name), []byte(body), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			write("git", "#!/bin/sh\ncase \"$*\" in *rev-parse*) printf '%s\\n' 'abc1234';; *describe*) printf '%s\\n' 'v0.2.0-rc25';; esac\nexit 0\n")
+			write("date", "#!/bin/sh\nprintf '%s\\n' '2026-12-22T07:58:00Z'\n")
+			// Stub go: log the GOROOT it was invoked
+			// with, then behave like installStubGoScript.
+			body := installStubGoScript("")
+			body = strings.Replace(body, "#!/bin/sh\n",
+				"#!/bin/sh\necho \"GOROOT=[$GOROOT]\" >> \""+log+"\"\n", 1)
+			write("go", body)
+			cmd := exec.Command("bash", filepath.Join(root, "install.sh"), "--prefix", filepath.Join(dir, "prefix"))
+			cmd.Dir = root
+			cmd.Env = append(os.Environ(),
+				"HOME="+filepath.Join(dir, "home"),
+				"PATH="+stub+":/usr/bin:/bin",
+			)
+			cmd.Env = append(cmd.Env, tc.env...)
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("install.sh failed: %v\n%s", err, out)
+			}
+			got, err := os.ReadFile(log)
+			if err != nil {
+				t.Fatalf("read go env log: %v\n%s", err, out)
+			}
+			lines := strings.Split(strings.TrimSpace(string(got)), "\n")
+			if len(lines) != 3 {
+				t.Fatalf("go invoked %d times, want 3 builds\nlog: %s\n%s", len(lines), got, out)
+			}
+			for _, line := range lines {
+				if line != "GOROOT=[]" {
+					t.Errorf("go invoked with %q, want GOROOT=[] (P0 instgoroot846)", line)
+				}
+			}
+		})
+	}
+}
