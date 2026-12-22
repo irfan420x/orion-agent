@@ -42,6 +42,50 @@ func neutraliseTargets546(chosen string, unproven map[string]bool, publicOnlyPoi
 	return []string{chosen}
 }
 
+// neutraliseTargets851 is the exact teardown blank set
+// (r851, re-audit P0 browser session): union of unproven
+// non-public contexts and — only when removeIntercept failed,
+// so the leaked intercept still holds their blocked requests —
+// every blocked context. Previously close() never read
+// blockedCtx, so a removal hang blanked the owner's chosen tab
+// and left the actually-blocked (e.g. child popup) tab held.
+// Unknown-context mark adds chosen fail-closed; empty set
+// blanks chosen unless every poison is approved-public and
+// removal succeeded (r546 preserved: blocked public contexts
+// alone never blank).
+func neutraliseTargets851(chosen string, unproven, blocked map[string]bool, publicOnlyPoison, removalFailed bool) []string {
+	ids := map[string]bool{}
+	unknown := false
+	for id := range unproven {
+		if id == "" {
+			unknown = true
+		} else {
+			ids[id] = true
+		}
+	}
+	if removalFailed {
+		for id := range blocked {
+			if id != "" {
+				ids[id] = true
+			}
+		}
+	}
+	if unknown {
+		ids[chosen] = true
+	}
+	if len(ids) == 0 {
+		if publicOnlyPoison && !removalFailed {
+			return nil
+		}
+		return []string{chosen}
+	}
+	out := make([]string, 0, len(ids))
+	for id := range ids {
+		out = append(out, id)
+	}
+	return out
+}
+
 // markUnproven546 records a context whose non-public/unknown
 // verdict is unproven. Empty context records the unknown mark.
 func (c *bidiConn) markUnproven546(contextID string) {

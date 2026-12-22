@@ -794,9 +794,13 @@ func (c *bidiConn) close() {
 			// survives (browser_shot546.go).
 			c.mu.Lock()
 			unproven546 := c.unprovenCtx546
+			blocked851 := c.blockedCtx
 			c.mu.Unlock()
 			publicOnly546 := !removalFailed546 && c.client.idle546() && c.publicOnlyPoison546()
-			c.neutraliseIDs546(neutraliseTargets546(c.contextID, unproven546, publicOnly546))
+			// r851: removal failure leaks the intercept over
+			// every blocked context — blank those, not the
+			// chosen tab by default (browser_shot546.go).
+			c.neutraliseIDs546(neutraliseTargets851(c.contextID, unproven546, blocked851, publicOnly546, removalFailed546))
 		}
 		// End the BiDi session we created. Firefox keeps a session
 		// alive after the socket closes and then refuses every later
