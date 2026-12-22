@@ -26,7 +26,10 @@ func TestAnthropicMergesConsecutiveToolMessages(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	req := ChatRequest{Messages: []Message{
+	// Tools must be declared: a tool-free request flattens tool
+	// history to plain text by design (r391 toolhistory391.go),
+	// bypassing native tool_result conversion entirely.
+	req := ChatRequest{Tools: []ToolDefinition{{Name: "a"}, {Name: "b"}}, Messages: []Message{
 		{Role: "user", Content: "do two things"},
 		{Role: "assistant", Content: "", ToolCalls: []ToolCall{
 			{ID: "toolu_1", Name: "a", Arguments: `{}`},

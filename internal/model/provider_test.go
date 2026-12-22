@@ -441,7 +441,9 @@ func TestAnthropicToolResultConversion(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	req := ChatRequest{Messages: []Message{
+	// Tools declared so native tool_result conversion runs; a
+	// tool-free request flattens tool history instead (r391).
+	req := ChatRequest{Tools: []ToolDefinition{{Name: "get_weather"}}, Messages: []Message{
 		{Role: "user", Content: "weather?"},
 		{Role: "assistant", Content: "", ToolCalls: []ToolCall{{ID: "toolu_1", Name: "get_weather", Arguments: `{"city":"Paris"}`}}},
 		{Role: "tool", Content: "sunny, 20C", ToolCallID: "toolu_1"},

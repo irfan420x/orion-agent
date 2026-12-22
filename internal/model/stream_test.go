@@ -491,7 +491,9 @@ func TestAnthropicInvalidToolCallJSONErrors(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	req := ChatRequest{Messages: []Message{
+	// Tools declared so conversion (and its invalid-JSON guard)
+	// runs; a tool-free request flattens history instead (r391).
+	req := ChatRequest{Tools: []ToolDefinition{{Name: "get_weather"}}, Messages: []Message{
 		{Role: "user", Content: "hi"},
 		{Role: "assistant", Content: "", ToolCalls: []ToolCall{{ID: "toolu_1", Name: "get_weather", Arguments: `not json`}}},
 	}}
@@ -518,7 +520,9 @@ func TestOllamaRequestSendsObjectArguments(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	req := ChatRequest{Messages: []Message{
+	// Tools declared so native tool_calls conversion runs; a
+	// tool-free request flattens tool history instead (r391).
+	req := ChatRequest{Tools: []ToolDefinition{{Name: "get_weather"}}, Messages: []Message{
 		{Role: "user", Content: "weather?"},
 		{Role: "assistant", Content: "", ToolCalls: []ToolCall{{ID: "call-1", Name: "get_weather", Arguments: `{"city":"Paris"}`}}},
 	}}
@@ -553,7 +557,9 @@ func TestOllamaInvalidToolCallJSONErrors(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	req := ChatRequest{Messages: []Message{
+	// Tools declared so conversion (and its invalid-JSON guard)
+	// runs; a tool-free request flattens history instead (r391).
+	req := ChatRequest{Tools: []ToolDefinition{{Name: "a"}}, Messages: []Message{
 		{Role: "assistant", Content: "", ToolCalls: []ToolCall{{ID: "call-1", Name: "a", Arguments: `{broken`}}},
 	}}
 	_, err := mustProvider(t, "ollama", srv.URL).Chat(context.Background(), req)

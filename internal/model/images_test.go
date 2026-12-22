@@ -33,19 +33,34 @@ func TestOpenAIContentTextOnlyUnchanged(t *testing.T) {
 }
 
 func TestOpenAIContentWithImage(t *testing.T) {
+	// testImageMessage is a tool result: since r546 (shot546.go)
+	// tool content stays a plain string (strict OpenAI-compatible
+	// upstreams reject/ignore array content in tool messages) and
+	// the image is delivered as a following user-role image_url
+	// message. Assert that shape, not the pre-546 single message.
 	msgs := toOpenAIMessages([]Message{testImageMessage()})
-	if len(msgs) != 1 {
-		t.Fatalf("got %d messages, want 1", len(msgs))
+	if len(msgs) != 2 {
+		t.Fatalf("got %d messages, want 2 (tool text + user image delivery)", len(msgs))
 	}
-	parts, ok := msgs[0].Content.([]openAIContentPart)
+	if msgs[0].Role != "tool" || msgs[0].ToolCallID != "call-1" {
+		t.Fatalf("message 0 = %+v, want the tool result", msgs[0])
+	}
+	toolText, ok := msgs[0].Content.(string)
+	if !ok || !strings.Contains(toolText, "spectacle") {
+		t.Fatalf("tool content = %#v, want the plain text string", msgs[0].Content)
+	}
+	if msgs[1].Role != "user" {
+		t.Fatalf("message 1 role = %q, want user (image delivery)", msgs[1].Role)
+	}
+	parts, ok := msgs[1].Content.([]openAIContentPart)
 	if !ok {
-		t.Fatalf("content = %#v, want []openAIContentPart", msgs[0].Content)
+		t.Fatalf("content = %#v, want []openAIContentPart", msgs[1].Content)
 	}
 	if len(parts) != 2 {
 		t.Fatalf("got %d parts, want 2 (text + image)", len(parts))
 	}
-	if parts[0].Type != "text" || !strings.Contains(parts[0].Text, "spectacle") {
-		t.Errorf("part 0 = %+v, want the text part", parts[0])
+	if parts[0].Type != "text" || parts[0].Text == "" {
+		t.Errorf("part 0 = %+v, want the delivery text part", parts[0])
 	}
 	if parts[1].Type != "image_url" || parts[1].ImageURL == nil {
 		t.Fatalf("part 1 = %+v, want an image_url part", parts[1])
@@ -55,7 +70,7 @@ func TestOpenAIContentWithImage(t *testing.T) {
 		t.Errorf("image URL = %q, want %q", parts[1].ImageURL.URL, want)
 	}
 	// The wire shape must marshal as content parts, not a string.
-	raw, err := json.Marshal(msgs[0])
+	raw, err := json.Marshal(msgs[1])
 	if err != nil {
 		t.Fatalf("marshal: %v", err)
 	}
