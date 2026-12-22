@@ -19,12 +19,13 @@ import (
 // ---------------------------------------------------------------------
 
 func TestRedactAssignmentWordBoundary(t *testing.T) {
-	// The key must not match inside a longer word.
+	// The key must not match inside a longer word (no separator).
+	// Compound keys with a separator (my_password) redact since
+	// the r228 compound-key decision; see the second list.
 	for _, in := range []string{
 		"mytoken = hunter2secret",
 		"mytoken: hunter2secret",
 		"tokenized = hunter2secret",
-		"my_password = hunter2secret",
 	} {
 		if got := RedactSecrets(in); got != in {
 			t.Errorf("RedactSecrets(%q) = %q, want unchanged (key inside a longer word)", in, got)
@@ -37,6 +38,7 @@ func TestRedactAssignmentWordBoundary(t *testing.T) {
 	for _, in := range []string{
 		"token = hunter2secret",
 		"token: hunter2secret",
+		"my_password = hunter2secret",
 		"api_key=hunter2secret",
 		`password="s3cretPassw0rd"`,
 	} {

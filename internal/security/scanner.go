@@ -79,8 +79,11 @@ var (
 	// the same userinfo password as https and leaked whole when the
 	// scheme was https?-only. FP guard unchanged: a userinfo colon and
 	// "@" are required, so port URLs (https://host:8080/@user) and
-	// password-less ssh://git@host stay byte-identical.
-	urlCredsRe = regexp.MustCompile(`(?i)([a-z][a-z0-9+.-]*://[^\s/@:]+:)([^\s/@]+)@`)
+	// password-less ssh://git@host stay byte-identical. The user
+	// may be empty (r849: redis://:pass@host leaked whole when a
+	// non-empty user was required); the colon+"@" requirement
+	// still excludes port URLs and password-less userinfo.
+	urlCredsRe = regexp.MustCompile(`(?i)([a-z][a-z0-9+.-]*://(?:[^\s/@:]+)?:)([^\s/@]+)@`)
 
 	// Discord bot tokens: three base64url segments
 	// (24-28 . 6 . 27-38). No prefix identifies them, and each
@@ -235,6 +238,25 @@ var (
 		{[]string{"proxy-user"}, regexp.MustCompile(`(?i)(--proxy-user(?:=|[ \t]+)["']?[^\s:'"]+:)([^\s'"]{4,})`)},
 		{[]string{"curl"}, regexp.MustCompile(`(\bcurl\b[^\n]*?[ \t]-U[ \t]*["']?[^\s:'"]+:)([^\s'"]{4,})`)},
 		{[]string{"sshpass"}, regexp.MustCompile(`(?i)(\bSSHPASS[ \t]*[:=][ \t]*)("[^"\n]{4,}"|'[^'\n]{4,}'|[^\s'"]{4,})`)},
+		// Twins of the r249 legs (r254 tests, legs landed r849):
+		// ldap -w (capital -W is the prompt form and stays),
+		// smbclient -U user%pass, rar/unrar glued -p only (the
+		// space form is the prompt), podman/nerdctl/helm/twine
+		// login -p (docker's twins), doctl auth init -t /
+		// --access-token, plink -pw, nuget -ApiKey, and the
+		// positional secrets snyk auth <token> and mc alias set
+		// <name> <url> <access> <secret>.
+		{[]string{"ldap"}, regexp.MustCompile(`(\bldap(?:search|modify|add|delete|whoami|compare|modrdn|passwd)\b[^\n]*?[ \t]-w[ \t]*)("[^"\n]{4,}"|'[^'\n]{4,}'|[^\s'"]{4,})`)},
+		{[]string{"smbclient"}, regexp.MustCompile(`(\bsmbclient\b[^\n]*?[ \t]-U[ \t]*[^\s%'"]+%)([^\s'"]{4,})`)},
+		{[]string{"rar"}, regexp.MustCompile(`(\b(?:un)?rar\b[^\n]*?[ \t]-p)([^\s'"]{4,})`)},
+		{[]string{"podman", "nerdctl"}, regexp.MustCompile(`(\b(?:podman|nerdctl)[ \t]+login\b[^\n]*?[ \t]-p[ \t]*)("[^"\n]{4,}"|'[^'\n]{4,}'|[^\s'"]{4,})`)},
+		{[]string{"helm"}, regexp.MustCompile(`(\bhelm[ \t]+registry[ \t]+login\b[^\n]*?[ \t]-p[ \t]*)("[^"\n]{4,}"|'[^'\n]{4,}'|[^\s'"]{4,})`)},
+		{[]string{"twine"}, regexp.MustCompile(`(\btwine[ \t]+upload\b[^\n]*?[ \t]-p[ \t]*)("[^"\n]{4,}"|'[^'\n]{4,}'|[^\s'"]{4,})`)},
+		{[]string{"doctl"}, regexp.MustCompile(`(\bdoctl[ \t]+auth[ \t]+init\b[^\n]*?(?:[ \t]-t[ \t]*|[ \t]--access-token(?:=|[ \t]+)))("[^"\n]{4,}"|'[^'\n]{4,}'|[^\s'"]{4,})`)},
+		{[]string{"plink"}, regexp.MustCompile(`(\bplink\b[^\n]*?[ \t]-pw[ \t]*)("[^"\n]{4,}"|'[^'\n]{4,}'|[^\s'"]{4,})`)},
+		{[]string{"nuget"}, regexp.MustCompile(`(?i)(\bnuget\b[^\n]*?[ \t]-apikey[ \t]*)("[^"\n]{4,}"|'[^'\n]{4,}'|[^\s'"]{4,})`)},
+		{[]string{"snyk"}, regexp.MustCompile(`(\bsnyk[ \t]+auth[ \t]+)("[^"\n]{4,}"|'[^'\n]{4,}'|[^\s'"]{4,})`)},
+		{[]string{"mc alias"}, regexp.MustCompile(`(\bmc[ \t]+alias[ \t]+set[ \t]+\S+[ \t]+\S+[ \t]+\S+[ \t]+)("[^"\n]{4,}"|'[^'\n]{4,}'|[^\s'"]{4,})`)},
 	}
 
 	// Ansible Vault (r249): header kept, hex body redacted
@@ -2609,7 +2631,10 @@ func RedactSecrets(text string) string {
 	if strings.Contains(text, "-u") || strings.Contains(lower, "--user") {
 		redacted = curlUserRe.ReplaceAllStringFunc(redacted, func(m string) string {
 			sub := curlUserRe.FindStringSubmatch(m)
-			if len(sub) < 6 || !qualifiesCLIPassword(sub[5]) {
+			// A password starting "//" means the -u value is a
+			// URL (redis-cli -u redis://host:6379), not
+			// user:pass; urlCredsRe owns URL credentials (r849).
+			if len(sub) < 6 || strings.HasPrefix(sub[5], "//") || !qualifiesCLIPassword(sub[5]) {
 				return m
 			}
 			return sub[1] + sub[2] + sub[3] + sub[4] + ":" + Redacted
@@ -2970,7 +2995,7 @@ func ScanSecrets(text string) []Finding {
 		}
 	}
 	for _, m := range curlUserRe.FindAllStringSubmatch(text, -1) {
-		if len(m) >= 6 && qualifiesCLIPassword(m[5]) {
+		if len(m) >= 6 && !strings.HasPrefix(m[5], "//") && qualifiesCLIPassword(m[5]) {
 			add("generic", m[5])
 		}
 	}
