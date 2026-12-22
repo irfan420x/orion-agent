@@ -28,8 +28,9 @@ import (
 // an agent passes its configured cap per-execute
 // (ExecuteResultWithCap, per-chat S5), and this value is what a
 // registry enforces for agent-less callers (CLI, direct use) and
-// for a non-positive per-execute cap. 256 KiB was the default
-// web_fetch cap when this ceiling was chosen (web_fetch's own default is 32 KiB now), and it keeps one
+// for a non-positive per-execute cap. 256 KiB was the default web_fetch
+// cap when this ceiling was chosen (web_fetch's own default is
+// 32 KiB now), and it keeps one
 // result at ~64K estimated tokens — large enough for real file and
 // command output, small enough that a single result cannot exhaust
 // a provider context window on its own.
