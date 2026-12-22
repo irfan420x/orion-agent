@@ -54,6 +54,15 @@ var (
 	// no playlist noun existed. Negation mirrors seek880.
 	mediaRepeatVerb882 = regexp.MustCompile(`\b(?:repeat|loop|shuffle)\b`)
 	mediaRepeatNeg882  = regexp.MustCompile(`\b(?:don't|do not|dont|never)\s+(?:\w+\s+){0,12}?(?:repeat|loop|shuffle)\b|\b(?:repeat|loop|shuffle)\s+(?:koro|koris|korish|korio)\s+na\b`)
+	// r883 mediafull883: media fullscreen follow-ups
+	// ("youtube video ta fullscreen koro", "ভিডিওটা
+	// ফুলস্ক্রিন করো") armed nothing at main cbf6b323 —
+	// winstate587 excludes media nouns claiming this lane
+	// owns media fullscreen, but no fullscreen class
+	// existed here and browserIntent379 needs an
+	// open/click/type verb. Negation mirrors seek880.
+	mediaFullVerb883 = regexp.MustCompile(`\b(?:fullscreen|full[\s-]+screen)\b`)
+	mediaFullNeg883  = regexp.MustCompile(`\b(?:don't|do not|dont|never)\s+(?:\w+\s+){0,12}?(?:fullscreen|full[\s-]+screen)\b|\b(?:fullscreen|full[\s-]+screen)\s+(?:koro|koris|korish|korio)\s+na\b`)
 )
 
 // mediaControlIntent581 reports whether input asks to control
@@ -68,14 +77,17 @@ func mediaControlIntent581(input string) bool {
 	}
 	if mediaSeekNeg880.MatchString(strings.ReplaceAll(s, "’", "'")) ||
 		mediaRepeatNeg882.MatchString(strings.ReplaceAll(s, "’", "'")) ||
+		mediaFullNeg883.MatchString(strings.ReplaceAll(s, "’", "'")) ||
 		containsAny379(s, "এগিও না", "পিছিও না", "স্কিপ করো না",
-			"রিপিট করো না", "শাফল করো না", "লুপ করো না") {
+			"রিপিট করো না", "শাফল করো না", "লুপ করো না",
+			"ফুলস্ক্রিন করো না", "ফুল স্ক্রিন করো না") {
 		return false
 	}
 	verb := mediaControlVerb581.MatchString(s) || mediaSeekVerb880.MatchString(s) ||
-		mediaRepeatVerb882.MatchString(s) ||
+		mediaRepeatVerb882.MatchString(s) || mediaFullVerb883.MatchString(s) ||
 		containsAny379(s, "থামাও", "বন্ধ কর", "পরের", "ভলিউম বাড়া", "ভলিউম কমা", "শব্দ বাড়া", "শব্দ কমা",
-			"এগাও", "পিছাও", "স্কিপ কর", "রিপিট কর", "লুপ কর", "শাফল কর")
+			"এগাও", "পিছাও", "স্কিপ কর", "রিপিট কর", "লুপ কর", "শাফল কর",
+			"ফুলস্ক্রিন", "ফুল স্ক্রিন")
 	if !verb {
 		return false
 	}
@@ -86,7 +98,7 @@ func mediaControlIntent581(input string) bool {
 // mediaControlFirstActionSteer581 rides after the history on a
 // media-control turn only. It names the exact first move (act
 // on the already-playing page/window) and the detours to skip.
-const mediaControlFirstActionSteer581 = "Media control task: the browser, launch, ground and input tools are already available — do not tool_search for them, do not invoke a skill for this, and do not probe with shell_exec first. Make your first tool call the control action itself on the already-playing page or window (browser snapshot/click the pause, next, volume, seek/skip or repeat/loop/shuffle control, or ground then input snapshot click/key on what ground showed) — do not restart the song or open a new search unless asked. Verify the new playback state (paused/stopped/volume/next track/seek position/repeat-loop-shuffle on) before answering."
+const mediaControlFirstActionSteer581 = "Media control task: the browser, launch, ground and input tools are already available — do not tool_search for them, do not invoke a skill for this, and do not probe with shell_exec first. Make your first tool call the control action itself on the already-playing page or window (browser snapshot/click the pause, next, volume, seek/skip, repeat/loop/shuffle or fullscreen control, or ground then input snapshot click/key on what ground showed) — do not restart the song or open a new search unless asked. Verify the new playback state (paused/stopped/volume/next track/seek position/repeat-loop-shuffle on/fullscreen) before answering."
 
 // preRevealMediaControl581 reveals browser+input+ground+launch
 // for this session when the turn is a media-control task and
