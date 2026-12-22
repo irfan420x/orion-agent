@@ -919,7 +919,7 @@ func (t *webFetchTool) Name() string { return "web_fetch" }
 func (t *webFetchTool) RiskClass() permissions.Class { return permissions.ClassNetwork }
 
 func (t *webFetchTool) Description() string {
-	return "Fetch a URL over HTTP(S) and return the extracted text (HTML → clean text, JSON → compact summary; up to 32KB fetched by default, extracted text capped at ~8K chars). Long pages are shown head+tail with exact counts and a fetch_id you can page with (fetch_id + offset). This tool does not execute JavaScript: a page with no visible text may need a browser — use a browser for JS-rendered pages. Never use web_fetch to answer questions about the current/active browser tab or open page (its title, text or state): a re-fetch has no login state, JavaScript or tab state and is not the tab — read it with browser action=snapshot (existing session) or extract instead; fetching the known active tab's URL is refused with that routing. Binary content (PDF, images, archives, ...) is rejected with its kind named."
+	return "Fetch a URL over HTTP(S) and return the extracted text (HTML → clean text, JSON → compact summary; up to 32KB fetched by default, extracted text capped at ~8K chars). Long pages are shown head+tail with exact counts and a fetch_id you can page with (fetch_id + offset). No JavaScript execution: JS-rendered pages need a browser. Never use web_fetch to answer questions about the current/active browser tab or open page (its title, text or state): a re-fetch has no login state, JavaScript or tab state and is not the tab — read it with browser action=snapshot (existing session) or extract instead; fetching the known active tab's URL is refused with that routing. Binary content (PDF, images, archives, ...) is rejected with its kind named."
 }
 
 func (t *webFetchTool) Definition() model.ToolDefinition {
@@ -932,17 +932,17 @@ func (t *webFetchTool) Definition() model.ToolDefinition {
 				"url": map[string]any{"type": "string", "description": "HTTP or HTTPS URL to fetch."},
 				"max_bytes": map[string]any{
 					"type":        "integer",
-					"description": "Maximum response bytes to fetch (default 32768, max 10485760). The returned text is extracted (HTML → clean text, JSON → compact summary) and capped at roughly max_bytes/4 characters; long pages are shown head+tail with a fetch_id for paging, and raising max_bytes returns more.",
+					"description": "Maximum response bytes to fetch (default 32768, max 10485760). Returned text is capped at ~max_bytes/4 chars; raising it returns more.",
 					"minimum":     1,
 					"maximum":     10485760,
 				},
 				"fetch_id": map[string]any{
 					"type":        "string",
-					"description": "Id of a previously truncated fetch (returned in its [TRUNCATED] footer) whose stored text to page through. Mutually exclusive with url: pass fetch_id and offset, no url.",
+					"description": "Id from a truncated fetch's [TRUNCATED] footer, to page its stored text. Mutually exclusive with url.",
 				},
 				"offset": map[string]any{
 					"type":        "integer",
-					"description": "Character offset into a stored fetch (with fetch_id) to continue reading from. The previous reply names the next offset; 0 reads from the start.",
+					"description": "Character offset into a stored fetch (with fetch_id); the previous reply names the next offset, 0 is the start.",
 					"minimum":     0,
 				},
 			},
