@@ -1177,26 +1177,46 @@ type shellExecArgs struct {
 	TimeoutSeconds *int   `json:"timeout_seconds,omitempty"`
 }
 
+// Execute is the text-only view of execute; ExecuteResult adds
+// the typed Failed signal: a nonzero exit ran and returned its
+// payload, but it is an in-band failure, not a success —
+// counting it as success fed the repeat1182 identical-success
+// guard a failure loop and its conclude-now stub (path1216:
+// yt-dlp exit 127 x4 stubbed as "already gathered and
+// verified"). Payload text is unchanged either way.
 func (t *shellExecTool) Execute(ctx context.Context, args json.RawMessage) (string, error) {
+	text, _, err := t.execute(ctx, args)
+	return text, err
+}
+
+func (t *shellExecTool) ExecuteResult(ctx context.Context, args json.RawMessage) (ToolResult, error) {
+	text, failed, err := t.execute(ctx, args)
+	if err != nil {
+		return ToolResult{}, err
+	}
+	return ToolResult{Text: text, Failed: failed}, nil
+}
+
+func (t *shellExecTool) execute(ctx context.Context, args json.RawMessage) (string, bool, error) {
 	var a shellExecArgs
 	if err := json.Unmarshal(args, &a); err != nil {
-		return "", &ToolError{Tool: t.Name(), Kind: "invalid_args", Err: fmt.Errorf("invalid JSON arguments: %w", err)}
+		return "", false, &ToolError{Tool: t.Name(), Kind: "invalid_args", Err: fmt.Errorf("invalid JSON arguments: %w", err)}
 	}
 	cmdStr := strings.TrimSpace(a.Command)
 	if cmdStr == "" {
-		return "", &ToolError{Tool: t.Name(), Kind: "invalid_args", Err: fmt.Errorf("command must not be empty")}
+		return "", false, &ToolError{Tool: t.Name(), Kind: "invalid_args", Err: fmt.Errorf("command must not be empty")}
 	}
 	timeout := defaultShellTimeout
 	if a.TimeoutSeconds != nil {
 		timeout = *a.TimeoutSeconds
 	}
 	if timeout < 1 || timeout > maxShellTimeout {
-		return "", &ToolError{Tool: t.Name(), Kind: "invalid_args", Err: fmt.Errorf("timeout_seconds must be between 1 and %d", maxShellTimeout)}
+		return "", false, &ToolError{Tool: t.Name(), Kind: "invalid_args", Err: fmt.Errorf("timeout_seconds must be between 1 and %d", maxShellTimeout)}
 	}
 
 	// Denylist check first — delegate to the canonical implementation.
 	if security.IsBlockedCommandMode(cmdStr, t.mode) {
-		return "", &ToolError{Tool: t.Name(), Kind: "denied", Err: fmt.Errorf("command blocked by security policy")}
+		return "", false, &ToolError{Tool: t.Name(), Kind: "denied", Err: fmt.Errorf("command blocked by security policy")}
 	}
 
 	// D2 absolute-refusal re-check (egress slice 3) under the
@@ -1204,7 +1224,7 @@ func (t *shellExecTool) Execute(ctx context.Context, args json.RawMessage) (stri
 	// spawn even on a nil-gate/direct Execute path. Category
 	// only — the destination literal is never echoed.
 	if v := security.DetectEgress(cmdStr); v.Absolute {
-		return "", &ToolError{Tool: t.Name(), Kind: "denied", Err: fmt.Errorf("destination is in the absolute-refusal set (%s destination) and cannot be approved", v.Category)}
+		return "", false, &ToolError{Tool: t.Name(), Kind: "denied", Err: fmt.Errorf("destination is in the absolute-refusal set (%s destination) and cannot be approved", v.Category)}
 	}
 
 	// D5/D6 identity re-check (egress slices 4-5): detected forms
@@ -1214,12 +1234,12 @@ func (t *shellExecTool) Execute(ctx context.Context, args json.RawMessage) (stri
 	// only under re-verified M1 posture (fallback below voids it).
 	scriptIdentityLine, childContained, err := t.verifyEgressIdentity(ctx, cmdStr)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 
 	// Never run if the context is already cancelled.
 	if err := ctx.Err(); err != nil {
-		return "", &ToolError{Tool: t.Name(), Kind: "timeout", Err: fmt.Errorf("context cancelled before execution: %w", err)}
+		return "", false, &ToolError{Tool: t.Name(), Kind: "timeout", Err: fmt.Errorf("context cancelled before execution: %w", err)}
 	}
 
 	timeoutCtx, cancel := context.WithTimeout(ctx, timeoutSecondsToDuration(timeout))
@@ -1231,14 +1251,14 @@ func (t *shellExecTool) Execute(ctx context.Context, args json.RawMessage) (stri
 	limiter := spawnLimiterFor(t.sandboxCfg, t.spawn)
 	releaseSpawn, err := limiter.acquire(timeoutCtx)
 	if err != nil {
-		return "", &ToolError{Tool: t.Name(), Kind: "timeout", Err: fmt.Errorf("waiting for a spawn slot (max %d concurrent shell_exec/code_exec): %w", maxConcurrentSpawnLimited, err)}
+		return "", false, &ToolError{Tool: t.Name(), Kind: "timeout", Err: fmt.Errorf("waiting for a spawn slot (max %d concurrent shell_exec/code_exec): %w", maxConcurrentSpawnLimited, err)}
 	}
 	defer releaseSpawn()
 
 	cmd := exec.CommandContext(timeoutCtx, "/bin/sh", "-c", cmdStr)
 	// The child gets a scrubbed environment: no API keys, tokens, or
 	// passwords, so they can never leak into tool output.
-	cmd.Env = scrubEnvMode(t.mode)
+	cmd.Env = shellEnv1216(scrubEnvMode(t.mode)) // path1216: ~/.local/bin on PATH (yt-dlp)
 	// Run the command in its own process group so a timeout kills the
 	// whole tree (e.g. `sleep` spawned by sh), not just the shell.
 	// Without this, cmd.Run can block until a grandchild holding the
@@ -1296,7 +1316,7 @@ func (t *shellExecTool) Execute(ctx context.Context, args json.RawMessage) (stri
 				// none of it here.
 				msg := sandboxErr.Error()
 				log.Printf("orion: shell_exec: %s", msg)
-				return "", &ToolError{Tool: t.Name(), Kind: "denied", Err: errors.New(msg)}
+				return "", false, &ToolError{Tool: t.Name(), Kind: "denied", Err: errors.New(msg)}
 			}
 			if effCfg.AllowUnsandboxedFallback && childContained {
 				// Establishment-fallback voids the marker: the
@@ -1304,7 +1324,7 @@ func (t *shellExecTool) Execute(ctx context.Context, args json.RawMessage) (stri
 				// run has none (contract D6 cell iii).
 				msg := fmt.Sprintf("%v; child-contained marker void: refusing detected form without sandbox isolation", sandboxErr)
 				log.Printf("orion: shell_exec: %s", msg)
-				return "", &ToolError{Tool: t.Name(), Kind: "denied", Err: errors.New(msg)}
+				return "", false, &ToolError{Tool: t.Name(), Kind: "denied", Err: errors.New(msg)}
 			}
 			if effCfg.AllowUnsandboxedFallback {
 				sandboxWarn = fmt.Sprintf("%v; ran without sandbox isolation — egress/script detection is heuristic friction + disclosure, not containment, and this run had host network/filesystem access", sandboxErr)
@@ -1312,7 +1332,7 @@ func (t *shellExecTool) Execute(ctx context.Context, args json.RawMessage) (stri
 			} else {
 				msg := sandboxRefusalMessage(sandboxErr, unavailable)
 				log.Printf("orion: shell_exec: %s", msg)
-				return "", &ToolError{Tool: t.Name(), Kind: "denied", Err: errors.New(msg)}
+				return "", false, &ToolError{Tool: t.Name(), Kind: "denied", Err: errors.New(msg)}
 			}
 		}
 	} else if t.mode.Full() {
@@ -1341,7 +1361,7 @@ func (t *shellExecTool) Execute(ctx context.Context, args json.RawMessage) (stri
 	// the Cancel pgid-kill below are unchanged.
 	spawnWarn, err := limiter.apply(cmd, t.Name())
 	if err != nil {
-		return "", &ToolError{Tool: t.Name(), Kind: "denied", Err: err}
+		return "", false, &ToolError{Tool: t.Name(), Kind: "denied", Err: err}
 	}
 	cmd.Cancel = func() error {
 		if cmd.Process != nil {
@@ -1371,10 +1391,10 @@ func (t *shellExecTool) Execute(ctx context.Context, args json.RawMessage) (stri
 	// Error returns carry the run warnings (P2 r207): a degraded
 	// run that times out must still disclose it in the result.
 	if timeoutCtx.Err() == context.DeadlineExceeded {
-		return "", &ToolError{Tool: t.Name(), Kind: "timeout", Err: withRunWarnings(fmt.Errorf("command timed out after %d seconds", timeout), sandboxWarn, spawnWarn)}
+		return "", false, &ToolError{Tool: t.Name(), Kind: "timeout", Err: withRunWarnings(fmt.Errorf("command timed out after %d seconds", timeout), sandboxWarn, spawnWarn)}
 	}
 	if ctx.Err() != nil {
-		return "", &ToolError{Tool: t.Name(), Kind: "timeout", Err: withRunWarnings(fmt.Errorf("context cancelled during execution: %w", ctx.Err()), sandboxWarn, spawnWarn)}
+		return "", false, &ToolError{Tool: t.Name(), Kind: "timeout", Err: withRunWarnings(fmt.Errorf("context cancelled during execution: %w", ctx.Err()), sandboxWarn, spawnWarn)}
 	}
 
 	exitCode := 0
@@ -1382,7 +1402,7 @@ func (t *shellExecTool) Execute(ctx context.Context, args json.RawMessage) (stri
 		if exitErr, ok := err.(*exec.ExitError); ok {
 			exitCode = exitErr.ExitCode()
 		} else {
-			return "", &ToolError{Tool: t.Name(), Kind: "execution", Err: withRunWarnings(fmt.Errorf("failed to run command: %w", err), sandboxWarn, spawnWarn)}
+			return "", false, &ToolError{Tool: t.Name(), Kind: "execution", Err: withRunWarnings(fmt.Errorf("failed to run command: %w", err), sandboxWarn, spawnWarn)}
 		}
 	}
 
@@ -1405,5 +1425,5 @@ func (t *shellExecTool) Execute(ctx context.Context, args json.RawMessage) (stri
 	if scriptIdentityLine != "" {
 		sb.WriteString("\n[" + scriptIdentityLine + "]")
 	}
-	return sb.String(), nil
+	return sb.String(), exitCode != 0, nil
 }
