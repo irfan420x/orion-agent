@@ -391,6 +391,12 @@ func (t *browserTool) executeExtractPage302(ctx context.Context, a browserargs.A
 // binary. Missing binary is a clear operator-facing error, never
 // a silent fallback to something else.
 func resolveBrowserBinary(configured string) (string, error) {
+	// browserpath1230: resolve against the scrubbed +
+	// ~/.local/bin-augmented PATH (path1216 shape), not the
+	// daemon PATH — a user-installed browser/wrapper only in
+	// ~/.local/bin was "not found" under a daemon PATH without
+	// it, although shell_exec finds the same bare name.
+	env := shellEnv1216(scrubEnv())
 	configured = strings.TrimSpace(configured)
 	if configured != "" {
 		path := configured
@@ -401,14 +407,14 @@ func resolveBrowserBinary(configured string) (string, error) {
 			}
 			path = filepath.Join(home, path[2:])
 		}
-		resolved, err := exec.LookPath(path)
+		resolved, err := lookPathInEnv1227(path, env)
 		if err != nil {
 			return "", fmt.Errorf("browser binary %q not found: install a Chromium-family browser or set browser.binary to an installed one", configured)
 		}
 		return resolved, nil
 	}
 	for _, name := range browserBinaryCandidates {
-		if resolved, err := exec.LookPath(name); err == nil {
+		if resolved, err := lookPathInEnv1227(name, env); err == nil {
 			return resolved, nil
 		}
 	}
@@ -591,7 +597,10 @@ func browserChildEnv() []string {
 		}
 		out = append(out, kv)
 	}
-	return out
+	// browserpath1230: ~/.local/bin on the child PATH too, so
+	// browser helper binaries resolve as they do for shell_exec.
+	// Applied after the scrub + tightenings above.
+	return shellEnv1216(out)
 }
 
 // valueIsHighEntropyToken reports whether value is a single

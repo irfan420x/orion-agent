@@ -104,7 +104,7 @@ func TestBrowserChildEnvScrubsSecrets(t *testing.T) {
 	}
 	for _, keep := range []string{
 		"HOME=/home/fakeuser",
-		"PATH=/usr/local/bin:/usr/bin:/bin",
+		"PATH=/home/fakeuser/.local/bin:/usr/local/bin:/usr/bin:/bin", // browserpath1230
 		"TMPDIR=/tmp/fake-tmp",
 		"LANG=en_US.UTF-8",
 		"LC_ALL=en_US.UTF-8",
