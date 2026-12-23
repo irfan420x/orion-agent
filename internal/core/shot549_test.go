@@ -29,6 +29,7 @@ func TestShot549IntentTable(t *testing.T) {
 		"show me my screen",
 		"capture my screen",
 		"screen ta dekhao",
+		"take a screenshot of the browser page on the screen",
 	}
 	no := []string{
 		"what is the weather in dhaka today?",
@@ -36,6 +37,10 @@ func TestShot549IntentTable(t *testing.T) {
 		"write a poem about rain",
 		"play a song",
 		"screen brightness komao",
+		// browser1222 live FAIL: explicit browser task whose
+		// headless wording contains the weak phrase "on the
+		// screen" must not arm the screenshot guard.
+		"Use the browser tool (headless only, do not open any visible window on the screen) to navigate to https://duckduckgo.com, search for orion agent, and verify and report the resulting page title and the first result title.",
 	}
 	for _, s := range yes {
 		if !screenshotIntent549(s) {
@@ -156,5 +161,22 @@ func TestShot549PreRevealFirstStep(t *testing.T) {
 	}
 	if !steer {
 		t.Fatal("step 1 request must carry the screenshot first-action steer")
+	}
+}
+
+// browser1222: browser is a sanctioned tool with its own gate/
+// origin proof, not an own-capture bypass — even on an armed
+// turn its first call must not be detour-stubbed (stubbing the
+// navigate left no snapshot/origin for the next call live).
+func TestShot549GuardBrowserNotDetourStubbed1222(t *testing.T) {
+	s := &toolTurnState{}
+	s.shot549.armed = true
+	if stub, err := s.checkShotForce549("browser", `{"action":"navigate","url":"https://duckduckgo.com/"}`); stub || err != nil {
+		t.Fatalf("browser navigate detour-stubbed: stub=%v err=%v", stub, err)
+	}
+	// Own-capture block is unchanged on the armed turn.
+	stub, err := s.checkShotForce549("shell_exec", `{"command":"gnome-screenshot -f /tmp/x.png"}`)
+	if !stub || err != nil {
+		t.Fatalf("own-capture after browser: stub=%v err=%v, want stub", stub, err)
 	}
 }

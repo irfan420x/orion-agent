@@ -58,10 +58,15 @@ type shotForceState549 struct {
 }
 
 // screenshotIntent549 reports whether input asks to see/capture
-// the owner's screen. The screenshot noun alone arms (unambiguous;
-// a false positive costs one pre-reveal, one steer and at most one
-// detour stub with an executing escape hatch); screen-show phrases
-// without the noun arm too. Brightness/settings talk does not.
+// the owner's screen. The screenshot noun alone arms (unambiguous);
+// screen-show phrases without the noun arm too, unless the turn is
+// a strong browser task — browser1222 live FAIL: "do not open any
+// visible window on the screen" in an explicit browser navigate
+// task armed the guard via the weak "on the screen" phrase, the
+// conflicting steer rode, and the browser navigate was detour-
+// stubbed, leaving no snapshot/origin for the next call (33,222
+// tokens, title unverified). The explicit noun still arms even
+// on a browser task. Brightness/settings talk does not.
 func screenshotIntent549(input string) bool {
 	s := strings.ToLower(input)
 	if containsAny379(s, "screenshot", "screen shot", "স্ক্রিনশট", "স্ক্রিন শট") {
@@ -72,7 +77,7 @@ func screenshotIntent549(input string) bool {
 		"capture my screen", "capture the screen",
 		"capture my desktop", "screen ta dekhao", "screen dekhao",
 		"screen e ki", "স্ক্রিনে কি", "স্ক্রিনে কী", "স্ক্রিন দেখাও") {
-		return true
+		return !browserIntent379(s)
 	}
 	return false
 }
@@ -144,7 +149,10 @@ func (s *toolTurnState) checkShotForce549(toolName, arguments string) (bool, *Fa
 		return false, nil
 	}
 	switch permissions.NormalizeToolName(toolName) {
-	case "screenshot", "ground":
+	case "screenshot", "ground", "browser":
+		// browser1222: browser is sanctioned (own gate/origin
+		// proof), not an own-capture bypass; stubbing its
+		// navigate breaks the chain state the next call needs.
 		return false, nil
 	}
 	s.shot549.stubbed = true
