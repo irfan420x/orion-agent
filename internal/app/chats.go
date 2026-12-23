@@ -226,6 +226,28 @@ func (a *App) chatSessionFor(chatID int64) (*chatSession, error) {
 		cs.store = &chatStore{shared: a.Memory, chat: memory.NewEphemeralStore()}
 	} else {
 		dir := filepath.Join(dataDir, "chats", strconv.FormatInt(chatID, 10))
+		// chatsdir1333: chats/ is an app-constructed component and
+		// part of the containment boundary (inboxsave1270
+		// guardParent, turnjobload1319). Every per-chat consumer
+		// below guards only the chat-dir final component, so a
+		// planted <dataDir>/chats symlink passed them all and
+		// per-chat memory/session-log/provider/swept state — and
+		// via cs.dir the transcript and handoff — read and wrote
+		// outside the data dir. Refuse a symlinked/non-directory
+		// chats/ before any per-chat open; absent stays first-run
+		// (existing legs create it), a symlinked ancestor above
+		// dataDir stays allowed. Behaviour change: a legitimately
+		// symlinked <dataDir>/chats now refuses per-chat sessions;
+		// point dataDir at the real dir. Residual: a chats/ swapped
+		// after this check, and later cs.dir consumers' final-dir
+		// checks, are not root-bound here.
+		if info, err := os.Lstat(filepath.Join(dataDir, "chats")); err == nil {
+			if !info.IsDir() {
+				return nil, fmt.Errorf("app: chat %d: chats dir %q is not a directory (symlink refused)", chatID, filepath.Join(dataDir, "chats"))
+			}
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return nil, fmt.Errorf("app: chat %d: stat chats dir: %w", chatID, err)
+		}
 		cs.dir = dir
 		// F-09: the swept set survives a restart (persisted per chat,
 		// insertion-ordered), so reloaded subagent tasks are not charged
