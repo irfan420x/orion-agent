@@ -1146,7 +1146,7 @@ func (t *shellExecTool) Name() string { return "shell_exec" }
 func (t *shellExecTool) RiskClass() permissions.Class { return permissions.ClassDestructive }
 
 func (t *shellExecTool) Description() string {
-	return "Run shell command (/bin/sh -c); return output + exit code. Destructive/metadata/loopback refused; network/script: fresh approval (heuristic, not containment)."
+	return "Run shell command (/bin/sh -c); return output + exit code. Downloads/media files: yt-dlp/curl/wget here (no hidden download tool). Destructive/metadata/loopback refused; network/script: fresh approval (heuristic, not containment)."
 }
 
 func (t *shellExecTool) Definition() model.ToolDefinition {

@@ -172,13 +172,30 @@ func (r *Registry) SearchDeferred(query string, limit int) []Tool {
 		name := strings.ToLower(t.Name())
 		desc := strings.ToLower(t.Description())
 		score := 0
+		matched := 0
+		nameHit := false
 		for _, w := range words {
 			switch {
 			case strings.Contains(name, w):
 				score += 2
+				matched++
+				nameHit = true
 			case strings.Contains(desc, w):
 				score++
+				matched++
 			}
+		}
+		// r1203 routing1203: a multi-word purpose query must
+		// match at least two distinct words (or the tool name)
+		// to reveal. Any-word scoring filled the reveal slots
+		// with single-word description hits (song1202:
+		// subagent_*+cron_once revealed on a song download,
+		// five irrelevant definitions riding every later
+		// step). No match returns REVEALED: none, steering
+		// the model to a listed core tool. Single-word and
+		// exact-name discovery are unchanged.
+		if len(words) > 1 && matched < 2 && !nameHit {
+			continue
 		}
 		if score > 0 {
 			hits = append(hits, scored{tool: t, score: score})

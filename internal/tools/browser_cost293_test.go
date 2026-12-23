@@ -25,11 +25,13 @@ func TestToolSearchExactNameRevealsOnlyThatTool293(t *testing.T) {
 		}
 	}
 	// Innocent behavior preserved: a purpose phrase still
-	// discovers multiple candidate tools.
+	// discovers its tool. r1203 precision: single-word
+	// description hits no longer drag extra tools along, so
+	// "open folder" now reveals exactly launch.
 	found := reg.SearchDeferred("open folder", 5)
 	names := toolNames(found)
-	if len(names) < 2 || !contains(names, "launch") {
-		t.Errorf("SearchDeferred(open folder) = %v, want launch among multiple matches", names)
+	if len(names) != 1 || names[0] != "launch" {
+		t.Errorf("SearchDeferred(open folder) = %v, want exactly [launch]", names)
 	}
 	// The Execute payload for an exact name carries one schema,
 	// not the dragged-along tools'.
