@@ -29,7 +29,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"os/user"
 	"strconv"
 	"strings"
@@ -58,9 +57,20 @@ type capabilityProbes struct {
 	username   func() string
 }
 
+// setupLookPath1236 resolves name against the scrubbed +
+// ~/.local/bin-augmented child env's PATH (path1216), not the
+// daemon PATH exec.LookPath would use, so the capability probe
+// agrees with the input/screenshot exec legs: a user-installed
+// ydotool/backend only in ~/.local/bin counts as installed.
+// Scrub runs first — no secret can return. Slash names keep
+// exec.LookPath semantics via lookPathInEnv1227.
+func setupLookPath1236(name string) (string, error) {
+	return lookPathInEnv1227(name, shellEnv1216(scrubEnv()))
+}
+
 func defaultCapabilityProbes() capabilityProbes {
 	return capabilityProbes{
-		lookPath:   exec.LookPath,
+		lookPath:   setupLookPath1236,
 		writable:   defaultWritable,
 		stat:       os.Stat,
 		socketPath: defaultYdotoolSocketPath,

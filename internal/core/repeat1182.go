@@ -63,7 +63,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"sort"
 	"strings"
 
 	"github.com/irfan/orion/internal/permissions"
@@ -133,35 +132,57 @@ var repeatSemanticFields1226 = map[string][]string{
 // semantic fields above, matched case-insensitively (Go
 // struct unmarshal honours "Command" exactly as
 // "command"). Unparseable or non-object arguments keep
-// the plain failKey. When several case variants of one
-// field are present the exact canonical key wins, else
-// the sorted-first variant — deterministic either way.
+// the plain failKey.
+//
+// r1235 (Vega repeat1226 residual 1, probe-proven): when
+// several case variants of one field are present, struct
+// unmarshal executes the LAST variant in JSON order, but a
+// map unmarshal loses that order — keying on the exact
+// canonical key or the sorted-first variant named a command
+// that never ran (wrongful stub one way, evasion the other).
+// The object is therefore walked in JSON order and each
+// variant overwrites the field, last wins, exactly as the
+// tool's unmarshal resolves it.
 func repeatSuccessKey1182(toolName, arguments string) string {
 	folded := permissions.NormalizeToolName(toolName)
 	fields, ok := repeatSemanticFields1226[folded]
 	if !ok {
 		return failKey(toolName, arguments)
 	}
-	var m map[string]any
-	if err := json.Unmarshal([]byte(strings.TrimSpace(arguments)), &m); err != nil || m == nil {
+	dec := json.NewDecoder(strings.NewReader(strings.TrimSpace(arguments)))
+	tok, err := dec.Token()
+	if err != nil {
+		return failKey(toolName, arguments)
+	}
+	if d, ok := tok.(json.Delim); !ok || d != '{' {
 		return failKey(toolName, arguments)
 	}
 	semantic := make(map[string]any, len(fields))
-	for _, field := range fields {
-		if v, ok := m[field]; ok {
-			semantic[field] = v
-			continue
+	for dec.More() {
+		ktok, err := dec.Token()
+		if err != nil {
+			return failKey(toolName, arguments)
 		}
-		var variants []string
-		for k := range m {
-			if strings.EqualFold(k, field) {
-				variants = append(variants, k)
+		key, ok := ktok.(string)
+		if !ok {
+			return failKey(toolName, arguments)
+		}
+		var v any
+		if err := dec.Decode(&v); err != nil {
+			return failKey(toolName, arguments)
+		}
+		for _, field := range fields {
+			if strings.EqualFold(key, field) {
+				semantic[field] = v
+				break
 			}
 		}
-		if len(variants) > 0 {
-			sort.Strings(variants)
-			semantic[field] = m[variants[0]]
-		}
+	}
+	if _, err := dec.Token(); err != nil { // closing '}'
+		return failKey(toolName, arguments)
+	}
+	if dec.More() { // trailing data after the object
+		return failKey(toolName, arguments)
 	}
 	b, err := json.Marshal(semantic)
 	if err != nil {

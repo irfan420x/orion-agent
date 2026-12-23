@@ -164,8 +164,12 @@ func portalURIToPath(uri string) (string, error) {
 	if u.Scheme != "file" || (u.Host != "" && u.Host != "localhost") {
 		return "", fmt.Errorf("portal Screenshot uri is not a local file: %s", truncateForError(uri))
 	}
-	path, err := url.PathUnescape(u.Path)
-	if err != nil || path == "" || strings.ContainsRune(path, '\x00') {
+	// url.Parse already percent-decoded u.Path once; decoding
+	// again would resolve a literal "%20" in the portal's file
+	// name to a space — a different file, which copyPortalCapture
+	// then copies and deletes under home (portaldecode1237).
+	path := u.Path
+	if path == "" || strings.ContainsRune(path, '\x00') {
 		return "", fmt.Errorf("portal Screenshot uri path invalid: %s", truncateForError(uri))
 	}
 	return filepath.Clean(path), nil
