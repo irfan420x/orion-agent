@@ -23,6 +23,17 @@ package core
 // answer. A further unchanged request trips the typed
 // FailLoopError (steer-then-stop, the r290/r310/r400 pattern).
 //
+// r1219 (song1218: identical ls+file verify x2, third with
+// the same command plus "timeout_seconds":120 executed, then
+// the 57645-token budget stop): the key covered ALL canonical
+// arguments, so the execution-only timeout field missed the
+// armed count. repeatSuccessKey1182 strips timeout_seconds
+// for shell_exec/code_exec — it bounds how long the call may
+// run, not what it does or what an identical success means.
+// The identical-failure guard keeps the full failKey:
+// retrying with a longer timeout after timeout failures is
+// a legitimate change, so only this success key narrows.
+//
 // r1195 (song1194: identical yt-dlp exit 0 x3, stub on the
 // 4th, executed again on the 5th, 63739-token budget stop):
 // the r1182 single consecutive-streak slot was replaced or
@@ -37,7 +48,9 @@ package core
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
+	"strings"
 
 	"github.com/irfan/orion/internal/permissions"
 	"github.com/irfan/orion/internal/tools"
@@ -90,6 +103,30 @@ type repeatSuccessState1182 struct {
 // execute before the stub: first + one repeat.
 const maxIdenticalSuccesses1182 = 2
 
+// repeatSuccessKey1182 is the guard's identity for a call:
+// failKey, except shell_exec/code_exec drop the
+// execution-only timeout_seconds field first (r1219 above).
+// Unparseable arguments keep the plain failKey.
+func repeatSuccessKey1182(toolName, arguments string) string {
+	folded := permissions.NormalizeToolName(toolName)
+	if folded != "shell_exec" && folded != "code_exec" {
+		return failKey(toolName, arguments)
+	}
+	var m map[string]any
+	if err := json.Unmarshal([]byte(strings.TrimSpace(arguments)), &m); err != nil {
+		return failKey(toolName, arguments)
+	}
+	if _, ok := m["timeout_seconds"]; !ok {
+		return failKey(toolName, arguments)
+	}
+	delete(m, "timeout_seconds")
+	b, err := json.Marshal(m)
+	if err != nil {
+		return failKey(toolName, arguments)
+	}
+	return folded + "\x00" + string(b)
+}
+
 // recordRepeatSuccess1182 folds one successful outcome into
 // the task-scoped counts. Intervening outcomes (other calls,
 // dedupable/exempt successes, failures) never reset a key;
@@ -99,7 +136,7 @@ func (s *toolTurnState) recordRepeatSuccess1182(toolName, arguments, resultText 
 	if !repeatSuccessEligible1182(toolName) {
 		return
 	}
-	key := failKey(toolName, arguments)
+	key := repeatSuccessKey1182(toolName, arguments)
 	sum := sha256.Sum256([]byte(resultText))
 	hash := hex.EncodeToString(sum[:])
 	if s.rs1182 == nil {
@@ -120,7 +157,7 @@ func (s *toolTurnState) checkRepeatSuccess1182(toolName, arguments string) (stub
 	if !repeatSuccessEligible1182(toolName) {
 		return false, nil
 	}
-	e := s.rs1182[failKey(toolName, arguments)]
+	e := s.rs1182[repeatSuccessKey1182(toolName, arguments)]
 	if e == nil || e.count < maxIdenticalSuccesses1182 {
 		return false, nil
 	}
