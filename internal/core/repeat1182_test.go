@@ -1,6 +1,6 @@
 package core
 
-// r1182 repeat-command loop-break: identical consecutive
+// r1182 repeat-command loop-break: identical (r1195: task-scoped, non-consecutive)
 // SUCCESSES of a non-dedupable tool (r1181: shell_exec
 // `yt-dlp --version` x5, 62490 tokens, budget stop) must not
 // re-execute unbounded. Seam: Agent.Run with scripted provider
@@ -71,21 +71,24 @@ func TestRepeat1182CanonicalArgsMatch(t *testing.T) {
 	}
 }
 
-// An intervening different call may have changed the world:
-// the streak resets and the same command executes again.
-func TestRepeat1182InterveningCallResets(t *testing.T) {
+// r1195 supersedes the r1182 intervening-reset: counts are
+// task-scoped, so A,A,other,A is stub-steered (not a failure;
+// a model that then answers finishes cleanly). The trip leg
+// is TestRepeat1195NonConsecutiveStubThenTrip.
+func TestRepeat1182InterveningCallDoesNotReset(t *testing.T) {
 	shell := &dedupStubTool{name: "shell_exec", size: 20, class: permissions.ClassDestructive}
 	write := &dedupStubTool{name: "file_write", size: 10, class: permissions.ClassDestructive}
 	a, _ := dedupAgent(t, stepProvider(
 		shellCall("1"), shellCall("2"),
 		model.ToolCall{ID: "3", Name: "file_write", Arguments: `{"path":"/tmp/x","content":"hi"}`},
-		shellCall("4"), shellCall("5"),
+		shellCall("4"),
 	), shell, write)
-	if _, err := a.Run(context.Background(), "install then check"); err != nil {
-		t.Fatalf("Run: %v", err)
+	out, err := a.Run(context.Background(), "install then check")
+	if err != nil || out != "done" {
+		t.Fatalf("Run = %q, %v; want done, nil (stub is not a failure)", out, err)
 	}
-	if got := shell.calls.Load(); got != 4 {
-		t.Fatalf("shell_exec executed %d times, want 4 (intervening write resets streak)", got)
+	if got := shell.calls.Load(); got != 2 {
+		t.Fatalf("shell_exec executed %d times, want 2 (intervening write does not reset count)", got)
 	}
 }
 

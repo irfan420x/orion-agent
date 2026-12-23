@@ -13,24 +13,26 @@ package core
 // success, so an identical successful command could repeat
 // unbounded, each step re-sending the whole prompt.
 //
-// Guard: consecutive identical successes (same folded tool
-// name + canonical arguments, identical result, no intervening
-// recorded outcome) of an eligible tool. Two executions are
-// allowed — the first plus one verification repeat, mirroring
-// the P2 arm-at-2 and r310 twice-then-stub thresholds. The
-// third identical request is not executed: a steering stub
-// (deduped bookkeeping, not a failure) tells the model the
-// result is unchanged and to change approach or answer. A
-// further unchanged request trips the typed FailLoopError
-// (steer-then-stop, the r290/r310/r400 pattern).
+// Guard: identical successes (same folded tool name +
+// canonical arguments, identical result) of an eligible tool.
+// Two executions are allowed — the first plus one verification
+// repeat, mirroring the P2 arm-at-2 and r310 twice-then-stub
+// thresholds. The third identical request is not executed: a
+// steering stub (deduped bookkeeping, not a failure) tells the
+// model the result is unchanged and to change approach or
+// answer. A further unchanged request trips the typed
+// FailLoopError (steer-then-stop, the r290/r310/r400 pattern).
 //
-// Legitimate patterns stay open: any intervening recorded
-// outcome (a write, a different command, a failure) resets
-// the streak, so retry-after-state-change executes; a repeat
-// whose result differs is visible state change and resets to
-// a streak of one; polling/cheap tools and tools with their
-// own loop guards are exempt (below). Deterministic
-// safety/budget only — no language or phrasing intent.
+// r1195 (song1194: identical yt-dlp exit 0 x3, stub on the
+// 4th, executed again on the 5th, 63739-token budget stop):
+// the r1182 single consecutive-streak slot was replaced or
+// cleared by any intervening outcome, so A,A,other,A,A evaded
+// it. Counts are now task-scoped per key — intervening calls,
+// failures and notices do not reset them. Legitimate patterns
+// stay open: a repeat whose result differs is visible state
+// change and restarts that key at one; polling/cheap tools
+// and tools with their own loop guards are exempt (below).
+// Deterministic safety/budget only — no language intent.
 
 import (
 	"crypto/sha256"
@@ -74,38 +76,40 @@ func repeatSuccessEligible1182(name string) bool {
 	return !dedupableTools[folded] && !repeatSuccessExempt1182[folded]
 }
 
-// repeatSuccessState1182 is the consecutive identical-success
-// streak: one key, its identical-result hash, how many times
-// it executed consecutively, and whether the steering stub
-// has already been served for this streak.
+// repeatSuccessState1182 is one key's task-scoped identical-
+// success count (r1195): its identical-result hash, how many
+// times it executed this task with that result, and whether
+// the steering stub has already been served for it.
 type repeatSuccessState1182 struct {
-	key     string
 	result  string // sha256 hex of the result text
 	count   int
 	stubbed bool
 }
 
-// maxIdenticalSuccesses1182 is how many consecutive identical
-// successes execute before the stub: first + one repeat.
+// maxIdenticalSuccesses1182 is how many identical successes
+// execute before the stub: first + one repeat.
 const maxIdenticalSuccesses1182 = 2
 
 // recordRepeatSuccess1182 folds one successful outcome into
-// the streak. A different call (including a dedupable or
-// exempt success — the world may have changed) resets it; the
-// same call with a different result restarts it at one.
+// the task-scoped counts. Intervening outcomes (other calls,
+// dedupable/exempt successes, failures) never reset a key;
+// the same call with a different result is visible state
+// change and restarts that key at one.
 func (s *toolTurnState) recordRepeatSuccess1182(toolName, arguments, resultText string) {
 	if !repeatSuccessEligible1182(toolName) {
-		s.rs1182 = repeatSuccessState1182{}
 		return
 	}
 	key := failKey(toolName, arguments)
 	sum := sha256.Sum256([]byte(resultText))
 	hash := hex.EncodeToString(sum[:])
-	if s.rs1182.key == key && s.rs1182.result == hash && !s.rs1182.stubbed {
-		s.rs1182.count++
+	if s.rs1182 == nil {
+		s.rs1182 = map[string]*repeatSuccessState1182{}
+	}
+	if e := s.rs1182[key]; e != nil && e.result == hash && !e.stubbed {
+		e.count++
 		return
 	}
-	s.rs1182 = repeatSuccessState1182{key: key, result: hash, count: 1}
+	s.rs1182[key] = &repeatSuccessState1182{result: hash, count: 1}
 }
 
 // checkRepeatSuccess1182 decides an identical repeat request:
@@ -116,17 +120,18 @@ func (s *toolTurnState) checkRepeatSuccess1182(toolName, arguments string) (stub
 	if !repeatSuccessEligible1182(toolName) {
 		return false, nil
 	}
-	if s.rs1182.count < maxIdenticalSuccesses1182 || s.rs1182.key != failKey(toolName, arguments) {
+	e := s.rs1182[failKey(toolName, arguments)]
+	if e == nil || e.count < maxIdenticalSuccesses1182 {
 		return false, nil
 	}
-	if !s.rs1182.stubbed {
-		s.rs1182.stubbed = true
+	if !e.stubbed {
+		e.stubbed = true
 		return true, nil
 	}
 	if s.tripped == nil {
 		s.tripped = &FailLoopError{
 			Tool:              tools.BoundEchoedName(permissions.NormalizeToolName(toolName)),
-			Attempts:          s.rs1182.count,
+			Attempts:          e.count,
 			RepeatSuccess1182: true,
 		}
 	}

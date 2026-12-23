@@ -354,7 +354,7 @@ func (a *Agent) executeToolWave(ctx context.Context, step int, wave []model.Tool
 			continue
 		}
 		// Repeat-success guard (r1182): an eligible tool that
-		// already succeeded identically twice consecutively
+		// already succeeded identically twice this task
 		// (same canonical arguments, unchanged result) is
 		// stub-steered here, before the gate and execution —
 		// no repeat approval card, no repeated side effect,
@@ -373,7 +373,7 @@ func (a *Agent) executeToolWave(ctx context.Context, step int, wave []model.Tool
 			}
 			continue
 		} else if stub {
-			a.logf("step %d: repeat-success guard refused identical repeat of tool %q (unchanged result, no intervening call)", step, tools.BoundEchoedName(foldedName))
+			a.logf("step %d: repeat-success guard refused identical repeat of tool %q (unchanged result, task-scoped count)", step, tools.BoundEchoedName(foldedName))
 			prepared[i] = &preparedToolCall{
 				tc: tc, eventName: tc.Name,
 				result:  tools.TextOnly(repeatSuccessStubResult1182(tc.Name)),

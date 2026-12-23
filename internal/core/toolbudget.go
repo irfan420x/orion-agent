@@ -153,9 +153,9 @@ type toolTurnState struct {
 	// call count (invalidargs594.go); any non-failed outcome
 	// resets it.
 	invalidArgs594 int
-	// rs1182 is the r1182 consecutive identical-success
-	// streak (repeat1182.go).
-	rs1182 repeatSuccessState1182
+	// rs1182 is the r1182/r1195 task-scoped identical-success
+	// counts by failKey (repeat1182.go).
+	rs1182 map[string]*repeatSuccessState1182
 	// deniedCalls596 is the r596 consecutive denied call
 	// count (deniedcall596.go); any non-failed outcome
 	// resets it.
@@ -677,10 +677,9 @@ func (s *toolTurnState) recordOutcome(toolName, arguments string, countAsFailure
 	key := failKey(toolName, arguments)
 	s.recordChainForceOutcome404(toolName, arguments)
 	if countAsFailure {
-		// r1182: a failure is a different outcome; the
-		// identical-failure guard owns it, so the success
-		// streak resets rather than going stale.
-		s.rs1182 = repeatSuccessState1182{}
+		// r1195: a failure does not reset the task-scoped
+		// identical-success counts (repeat1182.go); the
+		// identical-failure guard owns the failure itself.
 		// r432: second invalid browser call trips terminally.
 		s.recordInvalidBrowser432(toolName, arguments, resultText)
 		// r592: third consecutive invalid-argument call (any
@@ -718,8 +717,8 @@ func (s *toolTurnState) recordOutcome(toolName, arguments string, countAsFailure
 	// dedup guard (a plain navigate arms it; any other success
 	// is intervening observation/progress and resets it).
 	s.recordNavDedupSuccess400b(toolName, arguments)
-	// r1182: fold the success into the consecutive
-	// identical-success streak (repeat1182.go).
+	// r1182/r1195: fold the success into the task-scoped
+	// identical-success counts (repeat1182.go).
 	s.recordRepeatSuccess1182(toolName, arguments, resultText)
 	// Round 221 dedup bookkeeping on success: a dedupable
 	// success arms the stub for an identical repeat; any other
