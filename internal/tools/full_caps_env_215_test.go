@@ -26,7 +26,7 @@ func TestFull215ShellEnvOwnEnv(t *testing.T) {
 		mode accessmode.Mode
 		want string
 	}{
-		{accessmode.Full, "/run/user/1000/agent.sock|/run/user/1000/gpg.sock|test-value-215"},
+		{accessmode.Full, "/run/user/1000/agent.sock|/run/user/1000/gpg.sock|"}, // egress852: secret-named vars drop even in full
 		{accessmode.Default, "||"},
 		{accessmode.Mode(""), "||"},
 		{accessmode.Mode("bogus"), "||"},
@@ -38,6 +38,9 @@ func TestFull215ShellEnvOwnEnv(t *testing.T) {
 		}
 		if !strings.Contains(out, tc.want) {
 			t.Errorf("mode %q: out %q does not contain %q", tc.mode, out, tc.want)
+		}
+		if strings.Contains(out, "test-value-215") {
+			t.Errorf("mode %q leaked secret-named env (egress852): %q", tc.mode, out)
 		}
 		if tc.mode != accessmode.Full && strings.Contains(out, "agent.sock") {
 			t.Errorf("mode %q leaked SSH_AUTH_SOCK: %q", tc.mode, out)
