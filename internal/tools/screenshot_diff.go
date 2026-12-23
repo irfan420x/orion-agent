@@ -212,7 +212,7 @@ func (t *screenshotTool) captureScreen(ctx context.Context) (image.Image, error)
 	if err != nil {
 		return nil, fmt.Errorf("cannot resolve the screenshot directory: %v", err)
 	}
-	if err := os.MkdirAll(dir, 0700); err != nil {
+	if err := ensureScreenshotDir(dir); err != nil {
 		return nil, fmt.Errorf("cannot create the screenshot directory: %v", err)
 	}
 	t.pruneOld(dir)

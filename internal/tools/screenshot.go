@@ -855,7 +855,7 @@ func (t *screenshotTool) executeCaptureInner(ctx context.Context, args json.RawM
 	if err != nil {
 		return failed("cannot resolve the screenshot directory: %v", err)
 	}
-	if err := os.MkdirAll(dir, 0700); err != nil {
+	if err := ensureScreenshotDir(dir); err != nil {
 		return failed("cannot create the screenshot directory: %v", err)
 	}
 	t.pruneOld(dir)
@@ -1617,6 +1617,49 @@ func (t *screenshotTool) screenshotDir() (string, error) {
 		return "", fmt.Errorf("cannot determine the home directory: %v", err)
 	}
 	return filepath.Join(home, ".orion", "screenshots"), nil
+}
+
+// ensureScreenshotDir creates the screenshots dir (0700) when
+// missing and refuses a symlinked or non-directory final
+// component (shotdir1335): MkdirAll alone no-ops on a planted
+// ~/.orion/screenshots symlink, after which the capture backend
+// writes the raw PNG — and writeScreenshotFile the finished
+// screenshot — through the link outside the intended dir while
+// the reported path still reads ~/.orion/screenshots/... .
+// shotprune1331 guarded only the prune sweep; stageForUser
+// already refuses a symlinked staging dir. Only the final
+// component is Lstat'ed (Clean first, so a trailing-slash/dot
+// spelling cannot make Lstat follow the link), so a symlinked
+// ~/.orion ancestor (relocated data dir) stays allowed; an
+// absent dir is created, checked pre+post MkdirAll like the
+// saver pattern. Behaviour change: a legitimately symlinked
+// screenshots dir is refused for capture too — point ~/.orion
+// at the real dir instead. Residual: a dir swapped for a
+// symlink after the check still redirects the backend's
+// path-based write (external capture binaries take a path, so
+// no fd anchoring is possible in this slice).
+func ensureScreenshotDir(dir string) error {
+	dir = filepath.Clean(dir)
+	check := func() error {
+		info, err := os.Lstat(dir)
+		if err != nil {
+			if os.IsNotExist(err) {
+				return nil
+			}
+			return err
+		}
+		if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+			return fmt.Errorf("screenshot directory %q is a symlink or not a directory; refusing to capture through it", dir)
+		}
+		return nil
+	}
+	if err := check(); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return err
+	}
+	return check()
 }
 
 // writeFileExclusive writes data to a NEW file at path
