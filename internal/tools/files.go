@@ -546,7 +546,38 @@ func (s writeTargetState) guard(orig string) func() error {
 // two forms are kept separate so opens can use the unresolved path
 // (O_NOFOLLOW) while verification compares against the resolved
 // one. See readFileBounded.
+//
+// Tilde handling (tilde1199, song1198): a leading "~" or "~/"
+// expands to the home directory here, BEFORE confinePathMode's
+// sensitive/root checks, so expansion can never bypass them —
+// ~/.ssh is refused exactly like the absolute spelling. A literal
+// "~" segment anywhere else ("/home/x/~/Music", "x/~/y") or a
+// "~user" form is refused with a steer error instead of being
+// created as a real directory named "~": the model meant home,
+// and silently writing under a literal ~ loses the file. A real
+// directory named "~x" stays reachable as "./~x".
 func absClean(p string) (string, error) {
+	orig := p
+	rest := p
+	if p == "~" || strings.HasPrefix(p, "~/") {
+		home, err := os.UserHomeDir()
+		if err != nil || home == "" {
+			return "", fmt.Errorf("cannot expand %q: home directory unknown; use the full absolute path instead", p)
+		}
+		rest = strings.TrimPrefix(p, "~")
+		rest = strings.TrimPrefix(rest, "/")
+		if rest == "" {
+			return filepath.Clean(home), nil
+		}
+		p = filepath.Join(home, rest)
+	} else if strings.HasPrefix(p, "~") {
+		return "", fmt.Errorf("path %q: \"~user\" forms are not expanded; use \"~/...\" for your home directory or the full absolute path, then retry", p)
+	}
+	for _, seg := range strings.Split(rest, "/") {
+		if seg == "~" {
+			return "", fmt.Errorf("path %q contains a literal \"~\" segment; \"~\" only expands at the start — use \"~/...\" for your home directory or the full absolute path (e.g. \"/home/<user>/Music/...\"), then retry", orig)
+		}
+	}
 	abs, err := filepath.Abs(p)
 	if err != nil {
 		return "", fmt.Errorf("cannot resolve path %q: %w", p, err)
@@ -683,11 +714,13 @@ func confinePathMode(p string, roots []string, mode accessmode.Mode) (string, er
 	if strings.TrimSpace(p) == "" {
 		return "", fmt.Errorf("path must not be empty")
 	}
-	abs, err := filepath.Abs(p)
+	// absClean expands a leading ~/ and refuses literal "~"
+	// segments (tilde1199); the sensitive/root checks below run
+	// on the expanded form, so neither can be bypassed.
+	abs, err := absClean(p)
 	if err != nil {
-		return "", fmt.Errorf("cannot resolve path %q: %w", p, err)
+		return "", err
 	}
-	abs = filepath.Clean(abs)
 	resolved, err := resolveSymlinks(abs)
 	if err != nil {
 		return "", err
