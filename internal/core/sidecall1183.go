@@ -27,8 +27,22 @@ import (
 // to a text model. Transient errors (429/5xx/network) never
 // trip it, and a success clears it. Deterministic budget
 // guard only; no language/phrasing logic.
+//
+// r1197: cooldown 5m -> 60m (sidefirst1196 option 1). The trip
+// is deterministic for the route, and 5m is shorter than real
+// inter-run gaps (23m between CLI turns, 7m42s deploy->turn),
+// so the persisted entry (r1193) had always expired before the
+// next process and each one re-burned ~12.5k side tokens. The
+// in-memory and persisted expiry are the same value and must
+// move together: sideCallSuppressed1183 clears the persisted
+// entry when the in-memory one expires, so a persisted-only
+// longer TTL would be killed by the long-lived daemon. Cost:
+// if the cascade moves to a text-capable leg, selector/
+// compaction stay on their degraded fallback up to 60m; a
+// provider/model route change still clears instantly via the
+// r1193 fingerprint.
 
-const defaultSideCallBreakerCooldown1183 = 5 * time.Minute
+const defaultSideCallBreakerCooldown1183 = 60 * time.Minute
 
 // isToolsShapeError1183 reports whether err is the deterministic
 // empty-tools rejection from a toolcall-only route. Matching is
