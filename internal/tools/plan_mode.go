@@ -214,6 +214,9 @@ func loadStoredPlan(s *PlanningStore, dir, key string) (plan *planState, expired
 		}
 		return &p, false, nil
 	}
+	if err := checkPlanningDir(dir, s.dataDir); err != nil {
+		return nil, false, err
+	}
 	data, err := readStateFile(filepath.Join(dir, planningPlansFile))
 	if err != nil {
 		if os.IsNotExist(err) {

@@ -900,6 +900,9 @@ func loadCronJobs(s *PlanningStore, dir, key string) (*cronJobsDoc, error) {
 		}
 		return validateCronJobs(raw, cronBucketChatID(s, dir, key)), nil
 	}
+	if err := checkPlanningDir(dir, s.dataDir); err != nil {
+		return nil, err
+	}
 	data, err := readStateFile(filepath.Join(dir, cronJobsFile))
 	if err != nil {
 		if os.IsNotExist(err) {

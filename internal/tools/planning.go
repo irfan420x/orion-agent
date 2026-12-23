@@ -382,6 +382,61 @@ func readStateFile(path string) ([]byte, error) {
 	return data, nil
 }
 
+// checkPlanningDir is the read-only half of ensurePlanningDir
+// (planchats1334): when dir is lexically under dataDir, every
+// component between the data dir and dir (chats/, then the
+// chat dir; or local/) must be a real directory — a planted
+// symlinked chats/ component is refused before any state file
+// under it is read, matching the write refusal and the cron
+// enumeration refusal (cronchats1328). An absent component is
+// preserved as "never written" (the read then reports empty
+// state, the write creates it), and a symlinked ancestor at or
+// above dataDir stays allowed: components are checked below
+// dataDir only, and containment compares against the RESOLVED
+// data dir. A dir outside dataDir (a host-trusted dirFunc
+// override) is not checked here, exactly as ensurePlanningDir's
+// containment check does not apply to it. Behaviour change: a
+// legitimately symlinked <dataDir>/chats is refused for
+// planning reads too — point dataDir at the real dir.
+func checkPlanningDir(dir, dataDir string) error {
+	if dir == "" || dataDir == "" || !within(dir, dataDir) {
+		return nil
+	}
+	rel, err := filepath.Rel(dataDir, dir)
+	if err != nil || rel == "." {
+		return err
+	}
+	cur := dataDir
+	for _, comp := range strings.Split(rel, string(filepath.Separator)) {
+		cur = filepath.Join(cur, comp)
+		info, err := os.Lstat(cur)
+		if os.IsNotExist(err) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("planning dir %q is a symlink; refusing", cur)
+		}
+		if !info.IsDir() {
+			return fmt.Errorf("planning dir %q is not a directory", cur)
+		}
+	}
+	resolved, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return fmt.Errorf("resolve planning dir %q: %w", dir, err)
+	}
+	resolvedDataDir := dataDir
+	if resolved, err := resolveSymlinks(dataDir); err == nil {
+		resolvedDataDir = resolved
+	}
+	if !within(resolved, resolvedDataDir) {
+		return fmt.Errorf("planning dir %q resolves outside the data dir", dir)
+	}
+	return nil
+}
+
 // ensurePlanningDir creates dir (0700) when missing and refuses it
 // when it is a symlink or resolves outside the data dir (F-A5-P2-34):
 // MkdirAll would silently follow a planted symlinked chats/<id>
@@ -400,6 +455,13 @@ func readStateFile(path string) ([]byte, error) {
 // planted symlinked chats/<id> — is refused. Callers must hold
 // s.mu: dataDir is read without taking it.
 func ensurePlanningDir(dir, dataDir string) error {
+	// Refuse a symlinked component below the data dir BEFORE
+	// MkdirAll (planchats1334): creating first would create
+	// <outside>/<chatID> through a planted chats/ symlink and
+	// only then refuse on containment.
+	if err := checkPlanningDir(dir, dataDir); err != nil {
+		return err
+	}
 	// Resolve the data dir first (F-A6-P2-12): without this, a
 	// symlinked data dir makes every resolved planning dir look
 	// "outside" the (unresolved) data dir and every write is
@@ -526,6 +588,9 @@ func (s *PlanningStore) loadTodos(dir, key string) ([]TodoItem, error) {
 		copy(out, b.todos)
 		return out, nil
 	}
+	if err := checkPlanningDir(dir, s.dataDir); err != nil {
+		return nil, err
+	}
 	data, err := readStateFile(filepath.Join(dir, planningTodosFile))
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -586,6 +651,9 @@ func (s *PlanningStore) loadTasks(dir, key string) ([]*Task, error) {
 			out[i] = &cp
 		}
 		return out, nil
+	}
+	if err := checkPlanningDir(dir, s.dataDir); err != nil {
+		return nil, err
 	}
 	data, err := readStateFile(filepath.Join(dir, planningTasksFile))
 	if err != nil {
