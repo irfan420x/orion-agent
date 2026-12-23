@@ -18,6 +18,14 @@ func TestSystemPromptDownloadRecovery1205(t *testing.T) {
 		"retry once",         // one alternate-form retry
 		"placeholder",        // never fabricate the file
 		"100KB",              // size floor proves a real download
+		// r1207 song1206: a pre-existing 24B placeholder at the
+		// exact target made yt-dlp skip ("has already been
+		// downloaded") and fail postprocessing; guidance must
+		// clear a tiny existing target before downloading.
+		"Before downloading, check whether the target file already exists",
+		"smaller than 100KB",
+		"--force-overwrites",
+		"has already been downloaded",
 	} {
 		if !strings.Contains(systemPrompt, want) {
 			t.Errorf("systemPrompt missing download-recovery term %q", want)
