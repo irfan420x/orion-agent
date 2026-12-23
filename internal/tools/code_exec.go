@@ -197,40 +197,59 @@ type codeExecArgs struct {
 	TimeoutSeconds *int   `json:"timeout_seconds,omitempty"`
 }
 
+// Execute is the text-only view of execute; ExecuteResult adds
+// the typed Failed signal (codeexec1218, path1216 residual): a
+// nonzero snippet exit ran and returned its payload, but it is
+// an in-band failure, not a success — counting it as success
+// fed the repeat1182 identical-success guard a failure loop,
+// exactly shell_exec's pre-1216 shape. Payload unchanged.
 func (t *codeExecTool) Execute(ctx context.Context, args json.RawMessage) (string, error) {
+	text, _, err := t.execute(ctx, args)
+	return text, err
+}
+
+func (t *codeExecTool) ExecuteResult(ctx context.Context, args json.RawMessage) (ToolResult, error) {
+	text, failed, err := t.execute(ctx, args)
+	if err != nil {
+		return ToolResult{}, err
+	}
+	return ToolResult{Text: text, Failed: failed}, nil
+}
+
+func (t *codeExecTool) execute(ctx context.Context, args json.RawMessage) (string, bool, error) {
 	var a codeExecArgs
 	if err := json.Unmarshal(args, &a); err != nil {
-		return "", &ToolError{Tool: t.Name(), Kind: "invalid_args", Err: fmt.Errorf("invalid JSON arguments: %w", err)}
+		return "", false, &ToolError{Tool: t.Name(), Kind: "invalid_args", Err: fmt.Errorf("invalid JSON arguments: %w", err)}
 	}
 	bootstrap, ok := codeExecLanguages[strings.ToLower(strings.TrimSpace(a.Language))]
 	if !ok {
-		return "", &ToolError{Tool: t.Name(), Kind: "invalid_args", Err: fmt.Errorf("language must be \"python\" or \"javascript\"")}
+		return "", false, &ToolError{Tool: t.Name(), Kind: "invalid_args", Err: fmt.Errorf("language must be \"python\" or \"javascript\"")}
 	}
 	if strings.TrimSpace(a.Code) == "" {
-		return "", &ToolError{Tool: t.Name(), Kind: "invalid_args", Err: fmt.Errorf("code must not be empty")}
+		return "", false, &ToolError{Tool: t.Name(), Kind: "invalid_args", Err: fmt.Errorf("code must not be empty")}
 	}
 	if len(a.Code) > maxCodeExecCodeBytes {
-		return "", &ToolError{Tool: t.Name(), Kind: "invalid_args", Err: fmt.Errorf("code is %d bytes, over the %d limit", len(a.Code), maxCodeExecCodeBytes)}
+		return "", false, &ToolError{Tool: t.Name(), Kind: "invalid_args", Err: fmt.Errorf("code is %d bytes, over the %d limit", len(a.Code), maxCodeExecCodeBytes)}
 	}
 	if len(a.Stdin) > maxCodeExecStdinBytes {
-		return "", &ToolError{Tool: t.Name(), Kind: "invalid_args", Err: fmt.Errorf("stdin is %d bytes, over the %d limit", len(a.Stdin), maxCodeExecStdinBytes)}
+		return "", false, &ToolError{Tool: t.Name(), Kind: "invalid_args", Err: fmt.Errorf("stdin is %d bytes, over the %d limit", len(a.Stdin), maxCodeExecStdinBytes)}
 	}
 	timeout := defaultCodeExecTimeout
 	if a.TimeoutSeconds != nil {
 		timeout = *a.TimeoutSeconds
 	}
 	if timeout < 1 || timeout > maxCodeExecTimeout {
-		return "", &ToolError{Tool: t.Name(), Kind: "invalid_args", Err: fmt.Errorf("timeout_seconds must be between 1 and %d", maxCodeExecTimeout)}
+		return "", false, &ToolError{Tool: t.Name(), Kind: "invalid_args", Err: fmt.Errorf("timeout_seconds must be between 1 and %d", maxCodeExecTimeout)}
 	}
 
 	// Denylist screen first — the same canonical check
 	// shell_exec applies, over the snippet text. A refused
 	// snippet never reaches the sandbox, let alone runs.
 	if security.IsBlockedCommandMode(a.Code, t.mode) {
-		return "", &ToolError{Tool: t.Name(), Kind: "denied", Err: fmt.Errorf("code blocked by security policy")}
+		return "", false, &ToolError{Tool: t.Name(), Kind: "denied", Err: fmt.Errorf("code blocked by security policy")}
 	}
 	if err := ctx.Err(); err != nil {
-		return "", &ToolError{Tool: t.Name(), Kind: "timeout", Err: fmt.Errorf("context cancelled before execution: %w", err)}
+		return "", false, &ToolError{Tool: t.Name(), Kind: "timeout", Err: fmt.Errorf("context cancelled before execution: %w", err)}
 	}
 
 	// Sandbox posture (see package comment): forced contained
@@ -245,13 +264,13 @@ func (t *codeExecTool) Execute(ctx context.Context, args json.RawMessage) (strin
 	limiter := spawnLimiterFor(t.sandboxCfg, t.spawn)
 	releaseSpawn, err := limiter.acquire(timeoutCtx)
 	if err != nil {
-		return "", &ToolError{Tool: t.Name(), Kind: "timeout", Err: fmt.Errorf("waiting for a spawn slot (max %d concurrent shell_exec/code_exec): %w", maxConcurrentSpawnLimited, err)}
+		return "", false, &ToolError{Tool: t.Name(), Kind: "timeout", Err: fmt.Errorf("waiting for a spawn slot (max %d concurrent shell_exec/code_exec): %w", maxConcurrentSpawnLimited, err)}
 	}
 	defer releaseSpawn()
 
 	command := bootstrap + " '" + base64.StdEncoding.EncodeToString([]byte(a.Code)) + "'"
 	cmd := exec.CommandContext(timeoutCtx, "/bin/sh", "-c", command)
-	cmd.Env = scrubEnvMode(t.mode)
+	cmd.Env = shellEnv1216(scrubEnvMode(t.mode)) // codeexec1218: ~/.local/bin on PATH, as shell_exec (path1216)
 	cmd.Stdin = strings.NewReader(a.Stdin)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 
@@ -264,13 +283,13 @@ func (t *codeExecTool) Execute(ctx context.Context, args json.RawMessage) (strin
 	} else if !sandbox.Available() {
 		msg := sandboxRefusalMessage(fmt.Errorf("sandbox unavailable: %w", sandbox.AvailabilityError()), true)
 		log.Printf("orion: code_exec: %s", msg)
-		return "", &ToolError{Tool: t.Name(), Kind: "denied", Err: errors.New(msg)}
+		return "", false, &ToolError{Tool: t.Name(), Kind: "denied", Err: errors.New(msg)}
 	}
 	if cfg.Enabled {
 		if err := cfg.Prepare(cmd, command); err != nil {
 			msg := sandboxRefusalMessage(fmt.Errorf("sandbox setup failed: %w", err), false)
 			log.Printf("orion: code_exec: %s", msg)
-			return "", &ToolError{Tool: t.Name(), Kind: "denied", Err: errors.New(msg)}
+			return "", false, &ToolError{Tool: t.Name(), Kind: "denied", Err: errors.New(msg)}
 		}
 	}
 
@@ -283,7 +302,7 @@ func (t *codeExecTool) Execute(ctx context.Context, args json.RawMessage) (strin
 	// baseline at the ceiling refuses.
 	spawnWarn, err := limiter.apply(cmd, t.Name())
 	if err != nil {
-		return "", &ToolError{Tool: t.Name(), Kind: "denied", Err: err}
+		return "", false, &ToolError{Tool: t.Name(), Kind: "denied", Err: err}
 	}
 
 	cmd.Cancel = func() error {
@@ -303,17 +322,17 @@ func (t *codeExecTool) Execute(ctx context.Context, args json.RawMessage) (strin
 
 	// Error returns carry spawnWarn (P2 r207), same as shell_exec.
 	if timeoutCtx.Err() == context.DeadlineExceeded {
-		return "", &ToolError{Tool: t.Name(), Kind: "timeout", Err: withRunWarnings(fmt.Errorf("code timed out after %d seconds", timeout), spawnWarn)}
+		return "", false, &ToolError{Tool: t.Name(), Kind: "timeout", Err: withRunWarnings(fmt.Errorf("code timed out after %d seconds", timeout), spawnWarn)}
 	}
 	if ctx.Err() != nil {
-		return "", &ToolError{Tool: t.Name(), Kind: "timeout", Err: withRunWarnings(fmt.Errorf("context cancelled during execution: %w", ctx.Err()), spawnWarn)}
+		return "", false, &ToolError{Tool: t.Name(), Kind: "timeout", Err: withRunWarnings(fmt.Errorf("context cancelled during execution: %w", ctx.Err()), spawnWarn)}
 	}
 	exitCode := 0
 	if err != nil {
 		if exitErr, ok := err.(*exec.ExitError); ok {
 			exitCode = exitErr.ExitCode()
 		} else {
-			return "", &ToolError{Tool: t.Name(), Kind: "execution", Err: withRunWarnings(fmt.Errorf("failed to run code: %w", err), spawnWarn)}
+			return "", false, &ToolError{Tool: t.Name(), Kind: "execution", Err: withRunWarnings(fmt.Errorf("failed to run code: %w", err), spawnWarn)}
 		}
 	}
 
@@ -341,5 +360,5 @@ func (t *codeExecTool) Execute(ctx context.Context, args json.RawMessage) (strin
 	if spawnWarn != "" {
 		sb.WriteString("[warning: " + spawnWarn + "]\n")
 	}
-	return strings.TrimRight(sb.String(), "\n"), nil
+	return strings.TrimRight(sb.String(), "\n"), exitCode != 0, nil
 }
