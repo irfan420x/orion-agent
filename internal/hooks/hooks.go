@@ -733,8 +733,13 @@ func (b *Bus) runHook(ctx context.Context, h *Hook, payload []byte, tool string)
 // environment (no secrets, same scrub shell_exec uses) plus the two
 // Orion-set variables. The scrubbed base is built fresh on every
 // invocation so a secret set after startup is still stripped.
+// hookffpath1231: ~/.local/bin on the child PATH (path1216 shape,
+// via tools.LocalBinEnv as MCP children already do) — the hook
+// runs by path, but bare user tools it invokes (yt-dlp shape)
+// were "not found" under a daemon PATH without ~/.local/bin.
+// Scrub runs first, so this cannot resurrect a secret.
 func hookEnv(ev Event, tool string) []string {
-	env := tools.ScrubEnv()
+	env := tools.LocalBinEnv(tools.ScrubEnv())
 	env = append(env, "ORION_HOOK_EVENT="+string(ev))
 	if tool != "" {
 		env = append(env, "ORION_TOOL_NAME="+tool)
