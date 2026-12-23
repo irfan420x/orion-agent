@@ -350,9 +350,13 @@ func resolveServerCommand(command string) (string, error) {
 // (path1216), so a user-installed server command (the uvx
 // shape) resolves under a daemon PATH that lacks it, exactly
 // as shell_exec finds it. A nil env keeps exec.LookPath. Empty
-// PATH entries are skipped — no implicit working-directory
-// lookup. An explicit operator PATH in mcp.json "env" is part
-// of env, so it governs resolution too.
+// and relative PATH entries are skipped — no implicit or
+// explicit working-directory lookup, the ErrDot shape LookPath
+// refuses (mcprelpath1239, twin of relpath1238): a relative
+// candidate would execute against the child's dataDir cwd, and
+// a "." entry's Join collapses to the bare name, shadowing a
+// later absolute entry. An explicit operator PATH in mcp.json
+// "env" is part of env, so it governs resolution too.
 func resolveServerCommandInEnv1228(command string, env []string) (string, error) {
 	command = strings.TrimSpace(command)
 	if command == "" {
@@ -379,7 +383,7 @@ func resolveServerCommandInEnv1228(command string, env []string) (string, error)
 		}
 	}
 	for _, dir := range filepath.SplitList(pathVal) {
-		if dir == "" {
+		if !filepath.IsAbs(dir) {
 			continue
 		}
 		cand := filepath.Join(dir, command)

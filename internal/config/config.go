@@ -2257,6 +2257,19 @@ func validateBaseURL(raw string) error {
 	if u.Host == "" {
 		return fmt.Errorf("base_url %q must include a host", raw)
 	}
+	// Consumers join the endpoint path by concatenation
+	// (base + "/chat/completions"), so a query or fragment would
+	// swallow the appended path and the request would go to the
+	// bare base path. Refuse both at load time instead of failing
+	// opaquely mid-turn (baseurl1240). The '#' check is on the raw
+	// string because a bare trailing '#' parses to an empty
+	// Fragment; a percent-encoded %23 in the path stays legal.
+	if u.ForceQuery || u.RawQuery != "" {
+		return fmt.Errorf("base_url %q must not carry a query string (remove the ?... part)", raw)
+	}
+	if strings.Contains(raw, "#") {
+		return fmt.Errorf("base_url %q must not carry a fragment (remove the #... part)", raw)
+	}
 	return nil
 }
 
