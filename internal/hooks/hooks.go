@@ -223,6 +223,30 @@ func NewBus(dataDir string) *Bus {
 		return b
 	}
 	root := filepath.Join(dataDir, "hooks")
+	// hooksdir1330: refuse a symlinked (or non-directory) hooks
+	// dir itself before EvalSymlinks adopts its target as the
+	// containment root — otherwise a planted <dataDir>/hooks link
+	// loads and runs executables from outside the data dir,
+	// defeating loadHook's per-file escape refusal (the
+	// loaddir1299/rolesdir1300 class). Clean first so a
+	// "hooks/."-style spelling cannot skip the Lstat refusal.
+	// Only the final component is checked: a symlinked dataDir
+	// ancestor still works, and an absent hooks dir keeps the
+	// no-hooks/no-error semantics below. Behaviour change: a
+	// legitimately symlinked hooks dir now loads no hooks.
+	if info, err := os.Lstat(filepath.Clean(root)); err == nil {
+		if info.Mode()&os.ModeSymlink != 0 {
+			b.loadErrs = append(b.loadErrs, fmt.Errorf("hooks: refusing symlink hooks dir %q: the hooks directory must be a real directory, not a symlink", root))
+			return b
+		}
+		if !info.IsDir() {
+			b.loadErrs = append(b.loadErrs, fmt.Errorf("hooks: refusing non-directory hooks dir %q: the hooks directory must be a real directory", root))
+			return b
+		}
+	} else if !os.IsNotExist(err) {
+		b.loadErrs = append(b.loadErrs, fmt.Errorf("hooks: cannot stat hooks dir %q: %w", root, err))
+		return b
+	}
 	resolvedRoot, err := filepath.EvalSymlinks(root)
 	if err != nil {
 		if os.IsNotExist(err) {
