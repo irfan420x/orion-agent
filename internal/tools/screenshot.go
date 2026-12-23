@@ -1797,8 +1797,45 @@ func (t *screenshotTool) stageForUser(encoded []byte, ext, stamp string) (string
 // kill/crash leftover — the deferred cleanup never ran — so it is
 // swept here, on the next capture, instead of lingering for the
 // full 24 h. Finished screenshot-* files keep the 24 h retention.
+//
+// shotprune1331: a symlinked (or non-directory) screenshots dir
+// itself is refused — plain os.ReadDir followed a planted
+// ~/.orion/screenshots symlink and the sweep deleted old files
+// outside it. Clean first so a trailing-slash/dot spelling
+// cannot make Lstat follow the link; only the final component
+// is checked, so a symlinked ancestor stays allowed.
+// Enumeration and removal go through an os.OpenRoot anchored
+// at the parent dir (the cronchats1328/reviewroots1321 shape)
+// so a dir swapped for a symlink after the Lstat check cannot
+// make the sweep escape either. Entry symlinks were never an
+// escape (DirEntry.Info reports the link itself and Remove
+// deletes the link, not its target) and keep that behaviour.
+// Behaviour change: a legitimately symlinked screenshots dir
+// is no longer pruned; capture itself is unaffected.
 func (t *screenshotTool) pruneOld(dir string) {
-	entries, err := os.ReadDir(dir)
+	clean := filepath.Clean(dir)
+	info, err := os.Lstat(clean)
+	if err != nil || !info.IsDir() {
+		return
+	}
+	parent, base := filepath.Split(clean)
+	if base == "" || base == "." || base == ".." {
+		return
+	}
+	if parent == "" {
+		parent = "."
+	}
+	root, err := os.OpenRoot(parent)
+	if err != nil {
+		return
+	}
+	defer root.Close()
+	shots, err := root.Open(base)
+	if err != nil {
+		return
+	}
+	defer shots.Close()
+	entries, err := shots.ReadDir(-1)
 	if err != nil {
 		return
 	}
@@ -1814,12 +1851,12 @@ func (t *screenshotTool) pruneOld(dir string) {
 		}
 		if strings.HasPrefix(e.Name(), "capture-") {
 			if info.ModTime().Before(rawCutoff) {
-				_ = os.Remove(filepath.Join(dir, e.Name()))
+				_ = root.Remove(filepath.Join(base, e.Name()))
 			}
 			continue
 		}
 		if info.ModTime().Before(cutoff) {
-			_ = os.Remove(filepath.Join(dir, e.Name()))
+			_ = root.Remove(filepath.Join(base, e.Name()))
 		}
 	}
 }
