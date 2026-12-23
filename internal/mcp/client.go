@@ -341,6 +341,19 @@ func (c *Client) failPending(err error) {
 // would resolve against the daemon's working directory, which may
 // be a repo.
 func resolveServerCommand(command string) (string, error) {
+	return resolveServerCommandInEnv1228(command, nil)
+}
+
+// resolveServerCommandInEnv1228 is resolveServerCommand with a
+// bare name searched in env's PATH instead of the daemon's
+// (mcppath1228): serverEnv guarantees ~/.local/bin on PATH
+// (path1216), so a user-installed server command (the uvx
+// shape) resolves under a daemon PATH that lacks it, exactly
+// as shell_exec finds it. A nil env keeps exec.LookPath. Empty
+// PATH entries are skipped — no implicit working-directory
+// lookup. An explicit operator PATH in mcp.json "env" is part
+// of env, so it governs resolution too.
+func resolveServerCommandInEnv1228(command string, env []string) (string, error) {
 	command = strings.TrimSpace(command)
 	if command == "" {
 		return "", errors.New("mcp: server command must not be empty")
@@ -351,11 +364,30 @@ func resolveServerCommand(command string) (string, error) {
 		}
 		return command, nil
 	}
-	p, err := exec.LookPath(command)
-	if err != nil {
-		return "", fmt.Errorf("mcp: server command %q not found in PATH: %w", command, err)
+	if env == nil {
+		p, err := exec.LookPath(command)
+		if err != nil {
+			return "", fmt.Errorf("mcp: server command %q not found in PATH: %w", command, err)
+		}
+		return p, nil
 	}
-	return p, nil
+	pathVal := ""
+	for _, kv := range env {
+		if v, ok := strings.CutPrefix(kv, "PATH="); ok {
+			pathVal = v
+			break
+		}
+	}
+	for _, dir := range filepath.SplitList(pathVal) {
+		if dir == "" {
+			continue
+		}
+		cand := filepath.Join(dir, command)
+		if fi, err := os.Stat(cand); err == nil && !fi.IsDir() && fi.Mode()&0o111 != 0 {
+			return cand, nil
+		}
+	}
+	return "", fmt.Errorf("mcp: server command %q not found in PATH: %w", command, exec.ErrNotFound)
 }
 
 // serverEnv builds the server child's environment: the scrubbed
@@ -365,7 +397,10 @@ func resolveServerCommand(command string) (string, error) {
 // operator's explicit choice for this server — but the scrubbed
 // base never carries an Orion secret in the first place.
 func (c *Client) serverEnv() []string {
-	env := tools.ScrubEnv()
+	// mcppath1228: ~/.local/bin on the scrubbed base's PATH
+	// (path1216 guarantee), applied BEFORE the operator merge
+	// below so an explicit mcp.json PATH still wins.
+	env := tools.LocalBinEnv(tools.ScrubEnv())
 	keys := make([]string, 0, len(c.cfg.Env))
 	for k := range c.cfg.Env {
 		keys = append(keys, k)
@@ -428,7 +463,8 @@ func (c *Client) Start(ctx context.Context) error {
 	if err := c.cfg.Validate(); err != nil {
 		return fmt.Errorf("mcp: server %q: %w", c.name, err)
 	}
-	path, err := resolveServerCommand(c.cfg.Command)
+	env := c.serverEnv()
+	path, err := resolveServerCommandInEnv1228(c.cfg.Command, env)
 	if err != nil {
 		return fmt.Errorf("mcp: server %q: %w", c.name, err)
 	}
@@ -441,7 +477,7 @@ func (c *Client) Start(ctx context.Context) error {
 
 	cmd := exec.Command(path, c.cfg.Args...)
 	cmd.Dir = c.dataDir
-	cmd.Env = c.serverEnv()
+	cmd.Env = env
 	// Own process group so Close can kill the whole tree, not
 	// just the direct child (a server that spawns helpers would
 	// otherwise orphan them).

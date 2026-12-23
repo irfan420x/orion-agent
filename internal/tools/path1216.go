@@ -52,6 +52,16 @@ func shellEnv1216(env []string) []string {
 	return ensureLocalBinPath1216(env, home)
 }
 
+// LocalBinEnv is shellEnv1216 for child processes outside this
+// package (mcppath1228: MCP server children) whose env is
+// already scrubbed: ~/.local/bin guaranteed on PATH, so a
+// user-installed server command (the uvx shape) resolves and
+// its own children find user tools under a daemon PATH that
+// lacks ~/.local/bin. Callers overlaying explicit operator
+// entries apply this to the scrubbed base first, so an
+// explicit PATH still wins.
+func LocalBinEnv(env []string) []string { return shellEnv1216(env) }
+
 func ensureLocalBinPath1216(env []string, home string) []string {
 	if home == "" || !filepath.IsAbs(home) {
 		return env
