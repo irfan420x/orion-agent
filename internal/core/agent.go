@@ -235,6 +235,10 @@ type Agent struct {
 	// see sidecall1183.go. Guarded by sideRouteMu.
 	sideBreakerUntil1183        map[string]time.Time
 	sideCallBreakerCooldown1183 time.Duration // 0 = default
+	// sideBreakerDir1193 is cfg.DataDir: the persisted breaker
+	// state (side-breaker.json) lives there so suppression
+	// survives process restarts; see sidepersist1193.go.
+	sideBreakerDir1193 string
 	// turnUsageLimit, when set via SetTurnUsageLimitCheck, is
 	// consulted after every provider response in the loop
 	// (F-A5-6): it reports whether the turn's cumulative usage
@@ -427,18 +431,19 @@ func NewAgent(cfg *config.Config, provider model.Provider, registry *tools.Regis
 		return nil, err
 	}
 	return &Agent{
-		sideProvider: sideProvider,
-		sideTasks:    sideTasks,
-		sideEscalate: sideEscalate,
-		provider:     provider,
-		tools:        registry,
-		memory:       mem,
-		cfg:          cfg,
-		personality:  loadPersonality(cfg.DataDir),
-		logger:       log.New(os.Stderr, "orion/core: ", log.LstdFlags),
-		surfaced:     map[string]struct{}{},
-		stale:        map[string]struct{}{},
-		compactor:    newCompactor(),
+		sideBreakerDir1193: cfg.DataDir,
+		sideProvider:       sideProvider,
+		sideTasks:          sideTasks,
+		sideEscalate:       sideEscalate,
+		provider:           provider,
+		tools:              registry,
+		memory:             mem,
+		cfg:                cfg,
+		personality:        loadPersonality(cfg.DataDir),
+		logger:             log.New(os.Stderr, "orion/core: ", log.LstdFlags),
+		surfaced:           map[string]struct{}{},
+		stale:              map[string]struct{}{},
+		compactor:          newCompactor(),
 	}, nil
 }
 

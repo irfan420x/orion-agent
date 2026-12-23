@@ -316,6 +316,10 @@ func newTestAgent(t *testing.T, cfg *config.Config, p model.Provider, reg *tools
 		// big-result test must never persist into the live
 		// ~/.orion/tool-results.
 		a.toolResultDir = filepath.Join(t.TempDir(), "tool-results")
+		// Same hermeticity for the r1193 persisted side breaker:
+		// a tripping test must never write suppression state
+		// into the live ~/.orion, nor read another test's.
+		a.sideBreakerDir1193 = t.TempDir()
 	}
 	a.SetLogger(log.New(io.Discard, "", 0))
 	return a

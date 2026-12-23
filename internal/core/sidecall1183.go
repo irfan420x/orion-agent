@@ -48,18 +48,31 @@ func isToolsShapeError1183(err error) bool {
 // provider. Expired entries are dropped so the next call
 // re-probes.
 func (a *Agent) sideCallSuppressed1183(task string) error {
+	// r1193: fingerprint before locking (sideCallRoute takes
+	// the read lock); persisted state is consulted on an
+	// in-memory miss so a fresh process honours a suppression
+	// recorded by an earlier one.
+	route := a.sideRouteFingerprint1193(task)
 	a.sideRouteMu.Lock()
 	defer a.sideRouteMu.Unlock()
 	until, ok := a.sideBreakerUntil1183[task]
+	if ok && !time.Now().Before(until) {
+		delete(a.sideBreakerUntil1183, task)
+		a.persistSideBreaker1193(task, route, time.Time{})
+		ok = false
+	}
 	if !ok {
-		return nil
+		until, ok = a.persistedSuppression1193(task, route)
+		if !ok {
+			return nil
+		}
+		if a.sideBreakerUntil1183 == nil {
+			a.sideBreakerUntil1183 = make(map[string]time.Time)
+		}
+		a.sideBreakerUntil1183[task] = until
 	}
-	if time.Now().Before(until) {
-		return fmt.Errorf("side call %s suppressed until %s after tools-shape 400/unusable empty content (toolcall-only route); degrading without provider call",
-			task, until.Format(time.RFC3339))
-	}
-	delete(a.sideBreakerUntil1183, task)
-	return nil
+	return fmt.Errorf("side call %s suppressed until %s after tools-shape 400/unusable empty content (toolcall-only route); degrading without provider call",
+		task, until.Format(time.RFC3339))
 }
 
 // unusableSideContent1187 reports whether a successful reply
@@ -97,10 +110,12 @@ func (a *Agent) noteSideCallResult1183(task, content string, err error) {
 	case unusableSideContent1187(task, content):
 		reason = "unusable empty content (toolcall-only route)"
 	}
+	route := a.sideRouteFingerprint1193(task)
 	a.sideRouteMu.Lock()
 	defer a.sideRouteMu.Unlock()
 	if reason == "" {
 		delete(a.sideBreakerUntil1183, task)
+		a.persistSideBreaker1193(task, route, time.Time{})
 		return
 	}
 	cooldown := a.sideCallBreakerCooldown1183
@@ -110,6 +125,8 @@ func (a *Agent) noteSideCallResult1183(task, content string, err error) {
 	if a.sideBreakerUntil1183 == nil {
 		a.sideBreakerUntil1183 = make(map[string]time.Time)
 	}
-	a.sideBreakerUntil1183[task] = time.Now().Add(cooldown)
+	until := time.Now().Add(cooldown)
+	a.sideBreakerUntil1183[task] = until
+	a.persistSideBreaker1193(task, route, until)
 	a.logf("side-call %s: %s; suppressing for %s to stop repeat burn", task, reason, cooldown)
 }
