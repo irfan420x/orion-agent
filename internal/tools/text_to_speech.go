@@ -356,8 +356,10 @@ func (t *textToSpeechTool) mediaSendable(outDir string, size int64) string {
 // PATH exec.LookPath would use. A name containing a slash keeps
 // exec.LookPath semantics (absolute, or relative to the daemon
 // cwd, ErrDot included). Bare names search env PATH in order;
-// empty entries are skipped — never an implicit cwd (scratch)
-// lookup. First executable non-directory wins, as LookPath.
+// empty and relative entries are skipped — never an implicit or
+// explicit cwd (scratch/repo) lookup, the ErrDot shape LookPath
+// refuses (relpath1238). First executable non-directory wins,
+// as LookPath.
 func lookPathInEnv1227(name string, env []string) (string, error) {
 	if strings.ContainsRune(name, '/') {
 		return exec.LookPath(name)
@@ -370,7 +372,7 @@ func lookPathInEnv1227(name string, env []string) (string, error) {
 		}
 	}
 	for _, dir := range filepath.SplitList(pathVal) {
-		if dir == "" {
+		if !filepath.IsAbs(dir) {
 			continue
 		}
 		candidate := filepath.Join(dir, name)
