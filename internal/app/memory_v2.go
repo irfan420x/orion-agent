@@ -15,6 +15,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 
@@ -424,12 +425,67 @@ func BackfillMemory(dryRun, includeChatSessions bool) (memory.BackfillReport, er
 	}
 	paths := []string{filepath.Join(cfg.DataDir, "session-memory.md")}
 	if includeChatSessions {
-		matches, _ := filepath.Glob(filepath.Join(cfg.DataDir, "chats", "*", "session-memory.md"))
-		paths = append(paths, matches...)
+		paths = append(paths, chatSessionMemoryPaths(cfg.DataDir)...)
 	}
 	return ts.Backfill(memory.BackfillOptions{
 		Facts:        mem,
 		SessionPaths: paths,
 		DryRun:       dryRun,
 	})
+}
+
+// chatSessionMemoryPaths lists per-chat session-memory.md files
+// under <dataDir>/chats, contained (memchats1329): a plain Glob
+// followed a planted chats symlink — and symlinked per-chat dirs
+// or session files — so outside session logs were read and
+// promoted into the shared typed store. Mirrors
+// refuseSymlinkReviewChatsDir (reviewroots1321): only the final
+// chats component is Lstat'ed (Clean first, so a trailing-slash
+// spelling cannot make Lstat follow the link) and a symlinked or
+// non-directory chats is refused; enumeration then goes through
+// os.OpenRoot anchored at dataDir so a post-check swap cannot
+// escape either, symlinked per-chat entries are skipped
+// (IsDir false), and each session file must Lstat regular
+// through the root. Absent/unreadable chats yields no paths,
+// preserving the old Glob-error-ignored semantics; the global
+// session log is unaffected. Behaviour change: a legitimately
+// symlinked <dataDir>/chats is refused for chat-session
+// backfill; point dataDir at the real dir.
+func chatSessionMemoryPaths(dataDir string) []string {
+	chatsDir := filepath.Join(dataDir, "chats")
+	info, err := os.Lstat(filepath.Clean(chatsDir))
+	if err != nil || !info.IsDir() {
+		return nil
+	}
+	root, err := os.OpenRoot(dataDir)
+	if err != nil {
+		return nil
+	}
+	defer root.Close()
+	chats, err := root.Open("chats")
+	if err != nil {
+		return nil
+	}
+	entries, err := chats.ReadDir(-1)
+	chats.Close()
+	if err != nil {
+		return nil
+	}
+	var names []string
+	for _, e := range entries {
+		if e.IsDir() {
+			names = append(names, e.Name())
+		}
+	}
+	sort.Strings(names) // Glob returned sorted matches; keep order
+	var paths []string
+	for _, name := range names {
+		rel := filepath.Join("chats", name, "session-memory.md")
+		fi, err := root.Lstat(rel)
+		if err != nil || !fi.Mode().IsRegular() {
+			continue
+		}
+		paths = append(paths, filepath.Join(dataDir, rel))
+	}
+	return paths
 }
