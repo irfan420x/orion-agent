@@ -1258,6 +1258,47 @@ type cronBucket struct {
 	chatID int64
 }
 
+// cronChatsEntries lists <dataDir>/chats for the cron bucket
+// scan and the global cap count, refusing a symlinked or
+// non-directory chats final component (cronchats1328): plain
+// os.ReadDir followed a planted chats symlink, so every outside
+// numeric <id> subdir became a scheduler bucket (outside
+// cron.json jobs could fire) and the cap count read outside
+// files. Only the final component is Lstat'ed (Clean first, so
+// a trailing-slash/dot spelling cannot make Lstat follow the
+// link), so a symlinked dataDir ancestor stays allowed; the
+// enumeration itself goes through an os.OpenRoot anchored at
+// dataDir so a chats dir swapped for a symlink after the Lstat
+// check cannot make the listing escape either — the
+// refuseSymlinkReviewChatsDir shape (reviewroots1321). ok is
+// false when chats is absent, refused, or unreadable: callers
+// keep today's semantics for that case (no disk buckets / cap
+// count 0, recorded dirFunc buckets still returned).
+// Behaviour change: a legitimately symlinked <dataDir>/chats is
+// refused for cron enumeration; point dataDir at the real dir.
+func cronChatsEntries(dataDir string) (entries []os.DirEntry, ok bool) {
+	chatsDir := filepath.Join(dataDir, "chats")
+	info, err := os.Lstat(filepath.Clean(chatsDir))
+	if err != nil || !info.IsDir() {
+		return nil, false
+	}
+	root, err := os.OpenRoot(dataDir)
+	if err != nil {
+		return nil, false
+	}
+	defer root.Close()
+	chats, err := root.Open("chats")
+	if err != nil {
+		return nil, false
+	}
+	defer chats.Close()
+	entries, err = chats.ReadDir(-1)
+	if err != nil {
+		return nil, false
+	}
+	return entries, true
+}
+
 // cronBuckets lists every chat bucket that may hold jobs: the
 // <dataDir>/chats/<id> directories when a data dir is set, the
 // in-memory "chat:<id>" buckets otherwise — and, in both cases,
@@ -1291,8 +1332,8 @@ func (s *PlanningStore) cronBuckets() []cronBucket {
 	var out []cronBucket
 	seenDirs := map[string]struct{}{}
 	if dataDir != "" {
-		entries, err := os.ReadDir(filepath.Join(dataDir, "chats"))
-		if err == nil {
+		entries, ok := cronChatsEntries(dataDir)
+		if ok {
 			for _, e := range entries {
 				if !e.IsDir() {
 					continue
@@ -1510,8 +1551,8 @@ func (s *cronSchedule) minGapWithinLoc(from time.Time, loc *time.Location) (gap 
 // through loadCronJobs on its own bucket).
 func (s *PlanningStore) totalCronJobsLocked() int {
 	if s.dataDir != "" {
-		entries, err := os.ReadDir(filepath.Join(s.dataDir, "chats"))
-		if err != nil {
+		entries, ok := cronChatsEntries(s.dataDir)
+		if !ok {
 			return 0
 		}
 		total := 0
