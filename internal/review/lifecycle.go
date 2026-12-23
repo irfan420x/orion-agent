@@ -230,17 +230,31 @@ func (e *Engine) applySkillLifecycle(p Proposal) (string, error) {
 	if !info.Mode().IsRegular() {
 		return "", fmt.Errorf("review: skill file %s is not a regular file; refusing to %s through it", final, p.LifecycleAction)
 	}
+	// Re-check the parent review dir itself, not only the final
+	// archived-skills component (reviewarch1336): if review/ was
+	// swapped for a symlink after NewStore, MkdirAll would follow
+	// the parent link and Lstat(archiveDir) would see a plain dir
+	// inside the target, letting the Rename below move the skill
+	// outside the review dir while AppliedTarget still reported
+	// the review path. checkReviewDir refuses a symlinked or
+	// non-directory final component; a symlinked dataDir ancestor
+	// above review/ is still allowed, and a legitimately symlinked
+	// review/ now refuses here too (already refused store-wide).
 	archiveDir := filepath.Join(e.Store.Dir(), "archived-skills")
+	if err := checkReviewDir(e.Store.Dir(), true); err != nil {
+		return "", err
+	}
+	if err := checkReviewDir(archiveDir, false); err != nil {
+		return "", err
+	}
 	if err := os.MkdirAll(archiveDir, 0o700); err != nil {
 		return "", fmt.Errorf("review: create archive dir: %w", err)
 	}
-	// A pre-planted symlink here would move the archived skill
-	// outside the review dir while AppliedTarget still reported
-	// the review path — refuse, like LoadDir refuses symlinks.
-	if info, err := os.Lstat(archiveDir); err != nil {
-		return "", fmt.Errorf("review: stat archive dir: %w", err)
-	} else if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
-		return "", fmt.Errorf("review: archive dir %s is a symlink or not a directory; refusing to archive through it", archiveDir)
+	if err := checkReviewDir(e.Store.Dir(), true); err != nil {
+		return "", err
+	}
+	if err := checkReviewDir(archiveDir, true); err != nil {
+		return "", err
 	}
 	archive := filepath.Join(archiveDir, filepath.Base(final))
 	for i := 2; ; i++ {
