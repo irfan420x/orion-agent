@@ -99,11 +99,16 @@ func TestTrimHistoryWithinBudgetUnchanged(t *testing.T) {
 
 func TestTrimHistoryKeepsSystemAndLatestUser(t *testing.T) {
 	msgs := longHistory()
-	trimmed, stats := trimHistoryToBudget(msgs, 2000)
+	// Budget relative to the system prompt (never dropped), as in
+	// TestTrimHistoryPreservesToolPairing: a fixed budget below the
+	// prompt size cannot be met and breaks on prompt growth
+	// (download1207 guidance pushed the prompt past 2000 tokens).
+	budget := totalTokens([]model.Message{{Role: "system", Content: systemPrompt}}) + 200
+	trimmed, stats := trimHistoryToBudget(msgs, budget)
 	if stats.dropped == 0 {
-		t.Fatal("expected old turns to be dropped under a 2000-token budget")
+		t.Fatalf("expected old turns to be dropped under a %d-token budget", budget)
 	}
-	if totalTokens(trimmed) > 2000 {
+	if totalTokens(trimmed) > budget {
 		t.Fatalf("trimmed history still over budget: %d tokens", totalTokens(trimmed))
 	}
 	if trimmed[0].Role != "system" || trimmed[0].Content != systemPrompt {
@@ -146,11 +151,15 @@ func TestTrimHistoryTruncatesOversizedSingleResult(t *testing.T) {
 		{Role: "assistant", Content: "", ToolCalls: []model.ToolCall{{ID: "call-1", Name: "file_read", Arguments: `{"path":"big.txt"}`}}},
 		{Role: "tool", Content: strings.Repeat("z", 100*1024), ToolCallID: "call-1"},
 	}
-	trimmed, stats := trimHistoryToBudget(msgs, 2000)
+	// Prompt-relative budget, as above: the system prompt is
+	// never dropped, so a fixed 2000-token budget is unmeetable
+	// once the prompt itself grows past it.
+	budget := totalTokens([]model.Message{{Role: "system", Content: systemPrompt}}) + 200
+	trimmed, stats := trimHistoryToBudget(msgs, budget)
 	if stats.truncated == 0 {
 		t.Fatal("expected the oversized tool result to be truncated")
 	}
-	if totalTokens(trimmed) > 2000 {
+	if totalTokens(trimmed) > budget {
 		t.Fatalf("trimmed history still over budget: %d tokens", totalTokens(trimmed))
 	}
 	if trimmed[0].Content != systemPrompt {
