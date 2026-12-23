@@ -7,26 +7,20 @@
 // screenshots + 15 input calls (45 computer-use calls), and every
 // child agent got a fresh set of counters on top — a parent at
 // 30 captures/turn plus 30 more per child, all ClassSafe
-// ground/screenshot calls with no approval. The budget is now
-// ONE counter, shared by all three tools and by parent and child
-// registries alike: a turn (parent + all its children together)
-// spends at most captureMaxPerTurn computer-use calls, and at
-// most captureMaxPerHour per hour.
+// ground/screenshot calls with no approval. The budget is shared across
+// all three tools: each scoped owner
+// turn spends at most captureMaxPerTurn calls, with one shared
+// device-wide captureMaxPerHour quota.
 //
 // The per-tool 1 s min-interval stays per tool instance (it
 // throttles how fast ONE tool is called, not the budget), and the
 // per-tool error messages stay per tool ("at most 15 groundings
 // per turn", ...); only the turn/hour counting is shared.
 //
-// Reset ownership: the budget's per-turn counter resets only
-// when a tool built as the budget's OWNER calls BeginTurn. The
-// parent registry's tools are owners; a child registry's tools
-// share the budget but are NOT owners — a child turn starting
-// mid-parent-turn must not wipe the parent's count, or the child
-// would mint itself a fresh 15/turn inside the parent's turn.
-// Exactly one registry in a process should own a given budget;
-// DefaultRegistryWithDeps enforces the wiring (a nil budget in
-// ToolDeps becomes a fresh budget owned by that registry).
+// Owner agent turns carry a distinct scope in their execution context.
+// BeginTurn resets only the compatibility counter for direct callers.
+// Production child registries exclude all computer-use tools. A future
+// child allowed to capture must be bound to the parent scope explicitly.
 //
 // Full access (P0-8, round 216): full = main user, so the shared
 // budget lifts 10x in full mode (150/turn, 1200/hour — see
@@ -42,6 +36,7 @@
 package tools
 
 import (
+	"context"
 	"errors"
 	"sync"
 	"time"
@@ -94,88 +89,117 @@ var (
 // so the intent is explicit.
 type CaptureBudget struct {
 	mu        sync.Mutex
-	turnCalls int
-	hourCalls []time.Time
+	turnCalls int // legacy unscoped callers only
+	epoch     uint64
+	hourCalls []*captureCharge
 }
 
-// NewCaptureBudget returns a fresh shared budget.
+type captureTurnKey struct{}
+type captureTurnScope struct {
+	mu     sync.Mutex
+	counts map[*CaptureBudget]int
+}
+type captureCharge struct {
+	at       time.Time
+	scope    *captureTurnScope
+	epoch    uint64
+	refunded bool
+}
+
+// WithCaptureTurn gives each production owner turn a distinct scope. The
+// shared hourly quota remains device-wide. Direct tool callers without
+// a scope retain the older BeginTurn contract. Child registries do not
+// expose computer-use tools; a future allowed child must inherit the
+// parent's scope, rather than manufacture another quota.
+func WithCaptureTurn(ctx context.Context) context.Context {
+	return context.WithValue(ctx, captureTurnKey{}, &captureTurnScope{counts: make(map[*CaptureBudget]int)})
+}
+
 func NewCaptureBudget() *CaptureBudget { return &CaptureBudget{} }
 
-// Charge enforces the per-turn and per-hour limits and records
-// the call. It returns errCaptureBudgetTurn or
-// errCaptureBudgetHour on refusal — a refused call records
-// nothing, so a refusal never consumes a slot. Hour entries
-// older than an hour are pruned on every charge, so the hourly
-// window slides instead of sticking at the first hour's calls.
-func (b *CaptureBudget) Charge(now time.Time, maxPerTurn, maxPerHour int) error {
+// ChargeFor returns an idempotent refund receipt for this exact charge.
+// It is valid only when the caller knows that no effect occurred.
+func (b *CaptureBudget) ChargeFor(ctx context.Context, now time.Time, maxPerTurn, maxPerHour int) (func(), error) {
+	scope, _ := ctx.Value(captureTurnKey{}).(*captureTurnScope)
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.turnCalls >= maxPerTurn {
-		return errCaptureBudgetTurn
+	count := b.turnCalls
+	if scope != nil {
+		scope.mu.Lock()
+		defer scope.mu.Unlock()
+		count = scope.counts[b]
+	}
+	if count >= maxPerTurn {
+		return nil, errCaptureBudgetTurn
 	}
 	cutoff := now.Add(-time.Hour)
 	kept := b.hourCalls[:0]
-	for _, ts := range b.hourCalls {
-		if ts.After(cutoff) {
-			kept = append(kept, ts)
+	for _, entry := range b.hourCalls {
+		if entry.at.After(cutoff) {
+			kept = append(kept, entry)
 		}
 	}
+	clear(b.hourCalls[len(kept):])
 	b.hourCalls = kept
 	if len(b.hourCalls) >= maxPerHour {
-		return errCaptureBudgetHour
+		return nil, errCaptureBudgetHour
 	}
-	b.turnCalls++
-	b.hourCalls = append(b.hourCalls, now)
-	return nil
+	if scope != nil {
+		scope.counts[b]++
+	} else {
+		b.turnCalls++
+	}
+	entry := &captureCharge{at: now, scope: scope, epoch: b.epoch}
+	b.hourCalls = append(b.hourCalls, entry)
+	return func() { b.mu.Lock(); defer b.mu.Unlock(); b.refundLocked(entry) }, nil
 }
 
-// Refund returns one previously charged slot, per-turn and
-// per-hour alike. It is for a charge whose call was then
-// REFUSED before acting — a sensitive-window denial, a focus
-// re-check denial — never for a call that may have taken
-// effect (a timed-out click may already have landed, a failed
-// move already moved the cursor part-way): refunding one of
-// those would hand the quota back for an effect already spent,
-// and invite a retry into a double-click. Refunding when
-// nothing is charged is a no-op, never negative.
+// Charge is the unscoped compatibility path for direct tool callers.
+func (b *CaptureBudget) Charge(now time.Time, maxPerTurn, maxPerHour int) error {
+	_, err := b.ChargeFor(context.Background(), now, maxPerTurn, maxPerHour)
+	return err
+}
+
+func (b *CaptureBudget) refundLocked(entry *captureCharge) {
+	if entry.refunded {
+		return
+	}
+	entry.refunded = true
+	if entry.scope != nil {
+		entry.scope.mu.Lock()
+		if entry.scope.counts[b] > 0 {
+			entry.scope.counts[b]--
+		}
+		entry.scope.mu.Unlock()
+	} else if entry.epoch == b.epoch && b.turnCalls > 0 {
+		b.turnCalls--
+	}
+	for i, e := range b.hourCalls {
+		if e == entry {
+			copy(b.hourCalls[i:], b.hourCalls[i+1:])
+			b.hourCalls[len(b.hourCalls)-1] = nil
+			b.hourCalls = b.hourCalls[:len(b.hourCalls)-1]
+			break
+		}
+	}
+}
+
+// Refund only exists for older unscoped callers. It cannot refund a
+// scoped operation or a prior turn's charge.
 func (b *CaptureBudget) Refund() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.turnCalls > 0 {
-		b.turnCalls--
-	}
-	if len(b.hourCalls) > 0 {
-		// The slot just charged is the newest entry (Charge
-		// appends now last); dropping it restores the hour
-		// count exactly. The counts are anonymous, so under
-		// concurrent charges from another tool this still
-		// returns exactly one slot, whichever entry it is.
-		b.hourCalls = b.hourCalls[:len(b.hourCalls)-1]
+	for i := len(b.hourCalls) - 1; i >= 0; i-- {
+		e := b.hourCalls[i]
+		if e.scope == nil && e.epoch == b.epoch {
+			b.refundLocked(e)
+			return
+		}
 	}
 }
 
-// BeginTurn resets the per-turn counter. Only the budget's owner
-// calls this (see ToolDeps.CaptureBudgetOwner): a child
-// registry's tools share the budget but never reset it.
-func (b *CaptureBudget) BeginTurn() {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	b.turnCalls = 0
-}
+// BeginTurn resets the compatibility counter, never other live scopes.
+func (b *CaptureBudget) BeginTurn() { b.mu.Lock(); defer b.mu.Unlock(); b.turnCalls = 0; b.epoch++ }
 
-// TurnCalls reports the calls charged this turn (tests and
-// diagnostics only).
-func (b *CaptureBudget) TurnCalls() int {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.turnCalls
-}
-
-// HourCalls reports the calls charged in the last hour (tests
-// and diagnostics only; entries older than an hour are pruned
-// on the next charge, so this can over-count until then).
-func (b *CaptureBudget) HourCalls() int {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return len(b.hourCalls)
-}
+func (b *CaptureBudget) TurnCalls() int { b.mu.Lock(); defer b.mu.Unlock(); return b.turnCalls }
+func (b *CaptureBudget) HourCalls() int { b.mu.Lock(); defer b.mu.Unlock(); return len(b.hourCalls) }

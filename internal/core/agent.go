@@ -628,6 +628,7 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 	// limit's per-turn counter). Nil-safe: a registry without
 	// turn-scoped tools is unaffected.
 	a.tools.BeginTurn()
+	ctx = tools.WithCaptureTurn(ctx)
 
 	// Progress-event bookkeeping. Everything below this point is a
 	// real turn, so every return from here on emits exactly one

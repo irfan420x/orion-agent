@@ -411,7 +411,7 @@ func (t *browserTool) executeSession(ctx context.Context, a browserargs.Args) (T
 		// (verifyResult690); FAIL / explicit max_chars keep it.
 		verdict, pass := verifyState650(a.Text, a.ExpectOrigin, evidence)
 		return ToolResult{Text: stampVerifyTask862(runCtx, verifyResult690(conn.engine(), verdict, pass,
-			browserDialogEvidence319(conn), snap, a.MaxCharsExplicit))}, nil
+			browserDialogEvidence319(conn), snap, a.MaxCharsExplicit)), Failed: !pass}, nil
 	case "chain":
 		// r652: sequential legs, origin re-checked per leg,
 		// one final snapshot (browser_multileg652.go).

@@ -55,13 +55,21 @@ func TestTabHold875VerifyReadsUniqueApprovedOriginTab(t *testing.T) {
 	f.locationURL = "https://example.com/account"
 	f.evalReply = `{"title":"Account","url":"https://example.com/account","text":"Your plan Spotify Free","elements":[]}`
 	tool := sessionTool(f.port(t))
-	out, err := tool.Execute(context.Background(), json.RawMessage(
+	out, err := tool.ExecuteResult(context.Background(), json.RawMessage(
 		`{"action":"verify","text":"Free","expect_origin":"https://example.com"}`))
 	if err != nil {
 		t.Fatalf("verify: %v", err)
 	}
-	if !strings.Contains(out, "VERIFY PASS") {
-		t.Fatalf("verify out = %q, want VERIFY PASS", out)
+	if out.Failed || !strings.Contains(out.Text, "VERIFY PASS") {
+		t.Fatalf("verify out = %+v, want successful VERIFY PASS", out)
+	}
+	// Same page and successful protocol response, but the predicate
+	// does not hold. Preserve diagnostic evidence while marking the
+	// operation failed for metrics and the agent loop.
+	failed, err := tool.ExecuteResult(context.Background(), json.RawMessage(
+		`{"action":"verify","text":"Paid membership","expect_origin":"https://example.com"}`))
+	if err != nil || !failed.Failed || !strings.Contains(failed.Text, "VERIFY FAIL") {
+		t.Fatalf("negative verify = %+v, %v; want typed failure and evidence", failed, err)
 	}
 	for _, ctxID := range tabhold875Contexts(f, "script.evaluate") {
 		if ctxID != "ctx-2" {

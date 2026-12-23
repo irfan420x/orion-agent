@@ -8,6 +8,7 @@ import (
 	"io"
 	"strings"
 
+	"github.com/irfan/orion/internal/browserargs"
 	"github.com/irfan/orion/internal/model"
 	"github.com/irfan/orion/internal/permissions"
 	"github.com/irfan/orion/internal/security"
@@ -294,7 +295,7 @@ func (a *Agent) prepareToolCall(ctx context.Context, tc model.ToolCall) *prepare
 	// refused below by the skill restriction (which never
 	// executes) still advances the count identically in both
 	// runs of the same call sequence (see ToolJournal).
-	if !journalExcludedTool(tc.Name) {
+	if !journalExcludedCall(tc.Name, args) {
 		if j := a.toolJournal(); j != nil {
 			if uid := UpdateIDFromContext(ctx); uid != 0 {
 				// Scope replay to the task identity when the
@@ -569,6 +570,25 @@ var journalExcludedTools = map[string]bool{
 // 1, P1).
 func journalExcludedTool(name string) bool {
 	return journalExcludedTools[permissions.NormalizeToolName(name)]
+}
+
+// Browser observations are tied to the current tab/document. After a
+// restart the journal may still hold a successful verification or old
+// selectors, but neither describes the current browser. Refresh these
+// read-only actions; leave mutating actions in the journal to suppress
+// identical repeated effects.
+func journalExcludedCall(name string, args json.RawMessage) bool {
+	if journalExcludedTool(name) {
+		return true
+	}
+	if permissions.NormalizeToolName(name) != "browser" {
+		return false
+	}
+	a, err := browserargs.Parse(args)
+	if err != nil {
+		return false
+	}
+	return a.Action == "snapshot" || a.Action == "verify"
 }
 
 // postToolHooks runs the PostToolUse hooks for a completed tool call

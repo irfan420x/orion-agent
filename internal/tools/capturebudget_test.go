@@ -4,8 +4,10 @@
 package tools
 
 import (
+	"context"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -288,4 +290,83 @@ func TestGroundEmbeddedScreenshotSurvivesTurnReset(t *testing.T) {
 	if got := env.captures; got != 2*captureMaxPerTurn {
 		t.Errorf("spectacle captures = %d, want %d (ground must survive a turn reset)", got, 2*captureMaxPerTurn)
 	}
+}
+
+// Two owner turns sharing one registry must not reset each other's
+// quota. A refusal refunds the exact charge, even when the other turn
+// charged later and the compatibility BeginTurn has been called.
+func TestCaptureBudgetScopedTurnIsolationAndReceipt(t *testing.T) {
+	b := NewCaptureBudget()
+	a := WithCaptureTurn(context.Background())
+	c := WithCaptureTurn(context.Background())
+	now := time.Now()
+	charge := func(ctx context.Context) (func(), error) { return b.ChargeFor(ctx, now, 2, 5) }
+	rA, err := charge(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := charge(a); err != nil {
+		t.Fatal(err)
+	}
+	b.BeginTurn()
+	if _, err := charge(a); !errors.Is(err, errCaptureBudgetTurn) {
+		t.Fatalf("other turn reset A: %v", err)
+	}
+	rC, err := charge(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := charge(c); err != nil {
+		t.Fatal(err)
+	}
+	rA()
+	rA() // exact and once: do not release C or another A charge
+	if got := b.HourCalls(); got != 3 {
+		t.Fatalf("global quota=%d want 3", got)
+	}
+	if _, err := charge(c); !errors.Is(err, errCaptureBudgetTurn) {
+		t.Fatalf("A refund freed C: %v", err)
+	}
+	if _, err := charge(a); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := charge(a); !errors.Is(err, errCaptureBudgetTurn) {
+		t.Fatalf("duplicate refund freed extra A: %v", err)
+	}
+	d := WithCaptureTurn(context.Background())
+	if _, err := charge(d); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := charge(d); !errors.Is(err, errCaptureBudgetHour) {
+		t.Fatalf("global hourly quota bypassed: %v", err)
+	}
+	rC()
+	if _, err := charge(d); err != nil {
+		t.Fatalf("actual C refund did not release global quota: %v", err)
+	}
+	t.Run("concurrent scopes and duplicate refunds", func(t *testing.T) {
+		shared := NewCaptureBudget()
+		var wg sync.WaitGroup
+		for i := 0; i < 8; i++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				ctx := WithCaptureTurn(context.Background())
+				receipt, e := shared.ChargeFor(ctx, now, 1, 8)
+				if e != nil {
+					t.Error(e)
+					return
+				}
+				if _, e := shared.ChargeFor(ctx, now, 1, 8); !errors.Is(e, errCaptureBudgetTurn) {
+					t.Errorf("scoped cap: %v", e)
+				}
+				receipt()
+				receipt()
+			}()
+		}
+		wg.Wait()
+		if got := shared.HourCalls(); got != 0 {
+			t.Fatalf("receipts leaked: %d", got)
+		}
+	})
 }

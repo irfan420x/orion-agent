@@ -16,11 +16,14 @@ package tools
 // cookies set during extracts persist across calls.
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
+	"time"
+
+	"github.com/irfan/orion/internal/filelock"
 )
 
 // browserExtractMu565 serializes headless extracts: one shared
@@ -28,7 +31,52 @@ import (
 // concurrent launch off to the running instance and its
 // DevTools port would never open. Tradeoff, stated plainly:
 // extracts no longer run concurrently.
-var browserExtractMu565 sync.Mutex
+var browserExtractMu565 = make(chan struct{}, 1)
+
+// Acquire both the cancellable in-process queue and the cross-process
+// profile lock before touching DevToolsActivePort. CLI and daemon can
+// otherwise launch against the same persistent user-data directory.
+func lockBrowserExtract565(ctx context.Context) (func(), error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	select {
+	case browserExtractMu565 <- struct{}{}:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	unlock := func() { <-browserExtractMu565 }
+	if err := ctx.Err(); err != nil {
+		unlock()
+		return nil, err
+	}
+	cache, err := os.UserCacheDir()
+	if err != nil || cache == "" {
+		unlock()
+		return nil, fmt.Errorf("browser profile dir: no user cache dir: %v", err)
+	}
+	base := filepath.Join(cache, "orion")
+	if err := os.MkdirAll(base, 0o700); err != nil {
+		unlock()
+		return nil, err
+	}
+	// Use the remaining outer timeout rather than creating another budget.
+	timeout := 60 * time.Second
+	if deadline, ok := ctx.Deadline(); ok {
+		timeout = time.Until(deadline)
+	}
+	lock, err := filelock.AcquireTimeout(ctx, filepath.Join(base, "chrome-profile"), timeout)
+	if err != nil {
+		unlock()
+		return nil, err
+	}
+	release := func() { lock.Release(); unlock() }
+	if err := ctx.Err(); err != nil {
+		release()
+		return nil, err
+	}
+	return release, nil
+}
 
 // browserChannel565 classifies a resolved browser binary by
 // base name. Exact names only: google-chrome-helper is not
@@ -58,7 +106,7 @@ func browserChannel565(binary string) string {
 // refused, never followed. A stale DevToolsActivePort from the
 // previous run is removed so launchBrowser cannot dial a dead
 // port before the new browser writes the file. Callers must
-// hold browserExtractMu565.
+// hold lockBrowserExtract565.
 func persistentBrowserProfileDir565() (string, error) {
 	cache, err := os.UserCacheDir()
 	if err != nil || cache == "" {

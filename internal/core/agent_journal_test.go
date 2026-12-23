@@ -427,3 +427,49 @@ func TestJournalExcludesSubagentTools(t *testing.T) {
 		t.Errorf("subagent_spawn ran %d times across the re-delivery, want 2 (excluded tools always re-execute)", got)
 	}
 }
+
+// A restarted browser can expose a different page even with the same
+// update id. A prior snapshot or verify receipt is not live evidence.
+// The mutating click is a negative control: do not execute it again.
+func TestJournalRefreshesBrowserObservations(t *testing.T) {
+	for _, tc := range []struct {
+		action, args string
+		fresh        bool
+	}{
+		{"snapshot", `{"action":"snapshot"}`, true},
+		{"verify", `{"action":"verify","text":"Current plan","expect_origin":"https://example.com"}`, true},
+		{"click", `{"action":"click","text":"Continue","expect_origin":"https://example.com"}`, false},
+	} {
+		t.Run(tc.action, func(t *testing.T) {
+			dir := t.TempDir()
+			j, err := NewToolJournal(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := j.Record(111, "browser", CanonicalToolArguments(tc.args), "stale browser receipt", 0, false); err != nil {
+				t.Fatal(err)
+			}
+			j, err = NewToolJournal(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			reg := tools.NewRegistry()
+			stub := &recordingTool{name: "browser"}
+			if err := reg.Register(stub); err != nil {
+				t.Fatal(err)
+			}
+			a := journalTestAgent(t, &journalProvider{}, reg, j)
+			result, denied := a.executeToolResult(WithUpdateID(context.Background(), 111), model.ToolCall{ID: "browser-call", Name: "browser", Arguments: tc.args})
+			if denied || result.Failed {
+				t.Fatalf("unexpected tool refusal: %+v", result)
+			}
+			if tc.fresh {
+				if stub.callCount() != 1 || result.Text == "stale browser receipt" {
+					t.Fatalf("observation not refreshed: %+v calls=%d", result, stub.callCount())
+				}
+			} else if stub.callCount() != 0 || result.Text != "stale browser receipt" {
+				t.Fatalf("click replay executed: %+v calls=%d", result, stub.callCount())
+			}
+		})
+	}
+}

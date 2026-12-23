@@ -357,13 +357,19 @@ func (t *browserTool) executeExtractPage302(ctx context.Context, a browserargs.A
 	// One shared user-data-dir serializes extracts — Chrome's
 	// singleton lock would hand a concurrent launch off and its
 	// DevTools port would never open.
-	browserExtractMu565.Lock()
-	defer browserExtractMu565.Unlock()
+	release, err := lockBrowserExtract565(runCtx)
+	if err != nil {
+		return "", nil, &ToolError{Tool: t.Name(), Kind: "execution", Err: fmt.Errorf("wait for browser profile: %w", err)}
+	}
+	defer release()
 	profileDir, err := persistentBrowserProfileDir565()
 	if err != nil {
 		return "", nil, &ToolError{Tool: t.Name(), Kind: "execution", Err: err}
 	}
 
+	if err := runCtx.Err(); err != nil {
+		return "", nil, &ToolError{Tool: t.Name(), Kind: "timeout", Err: err}
+	}
 	proc, err := t.start(runCtx, binary, profileDir, t.deps.NoSandbox)
 	if err != nil {
 		// r565: name the actual channel honestly — a chromium
@@ -441,6 +447,9 @@ func launchBrowser(ctx context.Context, binary, profileDir string, noSandbox boo
 	cmd.Stderr = stderr
 	cmd.Stdout = nil
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if err := cmd.Start(); err != nil {
 		return nil, fmt.Errorf("launch browser %q: %w", binary, err)
 	}

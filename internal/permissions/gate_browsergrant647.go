@@ -151,8 +151,17 @@ func (g *Gate) browserGrant647Record(chatID int64, id taskid.Identity, origin st
 	if g.browserGrants647 == nil {
 		g.browserGrants647 = map[browserGrant647Key]*browserGrant647{}
 	}
+	// Each task has a unique update ID; old keys will never be looked up
+	// again. Prune expired entries on insertion so an always-on daemon
+	// does not retain every approval it has ever issued.
+	now := time.Now()
+	for k, grant := range g.browserGrants647 {
+		if !now.Before(grant.expiresAt) || grant.usesLeft <= 0 {
+			delete(g.browserGrants647, k)
+		}
+	}
 	g.browserGrants647[key] = &browserGrant647{
-		expiresAt: time.Now().Add(browserGrant647TTL),
+		expiresAt: now.Add(browserGrant647TTL),
 		usesLeft:  browserGrant647Uses,
 	}
 }

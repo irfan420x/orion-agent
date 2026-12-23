@@ -120,7 +120,7 @@ func TestAudit2ScrubEnvStripsCredentialProxy(t *testing.T) {
 	}
 	// The credential-bearing variables themselves must be gone.
 	for _, gone := range []string{"HTTPS_PROXY=", "HTTP_PROXY=", "PROXY_USER="} {
-		if strings.Contains(joined, gone) {
+		if envContainsLeak(joined, gone) {
 			t.Errorf("scrubEnv kept credential-bearing %q", gone)
 		}
 	}

@@ -707,14 +707,14 @@ func (t *inputTool) ExecuteResult(ctx context.Context, args json.RawMessage) (re
 	// and invalid/failed returns never reach this with a
 	// charged slot they should give back (invalid returns
 	// before the charge; failed calls attempted input).
-	charged := false
+	var refund func()
 	defer func() {
-		if !charged {
+		if refund == nil {
 			return
 		}
 		var te *ToolError
 		if errors.As(err, &te) && te.Kind == "denied" {
-			t.budget.Refund()
+			refund()
 		}
 	}()
 
@@ -968,10 +968,10 @@ func (t *inputTool) ExecuteResult(ctx context.Context, args json.RawMessage) (re
 	// sensitive/focus checks below gets its slot back from the
 	// defer at the top of ExecuteResult — a refusal performed
 	// no input, so it must not burn quota either.
-	if err := t.checkRateLimit(); err != nil {
+	refund, err = t.checkRateLimitFor(ctx)
+	if err != nil {
 		return denied("%v", err)
 	}
-	charged = true
 
 	var summary inputSummary
 	summary.Op = op
@@ -2438,12 +2438,13 @@ func focusMovedToNewWindow(before, after []kwinWindow) bool {
 // must not burn quota).
 func (t *inputTool) tryDiffCapture(ctx context.Context) image.Image {
 	maxPerTurn, maxPerHour := captureLimits(t.mode)
-	if err := t.budget.Charge(t.now(), maxPerTurn, maxPerHour); err != nil {
+	refund, err := t.budget.ChargeFor(ctx, t.now(), maxPerTurn, maxPerHour)
+	if err != nil {
 		return nil
 	}
 	img, err := t.diffCaptureImage(ctx)
 	if err != nil || img == nil {
-		t.budget.Refund()
+		refund()
 		return nil
 	}
 	return img
@@ -3188,21 +3189,26 @@ func (t *inputTool) checkSnapshotGeometry(ctx context.Context, snapshotID string
 // the actual limit for the mode ("at most 15 input calls per
 // turn" default, 150 full).
 func (t *inputTool) checkRateLimit() error {
+	_, err := t.checkRateLimitFor(context.Background())
+	return err
+}
+func (t *inputTool) checkRateLimitFor(ctx context.Context) (func(), error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	now := t.now()
 	if !t.lastCall.IsZero() && now.Sub(t.lastCall) < inputMinInterval {
-		return fmt.Errorf("input rate limit: at most one input call per second (last call %v ago)", now.Sub(t.lastCall).Round(time.Millisecond))
+		return nil, fmt.Errorf("input rate limit: at most one input call per second (last call %v ago)", now.Sub(t.lastCall).Round(time.Millisecond))
 	}
 	maxPerTurn, maxPerHour := captureLimits(t.mode)
-	if err := t.budget.Charge(now, maxPerTurn, maxPerHour); err != nil {
+	refund, err := t.budget.ChargeFor(ctx, now, maxPerTurn, maxPerHour)
+	if err != nil {
 		if errors.Is(err, errCaptureBudgetTurn) {
-			return fmt.Errorf("input rate limit: at most %d input calls per turn", maxPerTurn)
+			return nil, fmt.Errorf("input rate limit: at most %d input calls per turn", maxPerTurn)
 		}
-		return fmt.Errorf("input rate limit: at most %d input calls per hour", maxPerHour)
+		return nil, fmt.Errorf("input rate limit: at most %d input calls per hour", maxPerHour)
 	}
 	t.lastCall = now
-	return nil
+	return refund, nil
 }
 
 // inputDesktopHint is the actionable next step when the KWin

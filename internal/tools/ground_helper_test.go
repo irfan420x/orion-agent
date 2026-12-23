@@ -159,7 +159,10 @@ func runRealHelper(t *testing.T, helperSource string, args []string, stubDir str
 	}
 	cmdArgs := append([]string{helperPath}, args...)
 	cmd := exec.CommandContext(context.Background(), "python3", cmdArgs...)
-	cmd.Env = append(os.Environ(), "PYTHONPATH="+stubDir)
+	// The production KWin helper creates scripts under $HOME/.orion.
+	// Give every test a disposable home (an explicit fixture HOME below
+	// can still override it). Never touch the developer's Orion state.
+	cmd.Env = append(os.Environ(), "PYTHONPATH="+stubDir, "HOME="+work)
 	for k, v := range extraEnv {
 		cmd.Env = append(cmd.Env, k+"="+v)
 	}
@@ -604,9 +607,9 @@ func TestRealKWinHelperMarkerUnique(t *testing.T) {
 	for i := 0; i < 2; i++ {
 		stubDir := writeStubGi(t, t.TempDir(), stubKwinSource)
 		stateDir, record := fakeJournalctl(t, payload)
-		if _, _, err := runRealHelper(t, kwinHelperSource, nil, stubDir,
+		if _, stderr, err := runRealHelper(t, kwinHelperSource, nil, stubDir,
 			kwinStubEnv(t, stubDir, stateDir, record, nil)); err != nil {
-			t.Fatalf("run %d failed: %v", i+1, err)
+			t.Fatalf("run %d failed: %v (stderr: %s)", i+1, err, stderr)
 		}
 		marker, err := os.ReadFile(filepath.Join(stateDir, "marker"))
 		if err != nil {

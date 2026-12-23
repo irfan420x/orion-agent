@@ -1670,7 +1670,7 @@ func (t *groundTool) ExecuteResult(ctx context.Context, args json.RawMessage) (T
 
 	// Rate limits (M1 discipline): min 1s between groundings, max
 	// 15 per turn, max 120 per hour.
-	if err := t.checkRateLimit(); err != nil {
+	if _, err := t.checkRateLimitFor(ctx); err != nil {
 		return denied("%v", err)
 	}
 
@@ -2493,21 +2493,26 @@ func runHelperProcess(ctx context.Context, name string, args []string, timeout t
 // the actual limit for the mode ("at most 15 groundings per
 // turn" default, 150 full).
 func (t *groundTool) checkRateLimit() error {
+	_, err := t.checkRateLimitFor(context.Background())
+	return err
+}
+func (t *groundTool) checkRateLimitFor(ctx context.Context) (func(), error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	now := t.now()
 	if !t.lastCall.IsZero() && now.Sub(t.lastCall) < groundMinInterval {
-		return fmt.Errorf("ground rate limit: at most one grounding per second (last grounding %v ago)", now.Sub(t.lastCall).Round(time.Millisecond))
+		return nil, fmt.Errorf("ground rate limit: at most one grounding per second (last grounding %v ago)", now.Sub(t.lastCall).Round(time.Millisecond))
 	}
 	maxPerTurn, maxPerHour := captureLimits(t.mode)
-	if err := t.budget.Charge(now, maxPerTurn, maxPerHour); err != nil {
+	refund, err := t.budget.ChargeFor(ctx, now, maxPerTurn, maxPerHour)
+	if err != nil {
 		if errors.Is(err, errCaptureBudgetTurn) {
-			return fmt.Errorf("ground rate limit: at most %d groundings per turn", maxPerTurn)
+			return nil, fmt.Errorf("ground rate limit: at most %d groundings per turn", maxPerTurn)
 		}
-		return fmt.Errorf("ground rate limit: at most %d groundings per hour", maxPerHour)
+		return nil, fmt.Errorf("ground rate limit: at most %d groundings per hour", maxPerHour)
 	}
 	t.lastCall = now
-	return nil
+	return refund, nil
 }
 
 // gateGroundSummary is the D10 summary title/app gate. It

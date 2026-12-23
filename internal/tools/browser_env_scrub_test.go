@@ -39,6 +39,21 @@ func envScrubSecrets(t *testing.T) {
 	t.Setenv("HTTPS_PROXY", "http://proxy-user:fake-proxy-pass@proxy.example:8080")
 }
 
+// Match environment keys only at the start of an entry. A legitimate
+// credential-less BUNDLE_HTTPS_PROXY must not be mistaken for HTTPS_PROXY.
+// Credential values are still checked everywhere in the output.
+func envContainsLeak(joined, leak string) bool {
+	if !strings.HasSuffix(leak, "=") {
+		return strings.Contains(joined, leak)
+	}
+	for _, entry := range strings.Split(joined, "\n") {
+		if strings.HasPrefix(entry, leak) {
+			return true
+		}
+	}
+	return false
+}
+
 var envScrubLeaks = []string{
 	"fake-secret-named-value",
 	"fake-orion-token-value",
@@ -78,12 +93,12 @@ func TestBrowserChildEnvScrubsSecrets(t *testing.T) {
 
 	joined := strings.Join(browserChildEnv(), "\n")
 	for _, leak := range envScrubLeaks {
-		if strings.Contains(joined, leak) {
+		if envContainsLeak(joined, leak) {
 			t.Errorf("browserChildEnv leaked %q", leak)
 		}
 	}
 	for _, gone := range []string{"DISPLAY=", "WAYLAND_DISPLAY="} {
-		if strings.Contains(joined, gone) {
+		if envContainsLeak(joined, gone) {
 			t.Errorf("browserChildEnv kept %q; headless guarantee broken", gone)
 		}
 	}
@@ -329,7 +344,7 @@ func TestScrubEnvBearerBasicAndAuthPaths(t *testing.T) {
 
 	joined := strings.Join(scrubEnv(), "\n")
 	for _, leak := range []string{"fakebearer0123456789", "dXNlcjpwYXNzd29yZA==", "SSH_AUTH_SOCK=", "GPG_AGENT_INFO="} {
-		if strings.Contains(joined, leak) {
+		if envContainsLeak(joined, leak) {
 			t.Errorf("scrubEnv leaked %q", leak)
 		}
 	}

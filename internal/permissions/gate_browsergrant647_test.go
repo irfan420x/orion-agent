@@ -2,9 +2,11 @@ package permissions
 
 import (
 	"context"
+	"github.com/irfan/orion/internal/taskid"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/irfan/orion/internal/accessmode"
 )
@@ -108,5 +110,25 @@ func TestBrowserGrant647DeclineAndUnattendedAndCardNotice(t *testing.T) {
 	}
 	if s := RequestSummary("browser", `{"action":"snapshot"}`); strings.Contains(s, "10 minutes") {
 		t.Errorf("read-only card carries grant notice: %q", s)
+	}
+}
+
+func TestBrowserGrantPrunesExpiredTasks(t *testing.T) {
+	g := NewGate(nil, nil)
+	origin := "https://example.com"
+	g.browserGrants647 = map[browserGrant647Key]*browserGrant647{}
+	stale := browserGrant647Key{surface: "telegram", chatID: 42, updateID: 1, origin: origin}
+	active := browserGrant647Key{surface: "telegram", chatID: 42, updateID: 2, origin: origin}
+	g.browserGrants647[stale] = &browserGrant647{expiresAt: time.Now().Add(-time.Minute), usesLeft: 1}
+	g.browserGrants647[active] = &browserGrant647{expiresAt: time.Now().Add(time.Minute), usesLeft: 1}
+	g.browserGrant647Record(42, taskid.Identity{Surface: "telegram", ChatID: 42, UpdateID: 3}, origin, true)
+	if _, ok := g.browserGrants647[stale]; ok {
+		t.Fatal("expired task remained in map")
+	}
+	if _, ok := g.browserGrants647[active]; !ok {
+		t.Fatal("live grant was pruned")
+	}
+	if len(g.browserGrants647) != 2 {
+		t.Fatalf("grant count = %d, want 2", len(g.browserGrants647))
 	}
 }

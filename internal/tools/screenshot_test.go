@@ -478,9 +478,9 @@ func TestScreenshotRateLimits(t *testing.T) {
 	env.call(t, `{}`)
 
 	// Per-hour cap: 120 calls in the last hour blocks the next.
-	env.tool.budget.hourCalls = make([]time.Time, screenshotMaxPerHour)
+	env.tool.budget.hourCalls = make([]*captureCharge, screenshotMaxPerHour)
 	for i := range env.tool.budget.hourCalls {
-		env.tool.budget.hourCalls[i] = env.clock.Add(-time.Minute)
+		env.tool.budget.hourCalls[i] = &captureCharge{at: env.clock.Add(-time.Minute)}
 	}
 	env.advance()
 	if _, err := env.tool.ExecuteResult(context.Background(), json.RawMessage(`{}`)); err == nil {

@@ -645,21 +645,21 @@ func (t *screenshotTool) executeResult(ctx context.Context, args json.RawMessage
 // refunds — ground's own defer is the single refund for a
 // grounding. The min-interval lastCall stamp is never rewound.
 func (t *screenshotTool) executeCapture(ctx context.Context, args json.RawMessage, charge bool) (out captureOutcome, err error) {
-	charged := false
+	var refund func()
 	captureAttempted := false
 	defer func() {
-		if !charged || captureAttempted {
+		if refund == nil || captureAttempted {
 			return
 		}
 		var te *ToolError
 		if errors.As(err, &te) && te.Kind == "denied" {
-			t.budget.Refund()
+			refund()
 		}
 	}()
-	return t.executeCaptureInner(ctx, args, charge, &charged, &captureAttempted)
+	return t.executeCaptureInner(ctx, args, charge, &refund, &captureAttempted)
 }
 
-func (t *screenshotTool) executeCaptureInner(ctx context.Context, args json.RawMessage, charge bool, charged, captureAttempted *bool) (captureOutcome, error) {
+func (t *screenshotTool) executeCaptureInner(ctx context.Context, args json.RawMessage, charge bool, refund *func(), captureAttempted *bool) (captureOutcome, error) {
 	invalid := func(format string, v ...any) (captureOutcome, error) {
 		return captureOutcome{}, &ToolError{Tool: t.Name(), Kind: "invalid_args", Err: fmt.Errorf(format, v...)}
 	}
@@ -749,12 +749,13 @@ func (t *screenshotTool) executeCaptureInner(ctx context.Context, args json.RawM
 	// per turn, max 120 per hour on the SHARED capture budget
 	// (F-A23W2-14) — unless this is ground's embedded capture,
 	// which already paid for the grounding (charge=false).
-	if err := t.checkRateLimit(charge); err != nil {
+	receipt, err := t.checkRateLimitFor(ctx, charge)
+	if err != nil {
 		return denied("%v", err)
 	}
 	// D15: only a charge this call actually paid can refund;
 	// the rate-limit denial above returns before this is set.
-	*charged = charge
+	*refund = receipt
 
 	// Sensitive-window union BEFORE capturing anything (plan
 	// §5.3; sensitive-capture slice 3, contract D6-D8): a
@@ -1484,23 +1485,30 @@ func sanitiseDesktop(s string) string {
 // grounding already paid) but still enforces the min-interval
 // and records the call time.
 func (t *screenshotTool) checkRateLimit(charge bool) error {
+	_, err := t.checkRateLimitFor(context.Background(), charge)
+	return err
+}
+func (t *screenshotTool) checkRateLimitFor(ctx context.Context, charge bool) (func(), error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	now := t.now()
 	if !t.lastCall.IsZero() && now.Sub(t.lastCall) < screenshotMinInterval {
-		return fmt.Errorf("screenshot rate limit: at most one capture per second (last capture %v ago)", now.Sub(t.lastCall).Round(time.Millisecond))
+		return nil, fmt.Errorf("screenshot rate limit: at most one capture per second (last capture %v ago)", now.Sub(t.lastCall).Round(time.Millisecond))
 	}
+	var refund func()
 	if charge {
 		maxPerTurn, maxPerHour := captureLimits(t.mode)
-		if err := t.budget.Charge(now, maxPerTurn, maxPerHour); err != nil {
+		var err error
+		refund, err = t.budget.ChargeFor(ctx, now, maxPerTurn, maxPerHour)
+		if err != nil {
 			if errors.Is(err, errCaptureBudgetTurn) {
-				return fmt.Errorf("screenshot rate limit: at most %d captures per turn", maxPerTurn)
+				return nil, fmt.Errorf("screenshot rate limit: at most %d captures per turn", maxPerTurn)
 			}
-			return fmt.Errorf("screenshot rate limit: at most %d captures per hour", maxPerHour)
+			return nil, fmt.Errorf("screenshot rate limit: at most %d captures per hour", maxPerHour)
 		}
 	}
 	t.lastCall = now
-	return nil
+	return refund, nil
 }
 
 // knownNonPlasmaDesktops are XDG_CURRENT_DESKTOP tokens for
