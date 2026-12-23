@@ -199,18 +199,28 @@ type CompactionStatus struct {
 // can silently drop a turn. A non-positive budget disables the
 // token leg.
 func HistoryPressure(msgs []model.Message, tokenBudget int) float64 {
-	pressure := 0.0
+	token, count := historyPressureLegs(msgs, tokenBudget)
+	if count > token {
+		return count
+	}
+	return token
+}
+
+// historyPressureLegs returns the two pressure legs separately:
+// token ratio over tokenBudget (0 when the budget is non-positive,
+// i.e. the token leg is disabled) and count ratio over
+// memory.MaxMessages. maybeAutoCompact needs them apart: the legs
+// have different remedies (sideburn1200).
+func historyPressureLegs(msgs []model.Message, tokenBudget int) (token, count float64) {
 	if tokenBudget > 0 {
 		tokens := 0
 		for _, m := range msgs {
 			tokens += messageTokens(m)
 		}
-		pressure = float64(tokens) / float64(tokenBudget)
+		token = float64(tokens) / float64(tokenBudget)
 	}
-	if n := float64(len(msgs)) / float64(memory.MaxMessages); n > pressure {
-		pressure = n
-	}
-	return pressure
+	count = float64(len(msgs)) / float64(memory.MaxMessages)
+	return token, count
 }
 
 // compactionSummariser summarises the dropped prefix into the text
@@ -243,6 +253,7 @@ type compactor struct {
 	lastCompactAt         time.Time
 	compactions           int
 	pressure              float64
+	countOnly             bool // last pressure was count-leg only (sideburn1200)
 	droppedWithoutSummary int
 	lastDroppedAt         time.Time
 }
@@ -281,9 +292,14 @@ func (a *Agent) CompactionStatus() CompactionStatus {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return CompactionStatus{
-		Pressure:              c.pressure,
-		Warning:               c.pressure >= c.warningThreshold && c.pressure < c.threshold,
-		NeedsCompact:          c.pressure >= c.threshold,
+		Pressure: c.pressure,
+		// Count-only pressure (sideburn1200) neither warns nor
+		// needs compaction: the token leg is far below budget and
+		// the FIFO cap already bounds the count, so there is no
+		// actionable compaction to announce. Pressure itself
+		// still reports the count leg truthfully.
+		Warning:               !c.countOnly && c.pressure >= c.warningThreshold && c.pressure < c.threshold,
+		NeedsCompact:          !c.countOnly && c.pressure >= c.threshold,
 		Tripped:               c.tripped,
 		ConsecutiveFailures:   c.consecutiveFailures,
 		LastError:             c.lastErr,
@@ -491,9 +507,15 @@ func (a *Agent) recordSummary(summary string) error {
 // the next turn's compaction.
 func (a *Agent) maybeAutoCompact(ctx context.Context, all []model.Message) bool {
 	c := a.compactorOrDefault()
-	pressure := HistoryPressure(all, a.maxHistoryTokens())
+	tokenBudget := a.maxHistoryTokens()
+	tokenLeg, countLeg := historyPressureLegs(all, tokenBudget)
+	pressure := tokenLeg
+	if countLeg > pressure {
+		pressure = countLeg
+	}
 	c.mu.Lock()
 	prevPressure := c.pressure
+	prevCountOnly := c.countOnly
 	c.pressure = pressure
 	tripped := c.tripped
 	trippedAt := c.trippedAt
@@ -505,7 +527,30 @@ func (a *Agent) maybeAutoCompact(ctx context.Context, all []model.Message) bool 
 	warningThreshold := c.warningThreshold
 	keepRecent := c.keepRecent
 	dropped := c.droppedWithoutSummary
+	// Count-only pressure (sideburn1200): the store is pinned at
+	// its FIFO count cap while the token leg sits below the
+	// warning band. Summarising here buys nothing the FIFO cap
+	// does not already do — the retained history fits the token
+	// budget comfortably — yet the trigger fired on every fresh
+	// task forever (count stays at cap, compaction cannot lower
+	// it when the summariser route returns empty), burning a
+	// ~16k-token side call before step 1 (song1198 side=12931).
+	// Skip the summariser: no failure is counted, the breaker is
+	// untouched, FIFO drops keep their existing spill accounting,
+	// and the moment the token leg reaches the warning band the
+	// normal summarise-before-drop path resumes. A non-positive
+	// budget disables the token leg, so count is the only signal
+	// and never counts as count-only.
+	countOnly := tokenBudget > 0 && countLeg >= warningThreshold && tokenLeg < warningThreshold
+	c.countOnly = countOnly
 	c.mu.Unlock()
+
+	if countOnly {
+		if !prevCountOnly {
+			a.logf("history pressure %.0f%% is count-only (token leg %.0f%% of budget); skipping auto-compaction, FIFO cap bounds the count", pressure*100, tokenLeg*100)
+		}
+		return false
+	}
 
 	if pressure >= warningThreshold && pressure < threshold {
 		a.emit(ProgressEvent{Kind: EventCompactionWarning, Step: 0})
@@ -635,6 +680,7 @@ func (a *Agent) maybeAutoCompact(ctx context.Context, all []model.Message) bool 
 	// now — /status and the footer must not keep reporting the
 	// pre-compaction pressure (F-A5-P2-2).
 	c.pressure = HistoryPressure(kept, a.maxHistoryTokens())
+	c.countOnly = false
 	c.mu.Unlock()
 	a.emit(ProgressEvent{Kind: EventAutoCompacted, Step: 0})
 	a.logf("auto-compacted: %d messages summarised, %d kept", len(toSummarise), len(kept))

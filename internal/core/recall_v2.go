@@ -434,7 +434,20 @@ func (a *Agent) recallTypedFor(ctx context.Context, input string, recent []model
 	manifest = eligible
 	var names []string
 	var selErr error
-	if len(manifest) > 0 && strings.TrimSpace(input) != "" {
+	if len(manifest) > 0 && strings.TrimSpace(input) != "" && a.memorySelector == nil && !selectorHasCandidate1200(manifest, input) {
+		// sideburn1200: no eligible topical memory shares even one
+		// content token with the input, so the provider selector
+		// has no plausible candidate to pick — the call is pure
+		// pre-burn on every fresh task. Use the free keyword leg
+		// (same scorer; normally empty here) and let the hybrid
+		// BM25 body leg below still run. Feedback bypass above is
+		// unaffected. An injected selector (SetMemorySelector) is
+		// explicit wiring and is never gated. Trade-off, named:
+		// a purely semantic match with zero shared header tokens
+		// is not surfaced this turn.
+		a.logf("typed memory selector skipped: no candidate shares a content token with the input")
+		names = fallbackSelectMemories(manifest, input, recentTools, surfaced)
+	} else if len(manifest) > 0 && strings.TrimSpace(input) != "" {
 		selector := a.memorySelectorFor()
 		// Surfaced exclusion is already enforced by the pruning
 		// above, so the selector gets an empty surfaced list
@@ -777,6 +790,23 @@ func parseSelectorResponseCounted(content string, manifest []TypedMemory) ([]str
 		out = append(out, name)
 	}
 	return out, len(raw), nil
+}
+
+// selectorHasCandidate1200 reports whether any manifest header
+// (name, description, type — the exact text the keyword fallback
+// scores) shares at least one content token with the input. It is
+// the deterministic "selector needed" test for sideburn1200.
+func selectorHasCandidate1200(manifest []TypedMemory, input string) bool {
+	query := contentTokens(input)
+	if len(query) == 0 {
+		return false
+	}
+	for _, m := range manifest {
+		if sharedTokenCount(query, contentTokens(m.Name+" "+m.Description+" "+m.Type)) >= 1 {
+			return true
+		}
+	}
+	return false
 }
 
 // fallbackSelectMemories is the keyword fallback: it reuses the v1
