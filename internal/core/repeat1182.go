@@ -34,6 +34,19 @@ package core
 // retrying with a longer timeout after timeout failures is
 // a legitimate change, so only this success key narrows.
 //
+// r1226 (Vega repeat1219 residual 2, probe-proven): the
+// r1219 strip matched only the exact "timeout_seconds"
+// key, but Go struct unmarshal matches JSON keys
+// case-insensitively and ignores unknown fields (no
+// DisallowUnknownFields on tool args), so
+// "Timeout_Seconds", "Command" and junk fields all varied
+// the key while the tool executed the identical call. The
+// key now covers only the schema-known semantic fields,
+// matched case-insensitively under their canonical names:
+// command (shell_exec), language/code/stdin (code_exec).
+// Timeout in any case and unknown fields cannot evade it;
+// stdin stays semantic.
+//
 // r1195 (song1194: identical yt-dlp exit 0 x3, stub on the
 // 4th, executed again on the 5th, 63739-token budget stop):
 // the r1182 single consecutive-streak slot was replaced or
@@ -50,6 +63,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/irfan/orion/internal/permissions"
@@ -103,24 +117,53 @@ type repeatSuccessState1182 struct {
 // execute before the stub: first + one repeat.
 const maxIdenticalSuccesses1182 = 2
 
+// repeatSemanticFields1226 are the schema-known fields
+// that decide what a shell_exec/code_exec call does (tool
+// structs shellExecArgs/codeExecArgs), excluding the
+// execution-only timeout_seconds in any case (r1219/r1226
+// above). Unknown fields are ignored by the tool structs,
+// so they are ignored here too.
+var repeatSemanticFields1226 = map[string][]string{
+	"shell_exec": {"command"},
+	"code_exec":  {"language", "code", "stdin"},
+}
+
 // repeatSuccessKey1182 is the guard's identity for a call:
-// failKey, except shell_exec/code_exec drop the
-// execution-only timeout_seconds field first (r1219 above).
-// Unparseable arguments keep the plain failKey.
+// failKey, except shell_exec/code_exec key only on their
+// semantic fields above, matched case-insensitively (Go
+// struct unmarshal honours "Command" exactly as
+// "command"). Unparseable or non-object arguments keep
+// the plain failKey. When several case variants of one
+// field are present the exact canonical key wins, else
+// the sorted-first variant — deterministic either way.
 func repeatSuccessKey1182(toolName, arguments string) string {
 	folded := permissions.NormalizeToolName(toolName)
-	if folded != "shell_exec" && folded != "code_exec" {
+	fields, ok := repeatSemanticFields1226[folded]
+	if !ok {
 		return failKey(toolName, arguments)
 	}
 	var m map[string]any
-	if err := json.Unmarshal([]byte(strings.TrimSpace(arguments)), &m); err != nil {
+	if err := json.Unmarshal([]byte(strings.TrimSpace(arguments)), &m); err != nil || m == nil {
 		return failKey(toolName, arguments)
 	}
-	if _, ok := m["timeout_seconds"]; !ok {
-		return failKey(toolName, arguments)
+	semantic := make(map[string]any, len(fields))
+	for _, field := range fields {
+		if v, ok := m[field]; ok {
+			semantic[field] = v
+			continue
+		}
+		var variants []string
+		for k := range m {
+			if strings.EqualFold(k, field) {
+				variants = append(variants, k)
+			}
+		}
+		if len(variants) > 0 {
+			sort.Strings(variants)
+			semantic[field] = m[variants[0]]
+		}
 	}
-	delete(m, "timeout_seconds")
-	b, err := json.Marshal(m)
+	b, err := json.Marshal(semantic)
 	if err != nil {
 		return failKey(toolName, arguments)
 	}
