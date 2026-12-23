@@ -318,6 +318,12 @@ func (t *browserTool) executeSession(ctx context.Context, a browserargs.Args) (T
 			return ToolResult{}, t.sessionError("denied",
 				"%s refused: the page on the approved origin %s is not a readable public page; snapshot again after navigating to a public page", a.Action, a.ExpectOrigin)
 		}
+		// Matching origin (or even identical DOM) is not enough
+		// when the previously observed tab was closed or replaced.
+		// Reject before dialog arming or mutation/verify page script.
+		if t.browserSnapshotContextChanged(chatIDFromContext(ctx), a.ExpectOrigin, browserSessionContextID(conn)) {
+			return ToolResult{}, t.sessionError("denied", "%s refused: stale browser tab — the approved-origin context differs from the last snapshot; snapshot the intended tab again before continuing", a.Action)
+		}
 	}
 	// r656 Vega fix 4: a click/chain consumes a matching armed
 	// dialog accept only now, after the origin+readable re-check
@@ -647,6 +653,17 @@ type browserSessionConn interface {
 	navigate(ctx context.Context, rawURL string) error
 	evaluate(ctx context.Context, expr string) (string, error)
 	close()
+}
+
+// A BiDi browsing context ID identifies the selected tab across
+// reconnects. The public session interface keeps legacy experimental
+// adapters usable, but missing identity cannot validate an existing
+// context binding.
+func browserSessionContextID(conn browserSessionConn) string {
+	if c, ok := conn.(*bidiConn); ok {
+		return c.contextID
+	}
+	return ""
 }
 
 // browserLocationScript re-reads the in-page URL (the marker lets
@@ -1340,8 +1357,8 @@ func (t *browserTool) sessionSnapshotCore653(ctx context.Context, conn browserSe
 		// for a named site.
 		return "", sessionSnapshot{}, t.sessionError("denied", "refusing to read page with no derivable origin in the existing session")
 	}
-	// r287: this verified, readable tab URL (snapshot, or
-	// navigate's landed page) is the known active tab — record
+	// r287: this verified, readable selected tab URL (snapshot, or
+	// navigate's landed page) is the known observed tab — record
 	// it so web_fetch cannot silently re-fetch it in place of
 	// reading the tab (fetchguard287.go).
 	recordActiveTab287(snap.URL, "snapshot")
@@ -1349,7 +1366,7 @@ func (t *browserTool) sessionSnapshotCore653(ctx context.Context, conn browserSe
 	// a later click/type by selector refuses stale instead of
 	// landing on a same-origin retargeted control
 	// (browser_stale297.go). Supersedes any previous snapshot.
-	t.registerBrowserSnapshotCapped420(chatIDFromContext(ctx), origin, snap, elementCap)
+	t.registerBrowserSnapshotCapped420(chatIDFromContext(ctx), origin, browserSessionContextID(conn), snap, elementCap)
 	var b strings.Builder
 	fmt.Fprintf(&b, "Page: %s\n", stripURLSecrets(snap.URL))
 	fmt.Fprintf(&b, "Origin: %s (pass exactly this as expect_origin when clicking/typing/scrolling below)\n", origin)

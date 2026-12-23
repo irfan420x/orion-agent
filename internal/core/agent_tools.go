@@ -393,10 +393,26 @@ func (a *Agent) executePreparedToolCall(ctx context.Context, p *preparedToolCall
 	tc := p.tc
 	args := p.args
 	boundedName := tools.BoundEchoedName(tc.Name)
+	mutationIntent := p.journal != nil && browserMutationNeedsIntent(tc.Name, args)
+	if mutationIntent {
+		text, failed, replayed, err := p.journal.BeginBrowserEffect(p.journalTask, tc.Name, p.journalArg, p.journalOcc)
+		if err != nil {
+			a.logf("browser dispatch refused: durable intent could not be recorded for update %d: %v", p.journalUID, err)
+			p.failed, p.done = true, true
+			p.result = tools.ToolResult{Text: "Browser mutation not executed: durable intent could not be recorded. Do not retry automatically; report the blocker.", Failed: true}
+			return
+		}
+		if replayed {
+			p.failed, p.done = failed, true
+			p.result = tools.ToolResult{Text: text, Failed: failed}
+			return
+		}
+	}
 	var result string
 	var images []model.ImageContent
 	toolFailed := false
 	capHit := false
+	effectUnknown := false
 	if tc.Name == "skill" {
 		var res tools.ToolResult
 		res, toolFailed = a.executeSkillTool(ctx, tc, args)
@@ -410,6 +426,11 @@ func (a *Agent) executePreparedToolCall(ctx context.Context, p *preparedToolCall
 		// The registry enforces the security denylist for shell tools; log
 		// denials here so they are visible in the agent log.
 		var toolErr *tools.ToolError
+		// Once the browser call has been dispatched, a tool error
+		// does not prove no effect (e.g. chain partially executes
+		// before a later denial). Keep the pending intent. Gate and
+		// hook refusals happened before the intent was recorded.
+		effectUnknown = mutationIntent
 		if errors.As(err, &toolErr) && toolErr.Kind == "unknown_tool" {
 			// r593: typed never-executed unknown-tool signal
 			// for the unknown-call breaker (unknowncall593.go).
@@ -465,6 +486,7 @@ func (a *Agent) executePreparedToolCall(ctx context.Context, p *preparedToolCall
 		// error — outcome honesty must not depend on the
 		// payload text.
 		toolFailed = res.Failed
+		effectUnknown = mutationIntent && res.Failed
 		if res.Failed {
 			// Round 305: an in-band failure logged nothing, so
 			// errors.log had no entry and the reason was lost
@@ -494,16 +516,19 @@ func (a *Agent) executePreparedToolCall(ctx context.Context, p *preparedToolCall
 	p.executed = true
 	p.done = true
 	p.failed = toolFailed
+	if effectUnknown {
+		result += "\n" + unknownBrowserEffect
+	}
 	p.result = tools.ToolResult{Text: result, Images: images, Failed: toolFailed, Truncated: capHit}
 	// Record the executed call durably (F-A9-1) before the result
 	// is returned to the loop: the record is on disk before the
 	// model sees the result, so a kill after this point replays
-	// instead of re-executing. A record failure is fail-open and
-	// loud: the turn proceeds, and a re-delivered turn may re-run
-	// this one call (the pre-journal behaviour).
-	if p.journal != nil {
+	// instead of re-executing. Browser mutations already have durable
+	// intent, so a completion-write failure leaves an unknown outcome.
+	// Other tools retain the advisory journal behavior.
+	if p.journal != nil && !effectUnknown {
 		if err := p.journal.RecordTask(p.journalTask, tc.Name, p.journalArg, result, p.journalOcc, p.failed); err != nil {
-			a.logf("tool %q: journal record failed for update %d: %v (a re-delivered turn may re-run this call)", tc.Name, p.journalUID, err)
+			a.logf("tool %q: journal completion record failed for update %d: %v", tc.Name, p.journalUID, err)
 		}
 	}
 }
@@ -589,6 +614,24 @@ func journalExcludedCall(name string, args json.RawMessage) bool {
 		return false
 	}
 	return a.Action == "snapshot" || a.Action == "verify"
+}
+
+// Browser actions that may change the session or external state use a
+// durable dispatch intent. Public extraction and current observations
+// retain their existing behavior; invalid args cannot dispatch.
+func browserMutationNeedsIntent(name string, args json.RawMessage) bool {
+	if permissions.NormalizeToolName(name) != "browser" {
+		return false
+	}
+	a, err := browserargs.Parse(args)
+	if err != nil {
+		return false
+	}
+	switch a.Action {
+	case "auto", "navigate", "click", "type", "scroll", "accept_dialog", "enter_code", "chain":
+		return true
+	}
+	return false
 }
 
 // postToolHooks runs the PostToolUse hooks for a completed tool call

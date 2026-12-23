@@ -99,3 +99,42 @@ func TestTabHold875AmbiguousOrNoMatchKeepsFirstTab(t *testing.T) {
 		})
 	}
 }
+
+// A unique approved origin is insufficient to identify the previously
+// observed tab after reconnect/close. The replacement tab can have the
+// same URL, title and controls but belong to a different browsing context.
+func TestBrowserSnapshotRejectsReplacementSameOriginTab(t *testing.T) {
+	first := newFakeBiDi(t)
+	first.treeURLs875 = []string{"https://cdn.example/", "https://example.com/account"}
+	first.locationURL = "https://example.com/account"
+	first.evalReply = `{"title":"Account","url":"https://example.com/account","text":"Your plan Free","elements":[{"tag":"button","role":"button","text":"Continue","selector":"#continue"}]}`
+	tool := sessionTool(first.port(t))
+	ctx := context.Background()
+	verify := json.RawMessage(`{"action":"verify","text":"Free","expect_origin":"https://example.com","wait_ms":0}`)
+	if result, err := tool.ExecuteResult(ctx, verify); err != nil || result.Failed {
+		t.Fatalf("first observed context: %+v %v", result, err)
+	}
+	// Fresh session exposes a replacement context ctx-1, same origin
+	// and identical page content. Context ctx-2 is no longer available.
+	replacement := newFakeBiDi(t)
+	replacement.treeURLs875 = []string{"https://example.com/account"}
+	replacement.locationURL = first.locationURL
+	replacement.evalReply = first.evalReply
+	tool.deps.BiDiPort = replacement.port(t)
+	for _, args := range []json.RawMessage{verify, json.RawMessage(`{"action":"click","selector":"#continue","expect_origin":"https://example.com","wait_ms":0}`)} {
+		if result, err := tool.ExecuteResult(ctx, args); err == nil || !strings.Contains(err.Error(), "stale browser tab") {
+			t.Fatalf("replacement tab was not refused: %+v %v", result, err)
+		}
+	}
+	for _, expr := range stale297Expressions(replacement) {
+		if expr != browserLocationScript {
+			t.Fatalf("unexpected page script before fresh snapshot: %q", expr)
+		}
+	}
+	if _, err := tool.ExecuteResult(ctx, json.RawMessage(`{"action":"snapshot","wait_ms":0}`)); err != nil {
+		t.Fatalf("fresh snapshot refused: %v", err)
+	}
+	if result, err := tool.ExecuteResult(ctx, verify); err != nil || result.Failed {
+		t.Fatalf("freshly observed replacement refused: %+v %v", result, err)
+	}
+}

@@ -101,7 +101,7 @@ func TestWaitTurnsJoinsDetachedTurnBody(t *testing.T) {
 		return "detached done", nil, nil
 	}
 	fake.enqueue(Update{UpdateID: 1, Message: &TGMessage{
-		MessageID: 1, Chat: TGChat{ID: 77}, Text: "slow", From: &TGUser{ID: 77},
+		MessageID: 1, Chat: TGChat{ID: 77}, Text: "slow task", From: &TGUser{ID: 77},
 	}})
 	cancel, errCh := runPollStream(t, g, handler)
 	select {

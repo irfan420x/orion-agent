@@ -140,7 +140,7 @@ func TestSkillDiscoveryListsNamesNotBodies(t *testing.T) {
 		}
 		return textResponse("hi"), nil
 	}
-	if _, err := agent.Run(context.Background(), "hello"); err != nil {
+	if _, err := agent.Run(context.Background(), "hello there"); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
 	sys := firstReq.Messages[0].Content

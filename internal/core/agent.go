@@ -714,6 +714,13 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 	// skipped/deferred; armWeather663 re-derives the same
 	// intent at the steer site. See weather681.go.
 	weatherTurn681 := weatherIntent663(input)
+	// greet1341: a trivial single-token turn (shape only, no
+	// language list) starts tool-free and direct; the
+	// provider escapes via sentinel if it needs tools. See
+	// greet1341.go. directPending is true only until the
+	// first response decides direct vs escape.
+	direct1341 := len(images) == 0 && DirectTurnText1341(input)
+	directPending1341 := direct1341
 	// plan is the M-H7 pre-turn cost plan, computed once the
 	// first request's messages exist (below) and carried on
 	// TurnFinished. A turn that fails before then reports the
@@ -1120,6 +1127,9 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 	if a.preRevealComputerUse561(input) && !dlOpenSteer865 && !browserSteer561 && !mediaSteer580 && !mediaControlSteer581 && !winStateSteer587 && !appLaunchSteer582 && !winCloseSteer585 && !appInputSteer588 && !brightSteer894 && !netToggleSteer899 && !turnState.shot549.armed {
 		messages = append(messages, model.Message{Role: "system", Content: computerUseFirstActionSteer561})
 	}
+	if direct1341 {
+		messages = append(messages, model.Message{Role: "system", Content: directSteer1341})
+	}
 	userMsg := model.Message{Role: "user", Content: input, Images: images}
 	messages = append(messages, userMsg)
 	// recordMessage stores in memory AND appends to the wired
@@ -1170,7 +1180,11 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 	if trimmed, _ := trimHistoryToBudget(messages, a.maxHistoryTokens()); trimmed != nil {
 		planMessages = trimmed
 	}
-	plan = estimateTurnPlan(planMessages, a.toolDefinitions(), a.cfg.SoftStepBudget, a.maxSteps())
+	planTools1341 := a.toolDefinitions()
+	if direct1341 {
+		planTools1341 = nil // greet1341: step 1 offers no tools
+	}
+	plan = estimateTurnPlan(planMessages, planTools1341, a.cfg.SoftStepBudget, a.maxSteps())
 	softBase := plan.SoftStepBudget
 	softNoticeSent := false
 	// Ceiling projection state: lastPromptTokens is the last
@@ -1603,6 +1617,13 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 			}
 		}
 		toolDefs, stableTools := a.toolDefinitionsWithStable()
+		if directPending1341 {
+			// greet1341: the direct step offers no tools at
+			// all — the provider answers, or escapes via
+			// the sentinel / a tool-call response (never
+			// executed) into the normal lane.
+			toolDefs, stableTools = nil, 0
+		}
 		if forceFinalStep {
 			// No definitions: the model cannot spend this step
 			// on calls the ceiling would discard, and the prompt
@@ -1870,6 +1891,23 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 			berr := fmt.Errorf("core: daily token budget reached during turn: %w", err)
 			finishTurn(berr)
 			return "", berr
+		}
+
+		// greet1341 escape: on the tool-free direct step, the
+		// exact sentinel — or a skill/tool_search-only call
+		// batch, the defect detour, dropped unexecuted —
+		// means the provider semantically needs the normal
+		// lane. Neither is recorded or delivered; the next
+		// step re-plans with tools. A real tool call is the
+		// same semantic signal in executable form and runs
+		// below; a plain text answer is the one reply.
+		if directPending1341 {
+			directPending1341 = false
+			if directDetour1341(resp.Message.ToolCalls) || strings.TrimSpace(resp.Message.Content) == directNeedsTools1341 {
+				a.logf("step %d: direct turn escaped to tool lane", step+1)
+				messages = append(messages, model.Message{Role: "user", Content: directEscapeSteer1341})
+				continue
+			}
 		}
 
 		// Per-turn token ceiling: cumulative usage reached the

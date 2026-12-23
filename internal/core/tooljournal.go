@@ -100,6 +100,7 @@ type toolJournalRecord struct {
 	// Records written before this field existed replay as
 	// not-failed (24h retention bounds the window).
 	Failed     bool      `json:"failed,omitempty"`
+	Pending    bool      `json:"pending,omitempty"`
 	RecordedAt time.Time `json:"recorded_at"`
 }
 
@@ -380,17 +381,110 @@ func (j *ToolJournal) Lookup(updateID int64, tool, canonicalArgs string, occurre
 func (j *ToolJournal) LookupTask(id TaskIdentity, tool, canonicalArgs string, occurrence int) (string, bool, bool) {
 	j.mu.RLock()
 	defer j.mu.RUnlock()
-	for _, rec := range j.byUpdate[id.UpdateID] {
-		if rec.ToolName != tool || rec.Arguments != canonicalArgs || rec.Occurrence != occurrence {
-			continue
-		}
-		if id.Valid() && rec.Surface != "" &&
-			!id.SameTask(TaskIdentity{Surface: rec.Surface, ChatID: rec.ChatID, UpdateID: rec.UpdateID}) {
-			continue
-		}
-		return rec.Result, rec.Failed, true
+	return j.lookupTaskLocked(id, tool, canonicalArgs, occurrence)
+}
+
+const unknownBrowserEffect = "Browser effect outcome unknown after interruption. Do not repeat or continue mutating this browser task. Observe the current page with snapshot/verify, report uncertainty and wait for a new owner-authorized task."
+
+func journalRecordMatchesTask(id TaskIdentity, rec toolJournalRecord) bool {
+	return !id.Valid() || rec.Surface == "" || id.SameTask(TaskIdentity{Surface: rec.Surface, ChatID: rec.ChatID, UpdateID: rec.UpdateID})
+}
+
+func (j *ToolJournal) lookupTaskLocked(id TaskIdentity, tool, canonicalArgs string, occurrence int) (string, bool, bool) {
+	rec, ok := j.lookupRecordLocked(id, tool, canonicalArgs, occurrence)
+	if !ok {
+		return "", false, false
 	}
-	return "", false, false
+	if rec.Pending {
+		return unknownBrowserEffect, true, true
+	}
+	return rec.Result, rec.Failed, true
+}
+func (j *ToolJournal) lookupRecordLocked(id TaskIdentity, tool, canonicalArgs string, occurrence int) (toolJournalRecord, bool) {
+	var pending toolJournalRecord
+	found := false
+	for _, rec := range j.byUpdate[id.UpdateID] {
+		if rec.ToolName != tool || rec.Arguments != canonicalArgs || rec.Occurrence != occurrence || !journalRecordMatchesTask(id, rec) {
+			continue
+		}
+		if rec.Pending {
+			pending, found = rec, true
+			continue
+		}
+		// Completion supersedes pending; preserve legacy first completion.
+		return rec, true
+	}
+	return pending, found
+}
+
+// BeginBrowserEffect records a dispatch intent before any browser
+// mutation. The single daemon's journal lock makes the lookup/append
+// atomic with respect to concurrent calls. Reload this update strictly:
+// the advisory startup loader may skip corrupted or over-limit files,
+// but uncertainty must not permit dispatch of an external effect.
+func (j *ToolJournal) BeginBrowserEffect(id TaskIdentity, tool, canonicalArgs string, occurrence int) (result string, failed, replayed bool, err error) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	path := filepath.Join(j.dir, strconv.FormatInt(id.UpdateID, 10)+".jsonl")
+	data, err := readJournalFile(path)
+	if err != nil && !os.IsNotExist(err) {
+		return "", false, false, err
+	}
+	if err == nil {
+		if len(data) > 0 && data[len(data)-1] != '\n' {
+			return "", false, false, fmt.Errorf("core: browser dispatch journal has an incomplete record")
+		}
+		var records []toolJournalRecord
+		for _, line := range strings.Split(string(data), "\n") {
+			line = strings.TrimSpace(line)
+			if line == "" {
+				continue
+			}
+			var rec toolJournalRecord
+			if json.Unmarshal([]byte(line), &rec) != nil || rec.UpdateID != id.UpdateID || rec.ToolName == "" {
+				return "", false, false, fmt.Errorf("core: browser dispatch journal contains invalid record")
+			}
+			records = append(records, rec)
+		}
+		j.byUpdate[id.UpdateID] = records
+	}
+	if result, failed, replayed := j.lookupTaskLocked(id, tool, canonicalArgs, occurrence); replayed {
+		return result, failed, true, nil
+	}
+	// One uncertain mutation makes all further mutations in this task
+	// unsafe, even when a retry changes arguments or occurrence. Read-
+	// only observations remain available for reconciliation.
+	for _, rec := range j.byUpdate[id.UpdateID] {
+		if !rec.Pending || rec.ToolName != tool || !journalRecordMatchesTask(id, rec) {
+			continue
+		}
+		r, ok := j.lookupRecordLocked(id, rec.ToolName, rec.Arguments, rec.Occurrence)
+		if ok && r.Pending {
+			return unknownBrowserEffect, true, true, nil
+		}
+	}
+	rec := toolJournalRecord{UpdateID: id.UpdateID, Occurrence: occurrence, ToolName: tool, Arguments: canonicalArgs, Pending: true, Failed: true, Result: unknownBrowserEffect, RecordedAt: time.Now()}
+	if id.Valid() {
+		rec.Surface, rec.ChatID, rec.SenderID = id.Surface, id.ChatID, id.SenderID
+	}
+	if err := j.appendRecordLocked(rec); err != nil {
+		return "", false, false, err
+	}
+	// Sync the directory entry too, before the first dispatch. This is
+	// required when the update journal was newly created.
+	d, err := os.Open(j.dir)
+	if err != nil {
+		return "", false, false, err
+	}
+	syncErr := d.Sync()
+	closeErr := d.Close()
+	if syncErr != nil {
+		return "", false, false, syncErr
+	}
+	if closeErr != nil {
+		return "", false, false, closeErr
+	}
+	return "", false, false, nil
 }
 
 // Record durably appends one completed tool call to update id's
@@ -419,16 +513,23 @@ func (j *ToolJournal) RecordTask(id TaskIdentity, tool, canonicalArgs, result st
 	if id.Valid() {
 		rec.Surface, rec.ChatID, rec.SenderID = id.Surface, id.ChatID, id.SenderID
 	}
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	return j.appendRecordLocked(rec)
+}
+
+func (j *ToolJournal) appendRecordLocked(rec toolJournalRecord) error {
+	updateID := rec.UpdateID
 	line, err := json.Marshal(rec)
 	if err != nil {
 		return fmt.Errorf("core: tool journal: encode record: %w", err)
 	}
-	j.mu.Lock()
-	defer j.mu.Unlock()
-	// jrndir1305: saver leg — a journal dir swapped for a
-	// symlink after construction must not redirect the append
-	// (or the prune below) into the link target. Fail-open:
-	// the caller logs and the turn proceeds unjournaled.
+	// jrndir1305 saver leg, union forkjournal1339: guard lives in
+	// appendRecordLocked (callers RecordTask/BeginBrowserEffect hold
+	// j.mu) so a dir swapped for a symlink redirects neither a
+	// completion nor a browser-effect intent append (or the prune
+	// below) into the link target. RecordTask stays fail-open at
+	// its caller; BeginBrowserEffect fails closed on this error.
 	if err := refuseSymlinkJournalDir(j.dir); err != nil {
 		return err
 	}

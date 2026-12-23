@@ -393,6 +393,10 @@ func TestCronSchedulerPostLoopOutcomeApplySurvivesShutdown(t *testing.T) {
 		once.Do(func() { close(started) })
 		<-releaseTurn
 		cancel() // daemon shuts down just as the turn ends
+		// The runner may finish cleanup and publish its result just
+		// after cancellation becomes visible to the scheduler. Make
+		// that race reproducible rather than relying on goroutine timing.
+		time.Sleep(25 * time.Millisecond)
 		return "ok", nil
 	}
 	s := NewCronScheduler(store)
@@ -434,5 +438,62 @@ func TestCronSchedulerPostLoopOutcomeApplySurvivesShutdown(t *testing.T) {
 	}
 	if failures != 0 {
 		t.Fatalf("failures = %d, want 0", failures)
+	}
+}
+
+// Shutdown must remain bounded even if a runner ignores cancellation.
+// A later actual return cannot replace the persisted shutdown outcome.
+func TestCronSchedulerShutdownHandoffBounded(t *testing.T) {
+	store := NewPlanningStore(t.TempDir())
+	sched, list, _ := cronTestTools(store)
+	baseCtx := cronChatCtx(111, 111)
+	now := time.Now().UTC().Truncate(time.Second)
+	id := cronDueJob(t, store, baseCtx, sched, "*/5 * * * *", "uncooperative shutdown", now.Add(-time.Minute))
+	ctx, cancel := context.WithCancel(baseCtx)
+	defer cancel()
+	running, release, finished := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	defer func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+	}()
+	s := NewCronScheduler(store)
+	s.SetRunner(func(context.Context, CronJob) (string, error) {
+		close(running)
+		<-release
+		close(finished)
+		return "ok", nil
+	})
+	done := make(chan error, 1)
+	go func() { done <- s.ProcessDue(ctx, now) }()
+	select {
+	case <-running:
+	case <-time.After(5 * time.Second):
+		t.Fatal("runner never started")
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("shutdown waited for a runner that ignored cancellation")
+	}
+	_, result, failures := cronJobNextRun(t, list, baseCtx, id)
+	if !strings.Contains(result, "shutdown") || failures != 0 {
+		t.Fatalf("result=%q failures=%d; want shutdown without failure strike", result, failures)
+	}
+	close(release)
+	select {
+	case <-finished:
+	case <-time.After(5 * time.Second):
+		t.Fatal("runner did not exit")
+	}
+	_, after, failures := cronJobNextRun(t, list, baseCtx, id)
+	if after != result || failures != 0 {
+		t.Fatalf("late runner changed outcome to %q / %d", after, failures)
 	}
 }

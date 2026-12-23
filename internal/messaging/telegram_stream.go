@@ -1333,7 +1333,11 @@ func (g *TelegramGateway) PollStream(ctx context.Context, handler TurnFunc) erro
 	// sendTurnResult to the same chat when it finishes — one goroutine,
 	// one reply, so exactly once.
 	handleTurn := func(upd Update, text string, images []model.ImageContent, voiceOrigin bool) {
-		if g.detachAfter <= 0 {
+		// greet1341: a trivial single-token turn never
+		// detaches — a slow provider greeting must not ack
+		// "Started in the background"; it runs foreground
+		// and the one reply edits the single message.
+		if g.detachAfter <= 0 || (len(images) == 0 && core.DirectTurnText1341(text)) {
 			handleTurnBody(upd, text, images, voiceOrigin, nil, nil)
 			return
 		}

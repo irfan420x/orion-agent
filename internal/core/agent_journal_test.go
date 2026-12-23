@@ -2,7 +2,12 @@ package core
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -472,4 +477,204 @@ func TestJournalRefreshesBrowserObservations(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Simulate a process disappearing after the browser effect but before
+// Execute returns and the completion record is written.
+type errorBrowserJournalTool struct{ recordingTool }
+
+func (t *errorBrowserJournalTool) Execute(ctx context.Context, args json.RawMessage) (string, error) {
+	_, _ = t.recordingTool.Execute(ctx, args)
+	return "", fmt.Errorf("connection lost after possible effect")
+}
+
+type crashBrowserJournalTool struct {
+	recordingTool
+	effectPath string
+}
+
+func (t *crashBrowserJournalTool) Execute(ctx context.Context, args json.RawMessage) (string, error) {
+	_, _ = t.recordingTool.Execute(ctx, args)
+	if err := os.WriteFile(t.effectPath, []byte("effect occurred"), 0600); err != nil {
+		return "", err
+	}
+	os.Exit(77)
+	return "", nil
+}
+func TestBrowserMutationJournalSurvivesCrashBeforeResult(t *testing.T) {
+	const args = `{"action":"click","text":"Continue","expect_origin":"https://example.com"}`
+	call := model.ToolCall{ID: "click", Name: "browser", Arguments: args}
+	ctx := WithUpdateID(context.Background(), 511)
+	makeAgent := func(t *testing.T, j *ToolJournal, stub tools.Tool) *Agent {
+		reg := tools.NewRegistry()
+		if err := reg.Register(stub); err != nil {
+			t.Fatal(err)
+		}
+		return journalTestAgent(t, &journalProvider{}, reg, j)
+	}
+	// A child process exits after a fixture-only effect, before any
+	// completion record can be published. Registry panic recovery must
+	// not accidentally turn the simulated crash into a normal error.
+	if dir := os.Getenv("ORION_TEST_BROWSER_JOURNAL_CRASH_DIR"); dir != "" {
+		j, err := NewToolJournal(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		crashed := &crashBrowserJournalTool{recordingTool: recordingTool{name: "browser"}, effectPath: filepath.Join(dir, "effect")}
+		makeAgent(t, j, crashed).executeToolResult(ctx, call)
+		t.Fatal("child did not exit during effect")
+	}
+	t.Run("interrupted mutation is not dispatched again", func(t *testing.T) {
+		dir := t.TempDir()
+		child := exec.Command(os.Args[0], "-test.run=^TestBrowserMutationJournalSurvivesCrashBeforeResult$")
+		child.Env = append(os.Environ(), "ORION_TEST_BROWSER_JOURNAL_CRASH_DIR="+dir)
+		out, err := child.CombinedOutput()
+		exit, ok := err.(*exec.ExitError)
+		if !ok || exit.ExitCode() != 77 {
+			t.Fatalf("child did not crash as intended: %v %s", err, out)
+		}
+		if b, err := os.ReadFile(filepath.Join(dir, "effect")); err != nil || string(b) != "effect occurred" {
+			t.Fatalf("fixture effect missing: %q %v", b, err)
+		}
+		reopened, err := NewToolJournal(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		stub := &recordingTool{name: "browser"}
+		a := makeAgent(t, reopened, stub)
+		result, _ := a.executeToolResult(ctx, call)
+		if stub.callCount() != 0 || !result.Failed || !strings.Contains(result.Text, "unknown") {
+			t.Fatalf("unsafe replay: calls=%d result=%+v", stub.callCount(), result)
+		}
+		// Changing the arguments or occurrence must not let an
+		// automatic retry mutate the page before owner reconciliation.
+		result, _ = a.executeToolResult(ctx, model.ToolCall{ID: "different-click", Name: "browser", Arguments: `{"action":"click","text":"Confirm","expect_origin":"https://example.com"}`})
+		if stub.callCount() != 0 || !result.Failed {
+			t.Fatalf("unknown effect did not block further mutation: %+v", result)
+		}
+		// A read-only observation must still be allowed to reconcile the page.
+		result, _ = a.executeToolResult(ctx, model.ToolCall{ID: "snapshot", Name: "browser", Arguments: `{"action":"snapshot"}`})
+		if stub.callCount() != 1 || result.Failed {
+			t.Fatalf("snapshot did not refresh: %+v", result)
+		}
+	})
+	t.Run("completed mutation replays its real outcome", func(t *testing.T) {
+		dir := t.TempDir()
+		j, err := NewToolJournal(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		stub := &recordingTool{name: "browser"}
+		a := makeAgent(t, j, stub)
+		result, _ := a.executeToolResult(ctx, call)
+		if result.Failed || stub.callCount() != 1 {
+			t.Fatalf("first result=%+v calls=%d", result, stub.callCount())
+		}
+		expected := result.Text
+		reopened, err := NewToolJournal(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		a = makeAgent(t, reopened, stub)
+		result, _ = a.executeToolResult(ctx, call)
+		if result.Failed || result.Text != expected || stub.callCount() != 1 {
+			t.Fatalf("real result not replayed: %+v calls=%d", result, stub.callCount())
+		}
+	})
+	t.Run("cannot persist intent: no effect", func(t *testing.T) {
+		dir := t.TempDir()
+		j, err := NewToolJournal(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Mkdir(filepath.Join(j.dir, "511.jsonl"), 0700); err != nil {
+			t.Fatal(err)
+		}
+		stub := &recordingTool{name: "browser"}
+		a := makeAgent(t, j, stub)
+		result, _ := a.executeToolResult(ctx, call)
+		if stub.callCount() != 0 || !result.Failed {
+			t.Fatalf("dispatched without durable intent: calls=%d result=%+v", stub.callCount(), result)
+		}
+	})
+	t.Run("ambiguous transport failure leaves intent unresolved", func(t *testing.T) {
+		dir := t.TempDir()
+		j, err := NewToolJournal(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		stub := &errorBrowserJournalTool{recordingTool: recordingTool{name: "browser"}}
+		a := makeAgent(t, j, stub)
+		result, _ := a.executeToolResult(ctx, call)
+		if !result.Failed || !strings.Contains(result.Text, "unknown") || stub.callCount() != 1 {
+			t.Fatalf("missing uncertainty: %+v", result)
+		}
+		reopened, err := NewToolJournal(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		a = makeAgent(t, reopened, stub)
+		result, _ = a.executeToolResult(ctx, call)
+		if !result.Failed || stub.callCount() != 1 {
+			t.Fatalf("ambiguous mutation repeated: %+v calls=%d", result, stub.callCount())
+		}
+	})
+	t.Run("corrupt journal is not permission to mutate", func(t *testing.T) {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "511.jsonl"), []byte("{partial"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		j, err := NewToolJournal(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		stub := &recordingTool{name: "browser"}
+		a := makeAgent(t, j, stub)
+		result, _ := a.executeToolResult(ctx, call)
+		if !result.Failed || stub.callCount() != 0 {
+			t.Fatalf("corrupt record allowed mutation: %+v", result)
+		}
+	})
+
+	t.Run("atomic claim and task isolation", func(t *testing.T) {
+		j, err := NewToolJournal(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		id := TaskIdentity{Surface: "telegram", ChatID: 11, UpdateID: 512}
+		key := CanonicalToolArguments(args)
+		type receipt struct {
+			replay bool
+			err    error
+		}
+		results := make(chan receipt, 2)
+		var wg sync.WaitGroup
+		for i := 0; i < 2; i++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				_, _, replay, err := j.BeginBrowserEffect(id, "browser", key, 0)
+				results <- receipt{replay, err}
+			}()
+		}
+		wg.Wait()
+		close(results)
+		claims := 0
+		for r := range results {
+			if r.err != nil {
+				t.Fatal(r.err)
+			}
+			if !r.replay {
+				claims++
+			}
+		}
+		if claims != 1 {
+			t.Fatalf("claims = %d, want exactly one", claims)
+		}
+		other := TaskIdentity{Surface: "telegram", ChatID: 12, UpdateID: 512}
+		if _, _, replay, err := j.BeginBrowserEffect(other, "browser", key, 0); err != nil || replay {
+			t.Fatalf("different task inherited pending state: replay=%v err=%v", replay, err)
+		}
+	})
+
 }

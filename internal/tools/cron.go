@@ -338,6 +338,10 @@ const (
 	// here — unattended turns deny gated tools promptly (F-C3)
 	// instead of waiting for approval.
 	cronTurnTimeout = 10 * time.Minute
+	// Cancellation can become visible before a runner publishes its
+	// already-finishing outcome. Only daemon shutdown gets a bounded
+	// handoff window; owner stop and the hard deadline stay immediate.
+	cronShutdownResultGrace = 250 * time.Millisecond
 	// cronSearchYears bounds the next-run search: a schedule
 	// that cannot fire within 5 years (e.g. Feb 29 on a
 	// non-leap cycle the search somehow misses) is an error,
@@ -3743,14 +3747,29 @@ func (s *CronScheduler) runJob(ctx context.Context, j *CronJob, at time.Time, ne
 		case res := <-resCh:
 			runErr = res.err
 		default:
-			// The wait ended at the deadline (or the parent
-			// ctx was cancelled). The runner goroutine is
-			// left to finish on its own; its late result is
-			// discarded (the buffered channel lets it exit
-			// without a reader).
+			// Fall back to the cancellation cause when no result
+			// was immediately available. Except for the bounded
+			// shutdown handoff below, late results are discarded.
 			runErr = ctx.Err()
 			if runErr == nil {
 				runErr = turnCtx.Err()
+			}
+			// Parent cancellation is observable before runner returns
+			// and sends to resCh. Preserve a genuine terminal result
+			// arriving during a short shutdown handoff, even if the
+			// initial nonblocking receive lost the scheduling race.
+			// No extra lifetime for a hard deadline or an owner stop.
+			if ctx.Err() == context.Canceled && turnCtx.Err() == context.Canceled && !s.wasStopped(j.ID) {
+				timer := time.NewTimer(cronShutdownResultGrace)
+				select {
+				case res := <-resCh:
+					runErr = res.err
+				case <-timer.C:
+					// No result was published within the grace: retain
+					// the shutdown outcome, never invent success or
+					// wait indefinitely for a noncooperative runner.
+				}
+				timer.Stop()
 			}
 		}
 	}

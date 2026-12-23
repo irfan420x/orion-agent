@@ -58,8 +58,10 @@ type browserElementIdentity297 struct {
 // the origin it was taken on and selector -> identity for the
 // elements it showed.
 type browserSnapshotBinding297 struct {
-	origin   string
-	elements map[string]browserElementIdentity297
+	// Firefox BiDi context ID, not a URL/title or DOM selector.
+	contextID string
+	origin    string
+	elements  map[string]browserElementIdentity297
 }
 
 // capBrowserIdentityField297 byte-caps one identity field from
@@ -80,13 +82,13 @@ func capBrowserIdentityField297(s string, max int) string {
 // a selector) are bound; duplicate selectors keep the first
 // identity, matching querySelector first-match semantics.
 func (t *browserTool) registerBrowserSnapshot297(chatID int64, origin string, snap sessionSnapshot) {
-	t.registerBrowserSnapshotCapped420(chatID, origin, snap, maxSnapshotElements)
+	t.registerBrowserSnapshotCapped420(chatID, origin, "", snap, maxSnapshotElements)
 }
 
 // registerBrowserSnapshotCapped420 binds only the first
 // elementCap elements — exactly the ones the capped snapshot
 // output showed (r420).
-func (t *browserTool) registerBrowserSnapshotCapped420(chatID int64, origin string, snap sessionSnapshot, elementCap int) {
+func (t *browserTool) registerBrowserSnapshotCapped420(chatID int64, origin, contextID string, snap sessionSnapshot, elementCap int) {
 	elements := make(map[string]browserElementIdentity297)
 	for i, el := range snap.Elements {
 		if i >= elementCap {
@@ -120,7 +122,17 @@ func (t *browserTool) registerBrowserSnapshotCapped420(chatID int64, origin stri
 			t.snap297Order = t.snap297Order[1:]
 		}
 	}
-	t.snap297ByChat[chatID] = &browserSnapshotBinding297{origin: origin, elements: elements}
+	t.snap297ByChat[chatID] = &browserSnapshotBinding297{origin: origin, contextID: contextID, elements: elements}
+}
+
+// browserSnapshotContextChanged returns true if evidence for this origin
+// belongs to a different tab. An absent current ID cannot validate a
+// previously bound context. The legacy no-snapshot path is unchanged.
+func (t *browserTool) browserSnapshotContextChanged(chatID int64, origin, contextID string) bool {
+	t.snap297Mu.Lock()
+	defer t.snap297Mu.Unlock()
+	binding := t.snap297ByChat[chatID]
+	return binding != nil && binding.origin == origin && binding.contextID != "" && binding.contextID != contextID
 }
 
 // lookupBrowserSnapshot297 resolves selector against chatID's
