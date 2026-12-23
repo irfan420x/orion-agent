@@ -51,6 +51,21 @@ func TestRepeat1182IdenticalShellSuccessStubThenTrip(t *testing.T) {
 	if !strings.Contains(texts[2], "unchanged") || !strings.Contains(texts[2], "Do not repeat") {
 		t.Fatalf("3rd result = %q, want steer stub naming unchanged result", texts[2])
 	}
+	// conclude1210 (song1209: download PASS, identical
+	// read-only verify repeated steps 2/4/5/6, turn ended
+	// as loop error instead of a success answer): the stub
+	// must be a single conclude-now directive — give the
+	// final answer now from the evidence already gathered,
+	// no further tool calls — not a menu whose "next
+	// action" option invites another call.
+	if !strings.Contains(texts[2], "final answer now") ||
+		!strings.Contains(texts[2], "evidence already gathered") ||
+		!strings.Contains(texts[2], "no further tool calls") {
+		t.Fatalf("3rd result = %q, want conclude-now steer (final answer now, evidence already gathered, no further tool calls)", texts[2])
+	}
+	if strings.Contains(texts[2], "next action") {
+		t.Fatalf("3rd result = %q, steer must not offer a next-action option (song1209 loop)", texts[2])
+	}
 }
 
 // Canonical arguments: key order does not make a repeat a

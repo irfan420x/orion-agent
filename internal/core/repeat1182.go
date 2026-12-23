@@ -139,11 +139,19 @@ func (s *toolTurnState) checkRepeatSuccess1182(toolName, arguments string) (stub
 }
 
 // repeatSuccessStubResult1182 is the steering stub for the
-// third identical request. Generic deterministic English: the
-// result is already in history unchanged; act on it, change
-// the call, wait inside one command if polling external
-// state, or answer.
+// third identical request. Generic deterministic English, a
+// single conclude-now directive (conclude1210; song1209:
+// download succeeded, then the identical read-only verify
+// repeated at steps 2/4/5/6 and the turn ended as a loop
+// error instead of a success answer — the old menu steer
+// offered "take the next action it enables ... or answer",
+// and the model kept choosing another call). The evidence
+// is already in history unchanged, so the model must give
+// its final answer now from that evidence and make no
+// further tool calls; the only escape is evidence showing
+// the task actually failed or is incomplete, in which case
+// a different call (never this one unchanged) is allowed.
 func repeatSuccessStubResult1182(toolName string) string {
-	return fmt.Sprintf("[%s already ran %d times this turn with identical arguments and the result was unchanged both times; it was not run again. Use that result now: take the next action it enables, change the arguments or approach if you need something different, or answer. If you are waiting for external state to change, wait inside a single command instead of repeating this call. Do not repeat this call unchanged.]",
+	return fmt.Sprintf("[%s already ran %d times this turn with identical arguments and the result was unchanged both times; it was not run again. The task evidence is already gathered and verified unchanged: give your final answer now, reporting the outcome from the evidence already gathered, and make no further tool calls. Only if that evidence shows the task failed or is still incomplete may you make a different call instead. Do not repeat this call unchanged.]",
 		tools.BoundEchoedName(permissions.NormalizeToolName(toolName)), maxIdenticalSuccesses1182)
 }
