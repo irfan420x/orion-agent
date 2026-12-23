@@ -23,6 +23,8 @@
 package inbox
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -80,16 +82,33 @@ var lockTimeout = 10 * time.Second
 // Store is one chat's inbox file.
 type Store struct {
 	dir string
+	// guardParent (inboxsave1270): New roots dir at
+	// <dataDir>/chats/<chatID>, so chats/ is part of the
+	// containment boundary and is symlink-checked too. NewAt's
+	// dir is the root itself; only it is checked.
+	guardParent bool
 }
 
 // New returns the store for chatID under dataDir. Nothing is created
 // on disk until the first Append.
 func New(dataDir string, chatID int64) *Store {
-	return &Store{dir: filepath.Join(dataDir, "chats", strconv.FormatInt(chatID, 10))}
+	return &Store{dir: filepath.Join(dataDir, "chats", strconv.FormatInt(chatID, 10)), guardParent: true}
 }
 
 // NewAt returns a store rooted directly at dir (tests, tools).
-func NewAt(dir string) *Store { return &Store{dir: dir} }
+func NewAt(dir string) *Store {
+	// inboxclean1318: Clean the caller-spelled dir so lock()'s
+	// raw Lstat sees the same spelling every Join-derived path
+	// uses. Verbatim, "link/" and "link/." Lstat-resolve to the
+	// symlink target (guard passes, writes land inside it) and
+	// "base/link/../chat" guard/MkdirAll-resolves outside while
+	// Join paths stay lexical. Empty stays empty: Clean("")
+	// is ".", which would root an unopened store at cwd.
+	if dir != "" {
+		dir = filepath.Clean(dir)
+	}
+	return &Store{dir: dir}
+}
 
 func (s *Store) path() string { return filepath.Join(s.dir, "inbox.json") }
 
@@ -101,8 +120,29 @@ func (s *Store) lock() (func(), error) {
 	if s == nil || s.dir == "" {
 		return nil, errors.New("inbox: store not open")
 	}
+	// inboxsave1270: a planted symlink at chats/ or chats/<chatID>
+	// made MkdirAll no-op (or create inside the target) and the
+	// lock file, temp and inbox.json land outside the intended
+	// dir. Refuse a symlinked or non-directory guarded dir
+	// (callers already surface this error and run the message
+	// anyway — fail-open; dataDir itself may stay a legit
+	// symlink, containment starts at chats/).
+	guarded := []string{s.dir}
+	if s.guardParent {
+		guarded = []string{filepath.Dir(s.dir), s.dir}
+	}
+	for _, d := range guarded {
+		if info, err := os.Lstat(d); err == nil && !info.IsDir() {
+			return nil, fmt.Errorf("inbox: dir %q is not a directory; refusing", d)
+		}
+	}
 	if err := os.MkdirAll(s.dir, 0o700); err != nil {
 		return nil, fmt.Errorf("inbox: create %s: %w", s.dir, err)
+	}
+	for _, d := range guarded {
+		if info, err := os.Lstat(d); err != nil || !info.IsDir() {
+			return nil, fmt.Errorf("inbox: dir %q is not a directory; refusing", d)
+		}
 	}
 	path := filepath.Join(s.dir, "inbox.lock")
 	// statecap22 r271: O_NOFOLLOW + regular-only (see filelock).
@@ -194,12 +234,34 @@ func (s *Store) writeLocked(items []Item) error {
 		return fmt.Errorf("inbox: encode: %w", err)
 	}
 	data = append(data, '\n')
-	tmp, err := os.CreateTemp(s.dir, ".inbox-*.tmp")
+	// inboxsave1270: write through os.OpenRoot so a post-check
+	// dir swap cannot escape either. Rename replaces a symlinked
+	// inbox.json itself, never follows it.
+	root, err := os.OpenRoot(s.dir)
 	if err != nil {
-		return fmt.Errorf("inbox: create temp: %w", err)
+		return fmt.Errorf("inbox: open dir: %w", err)
 	}
-	tmpName := tmp.Name()
-	defer os.Remove(tmpName) // no-op after a successful rename
+	defer root.Close()
+	var tmp *os.File
+	var tmpName string
+	for i := 0; i < 8; i++ {
+		var suffix [8]byte
+		if _, err := rand.Read(suffix[:]); err != nil {
+			return fmt.Errorf("inbox: temp suffix: %w", err)
+		}
+		tmpName = ".inbox-" + hex.EncodeToString(suffix[:]) + ".tmp"
+		tmp, err = root.OpenFile(tmpName, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		if err == nil {
+			break
+		}
+		if !os.IsExist(err) {
+			return fmt.Errorf("inbox: create temp: %w", err)
+		}
+	}
+	if tmp == nil {
+		return errors.New("inbox: temp file: too many collisions")
+	}
+	defer root.Remove(tmpName) // no-op after a successful rename
 	if err := tmp.Chmod(0o600); err != nil {
 		_ = tmp.Close()
 		return fmt.Errorf("inbox: chmod temp: %w", err)
@@ -215,7 +277,7 @@ func (s *Store) writeLocked(items []Item) error {
 	if err := tmp.Close(); err != nil {
 		return fmt.Errorf("inbox: close temp: %w", err)
 	}
-	if err := os.Rename(tmpName, s.path()); err != nil {
+	if err := root.Rename(tmpName, "inbox.json"); err != nil {
 		return fmt.Errorf("inbox: rename: %w", err)
 	}
 	// statecap26: O_NONBLOCK+IsDir — plain os.Open blocks forever

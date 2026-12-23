@@ -41,6 +41,8 @@ package messaging
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -119,6 +121,19 @@ type SessionStore struct {
 // corrupt file starts with defaults and records the error — read it
 // with LoadError and log it; the store itself never fails to build.
 func NewSessionStore(path string, footerDefault bool) *SessionStore {
+	// msgclean1317: Clean the caller-spelled path (empty
+	// preserved) so ".." after a symlinked component resolves
+	// lexically on every leg. Dir(path) already Cleans, so the
+	// msgsesssave1296 dir check and the save/key legs saw the
+	// lexical dir while readDiskSessions opened s.path
+	// verbatim and filesystem-resolved link/.. to the parent
+	// of the link target, loading pre-planted sessions (no
+	// MAC) from outside the intended dir. Prod
+	// Join(DataDir, file) paths are already Clean; real-dir
+	// "a/../file" is the same file.
+	if path != "" {
+		path = filepath.Clean(path)
+	}
 	s := &SessionStore{
 		path:          path,
 		footerDefault: footerDefault,
@@ -199,6 +214,29 @@ func readSessionsFileBounded(path string, capBytes int64) ([]byte, error) {
 	return data, nil
 }
 
+// checkSessionsDir refuses a symlinked/non-directory sessions
+// data dir (msgsesssave1296): MkdirAll no-ops on a planted symlink
+// and CreateTemp+Rename (and the bounded load read) then land in
+// the resolved target outside the intended dir — same class as
+// sidesave1268..auditsave1290, pollsave1272 in this package. An
+// absent dir is not an error unless mustExist. A symlinked
+// ancestor above the data dir is still allowed. Behaviour change:
+// a legitimately symlinked data dir now refuses session load
+// (sticky loadErr) and persist; point DataDir at the real dir.
+func checkSessionsDir(dir string, mustExist bool) error {
+	info, err := os.Lstat(dir)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) && !mustExist {
+			return nil
+		}
+		return fmt.Errorf("messaging: stat sessions dir %q: %w", dir, err)
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("messaging: sessions dir %q is not a directory (symlink refused)", dir)
+	}
+	return nil
+}
+
 // readDiskSessions reads and parses the sessions file. A missing
 // or empty file (or an in-memory-only store) is an empty base. A
 // corrupt or unsupported-version file is an error — never
@@ -211,6 +249,12 @@ func (s *SessionStore) readDiskSessions() (map[int64]*Session, error) {
 	sessions := map[int64]*Session{}
 	if s.path == "" {
 		return sessions, nil
+	}
+	// msgsesssave1296: refuse a symlinked/non-directory data dir
+	// before the bounded read follows it outside the intended
+	// dir. Absent dir stays "empty" (missing file = defaults).
+	if err := checkSessionsDir(filepath.Dir(s.path), false); err != nil {
+		return nil, err
 	}
 	data, err := readSessionsFileBounded(s.path, maxSessionsBytes)
 	if err != nil {
@@ -334,8 +378,17 @@ func (s *SessionStore) mutateLocked(op *sessionOp) error {
 		return fmt.Errorf("messaging: save refused, sessions file did not load cleanly (fix or delete it and restart): %w", s.loadErr)
 	}
 	dir := filepath.Dir(s.path)
+	// msgsesssave1296: refuse a symlinked/non-directory data dir
+	// before MkdirAll (which no-ops on a symlink), the lock file,
+	// or the write can land in the resolved target.
+	if err := checkSessionsDir(dir, false); err != nil {
+		return err
+	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("messaging: create sessions dir: %w", err)
+	}
+	if err := checkSessionsDir(dir, true); err != nil {
+		return err
 	}
 	unlockPath := s.lockPath()
 	defer unlockPath()
@@ -429,12 +482,38 @@ func (s *SessionStore) writeStateLocked(sessions map[int64]*Session) (bool, erro
 		return false, fmt.Errorf("messaging: encode sessions: %w", err)
 	}
 	data = append(data, '\n')
-	tmp, err := os.CreateTemp(dir, ".sessions-*.tmp")
-	if err != nil {
-		return false, fmt.Errorf("messaging: create temp sessions file: %w", err)
+	if err := checkSessionsDir(dir, true); err != nil {
+		return false, err
 	}
-	tmpName := tmp.Name()
-	defer os.Remove(tmpName)
+	// msgsesssave1296: write through os.OpenRoot so a dir swapped
+	// for a symlink after the Lstat check cannot make the
+	// temp+rename land outside the intended dir. Rename replaces
+	// a symlinked sessions.json itself, never follows it.
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return false, fmt.Errorf("messaging: open sessions dir %q: %w", dir, err)
+	}
+	defer root.Close()
+	var tmp *os.File
+	var tmpName string
+	for i := 0; i < 8; i++ {
+		var suffix [8]byte
+		if _, err := rand.Read(suffix[:]); err != nil {
+			return false, fmt.Errorf("messaging: temp sessions suffix: %w", err)
+		}
+		tmpName = ".sessions-" + hex.EncodeToString(suffix[:]) + ".tmp"
+		tmp, err = root.OpenFile(tmpName, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, os.ErrExist) {
+			return false, fmt.Errorf("messaging: create temp sessions file: %w", err)
+		}
+	}
+	if tmp == nil {
+		return false, errors.New("messaging: temp sessions file: too many collisions")
+	}
+	defer root.Remove(tmpName) // no-op after a successful rename
 	if err := tmp.Chmod(0o600); err != nil {
 		tmp.Close()
 		return false, fmt.Errorf("messaging: chmod temp sessions file: %w", err)
@@ -450,7 +529,7 @@ func (s *SessionStore) writeStateLocked(sessions map[int64]*Session) (bool, erro
 	if err := tmp.Close(); err != nil {
 		return false, fmt.Errorf("messaging: close temp sessions file: %w", err)
 	}
-	if err := os.Rename(tmpName, s.path); err != nil {
+	if err := root.Rename(tmpName, filepath.Base(s.path)); err != nil {
 		return false, fmt.Errorf("messaging: rename temp sessions file: %w", err)
 	}
 	// Fsync the directory so the rename itself is durable: without

@@ -2,6 +2,8 @@ package messaging
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -110,6 +112,10 @@ const maxAllowAllStateBytes = 4 << 10
 //     never reopen the bot to every chat — the F-A17-4 bug, where
 //     each restart silently granted a fresh 10 minutes.
 //   - file missing: first start, fresh window (as above).
+//   - data dir is a symlink or not a directory: fail closed
+//     (gatewayload1282) — the load must not resolve through a
+//     planted link into its target; point the config at the
+//     real directory. An absent data dir is still first start.
 //   - file unreadable or corrupt, or unreadable for any other
 //     reason: fail closed — the window stays shut and the log names
 //     the file, so the operator can delete it to start over.
@@ -135,6 +141,31 @@ func WithAllowAllPersisted(window time.Duration, dataDir string) GatewayOption {
 		path := filepath.Join(dataDir, AllowAllStateFileName)
 		g.allowAllStatePath = path
 		now := time.Now()
+		// gatewayload1282: the bounded read below guards only
+		// the final file, so a planted symlink at dataDir
+		// resolved the load into its target — a future
+		// deadline planted there resumed the allow-all
+		// window, and no file there opened a fresh window
+		// and persisted through the link. Refuse a symlinked
+		// or non-directory data dir fail-closed (like the
+		// corrupt/unreadable legs), never as missing-file
+		// fresh. Clean strips a trailing slash, which would
+		// make Lstat follow the link. An absent data dir
+		// keeps the fresh-window leg (persist creates it); a
+		// symlinked ancestor above a plain final dir is
+		// unchanged. A legitimately symlinked data dir now
+		// fails closed until config points at the real dir.
+		if info, err := os.Lstat(filepath.Clean(dataDir)); err == nil {
+			if !info.IsDir() {
+				g.logf("telegram allow-all state dir %q is not a directory; refusing all chats until telegram_allowed_chats is set (point the data dir at a real directory to start a fresh window)", dataDir)
+				g.allowAllSince = now.Add(-window)
+				return
+			}
+		} else if !os.IsNotExist(err) {
+			g.logf("telegram allow-all state dir %q could not be checked (%v); refusing all chats until telegram_allowed_chats is set", dataDir, err)
+			g.allowAllSince = now.Add(-window)
+			return
+		}
 		raw, err := readSessionsFileBounded(path, maxAllowAllStateBytes)
 		switch {
 		case err == nil:
@@ -177,16 +208,52 @@ func WithAllowAllPersisted(window time.Duration, dataDir string) GatewayOption {
 // a crash mid-write can never leave a torn file behind.
 func persistAllowAllDeadline(path string, deadline time.Time) error {
 	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	// allowallsave1271: a planted symlink at the data dir made
+	// MkdirAll no-op and CreateTemp+rename land allow-all-until
+	// in the resolved target, outside the intended dir (same
+	// class as sidesave1268). Refuse a symlinked or
+	// non-directory data dir with an error — the caller logs it
+	// loudly and opens the window in-memory, so persistence
+	// stays best-effort, never a gate (a legitimately symlinked
+	// data dir stops persisting; the load side is unchanged).
+	// Then write through os.OpenRoot so a post-check swap
+	// cannot escape either. Rename replaces a symlinked target
+	// file itself, never follows it.
+	if info, err := os.Lstat(dir); err == nil {
+		if !info.IsDir() {
+			return fmt.Errorf("messaging: allow-all state dir %q is not a directory; refusing to persist", dir)
+		}
+	} else if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("messaging: create allow-all state dir %q: %w", dir, err)
+	} else if info, err := os.Lstat(dir); err != nil || !info.IsDir() {
+		return fmt.Errorf("messaging: allow-all state dir %q is not a directory; refusing to persist", dir)
 	}
 	data := []byte(deadline.Format(time.RFC3339Nano) + "\n")
-	tmp, err := os.CreateTemp(dir, ".allow-all-*.tmp")
+	root, err := os.OpenRoot(dir)
 	if err != nil {
-		return fmt.Errorf("messaging: create temp allow-all state file: %w", err)
+		return fmt.Errorf("messaging: open allow-all state dir %q: %w", dir, err)
 	}
-	tmpName := tmp.Name()
-	defer os.Remove(tmpName)
+	defer root.Close()
+	var tmp *os.File
+	var tmpName string
+	for i := 0; i < 8; i++ {
+		var suffix [8]byte
+		if _, err := rand.Read(suffix[:]); err != nil {
+			return fmt.Errorf("messaging: temp allow-all state suffix: %w", err)
+		}
+		tmpName = ".allow-all-" + hex.EncodeToString(suffix[:]) + ".tmp"
+		tmp, err = root.OpenFile(tmpName, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		if err == nil {
+			break
+		}
+		if !os.IsExist(err) {
+			return fmt.Errorf("messaging: create temp allow-all state file: %w", err)
+		}
+	}
+	if tmp == nil {
+		return errors.New("messaging: temp allow-all state file: too many collisions")
+	}
+	defer root.Remove(tmpName) // no-op after a successful rename
 	if err := tmp.Chmod(0o600); err != nil {
 		_ = tmp.Close()
 		return fmt.Errorf("messaging: chmod temp allow-all state file: %w", err)
@@ -202,7 +269,7 @@ func persistAllowAllDeadline(path string, deadline time.Time) error {
 	if err := tmp.Close(); err != nil {
 		return fmt.Errorf("messaging: close temp allow-all state file: %w", err)
 	}
-	if err := os.Rename(tmpName, path); err != nil {
+	if err := root.Rename(tmpName, filepath.Base(path)); err != nil {
 		return fmt.Errorf("messaging: rename temp allow-all state file: %w", err)
 	}
 	if err := syncSessionDir(dir); err != nil {

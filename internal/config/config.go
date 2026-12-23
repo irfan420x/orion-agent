@@ -16,6 +16,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode"
 
 	"github.com/irfan/orion/internal/accessmode"
 	"github.com/irfan/orion/internal/controlui"
@@ -2247,15 +2248,64 @@ func tightenConfigPerms(path string) {
 
 // validateBaseURL checks a provider base URL is an http(s) URL with a host.
 func validateBaseURL(raw string) error {
+	// Whitespace first, before url.Parse: a trailing/internal space
+	// parses cleanly and the concatenation join then sends the
+	// request to /v1%20/chat/completions (opaque provider 404
+	// mid-turn), while a leading space fails Parse with gibberish
+	// ("first path segment in URL cannot contain colon"). The image
+	// and STT legs TrimSpace before calling here, so padded values
+	// keep working there; the provider leg passes BaseURL verbatim.
+	// A literal space is never a working endpoint path — the
+	// working spelling is %20, which stays legal (basews1241).
+	if strings.IndexFunc(raw, unicode.IsSpace) >= 0 {
+		return fmt.Errorf("base_url must not contain whitespace (remove the spaces; use %%20 for a space in the path)")
+	}
 	u, err := url.Parse(raw)
 	if err != nil {
-		return fmt.Errorf("base_url %q is not a valid URL: %v", raw, err)
+		var ue *url.Error
+		if errors.As(err, &ue) && ue.Err != nil {
+			err = ue.Err
+		}
+		return fmt.Errorf("base_url is not a valid URL: %v", err)
+	}
+	// Userinfo (https://user:pass@host/v1) is a credential riding
+	// in the URL: consumers concatenate the base verbatim and
+	// transport errors embed the raw URL, so any failure would
+	// leak the password to log/Telegram/history — and with an
+	// api_key set the Bearer header suppresses Go's userinfo
+	// Basic auth, so it does not even work as auth (baseuser1243).
+	// Refuse it before any check below echoes the raw base_url;
+	// this error deliberately does not echo it either. Put the
+	// credential in api_key instead.
+	if u.User != nil {
+		return fmt.Errorf("base_url must not carry userinfo (remove the user:pass@ part; use api_key for credentials)")
 	}
 	if u.Scheme != "http" && u.Scheme != "https" {
-		return fmt.Errorf("base_url %q must use http or https", raw)
+		return fmt.Errorf("base_url must use http or https")
 	}
 	if u.Host == "" {
-		return fmt.Errorf("base_url %q must include a host", raw)
+		return fmt.Errorf("base_url must include a host")
+	}
+	// url.Parse only requires the port to be digits; it does not
+	// range-check, so :0, :65536 or :99999 passed here and failed
+	// only mid-turn at dial time ("address 99999: invalid port",
+	// port 0 as a misleading "connection refused"). Refuse ports
+	// outside 1-65535 at load time (baseport1242). Port() is
+	// digits-only when non-empty (Parse guarantees it); bail as
+	// soon as the value passes 65535 so a huge digit string
+	// cannot overflow. No port / empty port dials the scheme
+	// default and stays legal.
+	if port := u.Port(); port != "" {
+		n := 0
+		for i := 0; i < len(port); i++ {
+			n = n*10 + int(port[i]-'0')
+			if n > 65535 {
+				break
+			}
+		}
+		if n < 1 || n > 65535 {
+			return fmt.Errorf("base_url has invalid port %q (must be 1-65535)", port)
+		}
 	}
 	// Consumers join the endpoint path by concatenation
 	// (base + "/chat/completions"), so a query or fragment would
@@ -2265,10 +2315,10 @@ func validateBaseURL(raw string) error {
 	// string because a bare trailing '#' parses to an empty
 	// Fragment; a percent-encoded %23 in the path stays legal.
 	if u.ForceQuery || u.RawQuery != "" {
-		return fmt.Errorf("base_url %q must not carry a query string (remove the ?... part)", raw)
+		return fmt.Errorf("base_url must not carry a query string (remove the ?... part)")
 	}
 	if strings.Contains(raw, "#") {
-		return fmt.Errorf("base_url %q must not carry a fragment (remove the #... part)", raw)
+		return fmt.Errorf("base_url must not carry a fragment (remove the #... part)")
 	}
 	return nil
 }

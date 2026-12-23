@@ -11,6 +11,8 @@
 package selfheal
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -385,12 +387,48 @@ func saveCrashState(path string, st crashState) error {
 		return err
 	}
 	dir := filepath.Dir(path)
-	tmp, err := os.CreateTemp(dir, ".selfheal-state-*.tmp")
+	// healsave1274: a planted symlink at the data dir made
+	// CreateTemp+rename land the crash-state file in the resolved
+	// target, outside the intended dir (same class as
+	// sidesave1268/allowallsave1271/pollsave1272/budgetsave1273).
+	// Refuse a symlinked or non-directory dir with an error — the
+	// callers return it and the daemon logs and continues, so
+	// startup is never blocked (a legitimately symlinked data dir
+	// stops persisting crash-loop state; the load side is
+	// unchanged). This saver never created the dir; an absent dir
+	// keeps erroring. Then write through os.OpenRoot so a
+	// post-check swap cannot escape either. Rename replaces a
+	// symlinked target file itself, never follows it.
+	if info, err := os.Lstat(dir); err != nil {
+		return err
+	} else if !info.IsDir() {
+		return fmt.Errorf("selfheal: state dir %q is not a directory; refusing to persist", dir)
+	}
+	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return err
 	}
-	tmpName := tmp.Name()
-	defer os.Remove(tmpName)
+	defer root.Close()
+	var tmp *os.File
+	var tmpName string
+	for i := 0; i < 8; i++ {
+		var suffix [8]byte
+		if _, err := rand.Read(suffix[:]); err != nil {
+			return err
+		}
+		tmpName = ".selfheal-state-" + hex.EncodeToString(suffix[:]) + ".tmp"
+		tmp, err = root.OpenFile(tmpName, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		if err == nil {
+			break
+		}
+		if !os.IsExist(err) {
+			return err
+		}
+	}
+	if tmp == nil {
+		return errors.New("selfheal: create temp file: too many collisions")
+	}
+	defer root.Remove(tmpName) // no-op after a successful rename
 	if err := tmp.Chmod(0o600); err != nil {
 		_ = tmp.Close()
 		return err
@@ -406,7 +444,7 @@ func saveCrashState(path string, st crashState) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	return os.Rename(tmpName, path)
+	return root.Rename(tmpName, filepath.Base(path))
 }
 
 func backoffDelay(streak int) time.Duration {

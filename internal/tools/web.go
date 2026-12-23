@@ -1322,8 +1322,19 @@ func mergeSearchResults(statuses []searchBackendStatus, count int) searchEnvelop
 			env.torn = append(env.torn, st.name)
 			env.degraded = true
 		}
+		// Corroboration counts backends, not copies
+		// (corrobdup1250): one backend returning the same URL
+		// repeatedly (API AbstractURL repeated in Results, a
+		// parser emitting a block twice) must not outrank a
+		// result genuinely seen by more backends, so each
+		// backend contributes at most once per URL.
+		counted := map[string]bool{}
 		for _, r := range st.results {
 			key := dedupeSearchURL(r.URL)
+			if counted[key] {
+				continue
+			}
+			counted[key] = true
 			if m, ok := seen[key]; ok {
 				m.backends++
 				continue

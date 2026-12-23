@@ -395,15 +395,23 @@ func (c Config) findSeccompLauncher() string {
 			return p
 		}
 	}
-	if p, err := exec.LookPath(launcherName); err == nil {
+	if p, err := exec.LookPath(launcherName); err == nil && filepath.IsAbs(p) {
 		return p
 	}
 	return ""
 }
 
+// fileExists reports whether path is a usable seccomp launcher:
+// an executable regular file only (secexec1256, pspath1255 class
+// standard). Stat && !IsDir accepted a non-executable file, FIFO
+// or device — next to the running binary that shadowed a usable
+// PATH launcher (probe failed, filter refused/degraded), and as a
+// stale staged copy prepareBwrap bound+exec'd it unconditionally.
+// The legit staged copy is always chmod 0o755 regular
+// (installSeccompLauncher), so nothing real is lost.
 func fileExists(path string) bool {
 	fi, err := os.Stat(path)
-	return err == nil && !fi.IsDir()
+	return err == nil && fi.Mode().IsRegular() && fi.Mode()&0o111 != 0
 }
 
 // probeResult caches one kernel-probe outcome per launcher path.

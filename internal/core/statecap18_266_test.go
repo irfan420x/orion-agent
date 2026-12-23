@@ -4,8 +4,9 @@ package core
 // blocked forever on a FIFO at personality.md (agent startup) and
 // loaded an arbitrarily large file whole before truncating to
 // 8KiB. Non-regular must fall back to the default (existing
-// unreadable leg); oversize truncation and symlink-to-regular
-// semantics pinned unchanged.
+// unreadable leg); oversize truncation pinned unchanged.
+// personality1311 flipped the symlink leg: a symlinked
+// personality.md is now refused (default), not followed.
 
 import (
 	"os"
@@ -50,7 +51,7 @@ func TestStatecap18PersonalityOversizeAndSymlinkPinned(t *testing.T) {
 	if err := os.Symlink(real, filepath.Join(dir2, personalityFileName)); err != nil {
 		t.Fatal(err)
 	}
-	if got := loadPersonality(dir2); got != "custom voice" {
-		t.Fatalf("symlinked personality must load: got %q", got)
+	if got := loadPersonality(dir2); got != defaultPersonality {
+		t.Fatalf("symlinked personality must be refused (personality1311): got %q", got)
 	}
 }

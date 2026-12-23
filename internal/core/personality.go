@@ -44,12 +44,34 @@ func loadPersonality(dir string) string {
 	if dir == "" {
 		return defaultPersonality
 	}
+	// Symlink containment (personality1311): refuse a symlinked
+	// or non-directory FINAL component of dir — the file lives
+	// directly in the data dir, so a planted link there (or at
+	// personality.md itself) would load outside content into the
+	// system prompt. Symlinked ancestors are allowed; absent dir
+	// keeps the default fallback. Clean first (persclean1313):
+	// dir is cfg.DataDir verbatim, and Lstat("link/") or
+	// Lstat("link/.") reports the target directory, skipping the
+	// refusal — the cleaned spelling makes the checked final
+	// component the one OpenRoot uses.
+	dir = filepath.Clean(dir)
+	fi, err := os.Lstat(dir)
+	if err != nil || fi.Mode()&os.ModeSymlink != 0 || !fi.IsDir() {
+		return defaultPersonality
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return defaultPersonality
+	}
+	defer root.Close()
 	// Bounded read (statecap18 r266): plain os.ReadFile blocked
 	// forever on a FIFO at personality.md and loaded an
 	// arbitrarily large file whole before truncating. O_NONBLOCK
 	// open, regular file only, read at most cap+1 — truncation
-	// semantics preserved, symlink-to-regular still followed.
-	f, err := os.OpenFile(filepath.Join(dir, personalityFileName), os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	// semantics preserved. O_NOFOLLOW + OpenRoot (personality1311)
+	// refuse a symlinked personality.md and contain the open in
+	// the checked dir.
+	f, err := root.OpenFile(personalityFileName, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0)
 	if err != nil {
 		return defaultPersonality
 	}

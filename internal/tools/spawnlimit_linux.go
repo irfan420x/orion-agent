@@ -44,6 +44,16 @@ func resetPrlimitResolutionForTest() {
 	prlimitFailLogged = false
 }
 
+// prlimitSystemPaths1252 are the standard system locations tried
+// when the daemon PATH does not resolve prlimit (restricted PATH
+// without /usr/bin+/bin, or a relative-only entry LookPath
+// refuses with ErrDot): without them the spawn task bound silently
+// stayed off. Same fallback shape as sandbox findBwrap. Only an
+// executable regular file counts, and a relative PATH entry can
+// never shadow these. Var so tests can keep the failure leg
+// hermetic; the daemon never reassigns it.
+var prlimitSystemPaths1252 = []string{"/usr/bin/prlimit", "/bin/prlimit"}
+
 func resolvePrlimitPath() (string, error) {
 	prlimitMu.Lock()
 	defer prlimitMu.Unlock()
@@ -51,8 +61,16 @@ func resolvePrlimitPath() (string, error) {
 		return prlimitAbs, nil
 	}
 	p, err := exec.LookPath("prlimit")
+	if err != nil || !filepath.IsAbs(p) {
+		for _, cand := range prlimitSystemPaths1252 {
+			if fi, serr := os.Stat(cand); serr == nil && fi.Mode().IsRegular() && fi.Mode().Perm()&0o111 != 0 {
+				p, err = cand, nil
+				break
+			}
+		}
+	}
 	if err != nil {
-		err = fmt.Errorf("prlimit not found in daemon PATH: %w", err)
+		err = fmt.Errorf("prlimit not found in daemon PATH or system locations: %w", err)
 		if !prlimitFailLogged {
 			prlimitFailLogged = true
 			log.Printf("orion: spawn task limit: %v; shell_exec/code_exec will warn and run without a spawn task bound", err)

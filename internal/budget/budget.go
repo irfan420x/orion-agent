@@ -57,6 +57,8 @@ package budget
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -1078,15 +1080,51 @@ func marshalBudgetFile(day string, usage map[int64]*chatDay) ([]byte, error) {
 // the rename succeeded and the dir fsync then failed.
 func writeBudgetFileAtomic(path string, data []byte) (landed bool, err error) {
 	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	// budgetsave1273: a planted symlink at the persistence dir
+	// made MkdirAll no-op and CreateTemp+rename land budget.json
+	// in the resolved target, outside the intended dir (same
+	// class as sidesave1268/allowallsave1271/pollsave1272).
+	// Refuse a symlinked or non-directory dir as landed=false —
+	// the caller keeps ops pending and returns the error, so
+	// accounting stays fail-open in-memory and retries (a
+	// legitimately symlinked dir stops persisting; the load side
+	// is unchanged). Then write through os.OpenRoot so a
+	// post-check swap cannot escape either. Rename replaces a
+	// symlinked target file itself, never follows it.
+	if info, err := os.Lstat(dir); err == nil {
+		if !info.IsDir() {
+			return false, fmt.Errorf("budget: persistence dir %q is not a directory; refusing to persist", dir)
+		}
+	} else if err := os.MkdirAll(dir, 0o700); err != nil {
 		return false, fmt.Errorf("budget: create persistence dir %q: %w", dir, err)
+	} else if info, err := os.Lstat(dir); err != nil || !info.IsDir() {
+		return false, fmt.Errorf("budget: persistence dir %q is not a directory; refusing to persist", dir)
 	}
-	tmp, err := os.CreateTemp(dir, ".budget-*.tmp")
+	root, err := os.OpenRoot(dir)
 	if err != nil {
-		return false, fmt.Errorf("budget: create temp file: %w", err)
+		return false, fmt.Errorf("budget: open persistence dir %q: %w", dir, err)
 	}
-	tmpName := tmp.Name()
-	defer os.Remove(tmpName)
+	defer root.Close()
+	var tmp *os.File
+	var tmpName string
+	for i := 0; i < 8; i++ {
+		var suffix [8]byte
+		if _, err := rand.Read(suffix[:]); err != nil {
+			return false, fmt.Errorf("budget: temp file suffix: %w", err)
+		}
+		tmpName = ".budget-" + hex.EncodeToString(suffix[:]) + ".tmp"
+		tmp, err = root.OpenFile(tmpName, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		if err == nil {
+			break
+		}
+		if !os.IsExist(err) {
+			return false, fmt.Errorf("budget: create temp file: %w", err)
+		}
+	}
+	if tmp == nil {
+		return false, errors.New("budget: create temp file: too many collisions")
+	}
+	defer root.Remove(tmpName) // no-op after a successful rename
 	if err := tmp.Chmod(0o600); err != nil {
 		tmp.Close()
 		return false, fmt.Errorf("budget: chmod temp file: %w", err)
@@ -1102,7 +1140,7 @@ func writeBudgetFileAtomic(path string, data []byte) (landed bool, err error) {
 	if err := tmp.Close(); err != nil {
 		return false, fmt.Errorf("budget: close temp file: %w", err)
 	}
-	if err := os.Rename(tmpName, path); err != nil {
+	if err := root.Rename(tmpName, filepath.Base(path)); err != nil {
 		return false, fmt.Errorf("budget: rename temp file: %w", err)
 	}
 	if err := budgetSyncDir(dir); err != nil {

@@ -20,7 +20,10 @@
 package app
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -92,10 +95,41 @@ func readAppStateFileBounded(path string, capBytes int64) ([]byte, error) {
 	return data, nil
 }
 
+// checkHandoffDir refuses a symlinked/non-directory chat dir
+// (handsave1285): CreateTemp+Rename and the bounded state read
+// both followed a planted or post-open-swapped symlink, landing
+// handoffs.json in the resolved target outside the intended dir
+// (same class as sidesave1268..reviewloop1284). An absent dir is
+// not an error unless mustExist. A symlinked ancestor above the
+// chat dir, including dataDir itself, is still allowed.
+// Behaviour change: a legitimately symlinked chat dir now
+// refuses handoff persist/load (both fail-open per existing
+// callers) instead of writing through the link; point dataDir
+// at the real dir.
+func checkHandoffDir(dir string, mustExist bool) error {
+	info, err := os.Lstat(dir)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) && !mustExist {
+			return nil
+		}
+		return fmt.Errorf("handoff: stat chat dir %q: %w", dir, err)
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("handoff: chat dir %q is not a directory (symlink refused)", dir)
+	}
+	return nil
+}
+
 // loadHandoffs reads a chat's pending handoffs (missing/unreadable →
 // none; never fails a turn).
 func loadHandoffs(dir string) []handoffRecord {
 	if dir == "" {
+		return nil
+	}
+	// handsave1285: refuse a symlinked/non-directory chat dir
+	// before the bounded read follows it outside the data dir.
+	// Absent dir stays "none" (fail-open, never fails a turn).
+	if err := checkHandoffDir(dir, false); err != nil {
 		return nil
 	}
 	data, err := readAppStateFileBounded(handoffPath(dir), maxHandoffsBytes)
@@ -134,15 +168,47 @@ func (a *App) saveHandoffsLocked(cs *chatSession, chatID int64, recs []handoffRe
 		return
 	}
 	data = append(data, '\n')
-	tmp, err := os.CreateTemp(cs.dir, ".handoffs-*.tmp")
+	if err := checkHandoffDir(cs.dir, true); err != nil {
+		if a.Logger != nil {
+			a.Logger.Printf("app: chat %d: persist handoffs: %v", chatID, err)
+		}
+		return
+	}
+	// handsave1285: write through os.OpenRoot so a dir swapped
+	// for a symlink after the Lstat check cannot make the
+	// temp+rename land outside the intended dir. Rename replaces
+	// a symlinked target file itself, never follows it.
+	root, err := os.OpenRoot(cs.dir)
 	if err != nil {
 		if a.Logger != nil {
 			a.Logger.Printf("app: chat %d: persist handoffs: %v", chatID, err)
 		}
 		return
 	}
-	tmpName := tmp.Name()
-	defer os.Remove(tmpName)
+	defer root.Close()
+	var tmp *os.File
+	var tmpName string
+	for i := 0; i < 8; i++ {
+		var suffix [8]byte
+		if _, err := rand.Read(suffix[:]); err != nil {
+			return
+		}
+		tmpName = ".handoffs-" + hex.EncodeToString(suffix[:]) + ".tmp"
+		tmp, err = root.OpenFile(tmpName, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, os.ErrExist) {
+			if a.Logger != nil {
+				a.Logger.Printf("app: chat %d: persist handoffs: %v", chatID, err)
+			}
+			return
+		}
+	}
+	if tmp == nil {
+		return
+	}
+	defer root.Remove(tmpName)
 	if err := tmp.Chmod(0o600); err != nil {
 		_ = tmp.Close()
 		return
@@ -158,19 +224,17 @@ func (a *App) saveHandoffsLocked(cs *chatSession, chatID int64, recs []handoffRe
 	if err := tmp.Close(); err != nil {
 		return
 	}
-	if err := os.Rename(tmpName, handoffPath(cs.dir)); err != nil {
+	if err := root.Rename(tmpName, handoffFile); err != nil {
 		if a.Logger != nil {
 			a.Logger.Printf("app: chat %d: persist handoffs: %v", chatID, err)
 		}
 		return
 	}
-	// statecap26: O_NONBLOCK+IsDir — plain os.Open blocks forever
-	// on a FIFO at the dir path (planted or swap-raced); best-effort
-	// leg unchanged (skip sync, as on open error).
-	if d, err := os.OpenFile(cs.dir, os.O_RDONLY|syscall.O_NONBLOCK, 0); err == nil {
-		if info, serr := d.Stat(); serr == nil && info.IsDir() {
-			_ = d.Sync()
-		}
+	// Dir fsync through the anchored root (handsave1285; the
+	// statecap26 FIFO-at-dir-path leg is subsumed: a non-dir
+	// cs.dir is refused by checkHandoffDir above). Best-effort.
+	if d, err := root.Open("."); err == nil {
+		_ = d.Sync()
 		_ = d.Close()
 	}
 }

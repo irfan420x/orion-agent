@@ -358,7 +358,7 @@ func newScreenshotToolWithBudgetMode(budget *CaptureBudget, owner bool, mode acc
 		mode:           mode,
 		probeTimeout:   screenshotProbeTimeout,
 		captureTimeout: screenshotCaptureTimeout,
-		lookPath:       exec.LookPath,
+		lookPath:       helperLookPath1234,
 		getenv:         os.Getenv,
 		homeDir:        os.UserHomeDir,
 		now:            time.Now,
@@ -396,14 +396,25 @@ func newScreenshotToolWithBudgetMode(budget *CaptureBudget, owner bool, mode acc
 // probe) has a legitimate surviving descendant, so the group is
 // killed unconditionally after Run, before any return.
 func defaultExecCmd(ctx context.Context, name string, args ...string) (string, error) {
-	cmd := exec.CommandContext(ctx, name, args...)
+	// groundpath1234: resolve against the helper env's PATH
+	// (~/.local/bin guaranteed), not the daemon PATH — a
+	// user-installed backend/python3 was "not found" although
+	// shell_exec finds the same bare name. Slash names keep
+	// exec.LookPath semantics via lookPathInEnv1227.
+	env := helperEnv1234()
+	path, err := lookPathInEnv1227(name, env)
+	if err != nil {
+		return "", err
+	}
+	cmd := exec.CommandContext(ctx, path, args...)
 	// Scrubbed env (audit P1-3/P2-5): capture backends need
 	// the desktop session (DISPLAY/WAYLAND_DISPLAY/
 	// XDG_RUNTIME_DIR survive scrubEnv; DBUS_SESSION_BUS_ADDRESS
 	// is kept by name, r254) but never the daemon's credentials.
 	// r549: discovered session vars fill what the daemon env
-	// lacked (sessionenv549.go).
-	cmd.Env = childEnv549(scrubEnvKeeping("DBUS_SESSION_BUS_ADDRESS"))
+	// lacked (sessionenv549.go). env is that plus the
+	// groundpath1234 ~/.local/bin PATH guarantee above.
+	cmd.Env = env
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error {
 		if cmd.Process != nil {
@@ -417,7 +428,7 @@ func defaultExecCmd(ctx context.Context, name string, args ...string) (string, e
 	stderr := &cappedWriter{buf: &stderrBuf, limit: screenshotMaxExecOutput}
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
-	err := cmd.Run()
+	err = cmd.Run()
 	// r327: kill the group unconditionally (ESRCH-safe no-op when
 	// empty). Error semantics unchanged: ErrWaitDelay is still
 	// returned for a pipe-holding grandchild, as r326 kept.

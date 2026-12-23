@@ -1,10 +1,14 @@
 package core
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -55,6 +59,11 @@ func (a *Agent) sideBreakerPath1193() string {
 	return filepath.Join(a.sideBreakerDir1193, "side-breaker.json")
 }
 
+// maxSideBreakerStateBytes1267 caps side-breaker.json. The
+// writer emits one small entry per side task (expiry + route
+// fingerprint), so 64 KiB is generous while still bounded.
+const maxSideBreakerStateBytes1267 = 64 << 10
+
 // loadSideBreaker1193 reads persisted entries; any error fails
 // open to an empty state. Caller holds sideRouteMu.
 func (a *Agent) loadSideBreaker1193() sideBreakerState1193 {
@@ -63,8 +72,23 @@ func (a *Agent) loadSideBreaker1193() sideBreakerState1193 {
 	if path == "" {
 		return state
 	}
-	data, err := os.ReadFile(path)
+	// Bounded read (sidestate1267, statecap pattern): plain
+	// os.ReadFile blocked forever opening a FIFO at this path
+	// (under sideRouteMu, wedging every side call) and loaded
+	// an arbitrarily large file whole. O_NONBLOCK open,
+	// regular file only, cap+1 read, over-cap refused into
+	// the fail-open leg; symlink-to-regular still followed.
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
+		return state
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		return state
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxSideBreakerStateBytes1267+1))
+	if err != nil || int64(len(data)) > maxSideBreakerStateBytes1267 {
 		return state
 	}
 	if err := json.Unmarshal(data, &state); err != nil || state.Entries == nil {
@@ -87,15 +111,48 @@ func (a *Agent) saveSideBreaker1193(state sideBreakerState1193) {
 		return
 	}
 	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	// sidesave1268: a planted symlink at the state dir made
+	// MkdirAll no-op and CreateTemp+rename land the state file
+	// in the resolved target, outside DataDir. Refuse a
+	// symlinked or non-directory state dir into the fail-open
+	// leg (a legitimately symlinked DataDir stops persisting;
+	// load still follows), then write through os.OpenRoot so a
+	// post-check swap cannot escape either. Rename replaces a
+	// symlinked target file itself, never follows it.
+	if info, err := os.Lstat(dir); err == nil {
+		if !info.IsDir() {
+			return
+		}
+	} else if err := os.MkdirAll(dir, 0o700); err != nil {
+		return
+	} else if info, err := os.Lstat(dir); err != nil || !info.IsDir() {
 		return
 	}
-	tmp, err := os.CreateTemp(dir, "side-breaker-*.tmp")
+	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return
 	}
-	tmpName := tmp.Name()
-	defer os.Remove(tmpName)
+	defer root.Close()
+	var tmp *os.File
+	var tmpName string
+	for i := 0; i < 8; i++ {
+		var suffix [8]byte
+		if _, err := rand.Read(suffix[:]); err != nil {
+			return
+		}
+		tmpName = "side-breaker-" + hex.EncodeToString(suffix[:]) + ".tmp"
+		tmp, err = root.OpenFile(tmpName, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		if err == nil {
+			break
+		}
+		if !os.IsExist(err) {
+			return
+		}
+	}
+	if tmp == nil {
+		return
+	}
+	defer root.Remove(tmpName)
 	if _, err := tmp.Write(data); err != nil {
 		tmp.Close()
 		return
@@ -107,7 +164,7 @@ func (a *Agent) saveSideBreaker1193(state sideBreakerState1193) {
 	if err := tmp.Close(); err != nil {
 		return
 	}
-	_ = os.Rename(tmpName, path)
+	_ = root.Rename(tmpName, filepath.Base(path))
 }
 
 // persistedSuppression1193 returns the persisted expiry for task

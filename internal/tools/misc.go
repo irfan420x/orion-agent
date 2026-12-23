@@ -12,6 +12,7 @@ import (
 	"math"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -575,12 +576,43 @@ func listProcsFromProc() ([]procInfo, error) {
 	return out, nil
 }
 
+// psSystemPaths1255 are the standard system locations probed
+// when the daemon PATH cannot resolve ps (pspath1255). Var =
+// test seam; the daemon never reassigns.
+var psSystemPaths1255 = []string{"/usr/bin/ps", "/bin/ps"}
+
+// resolvePsPath1255 resolves ps on the daemon PATH; on failure
+// or a non-absolute result (relative entry, ErrDot shape) it
+// falls back to the standard system locations, executable
+// regular file only, so a cwd-planted ps can never shadow the
+// system one (ctlpath1253/prlimitpath1252 shape). Failure stays
+// an honest error.
+func resolvePsPath1255() (string, error) {
+	p, err := exec.LookPath("ps")
+	if err == nil && filepath.IsAbs(p) {
+		return p, nil
+	}
+	for _, cand := range psSystemPaths1255 {
+		if fi, serr := os.Stat(cand); serr == nil && fi.Mode().IsRegular() && fi.Mode()&0o111 != 0 {
+			return cand, nil
+		}
+	}
+	if err != nil {
+		return "", err
+	}
+	return "", exec.ErrNotFound
+}
+
 func listProcsViaPS(ctx context.Context) ([]procInfo, error) {
+	psPath, err := resolvePsPath1255()
+	if err != nil {
+		return nil, fmt.Errorf("ps failed: %w", err)
+	}
 	timeoutCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	// Only pid, command name and state: `args` would leak the full
 	// command line (and any secret passed in it) to the model.
-	cmd := exec.CommandContext(timeoutCtx, "ps", "-eo", "pid,comm,stat")
+	cmd := exec.CommandContext(timeoutCtx, psPath, "-eo", "pid,comm,stat")
 	cmd.Env = scrubEnv() // audit P1-3/P2-5: no daemon credentials in any child
 	out, err := cmd.Output()
 	if err != nil {

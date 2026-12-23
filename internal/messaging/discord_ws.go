@@ -82,6 +82,14 @@ func dialDiscordWebSocket(ctx context.Context, rawURL string) (*discordWSConn, e
 	if u.Scheme != "ws" && u.Scheme != "wss" {
 		return nil, fmt.Errorf("discord: gateway URL scheme %q, want ws or wss", u.Scheme)
 	}
+	// Empty hostname would dial localhost (host stays ":port"),
+	// and userinfo/fragment are spoofing shapes Discord never
+	// sends — the CDP twin refuses both. Fixed error, no URL
+	// part echoed: a userinfo secret must not ride this error
+	// into the reconnect log (discordgw1260).
+	if u.Hostname() == "" || u.User != nil || u.Fragment != "" {
+		return nil, fmt.Errorf("discord: gateway URL refused: empty host, userinfo and fragment are not allowed")
+	}
 	host := u.Host
 	if u.Port() == "" {
 		if u.Scheme == "wss" {

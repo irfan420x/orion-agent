@@ -535,7 +535,7 @@ func newInputToolWithBudgetMode(budget *CaptureBudget, owner bool, mode accessmo
 		shot:        newScreenshotToolWithBudgetMode(NewCaptureBudget(), true, mode),
 		getenv:      desktopGetenv,
 		childEnv:    desktopChildEnv,
-		lookPath:    exec.LookPath,
+		lookPath:    inputLookPath1234,
 		homeDir:     os.UserHomeDir,
 		now:         time.Now,
 		sleep:       sleepCtx,
@@ -573,6 +573,17 @@ func (t *inputTool) sessionChildEnv() []string {
 		return t.childEnv()
 	}
 	return desktopChildEnv()
+}
+
+// inputLookPath1234 resolves name against the session child
+// env's PATH (~/.local/bin guaranteed, groundpath1234), not
+// the daemon PATH exec.LookPath would use. It backs the
+// tool's lookPath seam (ydotool check + exec) so a
+// user-installed ydotool only in ~/.local/bin resolves
+// exactly as shell_exec finds it. Slash names keep
+// exec.LookPath semantics via lookPathInEnv1227.
+func inputLookPath1234(name string) (string, error) {
+	return lookPathInEnv1227(name, desktopChildEnv())
 }
 
 // sleepCtx sleeps for d or until ctx is done, whichever comes
@@ -1327,13 +1338,20 @@ func (t *inputTool) defaultWriteKWinHelper() (string, error) {
 func (t *inputTool) defaultRunKWinHelper(ctx context.Context, helperPath string) ([]byte, error) {
 	hctx, cancel := context.WithTimeout(ctx, inputKWinTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(hctx, "python3", append([]string{helperPath}, sensitiveWindowTitles...)...)
-	armInputGroupKill(cmd)
 	// Scrubbed env (audit P1-3/P2-5) with session recovery
 	// (r302), as in ground's helper: the KWin oracle needs the
 	// session bus/display even when the daemon started outside
-	// the session.
-	cmd.Env = t.sessionChildEnv()
+	// the session. groundpath1234: resolve python3 against
+	// that env's PATH (~/.local/bin guaranteed), not the
+	// daemon PATH.
+	env := t.sessionChildEnv()
+	pyPath, err := lookPathInEnv1227("python3", env)
+	if err != nil {
+		return nil, fmt.Errorf("KWin cursor helper failed: %v", err)
+	}
+	cmd := exec.CommandContext(hctx, pyPath, append([]string{helperPath}, sensitiveWindowTitles...)...)
+	armInputGroupKill(cmd)
+	cmd.Env = env
 	// Stdout is the oracle JSON; cap it (r320) like stderr —
 	// a spewing helper must not buffer unboundedly in the
 	// daemon, and truncated JSON must never reach the parser.

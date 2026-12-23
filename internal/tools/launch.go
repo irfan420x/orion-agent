@@ -270,7 +270,7 @@ func newLaunchTool() *launchTool {
 		guard:         launchUnknownGuardShared,
 		coldStartWait: 15 * time.Second,
 		childReason:   launchChildReason,
-		lookPath:      exec.LookPath,
+		lookPath:      launchLookPath1233,
 		readDir:       os.ReadDir,
 		// statecap33 r282: bounded regular-file read; follows
 		// symlink-to-regular (flatpak/snap exports) exactly as
@@ -594,6 +594,18 @@ func launchEnvMode(mode accessmode.Mode) ([]string, launchSessionState) {
 	// needs the daemon's own session bus; fillSessionEnv only
 	// recovers a default runtime-dir bus when it is missing.
 	env, recovered := fillSessionEnv(scrubEnvKeepingMode(mode, "DBUS_SESSION_BUS_ADDRESS"), realLaunchSessionProbe())
+	// launchpath1232: ~/.local/bin on the child PATH
+	// (path1216 shape, both modes). The daemon PATH passed
+	// verbatim has no ~/.local/bin when the daemon started
+	// outside a login shell, so the launched child — the
+	// auto-launched Firefox included — spawned helpers and
+	// protocol handlers with user tools "not found" although
+	// shell_exec finds the same bare names. Only PATH gains
+	// the one directory a login profile would add; every
+	// session var stays exactly as the r305 recipe left it,
+	// and an explicit extraEnv PATH still wins (appended
+	// after this base in launchStartDetachedMode).
+	env = shellEnv1216(env)
 	// r307: launched children must register on AT-SPI (see
 	// launch_a11y307.go) — normalize in both modes.
 	env = normalizeLaunchA11yEnv(env)
@@ -611,7 +623,27 @@ func launchEnvMode(mode accessmode.Mode) ([]string, launchSessionState) {
 // by fillSessionEnv, so display/bus reach is unchanged.
 func launchQueryEnv() []string {
 	env, _ := fillSessionEnv(scrubEnvKeeping("DBUS_SESSION_BUS_ADDRESS"), realLaunchSessionProbe())
+	// launchquery1233: ~/.local/bin on the query PATH
+	// (path1216 shape). The daemon PATH passed verbatim has
+	// no ~/.local/bin when the daemon started outside a
+	// login shell, so a user-installed query helper — and
+	// its own children — was "not found" although shell_exec
+	// finds the same bare name. Scrub runs first, so this
+	// cannot resurrect a secret; session vars are untouched.
+	env = shellEnv1216(env)
 	return normalizeLaunchA11yEnv(env)
+}
+
+// launchLookPath1233 is launch's bare-name resolution: against
+// the query env's PATH (~/.local/bin guaranteed, launchquery1233),
+// not the daemon PATH exec.LookPath would use. It backs the
+// tool's lookPath seam — launch target, desktop-Exec command,
+// gtk-launch/flatpak/snap, wmctrl, python3, systemd-run — so a
+// user-installed binary only in ~/.local/bin resolves exactly
+// as shell_exec finds it. Slash names keep exec.LookPath
+// semantics via lookPathInEnv1227.
+func launchLookPath1233(name string) (string, error) {
+	return lookPathInEnv1227(name, launchQueryEnv())
 }
 
 // fillSessionEnv adds only allowlisted session vars that are
@@ -3329,12 +3361,19 @@ func launchRunQuery(ctx context.Context, name string, args ...string) (string, e
 }
 
 func launchRunQueryMode(ctx context.Context, mode accessmode.Mode, name string, args ...string) (string, error) {
-	path, err := exec.LookPath(name)
+	// launchquery1233: resolve against the query env's PATH
+	// (~/.local/bin guaranteed), not the daemon PATH — a
+	// user-installed xdg-mime/flatpak/snap was "not found"
+	// although shell_exec finds the same bare name. An
+	// already-resolved slash path keeps exec.LookPath
+	// semantics via lookPathInEnv1227.
+	env := launchQueryEnv()
+	path, err := lookPathInEnv1227(name, env)
 	if err != nil {
 		return "", err
 	}
 	c := exec.CommandContext(ctx, path, args...)
-	c.Env = launchQueryEnv() // scrubbed session env, so wmctrl can reach the display
+	c.Env = env // scrubbed session env, so wmctrl can reach the display
 	// Group-kill on cancel + bounded pipe wait (r321b, mirrors
 	// screenshot defaultExecCmd / inputkill320b): bare
 	// CommandContext kills only the direct child, then Output()

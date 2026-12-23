@@ -62,6 +62,27 @@ func shellEnv1216(env []string) []string {
 // explicit PATH still wins.
 func LocalBinEnv(env []string) []string { return shellEnv1216(env) }
 
+// helperEnv1234 is the ground/screenshot helper child env
+// (groundpath1234): the scrubbed daemon env (DBUS kept by
+// name, r254) with discovered session vars filled (r549) and
+// ~/.local/bin guaranteed on PATH (path1216). runHelperProcess
+// and defaultExecCmd passed the daemon PATH verbatim, so a
+// user-installed python3/backend only in ~/.local/bin was
+// "not found" although shell_exec finds the same bare name.
+// Scrub runs first — this cannot resurrect a secret.
+func helperEnv1234() []string {
+	return shellEnv1216(childEnv549(scrubEnvKeeping("DBUS_SESSION_BUS_ADDRESS")))
+}
+
+// helperLookPath1234 resolves name against helperEnv1234's
+// PATH, not the daemon PATH exec.LookPath would use. It backs
+// the ground (python3 probe) and screenshot (backend probe)
+// lookPath seams so probe and exec agree. Slash names keep
+// exec.LookPath semantics via lookPathInEnv1227.
+func helperLookPath1234(name string) (string, error) {
+	return lookPathInEnv1227(name, helperEnv1234())
+}
+
 func ensureLocalBinPath1216(env []string, home string) []string {
 	if home == "" || !filepath.IsAbs(home) {
 		return env

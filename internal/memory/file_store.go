@@ -20,6 +20,8 @@ package memory
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -156,6 +158,35 @@ func (s *FileStore) lockPath() func() {
 // Compile-time check that FileStore satisfies Store.
 var _ Store = (*FileStore)(nil)
 
+// checkFileStoreDir refuses a symlinked/non-directory data dir
+// (filesave1280): MkdirAll is a no-op on a planted symlink dir,
+// after which the bounded read, the memory.json.lock flock and
+// the temp+rename write all landed in the resolved target,
+// outside the intended dir (same CreateTemp+Rename class as
+// sidesave1268..typedsave1279; per-chat chats/<id> is
+// app-constructed, so a planted link there is a real escape).
+// An absent dir is not an error unless mustExist; creation
+// re-checks after MkdirAll. A symlinked ancestor above the final
+// dir, and a plain shared dir such as $HOME, are still allowed.
+// Behaviour change: a legitimately symlinked final data dir now
+// refuses at open (callers in app.Build fail closed) instead of
+// silently writing through the link.
+func checkFileStoreDir(dir string, mustExist bool) error {
+	// memclean1315: Clean first — Lstat("link/")/Lstat("link/.")
+	// report the target dir, skipping the filesave1280 refusal.
+	info, err := os.Lstat(filepath.Clean(dir))
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) && !mustExist {
+			return nil
+		}
+		return fmt.Errorf("memory: stat data dir %q: %w", dir, err)
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("memory: data dir %q is not a directory (symlink refused)", dir)
+	}
+	return nil
+}
+
 // NewFileStore opens (or creates) a FileStore rooted at dataDir. It
 // creates the directory (0700) when missing and loads memory.json when
 // present. A corrupt existing file is an error — it is never silently
@@ -168,6 +199,9 @@ var _ Store = (*FileStore)(nil)
 func NewFileStore(dataDir string) (*FileStore, error) {
 	if strings.TrimSpace(dataDir) == "" {
 		return nil, errors.New("memory: data directory must not be empty")
+	}
+	if err := checkFileStoreDir(dataDir, false); err != nil {
+		return nil, err
 	}
 	// Record which ancestors do not exist yet, before MkdirAll
 	// creates them: only those get chmodded to 0700 below. A Stat
@@ -187,6 +221,9 @@ func NewFileStore(dataDir string) (*FileStore, error) {
 	}
 	if err := os.MkdirAll(dataDir, 0o700); err != nil {
 		return nil, fmt.Errorf("memory: create data dir %q: %w", dataDir, err)
+	}
+	if err := checkFileStoreDir(dataDir, true); err != nil {
+		return nil, err
 	}
 	// MkdirAll applies the mode subject to umask, so enforce 0700
 	// exactly — but only on the directories this call created.
@@ -217,6 +254,9 @@ func NewFileStore(dataDir string) (*FileStore, error) {
 // file is an error — never silently discarded or overwritten
 // (contract §2.2, at open and at reload-under-flock alike).
 func (s *FileStore) readDiskState() (map[string]Fact, []model.Message, error) {
+	if err := checkFileStoreDir(s.dataDir, true); err != nil {
+		return nil, nil, err
+	}
 	facts := make(map[string]Fact)
 	messages := []model.Message{}
 	data, err := readMemoryFileBounded(s.filePath, maxMemoryFileBytes)
@@ -495,6 +535,11 @@ func (s *FileStore) mutateLocked(op pendingMemoryOp) error {
 // caller); a landed write (post-rename dir-fsync error) returns
 // nil with a warning log and clears pending. Callers hold s.mu.
 func (s *FileStore) flushLocked(ops []pendingMemoryOp) error {
+	// Refuse a dir swapped for a symlink after open before the
+	// flock creates memory.json.lock in the resolved target.
+	if err := checkFileStoreDir(s.dataDir, true); err != nil {
+		return err
+	}
 	unlockPath := s.lockPath()
 	defer unlockPath()
 	lock, err := filelock.Acquire(context.Background(), s.filePath)
@@ -615,14 +660,40 @@ func (s *FileStore) writeStateLocked(factMap map[string]Fact, messages []model.M
 	}
 	data = append(data, '\n')
 
-	tmp, err := os.CreateTemp(s.dataDir, ".memory-*.tmp")
-	if err != nil {
-		return false, fmt.Errorf("memory: create temp file: %w", err)
+	if err := checkFileStoreDir(s.dataDir, true); err != nil {
+		return false, err
 	}
-	tmpName := tmp.Name()
+	// filesave1280: write through os.OpenRoot so a dir swapped
+	// for a symlink after the Lstat check cannot make the
+	// temp+rename land outside the intended dir. Rename replaces
+	// a symlinked target file itself, never follows it.
+	root, err := os.OpenRoot(s.dataDir)
+	if err != nil {
+		return false, fmt.Errorf("memory: open data dir %q: %w", s.dataDir, err)
+	}
+	defer root.Close()
+	var tmp *os.File
+	var tmpName string
+	for i := 0; i < 8; i++ {
+		var suffix [8]byte
+		if _, err := rand.Read(suffix[:]); err != nil {
+			return false, fmt.Errorf("memory: temp file suffix: %w", err)
+		}
+		tmpName = ".memory-" + hex.EncodeToString(suffix[:]) + ".tmp"
+		tmp, err = root.OpenFile(tmpName, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, os.ErrExist) {
+			return false, fmt.Errorf("memory: create temp file: %w", err)
+		}
+	}
+	if tmp == nil {
+		return false, errors.New("memory: create temp file: too many collisions")
+	}
 	// Best-effort cleanup on any failure path; after a successful
 	// rename the temp path no longer exists and Remove is a no-op.
-	defer os.Remove(tmpName)
+	defer root.Remove(tmpName)
 	if err := tmp.Chmod(0o600); err != nil {
 		tmp.Close()
 		return false, fmt.Errorf("memory: chmod temp file: %w", err)
@@ -638,7 +709,7 @@ func (s *FileStore) writeStateLocked(factMap map[string]Fact, messages []model.M
 	if err := tmp.Close(); err != nil {
 		return false, fmt.Errorf("memory: close temp file: %w", err)
 	}
-	if err := os.Rename(tmpName, s.filePath); err != nil {
+	if err := root.Rename(tmpName, memoryFileName); err != nil {
 		return false, fmt.Errorf("memory: rename temp file to %q: %w", s.filePath, err)
 	}
 	// Fsync the directory so the rename itself is durable: without

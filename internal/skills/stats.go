@@ -211,6 +211,30 @@ func readStatsFileBounded(path string, capBytes int64) ([]byte, error) {
 	return data, nil
 }
 
+// checkStatsDir refuses a symlinked or non-directory stats dir
+// (statssave1297): MkdirAll no-ops on a planted symlink and every
+// path-based load/lock/temp+rename leg then resolves into the
+// link target, outside the intended dir. Only the final component
+// is checked — symlinked ancestors (including above the data dir)
+// keep working. An absent dir is allowed only where the caller
+// preserves missing-file semantics or is about to create it.
+func checkStatsDir(dir string, allowAbsent bool) error {
+	info, err := os.Lstat(filepath.Clean(dir))
+	if err != nil {
+		if allowAbsent && errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return fmt.Errorf("skills: stat stats dir %q: %w", dir, err)
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("skills: stats dir %q is a symlink; refusing to follow it", dir)
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("skills: stats dir %q is not a directory; refusing", dir)
+	}
+	return nil
+}
+
 // loadStatsFile reads and sanitises the stats file. A missing
 // file is an empty map. Counters are clamped, legacy entries
 // (pre-InvokeTurns) seed InvokeTurns = min(Invoked, Listed) — a
@@ -219,6 +243,9 @@ func readStatsFileBounded(path string, capBytes int64) ([]byte, error) {
 // unbounded state).
 func loadStatsFile(path string) (map[string]*SkillStats, error) {
 	out := map[string]*SkillStats{}
+	if err := checkStatsDir(filepath.Dir(path), true); err != nil {
+		return nil, err
+	}
 	data, err := readStatsFileBounded(path, maxStatsFileBytes)
 	if errors.Is(err, os.ErrNotExist) {
 		return out, nil
@@ -565,6 +592,11 @@ func (s *StatsStore) Snapshot() map[string]SkillStats {
 // the disk state read. Best-effort: any failure leaves memory
 // untouched. Caller holds mu.
 func (s *StatsStore) mergeFromDiskLocked() {
+	// statssave1297: never create the lock or load through a
+	// stats dir swapped for a symlink after open.
+	if err := checkStatsDir(filepath.Dir(s.path), false); err != nil {
+		return
+	}
 	if _, err := os.Stat(s.path); err != nil {
 		return
 	}
@@ -717,14 +749,42 @@ func acquireStatsLock(lockPath string) (func(), error) {
 	return func() { _ = f.Close() }, nil
 }
 
+// createStatsTemp creates the persist temp file O_EXCL through
+// the anchored root with an unpredictable-enough name (pid +
+// nanotime, retried on collision), matching os.CreateTemp's
+// never-clobber contract without resolving the dir by path again.
+func createStatsTemp(root *os.Root) (*os.File, string, error) {
+	for attempt := 0; attempt < 100; attempt++ {
+		name := fmt.Sprintf(".skill-stats-%d-%d-%d.json", os.Getpid(), time.Now().UnixNano(), attempt)
+		f, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		if err == nil {
+			return f, name, nil
+		}
+		if !errors.Is(err, os.ErrExist) {
+			return nil, "", fmt.Errorf("skills: create temp stats: %w", err)
+		}
+	}
+	return nil, "", errors.New("skills: create temp stats: too many name collisions")
+}
+
 // persistLocked merge-on-saves under the cross-process flock:
 // re-read disk, apply this process's deltas, write atomically.
 // A corrupt on-disk file refuses the persist rather than
 // clobbering it. Caller holds mu.
 func (s *StatsStore) persistLocked() error {
 	dir := filepath.Dir(s.path)
+	// statssave1297: MkdirAll no-ops on a planted symlink, so
+	// refuse a symlinked/non-directory stats dir before creating
+	// anything, and re-check after MkdirAll (the dir may have
+	// appeared since the first check).
+	if err := checkStatsDir(dir, true); err != nil {
+		return err
+	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("skills: create stats dir: %w", err)
+	}
+	if err := checkStatsDir(dir, false); err != nil {
+		return err
 	}
 	release, err := acquireStatsLock(s.path + ".lock")
 	if err != nil {
@@ -741,12 +801,19 @@ func (s *StatsStore) persistLocked() error {
 		return fmt.Errorf("skills: marshal stats: %w", err)
 	}
 	data = append(data, '\n')
-	tmp, err := os.CreateTemp(dir, ".skill-stats-*.json")
+	// statssave1297: write through an os.Root anchored at the
+	// checked dir, so a dir swapped for a symlink after the check
+	// cannot redirect the temp file or the rename outside it.
+	root, err := os.OpenRoot(dir)
 	if err != nil {
-		return fmt.Errorf("skills: create temp stats: %w", err)
+		return fmt.Errorf("skills: open stats dir: %w", err)
 	}
-	tmpName := tmp.Name()
-	defer os.Remove(tmpName)
+	defer root.Close()
+	tmp, tmpName, err := createStatsTemp(root)
+	if err != nil {
+		return err
+	}
+	defer root.Remove(tmpName)
 	if err := tmp.Chmod(0o600); err != nil {
 		_ = tmp.Close()
 		return fmt.Errorf("skills: chmod temp stats: %w", err)
@@ -762,7 +829,7 @@ func (s *StatsStore) persistLocked() error {
 	if err := tmp.Close(); err != nil {
 		return fmt.Errorf("skills: close stats: %w", err)
 	}
-	if err := os.Rename(tmpName, s.path); err != nil {
+	if err := root.Rename(tmpName, filepath.Base(s.path)); err != nil {
 		return fmt.Errorf("skills: rename stats: %w", err)
 	}
 	if err := syncStatsDir(dir); err != nil {

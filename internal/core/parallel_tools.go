@@ -206,10 +206,10 @@ func (a *Agent) executeToolBatch(ctx context.Context, step int, toolCalls []mode
 		end := start + 1
 		if parallelSafeTool(toolCalls[start].Name) {
 			inWave := map[string]int{
-				failKey(toolCalls[start].Name, toolCalls[start].Arguments): 1,
+				waveKey1246(toolCalls[start].Name, toolCalls[start].Arguments): 1,
 			}
 			for end < len(toolCalls) && parallelSafeTool(toolCalls[end].Name) {
-				key := failKey(toolCalls[end].Name, toolCalls[end].Arguments)
+				key := waveKey1246(toolCalls[end].Name, toolCalls[end].Arguments)
 				if inWave[key] >= state.identicalAllowance(toolCalls[end].Name, toolCalls[end].Arguments) {
 					break
 				}

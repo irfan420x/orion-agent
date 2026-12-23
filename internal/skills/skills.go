@@ -306,7 +306,12 @@ func (r *Registry) Search(query string) []Skill {
 //
 // Symlinks are refused (see the per-file check below): a skills dir
 // populated by a sync or checkout that preserves symlinks must not
-// load a skill that lives outside the dir.
+// load a skill that lives outside the dir. The directory itself is
+// refused when it is a symlink (loaddir1299): ReadDir would follow
+// a planted link at <dataDir>/skills and every regular file in the
+// resolved target would pass the per-file checks, defeating them.
+// Only the final component is checked; symlinked ancestors above
+// the skills dir keep working.
 //
 // Files that fail to parse (for example an empty file) are skipped; each
 // failure is collected and the collected errors are returned as one joined
@@ -317,6 +322,22 @@ func (r *Registry) Search(query string) []Skill {
 func (r *Registry) LoadDir(dir string) (int, error) {
 	if strings.TrimSpace(dir) == "" {
 		return 0, errors.New("skills: LoadDir called with empty directory path")
+	}
+	// defclean1314: Clean before Lstat/ReadDir — Lstat("link/")
+	// and Lstat("link/.") report the target dir, skipping the
+	// loaddir1299 refusal for non-Join caller spellings.
+	dir = filepath.Clean(dir)
+	// loaddir1299: refuse a symlinked (or non-directory) skills
+	// dir itself before ReadDir/manifest reads resolve into the
+	// link target. Lstat sees the final component only, so a
+	// symlinked ancestor above dir is preserved. An absent dir
+	// keeps the cannot-read-directory error shape callers log.
+	if info, err := os.Lstat(dir); err != nil {
+		return 0, fmt.Errorf("skills: cannot read directory %q: %w", dir, err)
+	} else if info.Mode()&os.ModeSymlink != 0 {
+		return 0, fmt.Errorf("skills: refusing symlink directory %q: the skills directory must be a real directory, not a symlink", dir)
+	} else if !info.IsDir() {
+		return 0, fmt.Errorf("skills: refusing non-directory %q: the skills directory must be a real directory", dir)
 	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {

@@ -28,6 +28,11 @@
 // the daemon process, outside any shell_exec sandbox, and touches
 // no sandbox state.
 //
+// Hardening (dbghost1263): every route also refuses a
+// non-loopback Host header — binding 127.0.0.1 alone does not
+// stop DNS rebinding from making profiles readable cross-site,
+// the same defence controlui's guard applies.
+//
 // Hardening (F-A16-8): the server carries explicit timeouts
 // (ServerReadTimeout / ServerWriteTimeout / ServerIdleTimeout)
 // and the expensive handlers (profile, trace, and the index's
@@ -50,6 +55,7 @@ import (
 	"net/http"
 	"net/http/pprof"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -184,6 +190,75 @@ type Server struct {
 	ln   net.Listener
 }
 
+// guardLoopbackHost refuses any request whose Host header does
+// not name this machine (dbghost1263, DNS-rebinding defence,
+// mirroring controlui's guard). Binding 127.0.0.1 alone does not
+// stop rebinding: an attacker hostname rebound to loopback makes
+// the browser treat this endpoint as same-origin with the
+// attacker page, so profiles would be readable cross-site. The
+// refusal echoes no part of the supplied Host.
+func guardLoopbackHost(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !isLoopbackHostHeader(r.Host) {
+			http.Error(w, "forbidden: loopback only", http.StatusForbidden)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// isLoopbackHostHeader reports whether a Host header is exactly
+// 127.0.0.1, localhost, or [::1], each with an optional numeric
+// port in 1-65535. Empty, userinfo-shaped, suffix-spoofed
+// (127.0.0.1.evil.example), trailing-junk bracket forms, and
+// non-numeric or out-of-range ports are refused.
+func isLoopbackHostHeader(host string) bool {
+	h := host
+	if strings.HasPrefix(h, "[") {
+		end := strings.Index(h, "]")
+		if end < 0 {
+			return false
+		}
+		if rest := h[end+1:]; rest != "" {
+			if !strings.HasPrefix(rest, ":") || !validHostPort(rest[1:]) {
+				return false
+			}
+		}
+		h = h[1:end]
+	} else {
+		if strings.ContainsAny(h, "@[]") {
+			return false
+		}
+		if i := strings.LastIndex(h, ":"); i >= 0 {
+			if !validHostPort(h[i+1:]) {
+				return false
+			}
+			h = h[:i]
+			if strings.Contains(h, ":") {
+				return false
+			}
+		}
+	}
+	switch strings.ToLower(h) {
+	case "127.0.0.1", "localhost", "::1":
+		return true
+	}
+	return false
+}
+
+func validHostPort(s string) bool {
+	if s == "" || len(s) > 5 {
+		return false
+	}
+	for _, c := range s {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	n, err := strconv.Atoi(s)
+	return err == nil && n >= 1 && n <= 65535
+}
+
 // Start launches the debug endpoint. When !cfg.Enabled it returns
 // (nil, nil): no listener is created and nothing listens. When
 // enabled it binds LoopbackHost:cfg.Port (0 = ephemeral) and
@@ -221,7 +296,7 @@ func Start(cfg Config) (*Server, error) {
 		return nil, fmt.Errorf("debug: listen %s:%d: %w", LoopbackHost, cfg.Port, err)
 	}
 	srv := &http.Server{
-		Handler:           mux,
+		Handler:           guardLoopbackHost(mux),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       ServerReadTimeout,
 		WriteTimeout:      ServerWriteTimeout,

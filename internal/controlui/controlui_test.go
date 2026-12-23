@@ -220,8 +220,9 @@ func TestRestartCrossOriginRefused(t *testing.T) {
 }
 
 // Origin must be exactly this UI's own origin shape: http scheme,
-// no userinfo, loopback host, and — when a port is present — this
-// server's port. Valid tokens must not rescue a bad Origin.
+// no userinfo, loopback host, and this server's port (an absent
+// port means :80, originport1265). Valid tokens must not rescue
+// a bad Origin.
 func TestRestartOriginStrictness(t *testing.T) {
 	var restarts atomic.Int32
 	srv := startTestServer(t, func() { restarts.Add(1) })
@@ -247,6 +248,7 @@ func TestRestartOriginStrictness(t *testing.T) {
 		"http://127.0.0.1:1",                 // loopback, wrong port
 		"http://localhost:1",                 // loopback name, wrong port
 		"http://[::1]:1",                     // loopback v6, wrong port
+		"http://localhost",                   // absent port = :80, not this UI
 	}
 	for _, origin := range refused {
 		if code := post(origin); code != http.StatusForbidden {
@@ -260,7 +262,6 @@ func TestRestartOriginStrictness(t *testing.T) {
 		"http://127.0.0.1:" + port,
 		"http://localhost:" + port,
 		"http://[::1]:" + port,
-		"http://localhost", // no port present: nothing to match
 	}
 	for _, origin := range allowed {
 		if code := post(origin); code != http.StatusAccepted {

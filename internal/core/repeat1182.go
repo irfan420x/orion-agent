@@ -30,9 +30,10 @@ package core
 // armed count. repeatSuccessKey1182 strips timeout_seconds
 // for shell_exec/code_exec — it bounds how long the call may
 // run, not what it does or what an identical success means.
-// The identical-failure guard keeps the full failKey:
-// retrying with a longer timeout after timeout failures is
-// a legitimate change, so only this success key narrows.
+// The identical-failure guard keeps the timeout value in
+// its key: retrying with a longer timeout after timeout
+// failures is a legitimate change, so only this success
+// key drops it (r1247 below folds its key case there).
 //
 // r1226 (Vega repeat1219 residual 2, probe-proven): the
 // r1219 strip matched only the exact "timeout_seconds"
@@ -57,6 +58,16 @@ package core
 // change and restarts that key at one; polling/cheap tools
 // and tools with their own loop guards are exempt (below).
 // Deterministic safety/budget only — no language intent.
+//
+// r1247: the identical-failure guard kept the plain
+// failKey, so the r1226 case/junk evasion still worked on
+// the failure side — {"Command":X,"junk":1} or
+// "Timeout_Seconds" for "timeout_seconds" executed the
+// identical failing call under a fresh key and never armed
+// the guard. failKey now canonicalizes shell_exec/code_exec
+// the same way, except the timeout value stays in the key
+// (r1219 rationale above); only its key case is folded and
+// junk fields drop.
 
 import (
 	"crypto/sha256"
@@ -127,6 +138,57 @@ var repeatSemanticFields1226 = map[string][]string{
 	"code_exec":  {"language", "code", "stdin"},
 }
 
+// dedupSemanticFields1246 are the schema-known fields of the
+// round-221 dedupable tools (arg structs filePathArgs/
+// fileReadArgs/globArgs/grepArgs/tool_search query/
+// webSearchArgs/webFetchArgs). Every field changes what the
+// call returns, so all are semantic; field-name case variants
+// and unknown fields are not (r1246: checkDedup keyed on the
+// case-sensitive canonical arguments, so {"Path":"/x"} or a
+// junk field re-executed the identical read past the stub —
+// the r1226/r1235 class, left open for dedupable tools).
+// Values are never folded: a path differing only by case is
+// a different call.
+var dedupSemanticFields1246 = map[string][]string{
+	"file_list":   {"path"},
+	"file_read":   {"path", "start_line", "end_line"},
+	"glob":        {"pattern", "path", "max_results"},
+	"grep":        {"pattern", "path", "include", "exclude", "literal", "case_insensitive", "context_lines", "max_matches"},
+	"tool_search": {"query"},
+	"web_search":  {"query", "count"},
+	"web_fetch":   {"url", "max_bytes", "fetch_id", "offset"},
+}
+
+// dedupKey1246 is the round-221 dedup identity: the semantic
+// key below for dedupable tools, plain failKey otherwise.
+func dedupKey1246(toolName, arguments string) string {
+	folded := permissions.NormalizeToolName(toolName)
+	fields, ok := dedupSemanticFields1246[folded]
+	if !ok {
+		return failKey(toolName, arguments)
+	}
+	if key, ok := semanticCallKey1246(folded, arguments, fields); ok {
+		return key
+	}
+	return failKey(toolName, arguments)
+}
+
+// waveKey1246 is the intra-wave identical-call identity
+// (parallel_tools.go): whichever guard will decide the
+// sibling repeat after the first outcome records — dedup
+// stub or repeat-success stub — its key must also split the
+// wave, or a field-case variant executes concurrently before
+// either guard can see it.
+func waveKey1246(toolName, arguments string) string {
+	if dedupableTool(toolName) {
+		return dedupKey1246(toolName, arguments)
+	}
+	if repeatSuccessEligible1182(toolName) {
+		return repeatSuccessKey1182(toolName, arguments)
+	}
+	return failKey(toolName, arguments)
+}
+
 // repeatSuccessKey1182 is the guard's identity for a call:
 // failKey, except shell_exec/code_exec key only on their
 // semantic fields above, matched case-insensitively (Go
@@ -144,32 +206,50 @@ var repeatSemanticFields1226 = map[string][]string{
 // variant overwrites the field, last wins, exactly as the
 // tool's unmarshal resolves it.
 func repeatSuccessKey1182(toolName, arguments string) string {
+	if key, ok := semanticCallKey1247(toolName, arguments, false); ok {
+		return key
+	}
+	return failKey(toolName, arguments)
+}
+
+// semanticCallKey1247: shell_exec/code_exec semantic key;
+// includeTimeout keeps timeout value (failure guard).
+func semanticCallKey1247(toolName, arguments string, includeTimeout bool) (string, bool) {
 	folded := permissions.NormalizeToolName(toolName)
 	fields, ok := repeatSemanticFields1226[folded]
 	if !ok {
-		return failKey(toolName, arguments)
+		return "", false
 	}
+	if includeTimeout {
+		fields = append(append([]string{}, fields...), "timeout_seconds")
+	}
+	return semanticCallKey1246(folded, arguments, fields)
+}
+
+// semanticCallKey1246 keys a call on its schema-known fields
+// only, walked in JSON order with last-variant-wins (r1235).
+func semanticCallKey1246(folded, arguments string, fields []string) (string, bool) {
 	dec := json.NewDecoder(strings.NewReader(strings.TrimSpace(arguments)))
 	tok, err := dec.Token()
 	if err != nil {
-		return failKey(toolName, arguments)
+		return "", false
 	}
 	if d, ok := tok.(json.Delim); !ok || d != '{' {
-		return failKey(toolName, arguments)
+		return "", false
 	}
 	semantic := make(map[string]any, len(fields))
 	for dec.More() {
 		ktok, err := dec.Token()
 		if err != nil {
-			return failKey(toolName, arguments)
+			return "", false
 		}
 		key, ok := ktok.(string)
 		if !ok {
-			return failKey(toolName, arguments)
+			return "", false
 		}
 		var v any
 		if err := dec.Decode(&v); err != nil {
-			return failKey(toolName, arguments)
+			return "", false
 		}
 		for _, field := range fields {
 			if strings.EqualFold(key, field) {
@@ -179,16 +259,16 @@ func repeatSuccessKey1182(toolName, arguments string) string {
 		}
 	}
 	if _, err := dec.Token(); err != nil { // closing '}'
-		return failKey(toolName, arguments)
+		return "", false
 	}
 	if dec.More() { // trailing data after the object
-		return failKey(toolName, arguments)
+		return "", false
 	}
 	b, err := json.Marshal(semantic)
 	if err != nil {
-		return failKey(toolName, arguments)
+		return "", false
 	}
-	return folded + "\x00" + string(b)
+	return folded + "\x00" + string(b), true
 }
 
 // recordRepeatSuccess1182 folds one successful outcome into

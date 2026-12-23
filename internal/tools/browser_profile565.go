@@ -56,7 +56,7 @@ func lockBrowserExtract565(ctx context.Context) (func(), error) {
 		return nil, fmt.Errorf("browser profile dir: no user cache dir: %v", err)
 	}
 	base := filepath.Join(cache, "orion")
-	if err := os.MkdirAll(base, 0o700); err != nil {
+	if err := ensureBrowserProfileBase1310(base); err != nil {
 		unlock()
 		return nil, err
 	}
@@ -96,6 +96,41 @@ func browserChannel565(binary string) string {
 	}
 }
 
+// ensureBrowserProfileBase1310 creates the app-constructed cache
+// base (<cache>/orion, 0700) fail-closed: a symlinked or
+// non-directory FINAL component is refused, never followed —
+// MkdirAll alone no-ops on a planted symlink there and the
+// profile dir + lock file would land in the link target outside
+// the cache dir. Symlinked ancestors (the operator-configured
+// cache dir itself) stay allowed; absent base is created.
+// Checked pre+post MkdirAll (1267-1309 saver pattern); the
+// check->use TOCTOU window is the known residual of that class.
+func ensureBrowserProfileBase1310(base string) error {
+	// defclean1314: Clean first — Lstat("link/")/Lstat("link/.")
+	// report the target dir, skipping the profilebase1310 refusal.
+	base = filepath.Clean(base)
+	check := func() error {
+		info, err := os.Lstat(base)
+		if err != nil {
+			if os.IsNotExist(err) {
+				return nil
+			}
+			return err
+		}
+		if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+			return fmt.Errorf("browser profile base: %q is not a plain directory; refusing to use it", base)
+		}
+		return nil
+	}
+	if err := check(); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(base, 0o700); err != nil {
+		return err
+	}
+	return check()
+}
+
 // persistentBrowserProfileDir565 returns Orion's persistent
 // Chrome profile dir under the user cache dir (0700), creating
 // it on first use and keeping its contents across calls. The
@@ -113,7 +148,7 @@ func persistentBrowserProfileDir565() (string, error) {
 		return "", fmt.Errorf("browser profile dir: no user cache dir: %v", err)
 	}
 	base := filepath.Join(cache, "orion")
-	if err := os.MkdirAll(base, 0o700); err != nil {
+	if err := ensureBrowserProfileBase1310(base); err != nil {
 		return "", fmt.Errorf("browser profile dir: %w", err)
 	}
 	dir := filepath.Join(base, "chrome-profile")

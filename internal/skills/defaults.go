@@ -49,6 +49,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 )
 
 //go:embed defaults/*.md
@@ -250,40 +251,79 @@ func readBuiltinManifest(skillDir string) (*builtinManifest, error) {
 	return &man, nil
 }
 
+// checkSkillDir refuses a symlinked or non-directory skills dir
+// (skillseed1298): MkdirAll no-ops on a planted symlink at
+// <dataDir>/skills and every manifest/seed/upgrade leg then
+// resolves into the link target, outside the intended dir. Only
+// the final component is checked — symlinked ancestors (including
+// above the data dir) keep working. An absent dir is allowed only
+// where the caller is about to create it.
+func checkSkillDir(dir string, allowAbsent bool) error {
+	info, err := os.Lstat(filepath.Clean(dir))
+	if err != nil {
+		if allowAbsent && errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return fmt.Errorf("skills: stat skills dir %q: %w", dir, err)
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("skills: skills dir %q is a symlink; refusing to follow it", dir)
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("skills: skills dir %q is not a directory; refusing", dir)
+	}
+	return nil
+}
+
 // writeBuiltinManifest replaces the manifest atomically (temp file
-// + rename, 0600), so a crash mid-write cannot leave a corrupt
-// manifest behind.
-func writeBuiltinManifest(skillDir string, man *builtinManifest) error {
+// + rename, 0600) through the anchored skills-dir root, so a crash
+// mid-write cannot leave a corrupt manifest behind and a dir
+// swapped for a symlink after the check cannot redirect the write.
+func writeBuiltinManifest(root *os.Root, man *builtinManifest) error {
 	data, err := json.MarshalIndent(man, "", "  ")
 	if err != nil {
 		return fmt.Errorf("skills: encode builtin manifest: %w", err)
 	}
 	data = append(data, '\n')
-	return writeFileAtomic(filepath.Join(skillDir, BuiltinManifestName), data)
+	return writeFileAtomic(root, BuiltinManifestName, data)
 }
 
-// writeFileAtomic writes data to path via a temp file in the same
-// directory and a rename, with 0600 permissions.
-func writeFileAtomic(path string, data []byte) error {
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".orion-tmp-*")
-	if err != nil {
-		return fmt.Errorf("skills: create temp file for %q: %w", path, err)
+// writeFileAtomic writes data to name inside root via a temp file
+// in the same directory and a rename, with 0600 permissions. The
+// temp is O_EXCL through the anchored root (skillseed1298), so
+// neither it nor the rename can escape through a swapped dir; a
+// symlinked target file is replaced, not followed.
+func writeFileAtomic(root *os.Root, name string, data []byte) error {
+	var tmp *os.File
+	var tmpName string
+	for attempt := 0; attempt < 100; attempt++ {
+		tmpName = fmt.Sprintf(".orion-tmp-%d-%d-%d", os.Getpid(), time.Now().UnixNano(), attempt)
+		f, err := root.OpenFile(tmpName, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		if err == nil {
+			tmp = f
+			break
+		}
+		if !errors.Is(err, os.ErrExist) {
+			return fmt.Errorf("skills: create temp file for %q: %w", name, err)
+		}
 	}
-	tmpName := tmp.Name()
-	defer os.Remove(tmpName) // no-op after a successful rename
-	if err := tmp.Chmod(0o600); err != nil {
-		tmp.Close()
-		return fmt.Errorf("skills: chmod temp file for %q: %w", path, err)
+	if tmp == nil {
+		return fmt.Errorf("skills: create temp file for %q: too many name collisions", name)
 	}
+	defer root.Remove(tmpName) // no-op after a successful rename
 	if _, err := tmp.Write(data); err != nil {
 		tmp.Close()
-		return fmt.Errorf("skills: write %q: %w", path, err)
+		return fmt.Errorf("skills: write %q: %w", name, err)
+	}
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		return fmt.Errorf("skills: write %q: %w", name, err)
 	}
 	if err := tmp.Close(); err != nil {
-		return fmt.Errorf("skills: write %q: %w", path, err)
+		return fmt.Errorf("skills: write %q: %w", name, err)
 	}
-	if err := os.Rename(tmpName, path); err != nil {
-		return fmt.Errorf("skills: replace %q: %w", path, err)
+	if err := root.Rename(tmpName, name); err != nil {
+		return fmt.Errorf("skills: replace %q: %w", name, err)
 	}
 	return nil
 }
@@ -327,9 +367,25 @@ func seedDefaultsFrom(skillDir string, defaults []BuiltinSkill) (SeedResult, err
 	if strings.TrimSpace(skillDir) == "" {
 		return res, errors.New("skills: SeedDefaults called with empty directory path")
 	}
+	// skillseed1298: MkdirAll no-ops on a planted symlink, so
+	// refuse a symlinked/non-directory skills dir before creating
+	// or reading anything, and re-check after MkdirAll (the dir
+	// may have appeared since the first check). Writes go through
+	// a root anchored at the checked dir.
+	if err := checkSkillDir(skillDir, true); err != nil {
+		return res, err
+	}
 	if err := os.MkdirAll(skillDir, 0o700); err != nil {
 		return res, fmt.Errorf("skills: create skills dir %q: %w", skillDir, err)
 	}
+	if err := checkSkillDir(skillDir, false); err != nil {
+		return res, err
+	}
+	root, err := os.OpenRoot(skillDir)
+	if err != nil {
+		return res, fmt.Errorf("skills: open skills dir %q: %w", skillDir, err)
+	}
+	defer root.Close()
 	man, err := readBuiltinManifest(skillDir)
 	if err != nil {
 		return res, err
@@ -359,7 +415,7 @@ func seedDefaultsFrom(skillDir string, defaults []BuiltinSkill) (SeedResult, err
 				man.Skills[d.FileName] = builtinEntry{Name: d.Name, Version: d.Version, State: builtinStateShadowed}
 				res.Skipped++
 			default:
-				if err := writeNewSkillFile(path, d.Content); err != nil {
+				if err := writeNewSkillFile(root, d.FileName, d.Content); err != nil {
 					errs = append(errs, err)
 					continue
 				}
@@ -410,7 +466,7 @@ func seedDefaultsFrom(skillDir string, defaults []BuiltinSkill) (SeedResult, err
 				res.Skipped++
 			case hash == entry.SHA256:
 				// Untouched seeded copy, older version: upgrade.
-				if err := writeFileAtomic(path, []byte(d.Content)); err != nil {
+				if err := writeFileAtomic(root, d.FileName, []byte(d.Content)); err != nil {
 					errs = append(errs, err)
 					continue
 				}
@@ -442,7 +498,7 @@ func seedDefaultsFrom(skillDir string, defaults []BuiltinSkill) (SeedResult, err
 
 	after, _ := json.Marshal(man)
 	if string(before) != string(after) {
-		if err := writeBuiltinManifest(skillDir, man); err != nil {
+		if err := writeBuiltinManifest(root, man); err != nil {
 			errs = append(errs, err)
 		}
 	}
@@ -450,21 +506,22 @@ func seedDefaultsFrom(skillDir string, defaults []BuiltinSkill) (SeedResult, err
 }
 
 // writeNewSkillFile creates a seeded skill file exclusively
-// (O_EXCL, so a file that appeared since the check is never
-// clobbered) with 0600 permissions.
-func writeNewSkillFile(path, content string) error {
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+// (O_EXCL through the anchored root, skillseed1298, so a file
+// that appeared since the check is never clobbered and a swapped
+// dir cannot redirect the create) with 0600 permissions.
+func writeNewSkillFile(root *os.Root, name, content string) error {
+	f, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
-		return fmt.Errorf("skills: create seeded skill %q: %w", path, err)
+		return fmt.Errorf("skills: create seeded skill %q: %w", name, err)
 	}
 	if _, err := f.WriteString(content); err != nil {
 		f.Close()
-		os.Remove(path)
-		return fmt.Errorf("skills: write seeded skill %q: %w", path, err)
+		root.Remove(name)
+		return fmt.Errorf("skills: write seeded skill %q: %w", name, err)
 	}
 	if err := f.Close(); err != nil {
-		os.Remove(path)
-		return fmt.Errorf("skills: write seeded skill %q: %w", path, err)
+		root.Remove(name)
+		return fmt.Errorf("skills: write seeded skill %q: %w", name, err)
 	}
 	return nil
 }

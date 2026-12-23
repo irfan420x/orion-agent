@@ -116,6 +116,18 @@ func decodeRuleKey(key string) ruleKey {
 // store (used by tests and by hand-built apps): Set persists nowhere
 // and Lookup still works.
 func NewRuleStore(path string) *RuleStore {
+	// permclean1316: Clean the caller-spelled path (empty
+	// preserved) so ".." after a symlinked component resolves
+	// lexically on every leg. Dir(path) already Cleans, so the
+	// rulessave1277 dir check saw the lexical dir while
+	// readDiskRules opened s.path verbatim and filesystem-
+	// resolved link/.. to the parent of the link target,
+	// loading pre-planted allow rules (no MAC) from outside
+	// the intended dir. Prod Join(DataDir, file) paths are
+	// already Clean; real-dir "a/../file" is the same file.
+	if path != "" {
+		path = filepath.Clean(path)
+	}
 	s := &RuleStore{path: path, rules: map[ruleKey]Action{}, warnedLegacy: map[string]bool{}}
 	s.loadErr = s.load()
 	return s
@@ -178,6 +190,20 @@ func (s *RuleStore) readDiskRules() (map[ruleKey]Action, error) {
 	rules := map[ruleKey]Action{}
 	if s.path == "" {
 		return rules, nil
+	}
+	// rulessave1277: the file leg above was guarded, the dir leg
+	// was not — a planted symlink at the rules dir made the read
+	// load a regular permissions.json from the resolved target
+	// (allow rules from an attacker-chosen dir; rules carry no
+	// MAC), at construction and at reload-under-flock alike.
+	// Refuse a symlinked/non-directory dir fail-closed (sticky
+	// load error, empty rules, prompt every time); an absent dir
+	// falls through to the missing-file leg. A legitimately
+	// symlinked dir stops loading/persisting — consistent with
+	// cardsave1275/keysave1276. A symlinked ancestor above the
+	// final dir is still allowed.
+	if dinfo, derr := os.Lstat(filepath.Dir(s.path)); derr == nil && !dinfo.IsDir() {
+		return nil, fmt.Errorf("permissions: rules dir %q is not a directory (symlink refused)", filepath.Dir(s.path))
 	}
 	info, err := os.Lstat(s.path)
 	if err != nil {
@@ -494,8 +520,23 @@ func (s *RuleStore) mutateLocked(op ruleOp) error {
 		return nil
 	}
 	dir := filepath.Dir(s.path)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	// rulessave1277: MkdirAll is a no-op on a planted symlink
+	// dir, after which the flock, the reload read and the
+	// CreateTemp+rename write all landed in the resolved target,
+	// outside the intended dir (same class as cardsave1275/
+	// keysave1276). Refuse a symlinked/non-directory dir before
+	// any of them with an error — the op is dropped, in-memory
+	// state is untouched, and a refused allow never takes effect
+	// (fail-closed). writeStateLocked then writes through
+	// os.OpenRoot so a post-check swap cannot escape either.
+	if info, err := os.Lstat(dir); err == nil {
+		if !info.IsDir() {
+			return fmt.Errorf("permissions: rules dir %q is not a directory; refusing to persist", dir)
+		}
+	} else if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("permissions: create rules dir: %w", err)
+	} else if info, err := os.Lstat(dir); err != nil || !info.IsDir() {
+		return fmt.Errorf("permissions: rules dir %q is not a directory; refusing to persist", dir)
 	}
 	unlockPath := s.lockPath()
 	defer unlockPath()
@@ -593,12 +634,35 @@ func (s *RuleStore) writeStateLocked(rules map[ruleKey]Action) (bool, error) {
 		return false, fmt.Errorf("permissions: encode rules: %w", err)
 	}
 	data = append(data, '\n')
-	tmp, err := os.CreateTemp(dir, ".permissions-*.tmp")
+	// rulessave1277: write through os.OpenRoot so a dir swapped
+	// for a symlink after mutateLocked's Lstat check cannot make
+	// the temp+rename land outside the intended dir. Rename
+	// replaces a symlinked target file itself, never follows it.
+	root, err := os.OpenRoot(dir)
 	if err != nil {
-		return false, fmt.Errorf("permissions: create temp rules file: %w", err)
+		return false, fmt.Errorf("permissions: open rules dir %q: %w", dir, err)
 	}
-	tmpName := tmp.Name()
-	defer os.Remove(tmpName)
+	defer root.Close()
+	var tmp *os.File
+	var tmpName string
+	for i := 0; i < 8; i++ {
+		var suffix [8]byte
+		if _, err := rand.Read(suffix[:]); err != nil {
+			return false, fmt.Errorf("permissions: temp rules file suffix: %w", err)
+		}
+		tmpName = ".permissions-" + hex.EncodeToString(suffix[:]) + ".tmp"
+		tmp, err = root.OpenFile(tmpName, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		if err == nil {
+			break
+		}
+		if !os.IsExist(err) {
+			return false, fmt.Errorf("permissions: create temp rules file: %w", err)
+		}
+	}
+	if tmp == nil {
+		return false, fmt.Errorf("permissions: create temp rules file: too many collisions")
+	}
+	defer root.Remove(tmpName) // no-op after a successful rename
 	if err := tmp.Chmod(0o600); err != nil {
 		tmp.Close()
 		return false, fmt.Errorf("permissions: chmod temp rules file: %w", err)
@@ -614,7 +678,7 @@ func (s *RuleStore) writeStateLocked(rules map[ruleKey]Action) (bool, error) {
 	if err := tmp.Close(); err != nil {
 		return false, fmt.Errorf("permissions: close temp rules file: %w", err)
 	}
-	if err := os.Rename(tmpName, s.path); err != nil {
+	if err := root.Rename(tmpName, filepath.Base(s.path)); err != nil {
 		return false, fmt.Errorf("permissions: rename temp rules file: %w", err)
 	}
 	if err := permissionsSyncDir(dir); err != nil {

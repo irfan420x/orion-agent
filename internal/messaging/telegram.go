@@ -14,11 +14,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
+	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode"
 
 	"github.com/irfan/orion/internal/accessmode"
 	"github.com/irfan/orion/internal/config"
@@ -669,5 +673,51 @@ func NewTelegramGateway(token string, opts ...GatewayOption) (*TelegramGateway, 
 	if g.baseURL == "" {
 		g.baseURL = "https://api.telegram.org"
 	}
+	if err := validateTelegramBaseURL(g.baseURL); err != nil {
+		return nil, err
+	}
 	return g, nil
+}
+
+// validateTelegramBaseURL refuses Bot API base shapes that would
+// swallow, misdirect or expose the bot token. Every consumer joins
+// the endpoint by concatenation (base + "/bot<token>/<method>":
+// callOnce, the media upload, the file download), so a query puts
+// the token in the query string (logged by proxies; overwritten
+// when callOnce sets its own params, leaving a request to "/") and
+// a fragment swallows token and method entirely (never sent, the
+// bot polls "/" and looks merely deaf). Userinfo spoofs the named
+// host (https://api.telegram.org@evil sends the token to evil) and
+// its password echoes in *url.Error, which g.redact does not scrub
+// (it replaces only the token). An empty hostname (https://:443)
+// dials localhost with the token. Plain http to a non-loopback
+// host sends the token in the path in cleartext; loopback http
+// stays legal for httptest fakes and a local self-hosted Bot API
+// server, and a path prefix stays legal for reverse proxies.
+// Whitespace, a non-http(s) scheme and an out-of-range port fail
+// only opaquely mid-poll today. The errors echo no part of the URL
+// (it can carry a secret; baseecho1244). Mirrors
+// validateDiscordRESTBaseURL (discordrest1261). tgbase1262.
+func validateTelegramBaseURL(raw string) error {
+	if strings.IndexFunc(raw, unicode.IsSpace) >= 0 {
+		return errors.New("messaging: telegram base URL must not contain whitespace (check ORION_TELEGRAM_BASE_URL)")
+	}
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") ||
+		u.Hostname() == "" || u.User != nil ||
+		u.ForceQuery || u.RawQuery != "" || strings.Contains(raw, "#") {
+		return errors.New("messaging: telegram base URL must be an http(s) URL with a named host and no userinfo, query or fragment (check ORION_TELEGRAM_BASE_URL)")
+	}
+	if port := u.Port(); port != "" {
+		if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 {
+			return errors.New("messaging: telegram base URL port must be 1-65535 (check ORION_TELEGRAM_BASE_URL)")
+		}
+	}
+	if u.Scheme == "http" {
+		host := u.Hostname()
+		if ip := net.ParseIP(host); host != "localhost" && (ip == nil || !ip.IsLoopback()) {
+			return errors.New("messaging: telegram base URL must use https for a non-loopback host (the bot token must not travel in cleartext)")
+		}
+	}
+	return nil
 }

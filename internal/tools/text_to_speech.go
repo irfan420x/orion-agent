@@ -358,8 +358,11 @@ func (t *textToSpeechTool) mediaSendable(outDir string, size int64) string {
 // cwd, ErrDot included). Bare names search env PATH in order;
 // empty and relative entries are skipped — never an implicit or
 // explicit cwd (scratch/repo) lookup, the ErrDot shape LookPath
-// refuses (relpath1238). First executable non-directory wins,
-// as LookPath.
+// refuses (relpath1238). First executable regular file wins
+// (fifoexec1257: an executable FIFO/device/socket in an early
+// PATH dir must not shadow the real binary later in PATH —
+// secexec1256 shape; Stat follows symlinks, so a symlink to a
+// regular binary still resolves).
 func lookPathInEnv1227(name string, env []string) (string, error) {
 	if strings.ContainsRune(name, '/') {
 		return exec.LookPath(name)
@@ -377,7 +380,7 @@ func lookPathInEnv1227(name string, env []string) (string, error) {
 		}
 		candidate := filepath.Join(dir, name)
 		info, err := os.Stat(candidate)
-		if err == nil && !info.IsDir() && info.Mode().Perm()&0o111 != 0 {
+		if err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0o111 != 0 {
 			return candidate, nil
 		}
 	}

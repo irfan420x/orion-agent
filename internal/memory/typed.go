@@ -34,6 +34,8 @@
 package memory
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"math"
@@ -341,6 +343,32 @@ func WithMigrateOnOpen(store *FileStore) TypedStoreOption {
 	return func(o *typedStoreOptions) { o.migrateFrom = store }
 }
 
+// checkMemoriesDir refuses a symlinked/non-directory memories dir
+// (typedsave1279): MkdirAll is a no-op on a planted symlink dir,
+// after which the temp+rename write, reads and Delete all landed
+// in the resolved target, outside the intended dir — planted .md
+// text entered typed recall context and Save/Delete wrote/removed
+// the target's files (same CreateTemp+Rename class as
+// sidesave1268..sesssave1278). Callers fail open (typed recall
+// disabled). An absent dir is not an error here; creation
+// re-checks after MkdirAll. A symlinked ancestor above the final
+// dir is still allowed.
+func checkMemoriesDir(dir string) error {
+	// memclean1315: Clean first — Lstat("link/")/Lstat("link/.")
+	// report the target dir, skipping the typedsave1279 refusal.
+	info, err := os.Lstat(filepath.Clean(dir))
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return fmt.Errorf("memory: stat memories dir %q: %w", dir, err)
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("memory: memories dir %q is not a directory (symlink refused)", dir)
+	}
+	return nil
+}
+
 // NewTypedStore opens (or creates) the typed-memory layer rooted at
 // dataDir: it creates <dataDir>/memories (0700) when missing. It does
 // not read or validate existing files at open time — a corrupt file is
@@ -355,6 +383,9 @@ func NewTypedStore(dataDir string, opts ...TypedStoreOption) (*TypedStore, error
 		opt(&o)
 	}
 	memoriesDir := filepath.Join(dataDir, memoriesDirName)
+	if err := checkMemoriesDir(memoriesDir); err != nil {
+		return nil, err
+	}
 	// Only a directory this call creates gets its mode enforced
 	// (0700); a pre-existing directory is left exactly as it is
 	// (same rule as NewFileStore).
@@ -362,6 +393,12 @@ func NewTypedStore(dataDir string, opts ...TypedStoreOption) (*TypedStore, error
 	created := errors.Is(statErr, os.ErrNotExist)
 	if err := os.MkdirAll(memoriesDir, 0o700); err != nil {
 		return nil, fmt.Errorf("memory: create memories dir %q: %w", memoriesDir, err)
+	}
+	if err := checkMemoriesDir(memoriesDir); err != nil {
+		return nil, err
+	}
+	if info, err := os.Lstat(filepath.Clean(memoriesDir)); err != nil || !info.IsDir() {
+		return nil, fmt.Errorf("memory: memories dir %q is not a directory (symlink refused)", memoriesDir)
 	}
 	if created {
 		// MkdirAll applies the mode subject to umask, so enforce
@@ -435,6 +472,9 @@ func (s *TypedStore) Save(m TypedMemory) error {
 func (s *TypedStore) Load(name string) (TypedMemory, bool, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
+	if err := checkMemoriesDir(s.memoriesDir); err != nil {
+		return TypedMemory{}, false, err
+	}
 	data, err := readMemoryFileBounded(filepath.Join(s.memoriesDir, Slugify(name)+".md"), maxTypedMemoryBytes)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -457,6 +497,9 @@ func (s *TypedStore) Load(name string) (TypedMemory, bool, error) {
 func (s *TypedStore) Delete(name string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := checkMemoriesDir(s.memoriesDir); err != nil {
+		return err
+	}
 	err := os.Remove(filepath.Join(s.memoriesDir, Slugify(name)+".md"))
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("memory: delete typed memory %q: %w", name, err)
@@ -568,6 +611,9 @@ func (s *TypedStore) Headers() ([]MemoryHeader, error) {
 // listEntriesLocked returns the *.md files in the memories directory.
 // Callers must hold s.mu (read or write).
 func (s *TypedStore) listEntriesLocked() ([]os.DirEntry, error) {
+	if err := checkMemoriesDir(s.memoriesDir); err != nil {
+		return nil, err
+	}
 	entries, err := os.ReadDir(s.memoriesDir)
 	if err != nil {
 		return nil, fmt.Errorf("memory: list memories dir %q: %w", s.memoriesDir, err)
@@ -586,12 +632,38 @@ func (s *TypedStore) listEntriesLocked() ([]os.DirEntry, error) {
 // memories directory: temp file (0600) + fsync + rename + directory
 // fsync, mirroring FileStore.saveLocked. Callers must hold s.mu (write).
 func (s *TypedStore) writeFileLocked(fileName string, data []byte) error {
-	tmp, err := os.CreateTemp(s.memoriesDir, ".memory-*.tmp")
-	if err != nil {
-		return fmt.Errorf("memory: create temp file: %w", err)
+	if err := checkMemoriesDir(s.memoriesDir); err != nil {
+		return err
 	}
-	tmpName := tmp.Name()
-	defer os.Remove(tmpName)
+	// typedsave1279: write through os.OpenRoot so a dir swapped
+	// for a symlink after the Lstat check cannot make the
+	// temp+rename land outside the intended dir. Rename replaces
+	// a symlinked target file itself, never follows it.
+	root, err := os.OpenRoot(s.memoriesDir)
+	if err != nil {
+		return fmt.Errorf("memory: open memories dir %q: %w", s.memoriesDir, err)
+	}
+	defer root.Close()
+	var tmp *os.File
+	var tmpName string
+	for i := 0; i < 8; i++ {
+		var suffix [8]byte
+		if _, err := rand.Read(suffix[:]); err != nil {
+			return fmt.Errorf("memory: temp file suffix: %w", err)
+		}
+		tmpName = ".memory-" + hex.EncodeToString(suffix[:]) + ".tmp"
+		tmp, err = root.OpenFile(tmpName, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, os.ErrExist) {
+			return fmt.Errorf("memory: create temp file: %w", err)
+		}
+	}
+	if tmp == nil {
+		return errors.New("memory: create temp file: too many collisions")
+	}
+	defer root.Remove(tmpName) // no-op after a successful rename
 	if err := tmp.Chmod(0o600); err != nil {
 		tmp.Close()
 		return fmt.Errorf("memory: chmod temp file: %w", err)
@@ -607,7 +679,7 @@ func (s *TypedStore) writeFileLocked(fileName string, data []byte) error {
 	if err := tmp.Close(); err != nil {
 		return fmt.Errorf("memory: close temp file: %w", err)
 	}
-	if err := os.Rename(tmpName, filepath.Join(s.memoriesDir, fileName)); err != nil {
+	if err := root.Rename(tmpName, fileName); err != nil {
 		return fmt.Errorf("memory: rename temp file to %q: %w", fileName, err)
 	}
 	if err := syncDir(s.memoriesDir); err != nil {

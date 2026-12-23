@@ -30,7 +30,10 @@
 package app
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -59,6 +62,34 @@ type subagentLedgerEntry struct {
 	Tokens int       `json:"tokens"`
 }
 
+// checkSubagentDir refuses a symlinked/non-directory chat dir
+// (subsave1286): CreateTemp+Rename, the bounded state read and
+// the ledger append all followed a planted or post-open-swapped
+// symlink, landing subagent-swept.json + subagent-ledger.jsonl
+// in the resolved target outside the intended dir (same class
+// as sidesave1268..handsave1285). An absent dir is not an error
+// unless mustExist. A symlinked ancestor above the chat dir,
+// including dataDir itself, is still allowed. Behaviour change:
+// a legitimately symlinked chat dir now refuses swept
+// persist/load/ledger (all fail-open per existing callers)
+// instead of writing through the link; point dataDir at the
+// real dir.
+func checkSubagentDir(dir string, mustExist bool) error {
+	// Clean strips a trailing slash that would make Lstat
+	// follow the final symlink instead of reporting it.
+	info, err := os.Lstat(filepath.Clean(dir))
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) && !mustExist {
+			return nil
+		}
+		return fmt.Errorf("subagent accounting: stat chat dir %q: %w", dir, err)
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("subagent accounting: chat dir %q is not a directory (symlink refused)", dir)
+	}
+	return nil
+}
+
 // loadSweptSubagents reads a chat's persisted swept set, in file order
 // (the insertion order it was written in). A missing file is a first
 // run (silent); an unreadable or corrupt file is logged by the caller
@@ -68,6 +99,13 @@ func loadSweptSubagents(dir string) (map[string]bool, []string, error) {
 	var order []string
 	if dir == "" {
 		return out, order, nil
+	}
+	// subsave1286: refuse a symlinked/non-directory chat dir
+	// before the bounded read follows it outside the data dir.
+	// Absent dir stays first-run empty; refusal returns an
+	// error the caller logs loudly (never silent empty).
+	if err := checkSubagentDir(dir, false); err != nil {
+		return out, order, err
 	}
 	path := filepath.Join(dir, subagentSweptFile)
 	data, err := readAppStateFileBounded(path, maxSweptBytes)
@@ -120,15 +158,47 @@ func (a *App) saveSweptSubagents(cs *chatSession, chatID int64) {
 		return
 	}
 	data = append(data, '\n')
-	tmp, err := os.CreateTemp(cs.dir, ".swept-*.tmp")
+	if err := checkSubagentDir(cs.dir, true); err != nil {
+		if a.Logger != nil {
+			a.Logger.Printf("app: chat %d: persist swept subagents: %v", chatID, err)
+		}
+		return
+	}
+	// subsave1286: write through os.OpenRoot so a dir swapped
+	// for a symlink after the Lstat check cannot make the
+	// temp+rename land outside the intended dir. Rename
+	// replaces a symlinked target file itself, never follows it.
+	root, err := os.OpenRoot(cs.dir)
 	if err != nil {
 		if a.Logger != nil {
 			a.Logger.Printf("app: chat %d: persist swept subagents: %v", chatID, err)
 		}
 		return
 	}
-	tmpName := tmp.Name()
-	defer os.Remove(tmpName)
+	defer root.Close()
+	var tmp *os.File
+	var tmpName string
+	for i := 0; i < 8; i++ {
+		var suffix [8]byte
+		if _, err := rand.Read(suffix[:]); err != nil {
+			return
+		}
+		tmpName = ".swept-" + hex.EncodeToString(suffix[:]) + ".tmp"
+		tmp, err = root.OpenFile(tmpName, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, os.ErrExist) {
+			if a.Logger != nil {
+				a.Logger.Printf("app: chat %d: persist swept subagents: %v", chatID, err)
+			}
+			return
+		}
+	}
+	if tmp == nil {
+		return
+	}
+	defer root.Remove(tmpName)
 	if err := tmp.Chmod(0o600); err != nil {
 		_ = tmp.Close()
 		return
@@ -144,20 +214,18 @@ func (a *App) saveSweptSubagents(cs *chatSession, chatID int64) {
 	if err := tmp.Close(); err != nil {
 		return
 	}
-	if err := os.Rename(tmpName, filepath.Join(cs.dir, subagentSweptFile)); err != nil {
+	if err := root.Rename(tmpName, subagentSweptFile); err != nil {
 		if a.Logger != nil {
 			a.Logger.Printf("app: chat %d: persist swept subagents: %v", chatID, err)
 		}
 		return
 	}
-	// Dir fsync: the rename is durable only once the directory entry is.
-	// statecap26: O_NONBLOCK+IsDir — plain os.Open blocks forever
-	// on a FIFO at the dir path (planted or swap-raced); best-effort
-	// leg unchanged (skip sync, as on open error).
-	if d, err := os.OpenFile(cs.dir, os.O_RDONLY|syscall.O_NONBLOCK, 0); err == nil {
-		if info, serr := d.Stat(); serr == nil && info.IsDir() {
-			_ = d.Sync()
-		}
+	// Dir fsync through the anchored root (subsave1286; the
+	// statecap26 FIFO-at-dir-path leg is subsumed: a non-dir
+	// cs.dir is refused by checkSubagentDir above). The rename
+	// is durable only once the directory entry is. Best-effort.
+	if d, err := root.Open("."); err == nil {
+		_ = d.Sync()
 		_ = d.Close()
 	}
 }
@@ -175,11 +243,29 @@ func (a *App) appendSubagentLedger(cs *chatSession, chatID int64, taskID string,
 		return
 	}
 	line = append(line, '\n')
+	// subsave1286: refuse a symlinked/non-directory chat dir
+	// and append through os.OpenRoot so a post-check swap
+	// cannot redirect the ledger outside the intended dir.
+	// Absent dir keeps today's logged open-failure leg.
+	if err := checkSubagentDir(cs.dir, true); err != nil {
+		if a.Logger != nil {
+			a.Logger.Printf("app: chat %d: subagent ledger: %v", chatID, err)
+		}
+		return
+	}
+	root, err := os.OpenRoot(cs.dir)
+	if err != nil {
+		if a.Logger != nil {
+			a.Logger.Printf("app: chat %d: subagent ledger: %v", chatID, err)
+		}
+		return
+	}
+	defer root.Close()
 	// statecap21 r270: O_NONBLOCK|O_NOFOLLOW + regular-only refuse —
 	// a FIFO at the ledger path blocked this O_WRONLY open forever
 	// (no reader), a symlink redirected the append. Refusal lands
 	// in the same logged best-effort leg as an open failure.
-	f, err := os.OpenFile(filepath.Join(cs.dir, subagentLedgerFile), os.O_CREATE|os.O_WRONLY|os.O_APPEND|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0o600)
+	f, err := root.OpenFile(subagentLedgerFile, os.O_CREATE|os.O_WRONLY|os.O_APPEND|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0o600)
 	if err == nil {
 		if fi, serr := f.Stat(); serr != nil || !fi.Mode().IsRegular() {
 			_ = f.Close()

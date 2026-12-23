@@ -13,6 +13,8 @@ package messaging
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -49,15 +51,45 @@ const maxTurnJobsBytes = 8 << 20
 // blocked forever on a FIFO at the state path and loaded an
 // arbitrarily large file into memory. O_NONBLOCK open, regular
 // file only, cap+1 read, refuse over-cap (never truncate).
-// Symlink-to-regular preserved (follow variant, statecap3/6/7
-// policy; local helper until internal/statefile promotes).
+// turnjobload1319: the load leg now matches the turnjob1269
+// save leg — a planted symlink at chats/, the chat dir, or
+// turnjobs.json itself loaded outside state that recovery
+// redelivers to the chat. Lstat-refuse symlinked/non-directory
+// chats//chat dir and symlinked/non-regular final file
+// (supersedes the statecap symlink-to-regular follow policy
+// for this file; dataDir ancestor symlink preserved), then
+// open contained via os.OpenRoot so a post-check swap cannot
+// escape either. Absent dir/file keeps the old error, which
+// loadTurnJobs maps to nil.
 func readTurnJobsFileBounded(path string, capBytes int64) ([]byte, error) {
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	dir := filepath.Dir(path)
+	for _, d := range []string{filepath.Dir(dir), dir} {
+		info, err := os.Lstat(d)
+		if err != nil {
+			return nil, err
+		}
+		if !info.IsDir() {
+			return nil, fmt.Errorf("turn job dir %q is not a directory; refusing to load", d)
+		}
+	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("state file %q is not a regular file; refusing to load", path)
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	f, err := root.OpenFile(filepath.Base(path), os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
-	info, err := f.Stat()
+	info, err = f.Stat()
 	if err != nil {
 		return nil, err
 	}
@@ -88,39 +120,101 @@ func loadTurnJobs(path string) []turnJob {
 
 func saveTurnJobs(path string, jobs []turnJob) error {
 	if len(jobs) == 0 {
-		err := os.Remove(path)
+		// turnjobload1319: plain os.Remove followed a planted
+		// symlinked chats//chat dir and deleted turnjobs.json
+		// inside the outside target. Refuse symlinked/non-dir
+		// dirs loudly (callers ignore it — fail-open, record
+		// stays), remove contained via os.OpenRoot. A symlinked
+		// final file is unlinked itself, never followed.
+		// Absent dir/file stays nil.
+		dir := filepath.Dir(path)
+		for _, d := range []string{filepath.Dir(dir), dir} {
+			info, err := os.Lstat(d)
+			if err != nil {
+				if os.IsNotExist(err) {
+					return nil
+				}
+				return err
+			}
+			if !info.IsDir() {
+				return fmt.Errorf("turn job dir %q is not a directory; refusing to remove", d)
+			}
+		}
+		root, err := os.OpenRoot(dir)
+		if err != nil {
+			return err
+		}
+		defer root.Close()
+		err = root.Remove(filepath.Base(path))
 		if os.IsNotExist(err) {
 			return nil
 		}
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+	dir := filepath.Dir(path)
+	// turnjob1269: a planted symlink at chats/ or chats/<chatID>
+	// made MkdirAll no-op (or create inside the target) and
+	// CreateTemp+rename land turnjobs.json outside the intended
+	// dir. Refuse a symlinked or non-directory chats/ or chat dir
+	// (callers already ignore this error — fail-open; dataDir
+	// itself may stay a legit symlink, containment starts at
+	// chats/), then write through os.OpenRoot so a post-check
+	// swap cannot escape either. Rename replaces a symlinked
+	// target file itself, never follows it.
+	for _, d := range []string{filepath.Dir(dir), dir} {
+		if info, err := os.Lstat(d); err == nil && !info.IsDir() {
+			return fmt.Errorf("turn job dir %q is not a directory; refusing to save", d)
+		}
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
+	}
+	for _, d := range []string{filepath.Dir(dir), dir} {
+		if info, err := os.Lstat(d); err != nil || !info.IsDir() {
+			return fmt.Errorf("turn job dir %q is not a directory; refusing to save", d)
+		}
 	}
 	data, err := json.Marshal(jobs)
 	if err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".turnjobs-*.tmp")
+	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return err
 	}
-	name := tmp.Name()
+	defer root.Close()
+	var tmp *os.File
+	var name string
+	for i := 0; i < 8; i++ {
+		var suffix [8]byte
+		if _, err := rand.Read(suffix[:]); err != nil {
+			return err
+		}
+		name = ".turnjobs-" + hex.EncodeToString(suffix[:]) + ".tmp"
+		tmp, err = root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		if err == nil {
+			break
+		}
+		if !os.IsExist(err) {
+			return err
+		}
+	}
+	if tmp == nil {
+		return fmt.Errorf("turn job temp file: too many collisions")
+	}
+	defer root.Remove(name)
 	if _, err := tmp.Write(data); err != nil {
 		tmp.Close()
-		os.Remove(name)
 		return err
 	}
 	if err := tmp.Chmod(0o600); err != nil {
 		tmp.Close()
-		os.Remove(name)
 		return err
 	}
 	if err := tmp.Close(); err != nil {
-		os.Remove(name)
 		return err
 	}
-	return os.Rename(name, path)
+	return root.Rename(name, filepath.Base(path))
 }
 
 // recordTurnJob persists a detached turn before its ack.
@@ -164,13 +258,56 @@ func (g *TelegramGateway) updateTurnJob(chatID, updateID int64, fn func(*turnJob
 	_ = saveTurnJobs(path, out)
 }
 
+// refuseSymlinkTurnJobChatsDir Lstat-refuses a planted symlink
+// or non-directory at <inboxDir>/chats (turnjobrecover1320).
+// Absent chats/ is nil (first-run semantics preserved); the
+// inboxDir ancestor itself may stay a legit symlink —
+// containment starts at chats/, same call as the turnjob1269
+// save and turnjobload1319 load/remove legs.
+func refuseSymlinkTurnJobChatsDir(inboxDir string) error {
+	chatsDir := filepath.Join(inboxDir, "chats")
+	info, err := os.Lstat(chatsDir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("turn job chats dir %q is not a directory; refusing recovery", chatsDir)
+	}
+	return nil
+}
+
 // recoverTurnJobs runs at PollStream start: leftover detached
 // jobs from a previous process are delivered/reported once.
 func (g *TelegramGateway) recoverTurnJobs(ctx context.Context) {
 	if g == nil || g.inboxDir == "" || !g.turnJobsRecovered.CompareAndSwap(false, true) {
 		return
 	}
-	entries, err := os.ReadDir(filepath.Join(g.inboxDir, "chats"))
+	// turnjobrecover1320: plain os.ReadDir followed a planted
+	// symlink at chats/, adopting outside turnjobs.json
+	// records — attacker Result/Text delivered to the parsed
+	// chat, outside file then deleted/rewritten by
+	// updateTurnJob. Refuse symlinked/non-dir chats/ loudly
+	// but fail-open (PollStream still starts, as on any
+	// ReadDir error before), and enumerate contained via
+	// os.OpenRoot so a post-check swap cannot escape either.
+	if err := refuseSymlinkTurnJobChatsDir(g.inboxDir); err != nil {
+		g.logf("telegram poll: turnjob recovery refused: %v", err)
+		return
+	}
+	root, err := os.OpenRoot(g.inboxDir)
+	if err != nil {
+		return
+	}
+	defer root.Close()
+	chatsFile, err := root.Open("chats")
+	if err != nil {
+		return
+	}
+	entries, err := chatsFile.ReadDir(-1)
+	chatsFile.Close()
 	if err != nil {
 		return
 	}

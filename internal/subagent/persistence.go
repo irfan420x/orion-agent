@@ -247,12 +247,47 @@ func (m *Manager) StoreDir() string {
 // two can never drift.
 const lostOnRestartErr = "subagent: task was running when the daemon stopped; result lost on restart"
 
+// refuseSymlinkStoreDir refuses a symlinked or non-directory
+// store dir (substore1304): the store dir is cfg.DataDir in
+// production, and a planted symlink there redirected owner-lock
+// creation, state load, owner-lock scan/reclaim unlinks, and the
+// state saver into the link target. Only the final component is
+// Lstat'ed, so symlinked ancestors keep working; an absent dir
+// is not an error (callers keep their create-it semantics).
+func refuseSymlinkStoreDir(dir string) error {
+	// trailclean1312: Clean first — Lstat("link/") and
+	// Lstat("link/.") report the target directory, so a
+	// trailing-slash/dot spelling of a symlinked store dir
+	// (cfg.DataDir is stored verbatim) skipped the refusal.
+	dir = filepath.Clean(dir)
+	info, err := os.Lstat(dir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("subagent: store dir %q is not a directory (symlink or other); refusing persistence outside it", dir)
+	}
+	return nil
+}
+
 // initStore wires persistence: owner lock first (creation before
 // stamp), then load, then the reclaim scan. Runs at
 // construction, before any spawn.
 func (m *Manager) initStore(dir string) {
 	m.storeDir = dir
 	if dir == "" {
+		return
+	}
+	// substore1304: refuse before load — loadPersistedState does
+	// not check persistenceEnabled, so refusing only in
+	// createOwnerLock would still adopt outside state. Refusal
+	// is the existing failure mode: in-memory only.
+	if err := refuseSymlinkStoreDir(dir); err != nil {
+		m.persistDisabled = true
+		log.Printf("subagent: store dir %s refused: %v; persistence disabled for this Manager (in-memory only)", dir, err)
 		return
 	}
 	m.createOwnerLock()
@@ -272,9 +307,22 @@ func (m *Manager) initStore(dir string) {
 // the Manager's lifetime; Shutdown unlinks the file only after
 // its self-prune lands (locks 8b).
 func (m *Manager) createOwnerLock() {
+	// substore1304: MkdirAll no-ops on a planted symlink, so
+	// refuse it before and re-check after (the dir may have
+	// appeared since the first check).
+	if err := refuseSymlinkStoreDir(m.storeDir); err != nil {
+		m.persistDisabled = true
+		log.Printf("subagent: store dir %s refused: %v; persistence disabled for this Manager (in-memory only)", m.storeDir, err)
+		return
+	}
 	if err := os.MkdirAll(m.storeDir, 0o700); err != nil {
 		m.persistDisabled = true
 		log.Printf("subagent: create state dir %s: %v; persistence disabled for this Manager (in-memory only)", m.storeDir, err)
+		return
+	}
+	if err := refuseSymlinkStoreDir(m.storeDir); err != nil {
+		m.persistDisabled = true
+		log.Printf("subagent: store dir %s refused: %v; persistence disabled for this Manager (in-memory only)", m.storeDir, err)
 		return
 	}
 	for attempt := 0; attempt < 3; attempt++ {
@@ -1125,8 +1173,17 @@ func writePersistedState(dir string, st persistedState) (bool, error) {
 			return false, err
 		}
 	}
+	// substore1304: saver leg — a store dir swapped for a
+	// symlink after construction must not redirect the
+	// CreateTemp+Rename into the link target.
+	if err := refuseSymlinkStoreDir(dir); err != nil {
+		return false, err
+	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return false, fmt.Errorf("subagent: create state dir: %w", err)
+	}
+	if err := refuseSymlinkStoreDir(dir); err != nil {
+		return false, err
 	}
 	data, err := json.MarshalIndent(st, "", "  ")
 	if err != nil {

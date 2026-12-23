@@ -39,6 +39,12 @@ import (
 // name, r254) with missing session vars recovered per probe.
 func desktopChildEnvWith(p launchSessionProbe) []string {
 	env, _ := fillSessionEnv(scrubEnvKeeping("DBUS_SESSION_BUS_ADDRESS"), p)
+	// groundpath1234: ~/.local/bin on the helper PATH
+	// (path1216 shape) — input's ydotool/KWin children got the
+	// daemon PATH verbatim, so user-installed tools were
+	// "not found" although shell_exec finds the same bare
+	// name. Scrub runs first; session vars are untouched.
+	env = shellEnv1216(env)
 	// r315 P1-10: helper children get the same a11y
 	// normalization as launched apps (r307) — a daemon env
 	// carrying NO_AT_BRIDGE=1 / QT_ACCESSIBILITY=0 /

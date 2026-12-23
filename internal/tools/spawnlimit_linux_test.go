@@ -81,8 +81,14 @@ func TestSpawnLimitPrlimitPidPgidExitPassthrough(t *testing.T) {
 			t.Skip("/usr/bin/prlimit absent on this host")
 		}
 		origPath := os.Getenv("PATH")
+		// prlimitpath1252: system fallback would resolve under the
+		// hermetic PATH; disable it so the failure leg stays a
+		// failure (fallback behaviour is pinned separately).
+		origFallback := prlimitSystemPaths1252
+		prlimitSystemPaths1252 = nil
 		defer func() {
 			_ = os.Setenv("PATH", origPath)
+			prlimitSystemPaths1252 = origFallback
 			resetPrlimitResolutionForTest()
 		}()
 		resetPrlimitResolutionForTest()

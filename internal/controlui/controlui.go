@@ -16,7 +16,7 @@
 //     never served on any page) + a separate per-boot CSRF token
 //     embedded in the form. An Origin header that is not this
 //     UI's own (http scheme, no userinfo, loopback host, this
-//     server's port when present) is refused. Either token alone
+//     server's port, absent port meaning :80) is refused. Either token alone
 //     is useless.
 //   - Location sharing (owner order 2026-12-15): a button calls
 //     the browser's geolocation prompt; only an explicit grant
@@ -246,25 +246,64 @@ func (s *Server) guard(next http.Handler) http.Handler {
 	})
 }
 
-// isLoopbackHost reports whether a Host header names this machine:
-// 127.0.0.1, localhost, or ::1, with or without a port.
+// isLoopbackHost reports whether a Host header names this machine
+// exactly: 127.0.0.1, localhost, or [::1], each with an optional
+// numeric port in 1-65535 (controlui1264, mirroring dbghost1263).
+// Trailing junk after ']', empty/non-numeric/out-of-range ports,
+// userinfo-shaped forms, suffix spoofs (localhost.evil.example),
+// and unbracketed "::1:port" are refused — the previous version
+// ignored everything after ']' and after the last ':', so forged
+// Hosts like "[::1]junk" and "localhost:evil" passed the
+// DNS-rebinding guard. The bare "::1" form stays accepted because
+// validOrigin passes url.URL.Hostname(), which strips brackets.
 func isLoopbackHost(host string) bool {
 	h := host
 	if h == "::1" { // bare form (url.URL.Hostname strips brackets)
 		return true
 	}
 	if strings.HasPrefix(h, "[") {
-		if end := strings.Index(h, "]"); end >= 0 {
-			h = h[1:end]
+		end := strings.Index(h, "]")
+		if end < 0 {
+			return false
 		}
-	} else if i := strings.LastIndex(h, ":"); i >= 0 {
-		h = h[:i]
+		if rest := h[end+1:]; rest != "" {
+			if !strings.HasPrefix(rest, ":") || !validHostPort(rest[1:]) {
+				return false
+			}
+		}
+		h = h[1:end]
+	} else {
+		if strings.ContainsAny(h, "@[]") {
+			return false
+		}
+		if i := strings.LastIndex(h, ":"); i >= 0 {
+			if !validHostPort(h[i+1:]) {
+				return false
+			}
+			h = h[:i]
+			if strings.Contains(h, ":") {
+				return false
+			}
+		}
 	}
 	switch strings.ToLower(h) {
 	case "127.0.0.1", "localhost", "::1":
 		return true
 	}
 	return false
+}
+
+func validHostPort(s string) bool {
+	if s == "" || len(s) > 5 {
+		return false
+	}
+	for _, c := range s {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	n, err := strconv.Atoi(s)
+	return err == nil && n >= 1 && n <= 65535
 }
 
 func serveAsset(contentType, body string) http.HandlerFunc {
@@ -403,29 +442,36 @@ func (s *Server) handleRestart(w http.ResponseWriter, r *http.Request) {
 
 // validOrigin reports whether an Origin header names this UI
 // itself: http scheme (the UI serves plain HTTP on loopback), no
-// userinfo, a loopback host, and — when the Origin carries a
-// port — this server's actual listen port. Anything else is
-// cross-origin for restart purposes, valid tokens or not.
+// userinfo, a loopback host, no path/query/fragment (a serialized
+// Origin has none), and this server's actual listen port. An
+// absent port means the scheme default 80 — a serialized Origin
+// omits the port only then — so "http://localhost" is a port-80
+// origin, not this UI on another port (originport1265; the old
+// compare-only-when-present form accepted implicit :80 while
+// refusing explicit :80). Anything else is cross-origin for
+// restart purposes, valid tokens or not.
 func (s *Server) validOrigin(origin string) bool {
 	u, err := url.Parse(origin)
 	if err != nil || u.Scheme != "http" || u.User != nil || !isLoopbackHost(u.Hostname()) {
 		return false
 	}
-	if p := u.Port(); p != "" {
-		originPort, err := strconv.Atoi(p)
-		if err != nil {
-			return false
-		}
-		_, serverPort, err := net.SplitHostPort(s.Addr)
-		if err != nil {
-			return false
-		}
-		want, err := strconv.Atoi(serverPort)
-		if err != nil || originPort != want {
-			return false
-		}
+	if u.Path != "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || strings.HasSuffix(u.Host, ":") {
+		return false
 	}
-	return true
+	originPort := 80 // scheme default, implied by an absent port
+	if p := u.Port(); p != "" {
+		n, err := strconv.Atoi(p)
+		if err != nil {
+			return false
+		}
+		originPort = n
+	}
+	_, serverPort, err := net.SplitHostPort(s.Addr)
+	if err != nil {
+		return false
+	}
+	want, err := strconv.Atoi(serverPort)
+	return err == nil && originPort == want
 }
 
 func (s *Server) noteFailure() {

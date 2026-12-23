@@ -30,6 +30,8 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"strings"
 	"syscall"
 
 	"github.com/irfan/orion/internal/sandbox"
@@ -49,7 +51,7 @@ func main() {
 		fmt.Fprintf(os.Stderr, "orion-seccomp: %v\n", err)
 		os.Exit(126)
 	}
-	path, err := exec.LookPath(os.Args[1])
+	path, err := resolveCommand1259(os.Args[1])
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "orion-seccomp: %v\n", err)
 		os.Exit(127)
@@ -58,4 +60,33 @@ func main() {
 		fmt.Fprintf(os.Stderr, "orion-seccomp: exec %s: %v\n", path, err)
 		os.Exit(127)
 	}
+}
+
+// resolveCommand1259 resolves the command to exec under the
+// filter. A slash name keeps exec.LookPath semantics: an
+// explicit path is the caller's choice and nothing shadows it
+// (the sandbox wrapper and probe pass /bin/sh, /bin/true). A
+// bare name scans PATH in order and the first executable
+// REGULAR file wins (launchfifo1259, fifoexec1257 shape):
+// exec.LookPath's findExecutable rejects only directories, so
+// an exec-bit FIFO/device/socket in an early PATH dir passed
+// and shadowed the real command later in PATH, and the exec
+// then failed although a usable binary existed. Stat follows
+// symlinks, so a symlink to a regular binary still resolves.
+// Empty and relative PATH entries are skipped — no implicit or
+// explicit working-directory lookup (relpath1238 shape).
+func resolveCommand1259(name string) (string, error) {
+	if strings.ContainsRune(name, '/') {
+		return exec.LookPath(name)
+	}
+	for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
+		if !filepath.IsAbs(dir) {
+			continue
+		}
+		candidate := filepath.Join(dir, name)
+		if fi, err := os.Stat(candidate); err == nil && fi.Mode().IsRegular() && fi.Mode().Perm()&0o111 != 0 {
+			return candidate, nil
+		}
+	}
+	return "", fmt.Errorf("exec: %q: %w", name, exec.ErrNotFound)
 }

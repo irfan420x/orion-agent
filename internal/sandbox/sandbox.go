@@ -1198,17 +1198,25 @@ func bwrapBaseArgs(cfg Config, root, newRoot string, pidNS bool) ([]string, erro
 	return args, nil
 }
 
+// bwrapSystemPaths1255 are the standard system locations
+// probed when the daemon PATH cannot resolve bwrap
+// (pspath1255). Var = test seam; the daemon never reassigns.
+var bwrapSystemPaths1255 = []string{"/usr/bin/bwrap", "/bin/bwrap"}
+
 // findBwrap resolves the bwrap binary: PATH first, then the
 // standard system locations. The fallback matters because callers
 // may run with a restricted PATH (the seccomp tests set PATH to an
 // empty temp dir to hide the launcher — that must hide the
-// launcher, not bwrap).
+// launcher, not bwrap). Fallback candidates must be executable
+// regular files (pspath1255, ctlpath1253 shape): a non-executable
+// or directory at a system location is not an available bwrap,
+// and BwrapAvailable must not claim it is.
 func findBwrap() (string, error) {
-	if p, err := exec.LookPath("bwrap"); err == nil {
+	if p, err := exec.LookPath("bwrap"); err == nil && filepath.IsAbs(p) {
 		return p, nil
 	}
-	for _, p := range []string{"/usr/bin/bwrap", "/bin/bwrap"} {
-		if _, err := os.Stat(p); err == nil {
+	for _, p := range bwrapSystemPaths1255 {
+		if fi, err := os.Stat(p); err == nil && fi.Mode().IsRegular() && fi.Mode()&0o111 != 0 {
 			return p, nil
 		}
 	}

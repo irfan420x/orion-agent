@@ -25,6 +25,8 @@ package memory
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -52,6 +54,32 @@ type SessionLog struct {
 	path string
 }
 
+// checkSessionDir refuses a symlinked/non-directory session data
+// dir (sesssave1278): MkdirAll is a no-op on a planted symlink dir,
+// after which the flock, the bounded read and the temp+rename write
+// all landed in the resolved target, outside the intended dir —
+// planted session-memory.md text entered extraction/compress
+// context and Append/Clear wrote/removed the target's file (same
+// CreateTemp+Rename class as sidesave1268..rulessave1277). Callers
+// fail open (session extraction disabled). An absent dir is not an
+// error here; creation re-checks after MkdirAll. A symlinked
+// ancestor above the final dir is still allowed.
+func checkSessionDir(dir string) error {
+	// memclean1315: Clean first — Lstat("link/")/Lstat("link/.")
+	// report the target dir, skipping the sesssave1278 refusal.
+	info, err := os.Lstat(filepath.Clean(dir))
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return fmt.Errorf("memory: stat session data dir %q: %w", dir, err)
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("memory: session data dir %q is not a directory (symlink refused)", dir)
+	}
+	return nil
+}
+
 // NewSessionLog opens the session-memory log rooted at dataDir. It
 // creates the data directory (0700) when missing; it does not create
 // the file until the first append.
@@ -59,8 +87,17 @@ func NewSessionLog(dataDir string) (*SessionLog, error) {
 	if strings.TrimSpace(dataDir) == "" {
 		return nil, errors.New("memory: data directory must not be empty")
 	}
+	if err := checkSessionDir(dataDir); err != nil {
+		return nil, err
+	}
 	if err := os.MkdirAll(dataDir, 0o700); err != nil {
 		return nil, fmt.Errorf("memory: create data dir %q: %w", dataDir, err)
+	}
+	if err := checkSessionDir(dataDir); err != nil {
+		return nil, err
+	}
+	if info, err := os.Lstat(filepath.Clean(dataDir)); err != nil || !info.IsDir() {
+		return nil, fmt.Errorf("memory: session data dir %q is not a directory (symlink refused)", dataDir)
 	}
 	return &SessionLog{path: filepath.Join(dataDir, sessionMemoryFileName)}, nil
 }
@@ -140,6 +177,9 @@ func (l *SessionLog) Append(entry string) error {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if err := checkSessionDir(filepath.Dir(l.path)); err != nil {
+		return err
+	}
 	release, err := l.lockWrite()
 	if err != nil {
 		return err
@@ -170,6 +210,9 @@ func (l *SessionLog) Append(entry string) error {
 func (l *SessionLog) Read() (string, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if err := checkSessionDir(filepath.Dir(l.path)); err != nil {
+		return "", err
+	}
 	data, err := readMemoryFileBounded(l.path, maxSessionMemoryReadBytes)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -185,6 +228,9 @@ func (l *SessionLog) Read() (string, error) {
 func (l *SessionLog) Clear() error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if err := checkSessionDir(filepath.Dir(l.path)); err != nil {
+		return err
+	}
 	release, err := l.lockWrite()
 	if err != nil {
 		return err
@@ -200,12 +246,35 @@ func (l *SessionLog) Clear() error {
 // Callers must hold l.mu.
 func (l *SessionLog) writeLocked(data []byte) error {
 	dir := filepath.Dir(l.path)
-	tmp, err := os.CreateTemp(dir, ".session-memory-*.tmp")
+	// sesssave1278: write through os.OpenRoot so a dir swapped for
+	// a symlink after Append's Lstat check cannot make the
+	// temp+rename land outside the intended dir. Rename replaces
+	// a symlinked target file itself, never follows it.
+	root, err := os.OpenRoot(dir)
 	if err != nil {
-		return fmt.Errorf("memory: create temp file: %w", err)
+		return fmt.Errorf("memory: open session data dir %q: %w", dir, err)
 	}
-	tmpName := tmp.Name()
-	defer os.Remove(tmpName)
+	defer root.Close()
+	var tmp *os.File
+	var tmpName string
+	for i := 0; i < 8; i++ {
+		var suffix [8]byte
+		if _, err := rand.Read(suffix[:]); err != nil {
+			return fmt.Errorf("memory: temp file suffix: %w", err)
+		}
+		tmpName = ".session-memory-" + hex.EncodeToString(suffix[:]) + ".tmp"
+		tmp, err = root.OpenFile(tmpName, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, os.ErrExist) {
+			return fmt.Errorf("memory: create temp file: %w", err)
+		}
+	}
+	if tmp == nil {
+		return errors.New("memory: create temp file: too many collisions")
+	}
+	defer root.Remove(tmpName) // no-op after a successful rename
 	if err := tmp.Chmod(0o600); err != nil {
 		tmp.Close()
 		return fmt.Errorf("memory: chmod temp file: %w", err)
@@ -221,7 +290,7 @@ func (l *SessionLog) writeLocked(data []byte) error {
 	if err := tmp.Close(); err != nil {
 		return fmt.Errorf("memory: close temp file: %w", err)
 	}
-	if err := os.Rename(tmpName, l.path); err != nil {
+	if err := root.Rename(tmpName, filepath.Base(l.path)); err != nil {
 		return fmt.Errorf("memory: rename temp file to %q: %w", l.path, err)
 	}
 	if err := syncDir(dir); err != nil {

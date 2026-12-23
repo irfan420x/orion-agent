@@ -2,7 +2,9 @@ package messaging
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/tls"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -174,8 +176,25 @@ func WithOffsetPersistence(dataDir string) GatewayOption {
 // leave a torn file behind.
 func persistOffset(path string, offset int64, ahead []int64) error {
 	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	// pollsave1272: a planted symlink at the data dir made
+	// MkdirAll no-op and CreateTemp+rename land telegram-offset
+	// in the resolved target, outside the intended dir (same
+	// class as sidesave1268/allowallsave1271). Refuse a symlinked
+	// or non-directory data dir with an error — the caller logs
+	// it loudly and keeps the offset in-memory, so persistence
+	// stays best-effort and replay-safe, never a gate (a
+	// legitimately symlinked data dir stops persisting; the load
+	// side is unchanged). Then write through os.OpenRoot so a
+	// post-check swap cannot escape either. Rename replaces a
+	// symlinked target file itself, never follows it.
+	if info, err := os.Lstat(dir); err == nil {
+		if !info.IsDir() {
+			return fmt.Errorf("messaging: telegram offset state dir %q is not a directory; refusing to persist", dir)
+		}
+	} else if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("messaging: create telegram offset state dir %q: %w", dir, err)
+	} else if info, err := os.Lstat(dir); err != nil || !info.IsDir() {
+		return fmt.Errorf("messaging: telegram offset state dir %q is not a directory; refusing to persist", dir)
 	}
 	var b strings.Builder
 	b.WriteString(strconv.FormatInt(offset, 10) + "\n")
@@ -183,12 +202,31 @@ func persistOffset(path string, offset int64, ahead []int64) error {
 		b.WriteString(strconv.FormatInt(id, 10) + "\n")
 	}
 	data := []byte(b.String())
-	tmp, err := os.CreateTemp(dir, ".telegram-offset-*.tmp")
+	root, err := os.OpenRoot(dir)
 	if err != nil {
-		return fmt.Errorf("messaging: create temp telegram offset state file: %w", err)
+		return fmt.Errorf("messaging: open telegram offset state dir %q: %w", dir, err)
 	}
-	tmpName := tmp.Name()
-	defer os.Remove(tmpName)
+	defer root.Close()
+	var tmp *os.File
+	var tmpName string
+	for i := 0; i < 8; i++ {
+		var suffix [8]byte
+		if _, err := rand.Read(suffix[:]); err != nil {
+			return fmt.Errorf("messaging: temp telegram offset state suffix: %w", err)
+		}
+		tmpName = ".telegram-offset-" + hex.EncodeToString(suffix[:]) + ".tmp"
+		tmp, err = root.OpenFile(tmpName, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		if err == nil {
+			break
+		}
+		if !os.IsExist(err) {
+			return fmt.Errorf("messaging: create temp telegram offset state file: %w", err)
+		}
+	}
+	if tmp == nil {
+		return errors.New("messaging: temp telegram offset state file: too many collisions")
+	}
+	defer root.Remove(tmpName) // no-op after a successful rename
 	if err := tmp.Chmod(0o600); err != nil {
 		_ = tmp.Close()
 		return fmt.Errorf("messaging: chmod temp telegram offset state file: %w", err)
@@ -204,7 +242,7 @@ func persistOffset(path string, offset int64, ahead []int64) error {
 	if err := tmp.Close(); err != nil {
 		return fmt.Errorf("messaging: close temp telegram offset state file: %w", err)
 	}
-	if err := os.Rename(tmpName, path); err != nil {
+	if err := root.Rename(tmpName, filepath.Base(path)); err != nil {
 		return fmt.Errorf("messaging: rename temp telegram offset state file: %w", err)
 	}
 	if err := syncSessionDir(dir); err != nil {

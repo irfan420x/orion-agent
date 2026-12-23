@@ -21,6 +21,7 @@ package errlog
 import (
 	"bufio"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -85,6 +86,31 @@ type Log struct {
 	closed bool
 }
 
+// checkErrlogDir refuses a symlinked or non-directory FINAL
+// component of the data dir (errlog1308): the dir is the data dir
+// itself, so a planted symlink there would redirect errors.log
+// write/rotate/read into the link target. Symlinked ancestors are
+// allowed. allowAbsent treats a missing dir as ok (Open creates
+// it, ReadTail reads empty).
+func checkErrlogDir(dir string, allowAbsent bool) error {
+	// trailclean1312: Clean first — Lstat("link/") and
+	// Lstat("link/.") report the target directory, so a
+	// trailing-slash/dot spelling of a symlinked data dir
+	// (cfg.DataDir is stored verbatim) skipped the refusal.
+	dir = filepath.Clean(dir)
+	fi, err := os.Lstat(dir)
+	if err != nil {
+		if allowAbsent && os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	if fi.Mode()&os.ModeSymlink != 0 || !fi.IsDir() {
+		return fmt.Errorf("errlog: data dir %s is a symlink or not a directory", dir)
+	}
+	return nil
+}
+
 // Open creates/opens <dir>/errors.log (0600, dir tightened to 0700
 // when created). An error means the caller should run stderr-only;
 // it is never fatal to the daemon.
@@ -101,7 +127,13 @@ func Open(dir string, opts Options) (*Log, error) {
 	if opts.Now == nil {
 		opts.Now = time.Now
 	}
+	if err := checkErrlogDir(dir, true); err != nil {
+		return nil, err
+	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, err
+	}
+	if err := checkErrlogDir(dir, false); err != nil {
 		return nil, err
 	}
 	l := &Log{dir: dir, opts: opts, seen: map[string]*dedupeState{}}
@@ -112,10 +144,21 @@ func Open(dir string, opts Options) (*Log, error) {
 }
 
 func (l *Log) openLocked() error {
+	// errlog1308: re-check the dir on every (re)open so a
+	// post-open swap to a symlink cannot redirect the reopen;
+	// OpenRoot contains the file op in the checked dir.
+	if err := checkErrlogDir(l.dir, false); err != nil {
+		return err
+	}
+	root, err := os.OpenRoot(l.dir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
 	// statecap21 r270: O_NONBLOCK so a FIFO at the log path errors
 	// (ENXIO, no reader) instead of blocking Open forever before
 	// the regular-file check below can refuse it.
-	f, err := os.OpenFile(Path(l.dir), os.O_CREATE|os.O_APPEND|os.O_WRONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0o600)
+	f, err := root.OpenFile(fileName, os.O_CREATE|os.O_APPEND|os.O_WRONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0o600)
 	if err != nil {
 		return err
 	}
@@ -331,33 +374,44 @@ func (l *Log) rotateLocked() {
 		_ = l.f.Close()
 		l.f = nil
 	}
-	base := Path(l.dir)
+	l.size = 0
+	// errlog1308: a dir swapped for a symlink after Open must not
+	// move rotation Remove/Rename into the link target. Refusal
+	// leaves f nil; emit's reopen re-checks and also refuses, so
+	// writes stop instead of escaping (fail-open, never crash).
+	if err := checkErrlogDir(l.dir, false); err != nil {
+		return
+	}
+	root, err := os.OpenRoot(l.dir)
+	if err != nil {
+		return
+	}
+	defer root.Close()
 	if l.opts.MaxFiles <= 1 {
-		_ = os.Remove(base)
+		_ = root.Remove(fileName)
 	} else {
-		_ = os.Remove(base + "." + strconv.Itoa(l.opts.MaxFiles-1))
+		_ = root.Remove(fileName + "." + strconv.Itoa(l.opts.MaxFiles-1))
 		for i := l.opts.MaxFiles - 2; i >= 1; i-- {
-			_ = os.Rename(base+"."+strconv.Itoa(i), base+"."+strconv.Itoa(i+1))
+			_ = root.Rename(fileName+"."+strconv.Itoa(i), fileName+"."+strconv.Itoa(i+1))
 		}
-		if err := os.Rename(base, base+".1"); err != nil {
+		if err := root.Rename(fileName, fileName+".1"); err != nil {
 			// statecap28 r277: path Truncate/Chmod follow a
 			// symlink swapped onto the log path, truncating/
 			// chmodding the target. Bind both to a NOFOLLOW
 			// regular-only fd; refusal keeps the best-effort leg.
-			_ = truncateRegularNoFollow(base)
+			_ = truncateRegularNoFollow(root, fileName)
 		} else {
-			_ = chmodRegularNoFollow(base+".1", 0o600)
+			_ = chmodRegularNoFollow(root, fileName+".1", 0o600)
 		}
 	}
-	l.size = 0
 	_ = l.openLocked() // failure: emit retries; bounded either way
 }
 
 // chmodRegularNoFollow chmods a regular file via a NOFOLLOW
 // non-blocking fd (statecap28 r277); a symlink/FIFO plant is
 // refused, never followed.
-func chmodRegularNoFollow(path string, perm os.FileMode) error {
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+func chmodRegularNoFollow(root *os.Root, name string, perm os.FileMode) error {
+	f, err := root.OpenFile(name, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return err
 	}
@@ -365,15 +419,15 @@ func chmodRegularNoFollow(path string, perm os.FileMode) error {
 	if fi, err := f.Stat(); err != nil {
 		return err
 	} else if !fi.Mode().IsRegular() {
-		return &os.PathError{Op: "chmod", Path: path, Err: syscall.EINVAL}
+		return &os.PathError{Op: "chmod", Path: name, Err: syscall.EINVAL}
 	}
 	return f.Chmod(perm)
 }
 
 // truncateRegularNoFollow truncates a regular file to zero via
 // a NOFOLLOW non-blocking fd (statecap28 r277).
-func truncateRegularNoFollow(path string) error {
-	f, err := os.OpenFile(path, os.O_WRONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+func truncateRegularNoFollow(root *os.Root, name string) error {
+	f, err := root.OpenFile(name, os.O_WRONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return err
 	}
@@ -381,7 +435,7 @@ func truncateRegularNoFollow(path string) error {
 	if fi, err := f.Stat(); err != nil {
 		return err
 	} else if !fi.Mode().IsRegular() {
-		return &os.PathError{Op: "truncate", Path: path, Err: syscall.EINVAL}
+		return &os.PathError{Op: "truncate", Path: name, Err: syscall.EINVAL}
 	}
 	return f.Truncate(0)
 }
@@ -401,14 +455,27 @@ func ReadTail(dir string, n int, filter Filter) ([]Entry, error) {
 	if n <= 0 {
 		n = 50
 	}
+	// errlog1308: a symlinked data dir must not redirect reads
+	// into the link target. Absent dir stays empty, not an error.
+	if err := checkErrlogDir(dir, true); err != nil {
+		return nil, err
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	defer root.Close()
 	// Discover rotated siblings without assuming the configured count.
 	var rotated []string
 	for i := 1; ; i++ {
-		p := Path(dir) + "." + strconv.Itoa(i)
-		if _, err := os.Stat(p); err != nil {
+		name := fileName + "." + strconv.Itoa(i)
+		if _, err := root.Stat(name); err != nil {
 			break
 		}
-		rotated = append(rotated, p)
+		rotated = append(rotated, name)
 		if i > 64 {
 			break
 		}
@@ -417,16 +484,16 @@ func ReadTail(dir string, n int, filter Filter) ([]Entry, error) {
 	for i := len(rotated) - 1; i >= 0; i-- {
 		files = append(files, rotated[i])
 	}
-	files = append(files, Path(dir))
+	files = append(files, fileName)
 
 	var out []Entry
 	contains := strings.ToLower(filter.Contains)
-	for _, path := range files {
+	for _, name := range files {
 		// Match the writer's policy (r256): O_NOFOLLOW +
 		// regular-file only, O_NONBLOCK so a FIFO planted at
 		// the log path cannot block the reader forever on
 		// open. Refused files skip like a missing file.
-		f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+		f, err := root.OpenFile(name, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 		if err != nil {
 			continue // missing current file = no errors yet
 		}

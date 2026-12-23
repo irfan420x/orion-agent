@@ -199,6 +199,14 @@ func (e *Engine) applySkillLifecycle(p Proposal) (string, error) {
 	if e.Store == nil {
 		return "", fmt.Errorf("review: no proposal store wired for apply")
 	}
+	// Refuse a planted symlink at SkillsDir itself before
+	// LoadDir reads through it: the Rel check below is lexical
+	// and would pass for a target outside the data dir, letting
+	// prune move / improve rewrite a file Orion does not own
+	// (skilldir1301). Absent dir keeps the not-found refusal.
+	if err := refuseSymlinkSkillsDir(e.SkillsDir); err != nil {
+		return "", err
+	}
 	reg := skills.NewRegistry()
 	reg.SetKnownTools(e.KnownTools)
 	if _, err := reg.LoadDir(e.SkillsDir); err != nil {

@@ -54,6 +54,7 @@ import (
 	"fmt"
 	"io"
 	"math/rand/v2"
+	"net"
 	"net/http"
 	"net/url"
 	"runtime"
@@ -226,7 +227,40 @@ func NewDiscordGateway(cfg DiscordConfig, opts ...DiscordOption) (*DiscordGatewa
 	for _, opt := range opts {
 		opt(g)
 	}
+	if err := validateDiscordRESTBaseURL(g.restBaseURL); err != nil {
+		return nil, err
+	}
 	return g, nil
+}
+
+// validateDiscordRESTBaseURL refuses REST base shapes that would
+// send the bot token (Authorization header, path concatenated onto
+// the base in restJSON) somewhere unnamed or in cleartext: a
+// non-http(s) scheme, an empty hostname (`https://:443/...` dials
+// localhost), userinfo (host spoofing; the secret could ride a
+// wrapped parse/dial error into the log), a query or fragment
+// (either swallows the appended API path), an out-of-range port,
+// or plain http to a non-loopback host. Loopback http stays legal
+// for tests/staging fakes. The error echoes no part of the URL.
+func validateDiscordRESTBaseURL(raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") ||
+		u.Hostname() == "" || u.User != nil ||
+		u.ForceQuery || u.RawQuery != "" || strings.Contains(raw, "#") {
+		return errors.New("messaging: discord REST base URL must be an http(s) URL with a named host and no userinfo, query or fragment (check ORION_DISCORD_API_BASE_URL)")
+	}
+	if port := u.Port(); port != "" {
+		if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 {
+			return errors.New("messaging: discord REST base URL port must be 1-65535 (check ORION_DISCORD_API_BASE_URL)")
+		}
+	}
+	if u.Scheme == "http" {
+		host := u.Hostname()
+		if ip := net.ParseIP(host); host != "localhost" && (ip == nil || !ip.IsLoopback()) {
+			return errors.New("messaging: discord REST base URL must use https for a non-loopback host (the bot token must not travel in cleartext)")
+		}
+	}
+	return nil
 }
 
 // logf logs one redacted lifecycle line.

@@ -56,8 +56,16 @@ func (t *inputTool) defaultRunAtspiSetText(ctx context.Context, req atspiSetText
 	}
 	hctx, cancel := context.WithTimeout(ctx, groundHelperTimeout)
 	defer cancel()
-	cmd := exec.Command("python3", helperPath)
-	cmd.Env = scrubEnvKeeping("DBUS_SESSION_BUS_ADDRESS")
+	// groundpath1234: resolve python3 against the child env's
+	// PATH (~/.local/bin guaranteed, path1216), not the daemon
+	// PATH. Scrub runs first — no secret can return.
+	env := shellEnv1216(scrubEnvKeeping("DBUS_SESSION_BUS_ADDRESS"))
+	pyPath, err := lookPathInEnv1227("python3", env)
+	if err != nil {
+		return atspiSetTextResult{}, fmt.Errorf("cannot start the AT-SPI set-text helper: %v", err)
+	}
+	cmd := exec.Command(pyPath, helperPath)
+	cmd.Env = env
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Stdin = bytes.NewReader(payload)
 	stdout := &cappedWriter{buf: &bytes.Buffer{}, limit: 16 * 1024}

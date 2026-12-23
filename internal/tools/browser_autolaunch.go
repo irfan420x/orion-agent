@@ -63,8 +63,9 @@ func launchFirefoxReal(ctx context.Context, port int) error {
 	// ~/.local/bin-augmented PATH (path1216/browserpath1230
 	// shape), not the daemon PATH — a firefox installed only
 	// in ~/.local/bin was "not found" although shell_exec
-	// finds the same bare name. The child env itself stays
-	// launchStartDetachedMode's full-access desktop recipe.
+	// finds the same bare name. The child env is
+	// launchStartDetachedMode's full-access desktop recipe,
+	// ~/.local/bin on its PATH too since launchpath1232.
 	env := shellEnv1216(scrubEnv())
 	bin := ""
 	for _, cand := range []string{"firefox", "firefox-esr"} {

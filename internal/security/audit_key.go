@@ -102,6 +102,143 @@ func auditKeyLegacyPath(dir string) string {
 	return filepath.Join(dir, auditKeyFilename)
 }
 
+// checkAuditKeyDir refuses a symlinked/non-dir key dir
+// (auditkey1289): statecap29's chmodDirNoFollow refused a
+// planted symlinked key dir on create/migrate, but the read
+// legs followed one already containing an audit.key and
+// adopted a planted key from outside the intended dir.
+// Absent is fine (missing-key/create semantics unchanged);
+// symlinked ancestors above the final key dir still work.
+func checkAuditKeyDir(dir string) error {
+	keyDir := auditKeyDir(dir)
+	info, err := os.Lstat(keyDir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return fmt.Errorf("security: stat audit key dir %s: %w", keyDir, err)
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("security: audit key dir %s is not a directory; refusing", keyDir)
+	}
+	return nil
+}
+
+// openAuditKeyDir opens the key dir fd-bound NOFOLLOW
+// (auditkey1289): the inode checked is the inode used, so a
+// post-check swap for a symlink cannot redirect key I/O
+// outside the intended dir (os.OpenRoot would follow a
+// swapped final symlink; a NOFOLLOW dir fd does not).
+func openAuditKeyDir(dir string) (*os.File, error) {
+	keyDir := auditKeyDir(dir)
+	d, err := os.OpenFile(keyDir, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	if info, err := d.Stat(); err != nil {
+		_ = d.Close()
+		return nil, err
+	} else if !info.IsDir() {
+		_ = d.Close()
+		return nil, fmt.Errorf("security: audit key dir %s is not a directory; refusing", keyDir)
+	}
+	return d, nil
+}
+
+// readAuditKeyBounded reads the key through the pinned key
+// dir fd (auditkey1289): bounded, regular-only, non-blocking
+// as readAuditStateFileBounded, but the dir leg cannot be
+// swapped for a symlink between check and read. A symlinked
+// key FILE still follows (statecap15/29 pin). With tighten,
+// a correct-length key is chmodded 0600 on the same fd that
+// was read (mode enforced on every load, as before).
+// Missing dir/file returns an IsNotExist error unchanged.
+func readAuditKeyBounded(dir string, tighten bool) ([]byte, error) {
+	d, err := openAuditKeyDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	defer d.Close()
+	fd, err := syscall.Openat(int(d.Fd()), auditKeyFilename, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	f := os.NewFile(uintptr(fd), auditKeyPath(dir))
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("audit state file %q is not a regular file; refusing to load", auditKeyPath(dir))
+	}
+	if info.Size() > maxAuditKeyFileBytes {
+		return nil, fmt.Errorf("audit state file %q over the %d byte cap; refusing to load", auditKeyPath(dir), maxAuditKeyFileBytes)
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxAuditKeyFileBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > maxAuditKeyFileBytes {
+		return nil, fmt.Errorf("audit state file %q over the %d byte cap; refusing to load", auditKeyPath(dir), maxAuditKeyFileBytes)
+	}
+	if tighten && len(data) == auditKeyLen {
+		if err := f.Chmod(0o600); err != nil {
+			return nil, fmt.Errorf("security: chmod audit key %s: %w", auditKeyPath(dir), err)
+		}
+	}
+	return data, nil
+}
+
+// createAuditKeyFile stores key as the new audit.key
+// (auditkey1289): key dir created 0700 if absent, then the
+// file is created O_EXCL|O_NOFOLLOW 0600 relative to the
+// pinned NOFOLLOW dir fd, fsynced, and the dir fd fsynced,
+// so neither a planted nor a post-check-swapped symlinked
+// key dir can land the key outside. An existing key returns
+// the raw IsExist error for the callers' race legs.
+func createAuditKeyFile(dir string, key []byte) error {
+	keyDir := auditKeyDir(dir)
+	if err := checkAuditKeyDir(dir); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(keyDir, 0o700); err != nil {
+		return fmt.Errorf("security: create audit key dir %s: %w", keyDir, err)
+	}
+	d, err := openAuditKeyDir(dir)
+	if err != nil {
+		return fmt.Errorf("security: open audit key dir %s: %w", keyDir, err)
+	}
+	defer d.Close()
+	if err := d.Chmod(0o700); err != nil {
+		return fmt.Errorf("security: chmod audit key dir %s: %w", keyDir, err)
+	}
+	fd, err := syscall.Openat(int(d.Fd()), auditKeyFilename,
+		os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600)
+	if err != nil {
+		if os.IsExist(err) {
+			return err
+		}
+		return fmt.Errorf("security: create audit key %s: %w", auditKeyPath(dir), err)
+	}
+	f := os.NewFile(uintptr(fd), auditKeyPath(dir))
+	if _, err := f.Write(key); err != nil {
+		_ = f.Close()
+		return fmt.Errorf("security: write audit key %s: %w", auditKeyPath(dir), err)
+	}
+	if err := f.Sync(); err != nil {
+		_ = f.Close()
+		return fmt.Errorf("security: fsync audit key %s: %w", auditKeyPath(dir), err)
+	}
+	if err := f.Close(); err != nil {
+		return fmt.Errorf("security: close audit key %s: %w", auditKeyPath(dir), err)
+	}
+	if err := d.Sync(); err != nil {
+		return fmt.Errorf("security: fsync audit key dir %s: %w", keyDir, err)
+	}
+	return nil
+}
+
 // loadOrCreateAuditKey loads the 32-byte HMAC key for a log in dir,
 // generating and storing a fresh crypto/rand key (mode 0600) when
 // none exists. The key directory is created 0700 and the directory
@@ -114,26 +251,34 @@ func auditKeyLegacyPath(dir string) string {
 // migrateAuditKey); the O_EXCL key-creation race is unchanged.
 func loadOrCreateAuditKey(dir string) ([]byte, error) {
 	path := auditKeyPath(dir)
-	data, err := readAuditStateFileBounded(path, maxAuditKeyFileBytes)
+	if err := checkAuditKeyDir(dir); err != nil {
+		return nil, err
+	}
+	// Dir-fd pinned bounded read; mode tightened to 0600 on
+	// the read fd on every load (auditkey1289).
+	data, err := readAuditKeyBounded(dir, true)
 	if err == nil {
 		if len(data) != auditKeyLen {
 			return nil, fmt.Errorf("security: audit key %s has length %d, want %d", path, len(data), auditKeyLen)
-		}
-		// Enforce the mode on every load, not only on creation.
-		if err := chmodRegularBound(path, 0o600); err != nil {
-			return nil, fmt.Errorf("security: chmod audit key %s: %w", path, err)
 		}
 		// A legacy key left behind by a crashed migration: the
 		// new location is authoritative. Identical bytes are
 		// the same key, so the leftover is removed best-effort;
 		// different bytes mean someone planted a second key,
 		// and the open fails rather than guessing.
-		legacy, lerr := readAuditStateFileBounded(auditKeyLegacyPath(dir), maxAuditKeyFileBytes)
+		// legacycreate1293: probe + remove through a pinned
+		// NOFOLLOW log-dir fd held across both, so a planted
+		// symlinked final log dir (or a post-check swap)
+		// cannot resolve/delete a legacy key outside dir.
+		legacy, logDir, lerr := readLegacyKeyPinned(dir)
+		if logDir != nil {
+			defer logDir.Close()
+		}
 		if lerr == nil {
 			if !bytes.Equal(legacy, data) {
 				return nil, fmt.Errorf("security: audit keys exist at both %s and %s with different values; refusing to guess which is authoritative", path, auditKeyLegacyPath(dir))
 			}
-			_ = os.Remove(auditKeyLegacyPath(dir))
+			_ = syscall.Unlinkat(int(logDir.Fd()), auditKeyFilename)
 		} else if !os.IsNotExist(lerr) {
 			// Fail closed (statecap15): a present-but-unreadable
 			// legacy key (FIFO/over-cap/permission) is tamper
@@ -148,11 +293,18 @@ func loadOrCreateAuditKey(dir string) ([]byte, error) {
 
 	// No key at the new location: migrate a legacy key if one
 	// exists, so an upgrade keeps verifying the same v2 chain.
-	if legacy, lerr := readAuditStateFileBounded(auditKeyLegacyPath(dir), maxAuditKeyFileBytes); lerr == nil {
+	// legacycreate1293: pinned read; the same log-dir fd is
+	// held into migrate so its remove/fsync act on the
+	// inode the key was read from, never a swapped dir.
+	legacy, logDir, lerr := readLegacyKeyPinned(dir)
+	if logDir != nil {
+		defer logDir.Close()
+	}
+	if lerr == nil {
 		if len(legacy) != auditKeyLen {
 			return nil, fmt.Errorf("security: audit key %s has length %d, want %d", auditKeyLegacyPath(dir), len(legacy), auditKeyLen)
 		}
-		if err := migrateAuditKey(dir, legacy); err != nil {
+		if err := migrateAuditKeyPinned(dir, legacy, logDir); err != nil {
 			return nil, err
 		}
 		return legacy, nil
@@ -164,35 +316,102 @@ func loadOrCreateAuditKey(dir string) ([]byte, error) {
 	if _, err := rand.Read(key); err != nil {
 		return nil, fmt.Errorf("security: generate audit key: %w", err)
 	}
-	if err := os.MkdirAll(auditKeyDir(dir), 0o700); err != nil {
-		return nil, fmt.Errorf("security: create audit key dir %s: %w", auditKeyDir(dir), err)
-	}
-	if err := chmodDirNoFollow(auditKeyDir(dir), 0o700); err != nil {
-		return nil, fmt.Errorf("security: chmod audit key dir %s: %w", auditKeyDir(dir), err)
-	}
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if err != nil {
+	if err := createAuditKeyFile(dir, key); err != nil {
 		if os.IsExist(err) {
 			// Lost the creation race: the winner's key is the key.
 			return loadOrCreateAuditKey(dir)
 		}
-		return nil, fmt.Errorf("security: create audit key %s: %w", path, err)
-	}
-	if _, err := f.Write(key); err != nil {
-		_ = f.Close()
-		return nil, fmt.Errorf("security: write audit key %s: %w", path, err)
-	}
-	if err := f.Sync(); err != nil {
-		_ = f.Close()
-		return nil, fmt.Errorf("security: fsync audit key %s: %w", path, err)
-	}
-	if err := f.Close(); err != nil {
-		return nil, fmt.Errorf("security: close audit key %s: %w", path, err)
-	}
-	if err := fsyncDir(auditKeyDir(dir)); err != nil {
-		return nil, fmt.Errorf("security: fsync audit key dir %s: %w", auditKeyDir(dir), err)
+		return nil, err
 	}
 	return key, nil
+}
+
+// openLegacyKeyLogDir opens the log dir fd-bound NOFOLLOW
+// (legacycreate1293): a planted symlinked final log dir is
+// refused, and the inode checked is the inode used, so a
+// post-check swap cannot redirect legacy-key I/O outside
+// the intended dir. Absent dir returns the raw IsNotExist
+// error (missing-key semantics unchanged); symlinked
+// ancestors above the final dir still work.
+func openLegacyKeyLogDir(dir string) (*os.File, error) {
+	// Clean strips a trailing slash that would make the
+	// open follow a final symlink instead of refusing it.
+	d, err := os.OpenFile(filepath.Clean(dir), os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	if info, err := d.Stat(); err != nil {
+		_ = d.Close()
+		return nil, err
+	} else if !info.IsDir() {
+		_ = d.Close()
+		return nil, fmt.Errorf("security: audit log dir %s is not a directory (symlink refused)", dir)
+	}
+	return d, nil
+}
+
+// readLegacyKeyPinned reads the legacy key (<dir>/audit.key)
+// through the pinned log-dir fd (legacycreate1293):
+// bounded, regular-only, non-blocking as
+// readAuditStateFileBounded, same error strings. The open
+// dir fd is returned (nil only when the dir itself could
+// not be opened) so callers hold the same inode across
+// compare/remove/migrate; caller closes it. A symlinked
+// legacy key FILE still follows (statecap15/29 pin).
+// Distinct name from legacykey1292's read-only-leg helper
+// so the pending slices union without a symbol clash;
+// Atlas may dedupe the pinned readers at promote.
+func readLegacyKeyPinned(dir string) ([]byte, *os.File, error) {
+	d, err := openLegacyKeyLogDir(dir)
+	if err != nil {
+		// statecap28 pin: a symlinked final log dir with
+		// NO legacy key inside still fresh-creates/loads;
+		// only adopting or deleting a legacy key through
+		// the symlink is refused. The existence probe is
+		// never trusted for adoption: present (or
+		// unstatable) keeps the refusal, absent means this
+		// leg takes no legacy action at all, so a key
+		// planted after the probe is neither read nor
+		// deleted here. auditsave1290 refuses the
+		// symlinked dir earlier in NewAuditLog regardless.
+		if _, serr := os.Lstat(auditKeyLegacyPath(dir)); os.IsNotExist(serr) {
+			return nil, nil, os.ErrNotExist
+		}
+		return nil, nil, err
+	}
+	fd, err := syscall.Openat(int(d.Fd()), auditKeyFilename, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, d, err
+	}
+	f := os.NewFile(uintptr(fd), auditKeyLegacyPath(dir))
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, d, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, d, fmt.Errorf("audit state file %q is not a regular file; refusing to load", auditKeyLegacyPath(dir))
+	}
+	if info.Size() > maxAuditKeyFileBytes {
+		return nil, d, fmt.Errorf("audit state file %q over the %d byte cap; refusing to load", auditKeyLegacyPath(dir), maxAuditKeyFileBytes)
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxAuditKeyFileBytes+1))
+	if err != nil {
+		return nil, d, err
+	}
+	if int64(len(data)) > maxAuditKeyFileBytes {
+		return nil, d, fmt.Errorf("audit state file %q over the %d byte cap; refusing to load", auditKeyLegacyPath(dir), maxAuditKeyFileBytes)
+	}
+	return data, d, nil
+}
+
+func migrateAuditKey(dir string, legacy []byte) error {
+	logDir, err := openLegacyKeyLogDir(dir)
+	if err != nil {
+		return fmt.Errorf("security: open audit log dir %s: %w", dir, err)
+	}
+	defer logDir.Close()
+	return migrateAuditKeyPinned(dir, legacy, logDir)
 }
 
 // migrateAuditKey moves a legacy key (same bytes) to the new
@@ -201,53 +420,29 @@ func loadOrCreateAuditKey(dir string) ([]byte, error) {
 // copy remains. A concurrent migrator that wins the O_EXCL race is
 // fine when it wrote the same key; a different key there is an
 // error, not a key to overwrite.
-func migrateAuditKey(dir string, legacy []byte) error {
-	keyDir := auditKeyDir(dir)
-	if err := os.MkdirAll(keyDir, 0o700); err != nil {
-		return fmt.Errorf("security: create audit key dir %s: %w", keyDir, err)
-	}
-	if err := chmodDirNoFollow(keyDir, 0o700); err != nil {
-		return fmt.Errorf("security: chmod audit key dir %s: %w", keyDir, err)
-	}
+func migrateAuditKeyPinned(dir string, legacy []byte, logDir *os.File) error {
 	path := auditKeyPath(dir)
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if err != nil {
-		if os.IsExist(err) {
-			winner, rerr := readAuditStateFileBounded(path, maxAuditKeyFileBytes)
-			if rerr != nil {
-				return fmt.Errorf("security: read migrated audit key %s: %w", path, rerr)
-			}
-			if !bytes.Equal(winner, legacy) {
-				return fmt.Errorf("security: audit keys exist at both %s and %s with different values; refusing to guess which is authoritative", path, auditKeyLegacyPath(dir))
-			}
-			// Same key: another migrator already moved it.
-		} else {
-			return fmt.Errorf("security: create audit key %s: %w", path, err)
+	if err := createAuditKeyFile(dir, legacy); err != nil {
+		if !os.IsExist(err) {
+			return err
 		}
-	} else {
-		if _, err := f.Write(legacy); err != nil {
-			_ = f.Close()
-			return fmt.Errorf("security: write audit key %s: %w", path, err)
+		winner, rerr := readAuditKeyBounded(dir, false)
+		if rerr != nil {
+			return fmt.Errorf("security: read migrated audit key %s: %w", path, rerr)
 		}
-		if err := f.Sync(); err != nil {
-			_ = f.Close()
-			return fmt.Errorf("security: fsync audit key %s: %w", path, err)
+		if !bytes.Equal(winner, legacy) {
+			return fmt.Errorf("security: audit keys exist at both %s and %s with different values; refusing to guess which is authoritative", path, auditKeyLegacyPath(dir))
 		}
-		if err := f.Close(); err != nil {
-			return fmt.Errorf("security: close audit key %s: %w", path, err)
-		}
-		if err := fsyncDir(keyDir); err != nil {
-			return fmt.Errorf("security: fsync audit key dir %s: %w", keyDir, err)
-		}
+		// Same key: another migrator already moved it.
 	}
 	// The key now lives at the new location: remove the legacy
 	// file so the key no longer sits next to the log. A removal
 	// failure is an error — a leftover legacy copy would defeat
 	// the relocation — except that the file is already gone.
-	if err := os.Remove(auditKeyLegacyPath(dir)); err != nil && !os.IsNotExist(err) {
+	if err := syscall.Unlinkat(int(logDir.Fd()), auditKeyFilename); err != nil && !os.IsNotExist(err) {
 		return fmt.Errorf("security: remove legacy audit key %s: %w", auditKeyLegacyPath(dir), err)
 	}
-	if err := fsyncDir(dir); err != nil {
+	if err := logDir.Sync(); err != nil {
 		return fmt.Errorf("security: fsync audit key dir %s: %w", dir, err)
 	}
 	return nil
@@ -269,40 +464,4 @@ func fsyncDir(dir string) error {
 		return fmt.Errorf("dir-sync: %q is not a directory; refusing to sync", dir)
 	}
 	return d.Sync()
-}
-
-// chmodDirNoFollow chmods a plain directory via a NOFOLLOW
-// non-blocking fd (statecap29 r278): a symlinked/non-dir plant at
-// the final component is refused, never followed, and the inode
-// checked is the inode chmodded. Symlinked ancestors still work.
-func chmodDirNoFollow(dir string, perm os.FileMode) error {
-	d, err := os.OpenFile(dir, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
-	if err != nil {
-		return err
-	}
-	defer d.Close()
-	if info, err := d.Stat(); err != nil {
-		return err
-	} else if !info.IsDir() {
-		return fmt.Errorf("%q is not a directory; refusing to chmod", dir)
-	}
-	return d.Chmod(perm)
-}
-
-// chmodRegularBound chmods a regular file via a non-blocking fd
-// (statecap29 r278), refusing non-regular plants. Symlink-to-
-// regular follow preserved (statecap15 audit-key pin); the inode
-// checked is the inode chmodded, closing the read->chmod swap.
-func chmodRegularBound(path string, perm os.FileMode) error {
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	if info, err := f.Stat(); err != nil {
-		return err
-	} else if !info.Mode().IsRegular() {
-		return fmt.Errorf("security: %q is not a regular file; refusing to chmod", path)
-	}
-	return f.Chmod(perm)
 }

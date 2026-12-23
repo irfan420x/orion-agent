@@ -3,7 +3,10 @@ package room
 import (
 	"bufio"
 	"bytes"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -36,6 +39,34 @@ func (s *Store) Dir() string { return s.dir }
 func (s *Store) metaPath(id string) string { return filepath.Join(s.dir, id+".json") }
 func (s *Store) logPath(id string) string  { return filepath.Join(s.dir, id+".jsonl") }
 func (s *Store) lockPath(id string) string { return filepath.Join(s.dir, id+".lock") }
+
+// checkRoomDir refuses a symlinked/non-directory store dir
+// (roomsave1288): the read legs followed a planted symlinked
+// rooms dir and loaded planted metadata/transcript from
+// outside, and path-based writeAtomic after ensureDir landed
+// room files outside if the dir was swapped post-check
+// (ensureDir's chmodDirNoFollow already refused the planted
+// write leg, statecap29). An absent dir is not an error
+// unless mustExist. A symlinked ancestor above the store
+// dir, including dataDir itself, is still allowed. Behaviour
+// change: a legitimately symlinked rooms dir now refuses
+// load too (write already refused); point dataDir at the
+// real dir (consistent filesave1280..provsave1287).
+func checkRoomDir(dir string, mustExist bool) error {
+	// Clean strips a trailing slash that would make Lstat
+	// follow the final symlink instead of reporting it.
+	info, err := os.Lstat(filepath.Clean(dir))
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) && !mustExist {
+			return nil
+		}
+		return fmt.Errorf("room: stat store dir %q: %w", dir, err)
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("room: store dir %q is not a directory (symlink refused)", dir)
+	}
+	return nil
+}
 
 // Create persists a new room with an empty transcript. It fails if
 // the id already exists — rooms are never silently overwritten.
@@ -140,6 +171,12 @@ func (s *Store) readMeta(id string) (Room, error) {
 	if !nameRe.MatchString(id) {
 		return Room{}, fmt.Errorf("room: id %q must match %s", id, nameRe)
 	}
+	// roomsave1288: refuse a symlinked/non-directory store
+	// dir before the bounded read follows it outside.
+	// Absent dir stays ErrNotFound via the read below.
+	if err := checkRoomDir(s.dir, false); err != nil {
+		return Room{}, err
+	}
 	data, err := readRoomMetaBounded(s.metaPath(id))
 	if os.IsNotExist(err) {
 		return Room{}, fmt.Errorf("%w: %q", ErrNotFound, id)
@@ -177,6 +214,11 @@ type ListEntry struct {
 func (s *Store) ListEntries() ([]ListEntry, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// roomsave1288: refuse a symlinked/non-directory store
+	// dir; absent stays the empty list below.
+	if err := checkRoomDir(s.dir, false); err != nil {
+		return nil, err
+	}
 	entries, err := os.ReadDir(s.dir)
 	if os.IsNotExist(err) {
 		return nil, nil
@@ -269,8 +311,19 @@ func (s *Store) Lock(id string) (func(), error) {
 }
 
 func (s *Store) ensureDir() error {
+	// roomsave1288: refuse a planted symlinked/non-directory
+	// store dir BEFORE MkdirAll (which silently accepts a
+	// symlink to a directory), then re-check after creation.
+	// Absent dir is created as before; a symlinked ancestor
+	// above the store dir still works.
+	if err := checkRoomDir(s.dir, false); err != nil {
+		return err
+	}
 	if err := os.MkdirAll(s.dir, 0o700); err != nil {
 		return fmt.Errorf("room: create store dir: %w", err)
+	}
+	if err := checkRoomDir(s.dir, true); err != nil {
+		return err
 	}
 	// MkdirAll does not tighten an existing directory; the store
 	// holds transcripts, so enforce 0700 like the memory store.
@@ -326,6 +379,11 @@ func (s *Store) writeTranscript(id string, msgs []Message) error {
 }
 
 func (s *Store) readTranscript(id string) ([]Message, error) {
+	// roomsave1288: refuse a symlinked/non-directory store
+	// dir (incl. swapped after readMeta) before following it.
+	if err := checkRoomDir(s.dir, false); err != nil {
+		return nil, err
+	}
 	// statecap25 r274: O_NONBLOCK + regular-only — plain os.Open
 	// blocked forever on a writer-less FIFO at <id>.jsonl, before
 	// the scanner line cap could run. Symlink-to-regular preserved
@@ -384,15 +442,41 @@ func (s *Store) readTranscript(id string) ([]Message, error) {
 
 // writeAtomic writes data to path via a 0600 temp file in the same
 // directory + fsync + rename + dir fsync (the subagent/memory
-// store pattern).
+// store pattern). roomsave1288: the temp+rename runs through
+// os.OpenRoot after checkRoomDir, so a store dir swapped for a
+// symlink after ensureDir cannot land the file outside the
+// intended dir; rename replaces a symlinked target file itself,
+// never follows it.
 func writeAtomic(path string, data []byte) error {
 	dir := filepath.Dir(path)
-	tmp, err := os.CreateTemp(dir, ".room-*.tmp")
-	if err != nil {
-		return fmt.Errorf("room: create temp file: %w", err)
+	if err := checkRoomDir(dir, true); err != nil {
+		return err
 	}
-	tmpName := tmp.Name()
-	defer os.Remove(tmpName)
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return fmt.Errorf("room: open store dir %q: %w", dir, err)
+	}
+	defer root.Close()
+	var tmp *os.File
+	var tmpName string
+	for i := 0; i < 8; i++ {
+		var suffix [8]byte
+		if _, err := rand.Read(suffix[:]); err != nil {
+			return fmt.Errorf("room: create temp file: %w", err)
+		}
+		tmpName = ".room-" + hex.EncodeToString(suffix[:]) + ".tmp"
+		tmp, err = root.OpenFile(tmpName, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, os.ErrExist) {
+			return fmt.Errorf("room: create temp file: %w", err)
+		}
+	}
+	if tmp == nil {
+		return fmt.Errorf("room: create temp file: %w", os.ErrExist)
+	}
+	defer root.Remove(tmpName)
 	if err := tmp.Chmod(0o600); err != nil {
 		tmp.Close()
 		return fmt.Errorf("room: chmod temp file: %w", err)
@@ -408,16 +492,15 @@ func writeAtomic(path string, data []byte) error {
 	if err := tmp.Close(); err != nil {
 		return fmt.Errorf("room: close temp file: %w", err)
 	}
-	if err := os.Rename(tmpName, path); err != nil {
+	if err := root.Rename(tmpName, filepath.Base(path)); err != nil {
 		return fmt.Errorf("room: rename temp file: %w", err)
 	}
-	// statecap26: O_NONBLOCK+IsDir — plain os.Open blocks forever
-	// on a FIFO at the dir path (planted or swap-raced); best-effort
-	// leg unchanged (skip sync, as on open error).
-	if d, err := os.OpenFile(dir, os.O_RDONLY|syscall.O_NONBLOCK, 0); err == nil {
-		if info, serr := d.Stat(); serr == nil && info.IsDir() {
-			_ = d.Sync()
-		}
+	// Dir fsync through the anchored root (roomsave1288; the
+	// statecap26 FIFO-at-dir-path leg is subsumed: a non-dir
+	// dir is refused by checkRoomDir above). Best-effort, as
+	// before.
+	if d, err := root.Open("."); err == nil {
+		_ = d.Sync()
 		_ = d.Close()
 	}
 	return nil

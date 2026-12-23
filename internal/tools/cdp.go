@@ -64,11 +64,15 @@ func dialCDPWebSocket(ctx context.Context, rawURL string) (*wsConn, error) {
 		return nil, wsSchemeRefused343b(u.Scheme)
 	}
 	// Loopback IP literal only: "localhost" is a DNS name whose
-	// answer is environment-controlled, and userinfo/fragment in
-	// a debugger URL are spoofing shapes, never Chromium's.
+	// answer is environment-controlled, and userinfo/query/
+	// fragment in a debugger URL are spoofing shapes, never
+	// Chromium's (cdpquery1266: a bare trailing '#' parses to an
+	// empty Fragment, so the '#' check is on the raw string; a
+	// query would be forwarded verbatim via RequestURI).
 	host := u.Hostname()
 	ip := net.ParseIP(host)
-	if u.User != nil || u.Fragment != "" || ip == nil || !ip.IsLoopback() {
+	if u.User != nil || u.ForceQuery || u.RawQuery != "" ||
+		strings.Contains(rawURL, "#") || ip == nil || !ip.IsLoopback() {
 		return nil, wsHostRefused343b(host)
 	}
 	if _, port, err := net.SplitHostPort(u.Host); err != nil || port == "" {
@@ -778,9 +782,10 @@ func (c *cdpClient) close() {
 
 // validateDebuggerWSURL checks a webSocketDebuggerUrl from a
 // /json/list reply against the port we actually dialled: loopback
-// IP literal, exact port, no userinfo/fragment. A spoofed list
-// reply must not move the control channel to another local
-// service's websocket.
+// IP literal, exact port, no userinfo/query/fragment
+// (cdpquery1266: bare '#' checked on the raw string — it parses
+// to an empty Fragment). A spoofed list reply must not move the
+// control channel to another local service's websocket.
 func validateDebuggerWSURL(raw string, wantPort int) error {
 	u, err := url.Parse(raw)
 	if err != nil {
@@ -788,7 +793,8 @@ func validateDebuggerWSURL(raw string, wantPort int) error {
 	}
 	ip := net.ParseIP(u.Hostname())
 	port, _ := strconv.Atoi(u.Port())
-	if u.Scheme != "ws" || u.User != nil || u.Fragment != "" ||
+	if u.Scheme != "ws" || u.User != nil || u.ForceQuery ||
+		u.RawQuery != "" || strings.Contains(raw, "#") ||
 		ip == nil || !ip.IsLoopback() || port != wantPort {
 		return fmt.Errorf("refusing DevTools websocket %q: want ws://127.0.0.1:%d/... from the configured endpoint", raw, wantPort)
 	}

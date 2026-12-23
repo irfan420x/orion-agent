@@ -175,6 +175,32 @@ func readJournalFile(path string) ([]byte, error) {
 	return data, nil
 }
 
+// refuseSymlinkJournalDir refuses a symlinked or non-directory
+// journal dir (jrndir1305): MkdirAll no-ops on a planted symlink
+// at <DataDir>/tool-journal, so load imported replay records
+// from the link target, Record appended there, and prune
+// deleted *.jsonl files there. Only the final component is
+// Lstat'ed, so symlinked ancestors keep working; an absent dir
+// is not an error (callers keep their create-it semantics).
+func refuseSymlinkJournalDir(dir string) error {
+	// trailclean1312: Clean first — Lstat("link/") and
+	// Lstat("link/.") report the target directory, so a
+	// trailing-slash/dot spelling skipped the refusal; the
+	// helper must not depend on caller spelling.
+	dir = filepath.Clean(dir)
+	info, err := os.Lstat(dir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("core: tool journal dir %q is not a directory (symlink or other); refusing journal outside it", dir)
+	}
+	return nil
+}
+
 // NewToolJournal opens (or creates) the journal under dir,
 // loading any records already on disk — a restarted daemon
 // replays run-1 records from a killed turn — and pruning files
@@ -184,8 +210,18 @@ func NewToolJournal(dir string) (*ToolJournal, error) {
 	if strings.TrimSpace(dir) == "" {
 		return nil, fmt.Errorf("core: tool journal directory must not be empty")
 	}
+	// jrndir1305: refuse before MkdirAll (which no-ops on a
+	// planted symlink) and re-check after (the dir may have
+	// appeared since the first check). Refusal is the existing
+	// failure mode: caller runs without a journal.
+	if err := refuseSymlinkJournalDir(dir); err != nil {
+		return nil, err
+	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, fmt.Errorf("core: tool journal: create %s: %w", dir, err)
+	}
+	if err := refuseSymlinkJournalDir(dir); err != nil {
+		return nil, err
 	}
 	j := &ToolJournal{dir: dir, byUpdate: map[int64][]toolJournalRecord{}}
 	if err := j.load(); err != nil {
@@ -294,6 +330,12 @@ func (j *ToolJournal) load() error {
 // called at open and lazily from Record. Errors are ignored:
 // pruning is housekeeping, never load-bearing.
 func (j *ToolJournal) prune(now time.Time) {
+	// jrndir1305: prune deletes files, so a journal dir swapped
+	// for a symlink after construction must delete nothing in
+	// the link target.
+	if err := refuseSymlinkJournalDir(j.dir); err != nil {
+		return
+	}
 	cutoff := now.Add(-journalRetention)
 	entries, err := os.ReadDir(j.dir)
 	if err != nil {
@@ -383,6 +425,13 @@ func (j *ToolJournal) RecordTask(id TaskIdentity, tool, canonicalArgs, result st
 	}
 	j.mu.Lock()
 	defer j.mu.Unlock()
+	// jrndir1305: saver leg — a journal dir swapped for a
+	// symlink after construction must not redirect the append
+	// (or the prune below) into the link target. Fail-open:
+	// the caller logs and the turn proceeds unjournaled.
+	if err := refuseSymlinkJournalDir(j.dir); err != nil {
+		return err
+	}
 	if time.Since(j.lastPrune) > journalPruneInterval {
 		j.prune(time.Now())
 		j.lastPrune = time.Now()

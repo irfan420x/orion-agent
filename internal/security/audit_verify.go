@@ -21,12 +21,16 @@ package security
 
 import (
 	"bytes"
+	"crypto/hmac"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -55,12 +59,18 @@ type VerifyReport struct {
 // per-entry with a missing-key reason instead of the verifier
 // silently minting a fresh key that would orphan the chain.
 func loadAuditKeyReadOnly(dir string) ([]byte, error) {
-	data, err := readAuditStateFileBounded(auditKeyPath(dir), maxAuditKeyFileBytes)
+	// auditkey1289: refuse a symlinked/non-dir key dir, as
+	// loadOrCreateAuditKey does; a planted key outside the
+	// intended dir must not authenticate the chain here.
+	if err := checkAuditKeyDir(dir); err != nil {
+		return nil, err
+	}
+	data, err := readAuditKeyBounded(dir, false)
 	if err == nil {
 		if len(data) != auditKeyLen {
 			return nil, fmt.Errorf("security: audit key %s has length %d, want %d", auditKeyPath(dir), len(data), auditKeyLen)
 		}
-		legacy, lerr := readAuditStateFileBounded(auditKeyLegacyPath(dir), maxAuditKeyFileBytes)
+		legacy, lerr := readLegacyAuditKeyBounded(dir)
 		if lerr == nil && !bytes.Equal(legacy, data) {
 			return nil, fmt.Errorf("security: audit keys exist at both %s and %s with different values; refusing to guess which is authoritative", auditKeyPath(dir), auditKeyLegacyPath(dir))
 		}
@@ -73,7 +83,7 @@ func loadAuditKeyReadOnly(dir string) ([]byte, error) {
 	if !os.IsNotExist(err) {
 		return nil, fmt.Errorf("security: read audit key %s: %w", auditKeyPath(dir), err)
 	}
-	legacy, lerr := readAuditStateFileBounded(auditKeyLegacyPath(dir), maxAuditKeyFileBytes)
+	legacy, lerr := readLegacyAuditKeyBounded(dir)
 	if lerr == nil {
 		if len(legacy) != auditKeyLen {
 			return nil, fmt.Errorf("security: audit key %s has length %d, want %d", auditKeyLegacyPath(dir), len(legacy), auditKeyLen)
@@ -84,6 +94,61 @@ func loadAuditKeyReadOnly(dir string) ([]byte, error) {
 		return nil, fmt.Errorf("security: read audit key %s: %w", auditKeyLegacyPath(dir), lerr)
 	}
 	return nil, nil
+}
+
+// readLegacyAuditKeyBounded reads the legacy key
+// (<dir>/audit.key) through a pinned log-dir fd
+// (legacykey1292): the dir is opened NOFOLLOW/non-blocking
+// and must be a directory, then the key is Openat'd
+// relative to that fd, bounded and regular-only as
+// readAuditStateFileBounded. A planted symlinked final log
+// dir is refused, and a post-check dir swap cannot
+// redirect the read outside the intended dir — the inode
+// checked is the inode used. Absent dir/file returns an
+// IsNotExist error unchanged (missing-key semantics);
+// symlinked ancestors above the final dir still work, and
+// a symlinked legacy key file still follows (statecap15/29
+// pin, as auditkey1289/auditverify1291 kept). Kept in this
+// file so the slice touches no audit_key.go leg
+// (auditkey1289 pending there); Atlas may dedupe the
+// pinned readers at promote.
+func readLegacyAuditKeyBounded(dir string) ([]byte, error) {
+	// Clean strips a trailing slash that would make the
+	// open follow a final symlink instead of refusing it.
+	d, err := os.OpenFile(filepath.Clean(dir), os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer d.Close()
+	if info, err := d.Stat(); err != nil {
+		return nil, err
+	} else if !info.IsDir() {
+		return nil, fmt.Errorf("security: audit log dir %s is not a directory (symlink refused)", dir)
+	}
+	fd, err := syscall.Openat(int(d.Fd()), auditKeyFilename, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	f := os.NewFile(uintptr(fd), auditKeyLegacyPath(dir))
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("audit state file %q is not a regular file; refusing to load", auditKeyLegacyPath(dir))
+	}
+	if info.Size() > maxAuditKeyFileBytes {
+		return nil, fmt.Errorf("audit state file %q over the %d byte cap; refusing to load", auditKeyLegacyPath(dir), maxAuditKeyFileBytes)
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxAuditKeyFileBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > maxAuditKeyFileBytes {
+		return nil, fmt.Errorf("audit state file %q over the %d byte cap; refusing to load", auditKeyLegacyPath(dir), maxAuditKeyFileBytes)
+	}
+	return data, nil
 }
 
 // VerifyAuditLogReadOnly verifies the audit log at path read-only
@@ -102,15 +167,149 @@ func VerifyAuditLogReadOnly(path string) (VerifyReport, error) {
 // whole chain and head verify; on a failed report they are nil, so
 // untrusted contents are never listed. Callers must not print entry
 // details beyond the fields they explicitly query.
+// checkAuditVerifyDir refuses a symlinked/non-directory
+// final log dir on the read-only verify leg
+// (auditverify1291): every verify read was path-based, so a
+// planted symlinked log dir resolved the legacy key, head
+// and log outside the intended dir and a forged
+// log+head+key set there verified OK. An absent dir is not
+// an error here — the missing-log error below is unchanged.
+// A symlinked ancestor above the final log dir still works.
+// Behaviour change: a legitimately symlinked final log dir
+// now refuses on verify, as on the saver legs
+// (auditsave1290) — point the path at the real dir.
+// Distinct name from auditsave1290's checkAuditLogDir so
+// the two pending slices compose without a symbol clash;
+// Atlas may dedupe at promote.
+func checkAuditVerifyDir(dir string) error {
+	// Clean strips a trailing slash that would make Lstat
+	// follow the final symlink instead of reporting it.
+	info, err := os.Lstat(filepath.Clean(dir))
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return fmt.Errorf("security: stat audit log dir %s: %w", dir, err)
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("security: audit log dir %s is not a directory (symlink refused)", dir)
+	}
+	return nil
+}
+
+// openAuditVerifyDir opens the log dir fd-bound NOFOLLOW
+// (auditverify1291): the inode checked is the inode used,
+// so a post-check swap for a symlink cannot redirect
+// verify reads outside the intended dir.
+func openAuditVerifyDir(dir string) (*os.File, error) {
+	d, err := os.OpenFile(filepath.Clean(dir), os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	if info, err := d.Stat(); err != nil {
+		_ = d.Close()
+		return nil, err
+	} else if !info.IsDir() {
+		_ = d.Close()
+		return nil, fmt.Errorf("security: audit log dir %s is not a directory (symlink refused)", dir)
+	}
+	return d, nil
+}
+
+// readAuditVerifyBounded reads name through the pinned log
+// dir fd (auditverify1291): bounded, regular-only,
+// non-blocking as readAuditStateFileBounded, but the dir
+// leg cannot be swapped for a symlink between check and
+// read. A symlinked final file still follows (statecap15
+// pin). display is the path used in error messages.
+func readAuditVerifyBounded(dirFd *os.File, name, display string, capBytes int64) ([]byte, error) {
+	fd, err := syscall.Openat(int(dirFd.Fd()), name, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return nil, err
+	}
+	f := os.NewFile(uintptr(fd), display)
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("audit state file %q is not a regular file; refusing to load", display)
+	}
+	if info.Size() > capBytes {
+		return nil, fmt.Errorf("audit state file %q over the %d byte cap; refusing to load", display, capBytes)
+	}
+	data, err := io.ReadAll(io.LimitReader(f, capBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > capBytes {
+		return nil, fmt.Errorf("audit state file %q over the %d byte cap; refusing to load", display, capBytes)
+	}
+	return data, nil
+}
+
+// readHeadVerifyPinned is readHead through the pinned log
+// dir fd (auditverify1291), same semantics and error
+// strings: ok=false when no head file exists, a
+// present-but-corrupt head is an error. Kept in this file
+// so the slice touches no audit.go leg (auditsave1290
+// pending there); Atlas may dedupe with readHead at
+// promote.
+func readHeadVerifyPinned(dirFd *os.File, name, display string, key []byte) (head auditHead, ok bool, err error) {
+	data, err := readAuditVerifyBounded(dirFd, name, display, maxAuditHeadBytes)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return auditHead{}, false, nil
+		}
+		return auditHead{}, false, fmt.Errorf("security: read audit head %s: %w", display, err)
+	}
+	if err := json.Unmarshal(data, &head); err != nil {
+		return auditHead{}, false, fmt.Errorf("security: audit head %s is malformed: %w", display, err)
+	}
+	if head.Version != auditVersionHMAC {
+		return auditHead{}, false, fmt.Errorf("security: audit head %s has unknown version %d", display, head.Version)
+	}
+	if head.Seq < 1 || head.Hash == "" {
+		return auditHead{}, false, fmt.Errorf("security: audit head %s is incomplete (seq=%d)", display, head.Seq)
+	}
+	want, err := hex.DecodeString(head.HMAC)
+	if err != nil {
+		return auditHead{}, false, fmt.Errorf("security: audit head %s has a malformed hmac", display)
+	}
+	got, err := hex.DecodeString(headHMAC(key, head.Seq, head.Hash))
+	if err != nil {
+		return auditHead{}, false, fmt.Errorf("security: audit head %s: %v", display, err)
+	}
+	if !hmac.Equal(got, want) {
+		return auditHead{}, false, fmt.Errorf("security: audit head %s failed authentication (head tampered or wrong key)", display)
+	}
+	return head, true, nil
+}
+
 func ReadVerifiedAuditEntries(path string) ([]Entry, VerifyReport, error) {
 	var rep VerifyReport
 	if strings.TrimSpace(path) == "" {
 		return nil, rep, fmt.Errorf("security: audit log path is empty")
 	}
-	key, err := loadAuditKeyReadOnly(filepath.Dir(path))
+	dir := filepath.Dir(path)
+	// auditverify1291: refuse a planted symlinked/non-dir
+	// log dir BEFORE any key/head/log read, so the legacy
+	// key inside a planted dir is never adopted either.
+	if err := checkAuditVerifyDir(dir); err != nil {
+		return nil, rep, err
+	}
+	key, err := loadAuditKeyReadOnly(dir)
 	if err != nil {
 		return nil, rep, err
 	}
+	// Pin the log dir fd for the head/log reads below. A
+	// missing dir keeps the missing-log error semantics.
+	dirFd, err := openAuditVerifyDir(dir)
+	if err != nil {
+		return nil, rep, fmt.Errorf("security: open audit log %s: %w", path, err)
+	}
+	defer dirFd.Close()
 	// Stat the head up front (M-G5 fix round 1, P2-1): an early
 	// chain failure must still report head presence accurately,
 	// not "absent" merely because the head check was never
@@ -118,19 +317,25 @@ func ReadVerifiedAuditEntries(path string) ([]Entry, VerifyReport, error) {
 	// up front so its seq can bound where legacy entries may sit
 	// during the chain walk; a corrupt head is reported after
 	// the walk, so a chain failure is still located by line.
-	if _, statErr := os.Stat(path + ".head"); statErr == nil {
+	// auditverify1291: head presence + head/log reads go
+	// through the pinned dir fd, never the path, so a
+	// swapped symlinked dir cannot redirect them.
+	if fd, statErr := syscall.Openat(int(dirFd.Fd()), filepath.Base(path)+".head", os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0); statErr == nil {
+		rep.HeadPresent = true
+		_ = syscall.Close(fd)
+	} else if _, lerr := os.Lstat(path + ".head"); lerr == nil {
 		rep.HeadPresent = true
 	}
 	var head auditHead
 	headOK := false
 	var headErr error
 	if key != nil && rep.HeadPresent {
-		head, headOK, headErr = readHead(path+".head", key)
+		head, headOK, headErr = readHeadVerifyPinned(dirFd, filepath.Base(path)+".head", path+".head", key)
 		if headOK {
 			rep.HeadSeq = head.Seq
 		}
 	}
-	data, err := readAuditStateFileBounded(path, maxAuditLogBytes)
+	data, err := readAuditVerifyBounded(dirFd, filepath.Base(path), path, maxAuditLogBytes)
 	if err != nil {
 		return nil, rep, fmt.Errorf("security: open audit log %s: %w", path, err)
 	}
@@ -250,6 +455,80 @@ func ReadVerifiedAuditEntries(path string) ([]Entry, VerifyReport, error) {
 		entries = []Entry{}
 	}
 	return entries, rep, nil
+}
+
+// readAuditVerifyFileNoFollow1294 is readAuditStateFileBounded
+// plus O_NOFOLLOW on the final component (auditcli1294): the
+// daemon saver refuses a symlinked log file outright
+// (statecap25), so the trust-receipt CLI must not adopt one —
+// a planted audit.jsonl symlink to an outside forged legacy
+// log (unkeyed v0 hash, recomputable) otherwise verifies OK
+// and `orion audit approvals` lists forged decisions. Same
+// caps, regular-only and error strings as the bounded reader;
+// symlinked ancestors and the key file (statecap15/29 pin)
+// still follow. Distinct name from auditverify1291's pinned
+// dir readers so the union hunk-composes; at promote Atlas
+// may instead add O_NOFOLLOW to 1291's Openat reads and drop
+// this — either way final-component refusal must survive.
+func readAuditVerifyFileNoFollow1294(path string, capBytes int64) ([]byte, error) {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("audit state file %q is not a regular file; refusing to load", path)
+	}
+	if info.Size() > capBytes {
+		return nil, fmt.Errorf("audit state file %q over the %d byte cap; refusing to load", path, capBytes)
+	}
+	data, err := io.ReadAll(io.LimitReader(f, capBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > capBytes {
+		return nil, fmt.Errorf("audit state file %q over the %d byte cap; refusing to load", path, capBytes)
+	}
+	return data, nil
+}
+
+// readHeadNoFollow1294 is readHead with the auditcli1294
+// NOFOLLOW final component: a planted audit.jsonl.head
+// symlink to an outside checkpoint is refused, never
+// followed. Same error strings/semantics as readHead.
+func readHeadNoFollow1294(path string, key []byte) (head auditHead, ok bool, err error) {
+	data, err := readAuditVerifyFileNoFollow1294(path, maxAuditHeadBytes)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return auditHead{}, false, nil
+		}
+		return auditHead{}, false, fmt.Errorf("security: read audit head %s: %w", path, err)
+	}
+	if err := json.Unmarshal(data, &head); err != nil {
+		return auditHead{}, false, fmt.Errorf("security: audit head %s is malformed: %w", path, err)
+	}
+	if head.Version != auditVersionHMAC {
+		return auditHead{}, false, fmt.Errorf("security: audit head %s has unknown version %d", path, head.Version)
+	}
+	if head.Seq < 1 || head.Hash == "" {
+		return auditHead{}, false, fmt.Errorf("security: audit head %s is incomplete (seq=%d)", path, head.Seq)
+	}
+	want, err := hex.DecodeString(head.HMAC)
+	if err != nil {
+		return auditHead{}, false, fmt.Errorf("security: audit head %s has a malformed hmac", path)
+	}
+	got, err := hex.DecodeString(headHMAC(key, head.Seq, head.Hash))
+	if err != nil {
+		return auditHead{}, false, fmt.Errorf("security: audit head %s: %v", path, err)
+	}
+	if !hmac.Equal(got, want) {
+		return auditHead{}, false, fmt.Errorf("security: audit head %s failed authentication (head tampered or wrong key)", path)
+	}
+	return head, true, nil
 }
 
 // stripPathPrefix trims the "security: audit log <path>: " style

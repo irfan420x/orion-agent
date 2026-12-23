@@ -635,12 +635,21 @@ func (l *Ledger) writeLedgerLocked() error {
 	}
 	data = append(data, '\n')
 	dir := filepath.Dir(l.path)
-	tmp, err := os.CreateTemp(dir, ".mistake-ledger-*.json")
+	// reviewsave1283: refuse a review dir swapped for a symlink
+	// after open, then write through OpenRoot (shared helper).
+	if err := checkReviewDir(dir, true); err != nil {
+		return err
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return fmt.Errorf("review: open review dir %q: %w", dir, err)
+	}
+	defer root.Close()
+	tmp, tmpName, err := createReviewTemp(root, ".mistake-ledger-")
 	if err != nil {
 		return fmt.Errorf("review: create temp mistake ledger: %w", err)
 	}
-	tmpName := tmp.Name()
-	defer os.Remove(tmpName) // no-op after a successful rename
+	defer root.Remove(tmpName) // no-op after a successful rename
 	if err := tmp.Chmod(0o600); err != nil {
 		_ = tmp.Close()
 		return fmt.Errorf("review: chmod temp mistake ledger: %w", err)
@@ -656,8 +665,8 @@ func (l *Ledger) writeLedgerLocked() error {
 	if err := tmp.Close(); err != nil {
 		return fmt.Errorf("review: close mistake ledger: %w", err)
 	}
-	if err := os.Rename(tmpName, l.path); err != nil {
-		return fmt.Errorf("review: rename mistake ledger: %w", err)
+	if err := root.Rename(tmpName, filepath.Base(l.path)); err != nil {
+		return fmt.Errorf("review: rename mistake ledger to %q: %w", l.path, err)
 	}
 	return syncDir(dir)
 }

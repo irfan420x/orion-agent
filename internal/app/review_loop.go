@@ -34,6 +34,8 @@ package app
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -161,6 +163,15 @@ func (a *App) ensureReviewLoop() *reviewLoop {
 		return nil
 	}
 	path := filepath.Join(a.Config.DataDir, "review", "trigger-state.json")
+	// reviewloop1284: refuse a symlinked/non-directory review
+	// dir before the state read follows it outside the data dir
+	// (reviewsave1283 covers NewStore at startup; this covers a
+	// post-open swap). An absent dir stays fresh state below.
+	if err := checkReviewTriggerDir(filepath.Dir(path), false); err != nil {
+		a.logReview("review trigger disabled: %v", err)
+		a.reviewLoopBroken = true
+		return nil
+	}
 	loop := &reviewLoop{statePath: path, claimed: map[string]bool{}}
 	loop.state.Reviewed = map[string]int{}
 	loop.state.deliveredSet = map[string]bool{}
@@ -217,6 +228,32 @@ func (a *App) logReview(format string, args ...any) {
 	}
 }
 
+// checkReviewTriggerDir refuses a symlinked/non-directory
+// <dataDir>/review dir (reviewloop1284): CreateTemp+Rename and
+// the bounded state read both followed a planted or
+// post-open-swapped symlink, landing trigger-state.json in the
+// resolved target outside the intended dir (same class as
+// sidesave1268..reviewsave1283). An absent dir is not an error
+// unless mustExist. A symlinked ancestor above the review dir,
+// including dataDir itself, is still allowed. Behaviour change:
+// a legitimately symlinked review dir now disables the trigger
+// (read, fail-closed) / refuses the save (logged, fail-open per
+// existing callers) instead of writing through the link; point
+// dataDir at the real dir.
+func checkReviewTriggerDir(dir string, mustExist bool) error {
+	info, err := os.Lstat(dir)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) && !mustExist {
+			return nil
+		}
+		return fmt.Errorf("review: stat trigger dir %q: %w", dir, err)
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("review: trigger dir %q is not a directory (symlink refused)", dir)
+	}
+	return nil
+}
+
 // saveStateLocked persists the trigger state atomically at 0600.
 // Caller holds loop.mu.
 func (l *reviewLoop) saveStateLocked() error {
@@ -231,12 +268,38 @@ func (l *reviewLoop) saveStateLocked() error {
 	}
 	data = append(data, '\n')
 	dir := filepath.Dir(l.statePath)
-	tmp, err := os.CreateTemp(dir, ".trigger-state-*.json")
-	if err != nil {
+	if err := checkReviewTriggerDir(dir, true); err != nil {
 		return err
 	}
-	tmpName := tmp.Name()
-	defer os.Remove(tmpName)
+	// reviewloop1284: write through os.OpenRoot so a dir swapped
+	// for a symlink after the Lstat check cannot make the
+	// temp+rename land outside the intended dir. Rename replaces
+	// a symlinked target file itself, never follows it.
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return fmt.Errorf("review: open trigger dir %q: %w", dir, err)
+	}
+	defer root.Close()
+	var tmp *os.File
+	var tmpName string
+	for i := 0; i < 8; i++ {
+		var suffix [8]byte
+		if _, err := rand.Read(suffix[:]); err != nil {
+			return fmt.Errorf("review: temp file suffix: %w", err)
+		}
+		tmpName = ".trigger-state-" + hex.EncodeToString(suffix[:]) + ".json"
+		tmp, err = root.OpenFile(tmpName, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, os.ErrExist) {
+			return err
+		}
+	}
+	if tmp == nil {
+		return fmt.Errorf("review: create temp file in %q: %w", dir, err)
+	}
+	defer root.Remove(tmpName)
 	if err := tmp.Chmod(0o600); err != nil {
 		_ = tmp.Close()
 		return err
@@ -252,7 +315,7 @@ func (l *reviewLoop) saveStateLocked() error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	return os.Rename(tmpName, l.statePath)
+	return root.Rename(tmpName, filepath.Base(l.statePath))
 }
 
 // reviewEngine builds the engine for one trigger run / card
@@ -587,11 +650,55 @@ func (a *App) reviewNightlyTick(ctx context.Context, now time.Time) {
 	loop.mu.Unlock()
 }
 
+// refuseSymlinkReviewChatsDir refuses a symlinked/non-directory
+// <dataDir>/chats final component (reviewroots1321): plain
+// os.ReadDir followed a planted chats symlink and adopted every
+// outside subdir as a nightly-review session root, so outside
+// transcripts were read and sent to the review provider. Only
+// the final component is Lstat'ed (Clean first, so a
+// trailing-slash/dot spelling cannot make Lstat follow the
+// link), so a symlinked dataDir ancestor stays allowed; an
+// absent chats dir is not an error (global-root-only sweep, as
+// before). Behaviour change: a legitimately symlinked chats
+// dir is now refused at the sweep (logged, global root still
+// swept); point dataDir at the real dir.
+func refuseSymlinkReviewChatsDir(dataDir string) error {
+	chatsDir := filepath.Join(dataDir, "chats")
+	info, err := os.Lstat(filepath.Clean(chatsDir))
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return fmt.Errorf("review: stat chats dir %q: %w", chatsDir, err)
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("review: chats dir %q is not a directory (symlink refused)", chatsDir)
+	}
+	return nil
+}
+
 // reviewSessionRoots is every root holding session transcripts:
 // the data dir (CLI/global) plus each chat dir.
 func (a *App) reviewSessionRoots() []string {
 	roots := []string{a.Config.DataDir}
-	entries, err := os.ReadDir(filepath.Join(a.Config.DataDir, "chats"))
+	if err := refuseSymlinkReviewChatsDir(a.Config.DataDir); err != nil {
+		a.logReview("review: nightly sweep skipping per-chat roots: %v", err)
+		return roots
+	}
+	// Enumerate through an os.OpenRoot anchored at dataDir so a
+	// chats dir swapped for a symlink after the Lstat check
+	// cannot make the listing escape either.
+	root, err := os.OpenRoot(a.Config.DataDir)
+	if err != nil {
+		return roots
+	}
+	defer root.Close()
+	chats, err := root.Open("chats")
+	if err != nil {
+		return roots
+	}
+	defer chats.Close()
+	entries, err := chats.ReadDir(-1)
 	if err != nil {
 		return roots
 	}

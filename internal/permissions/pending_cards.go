@@ -111,6 +111,18 @@ func NewPendingCardStore(path string) *PendingCardStore {
 // plus reload) against a short card expiry — the gate-recorder
 // expiry flake. Production always passes time.Now.
 func newPendingCardStore(path string, now func() time.Time) *PendingCardStore {
+	// permclean1316: Clean the caller-spelled path (empty
+	// preserved) so ".." after a symlinked component resolves
+	// lexically on every leg. Dir(path) already Cleans, so the
+	// cardsave1275/keysave1276 dir checks saw the lexical dir
+	// while load() opened s.path verbatim and filesystem-
+	// resolved link/.. to the parent of the link target — a
+	// card Put via that spelling did not survive reload via
+	// the same spelling. Prod Join(DataDir, file) paths are
+	// already Clean; real-dir "a/../file" is the same file.
+	if path != "" {
+		path = filepath.Clean(path)
+	}
 	s := &PendingCardStore{path: path, cards: map[string]PendingCard{}, now: now}
 	s.key = s.loadOrCreateKey()
 	s.load()
@@ -146,6 +158,18 @@ func (s *PendingCardStore) keyPath() string {
 // the plant via its Lstat on recursion.
 func openPendingCardKey(kp string) (*os.File, error) {
 	f, err := os.OpenFile(kp, os.O_RDWR|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	return checkPendingCardKeyFile(f, err, kp)
+}
+
+// keysave1276: same open through a contained root, so the dir leg
+// cannot be swapped for a symlink between the Lstat check and the
+// open.
+func openPendingCardKeyRoot(root *os.Root, name string) (*os.File, error) {
+	f, err := root.OpenFile(name, os.O_RDWR|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	return checkPendingCardKeyFile(f, err, name)
+}
+
+func checkPendingCardKeyFile(f *os.File, err error, label string) (*os.File, error) {
 	if err != nil {
 		return nil, err
 	}
@@ -154,7 +178,7 @@ func openPendingCardKey(kp string) (*os.File, error) {
 		if serr != nil {
 			return nil, serr
 		}
-		return nil, fmt.Errorf("permissions: pending-card key %s is not a regular file; refusing", kp)
+		return nil, fmt.Errorf("permissions: pending-card key %s is not a regular file; refusing", label)
 	}
 	return f, nil
 }
@@ -171,11 +195,46 @@ func (s *PendingCardStore) loadOrCreateKey() []byte {
 	if kp == "" {
 		return fresh()
 	}
-	if fi, err := os.Lstat(kp); err == nil && !fi.Mode().IsRegular() {
-		// Symlink or special file: never follow it.
-		_ = os.Remove(kp)
+	// keysave1276: the key file leg was guarded (Lstat-remove,
+	// O_NOFOLLOW, O_EXCL) but the dir leg was not — a planted
+	// symlink at the store dir made MkdirAll a no-op and created
+	// the key in the resolved target, and the existing-key leg
+	// below read/chmodded/truncated-rewrote (or Remove()d a
+	// non-regular entry) through the same link. Same class as
+	// cardsave1275 (saveLocked). Refuse a symlinked/non-dir dir
+	// with the existing fail-open leg: ephemeral key, cards do
+	// not survive restart, never a granted approval (a
+	// legitimately symlinked store dir stops persisting cards,
+	// consistent with cardsave1275; a symlinked ancestor above
+	// the final dir is still allowed). All key I/O then goes
+	// through os.OpenRoot so a post-check dir swap cannot escape.
+	dir, name := filepath.Dir(kp), filepath.Base(kp)
+	var root *os.Root
+	if info, err := os.Lstat(dir); err == nil {
+		if !info.IsDir() {
+			fmt.Fprintf(os.Stderr, "orion/permissions: pending-card key dir %q is not a directory; refusing (cards will not survive restart)\n", dir)
+			return fresh()
+		}
+		r, rerr := os.OpenRoot(dir)
+		if rerr != nil {
+			fmt.Fprintf(os.Stderr, "orion/permissions: open pending-card key dir: %v (cards will not survive restart)\n", rerr)
+			return fresh()
+		}
+		root = r
+		defer root.Close()
 	}
-	if f, err := openPendingCardKey(kp); err == nil {
+	if root != nil {
+		if fi, err := root.Lstat(name); err == nil && !fi.Mode().IsRegular() {
+			// Symlink or special file: never follow it.
+			_ = root.Remove(name)
+		}
+	}
+	var existing *os.File
+	var existingErr error
+	if root != nil {
+		existing, existingErr = openPendingCardKeyRoot(root, name)
+	}
+	if f, err := existing, existingErr; err == nil && f != nil {
 		defer f.Close()
 		_ = f.Chmod(0o600)
 		data, rerr := io.ReadAll(io.LimitReader(f, maxPendingCardKeyBytes+1))
@@ -196,11 +255,24 @@ func (s *PendingCardStore) loadOrCreateKey() []byte {
 		return key
 	}
 	key := fresh()
-	if err := os.MkdirAll(filepath.Dir(kp), 0o700); err != nil {
-		fmt.Fprintf(os.Stderr, "orion/permissions: pending-card key dir: %v (cards will not survive restart)\n", err)
-		return key
+	if root == nil {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			fmt.Fprintf(os.Stderr, "orion/permissions: pending-card key dir: %v (cards will not survive restart)\n", err)
+			return key
+		}
+		if info, err := os.Lstat(dir); err != nil || !info.IsDir() {
+			fmt.Fprintf(os.Stderr, "orion/permissions: pending-card key dir %q is not a directory; refusing (cards will not survive restart)\n", dir)
+			return key
+		}
+		r, rerr := os.OpenRoot(dir)
+		if rerr != nil {
+			fmt.Fprintf(os.Stderr, "orion/permissions: open pending-card key dir: %v (cards will not survive restart)\n", rerr)
+			return key
+		}
+		root = r
+		defer root.Close()
 	}
-	f, err := os.OpenFile(kp, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600)
+	f, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {
 		if os.IsExist(err) {
 			return s.loadOrCreateKey() // lost the creation race: read the winner's key
@@ -385,8 +457,26 @@ func (s *PendingCardStore) saveLocked() error {
 		return nil
 	}
 	dir := filepath.Dir(s.path)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	// cardsave1275: a planted symlink at the store dir made
+	// MkdirAll no-op and CreateTemp+rename land the pending-cards
+	// file in the resolved target, outside the intended dir (same
+	// class as sidesave1268/allowallsave1271/pollsave1272/
+	// budgetsave1273/healsave1274). Refuse a symlinked or
+	// non-directory dir with an error — Put/Remove return it, the
+	// card stays in memory with the dirty flag set for the next
+	// save, and no approval is ever granted by a failed save (a
+	// legitimately symlinked dir stops persisting cards; the load
+	// side is unchanged). Then write through os.OpenRoot so a
+	// post-check swap cannot escape either. Rename replaces a
+	// symlinked target file itself, never follows it.
+	if info, err := os.Lstat(dir); err == nil {
+		if !info.IsDir() {
+			return fmt.Errorf("permissions: pending-card dir %q is not a directory; refusing to persist", dir)
+		}
+	} else if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("permissions: create pending-card dir: %w", err)
+	} else if info, err := os.Lstat(dir); err != nil || !info.IsDir() {
+		return fmt.Errorf("permissions: pending-card dir %q is not a directory; refusing to persist", dir)
 	}
 	cards := make([]PendingCard, 0, len(s.cards))
 	for _, c := range s.cards {
@@ -398,12 +488,31 @@ func (s *PendingCardStore) saveLocked() error {
 		return err
 	}
 	data = append(data, '\n')
-	tmp, err := os.CreateTemp(dir, ".pending-cards-*.tmp")
+	root, err := os.OpenRoot(dir)
 	if err != nil {
-		return err
+		return fmt.Errorf("permissions: open pending-card dir %q: %w", dir, err)
 	}
-	tmpName := tmp.Name()
-	defer os.Remove(tmpName)
+	defer root.Close()
+	var tmp *os.File
+	var tmpName string
+	for i := 0; i < 8; i++ {
+		var suffix [8]byte
+		if _, err := rand.Read(suffix[:]); err != nil {
+			return fmt.Errorf("permissions: temp file suffix: %w", err)
+		}
+		tmpName = ".pending-cards-" + hex.EncodeToString(suffix[:]) + ".tmp"
+		tmp, err = root.OpenFile(tmpName, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		if err == nil {
+			break
+		}
+		if !os.IsExist(err) {
+			return err
+		}
+	}
+	if tmp == nil {
+		return fmt.Errorf("permissions: create temp file: too many collisions")
+	}
+	defer root.Remove(tmpName) // no-op after a successful rename
 	if err := tmp.Chmod(0o600); err != nil {
 		tmp.Close()
 		return err
@@ -419,7 +528,7 @@ func (s *PendingCardStore) saveLocked() error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	if err := os.Rename(tmpName, s.path); err != nil {
+	if err := root.Rename(tmpName, filepath.Base(s.path)); err != nil {
 		return err
 	}
 	// statecap26: O_NONBLOCK+IsDir — plain os.Open blocks forever

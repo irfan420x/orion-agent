@@ -650,15 +650,45 @@ func parseHTMLResults(toks []htmlToken, count int) []searchResult {
 // host lower-cased, fragment dropped, one trailing slash trimmed.
 // Two backends returning the same page under trivially different
 // spellings must count as one corroborated result, not two.
+// The fallback (parse error or hostless URL) must NOT lower-case:
+// path and query are case-sensitive, so /News/Story and
+// /news/story are distinct pages and must not merge
+// (dedupefallback1248).
 func dedupeSearchURL(u string) string {
 	parsed, err := url.Parse(strings.TrimSpace(u))
 	if err != nil || parsed.Host == "" {
-		return strings.ToLower(strings.TrimSuffix(strings.TrimSpace(u), "/"))
+		s := strings.TrimSpace(u)
+		if i := strings.IndexByte(s, '#'); i >= 0 {
+			s = s[:i]
+		}
+		return strings.TrimSuffix(strings.TrimSpace(s), "/")
 	}
 	parsed.Scheme = strings.ToLower(parsed.Scheme)
-	parsed.Host = strings.ToLower(parsed.Host)
+	hostname := strings.ToLower(parsed.Hostname())
+	port := parsed.Port()
+	if (parsed.Scheme == "http" && port == "80") || (parsed.Scheme == "https" && port == "443") {
+		port = ""
+	}
+	if strings.Contains(hostname, ":") {
+		hostname = "[" + hostname + "]"
+	}
+	parsed.Host = hostname
+	if port != "" {
+		parsed.Host += ":" + port
+	}
+	parsed.User = nil
 	parsed.Fragment = ""
+	parsed.RawFragment = ""
+	if parsed.RawQuery == "" {
+		parsed.ForceQuery = false
+	}
 	parsed.Path = strings.TrimSuffix(parsed.Path, "/")
+	// RawPath must be trimmed with Path (rawpath1245): a stale
+	// RawPath (e.g. /a%2Fb/ for trimmed Path /a/b) is no longer a
+	// valid encoding of Path, so String() would discard it and
+	// re-encode the decoded Path — collapsing a%2Fb/ onto the
+	// different two-segment URL a/b and merging distinct results.
+	parsed.RawPath = strings.TrimSuffix(parsed.RawPath, "/")
 	return parsed.String()
 }
 

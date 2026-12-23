@@ -49,6 +49,7 @@ package security
 import (
 	"bytes"
 	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -242,6 +243,53 @@ func acquireAuditLockShared(lockPath string) (func(), error) {
 	return func() { _ = f.Close() }, nil
 }
 
+// checkAuditLogDir refuses a symlinked/non-directory log
+// dir (auditsave1290): MkdirAll is a no-op on a planted
+// symlink-to-dir and the path-based saver legs (create,
+// append, lock, head temp+rename) then landed audit state
+// in the victim dir, which open also chmodded 0700. An
+// absent dir is not an error unless mustExist. A symlinked
+// ancestor above the final log dir still works. Behaviour
+// change: a legitimately symlinked final log/data dir now
+// refuses (reverses the statecap28 pin; consistent with
+// filesave1280's final-data-dir refusal) — point dataDir
+// at the real dir.
+func checkAuditLogDir(dir string, mustExist bool) error {
+	// Clean strips a trailing slash that would make Lstat
+	// follow the final symlink instead of reporting it.
+	info, err := os.Lstat(filepath.Clean(dir))
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) && !mustExist {
+			return nil
+		}
+		return fmt.Errorf("security: stat audit log dir %s: %w", dir, err)
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("security: audit log dir %s is not a directory (symlink refused)", dir)
+	}
+	return nil
+}
+
+// openAuditLogDir opens the log dir fd-bound NOFOLLOW
+// (auditsave1290): the inode checked is the inode used, so
+// a post-check swap for a symlink cannot redirect saver
+// I/O outside the intended dir (os.OpenRoot would follow a
+// swapped final symlink; a NOFOLLOW dir fd does not).
+func openAuditLogDir(dir string) (*os.File, error) {
+	d, err := os.OpenFile(filepath.Clean(dir), os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	if info, err := d.Stat(); err != nil {
+		_ = d.Close()
+		return nil, err
+	} else if !info.IsDir() {
+		_ = d.Close()
+		return nil, fmt.Errorf("security: audit log dir %s is not a directory (symlink refused)", dir)
+	}
+	return d, nil
+}
+
 // NewAuditLog opens (or creates) the audit log at path. The parent
 // directory is created with mode 0700 if missing and the log file with
 // mode 0600. Modes are enforced on every open, not only on creation:
@@ -265,17 +313,31 @@ func NewAuditLog(path string) (*AuditLog, error) {
 		return nil, errors.New("security: audit log path is empty")
 	}
 	dir := filepath.Dir(path)
+	// auditsave1290: refuse a planted symlinked/non-dir log
+	// dir BEFORE MkdirAll (which silently accepts a symlink
+	// to a directory), then re-check after creation. Absent
+	// dir is created as before; symlinked ancestors work.
+	if err := checkAuditLogDir(dir, false); err != nil {
+		return nil, err
+	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("security: create audit log dir %s: %w", dir, err)
 	}
+	if err := checkAuditLogDir(dir, true); err != nil {
+		return nil, err
+	}
 	// Enforce the directory mode on open, not only when created.
-	// statecap28 r277: fd-bound (NONBLOCK+IsDir, statecap26
-	// dir-sync shape) — path Chmod re-resolves the name, so a
-	// swap between MkdirAll and Chmod chmodded a planted
-	// symlink's target. Symlink-to-dir still followed (dir is
-	// the data dir; symlinked data dirs are by design).
-	if err := chmodDirBound(dir, 0o700); err != nil {
+	// statecap28 r277: fd-bound — path Chmod re-resolves the
+	// name. auditsave1290: NOFOLLOW fd, so a dir swapped for
+	// a symlink after the check is refused, not chmodded
+	// through (reverses statecap28's follow-by-design pin).
+	if d, err := openAuditLogDir(dir); err != nil {
+		return nil, fmt.Errorf("security: open audit log dir %s: %w", dir, err)
+	} else if err := d.Chmod(0o700); err != nil {
+		_ = d.Close()
 		return nil, fmt.Errorf("security: chmod audit log dir %s: %w", dir, err)
+	} else if err := d.Close(); err != nil {
+		return nil, fmt.Errorf("security: close audit log dir %s: %w", dir, err)
 	}
 	// Whether a key already existed decides the head requirement
 	// below (M-G5 fix round 1): a pre-existing key means this log
@@ -453,15 +515,41 @@ func writeHead(path string, key []byte, seq int, hash string) error {
 		return fmt.Errorf("security: marshal audit head: %w", err)
 	}
 	dir := filepath.Dir(path)
-	tmp, err := os.CreateTemp(dir, ".audit-head-*")
+	// auditsave1290: pin the log dir NOFOLLOW and run the
+	// temp+rename inside that fd — CreateTemp(dir)+Rename
+	// by path landed the signed head in a planted/swapped
+	// symlinked dir's victim. Rename replaces a symlinked
+	// head target itself, never follows it.
+	d, err := openAuditLogDir(dir)
 	if err != nil {
-		return fmt.Errorf("security: create temp audit head in %s: %w", dir, err)
+		return fmt.Errorf("security: open audit log dir %s: %w", dir, err)
 	}
-	tmpName := tmp.Name()
+	defer d.Close()
+	var tmp *os.File
+	var tmpName string
+	for i := 0; i < 8; i++ {
+		var suffix [8]byte
+		if _, err := rand.Read(suffix[:]); err != nil {
+			return fmt.Errorf("security: create temp audit head in %s: %w", dir, err)
+		}
+		tmpName = ".audit-head-" + hex.EncodeToString(suffix[:])
+		fd, oerr := syscall.Openat(int(d.Fd()), tmpName,
+			os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600)
+		if oerr == nil {
+			tmp = os.NewFile(uintptr(fd), filepath.Join(dir, tmpName))
+			break
+		}
+		if !errors.Is(oerr, os.ErrExist) {
+			return fmt.Errorf("security: create temp audit head in %s: %w", dir, oerr)
+		}
+	}
+	if tmp == nil {
+		return fmt.Errorf("security: create temp audit head in %s: %w", dir, os.ErrExist)
+	}
 	// Best-effort cleanup of the temp file on any failure path; after
-	// a successful rename the name no longer exists and Remove is a
+	// a successful rename the name no longer exists and unlinkat is a
 	// harmless no-op.
-	defer os.Remove(tmpName)
+	defer syscall.Unlinkat(int(d.Fd()), tmpName)
 	if _, err := tmp.Write(append(data, '\n')); err != nil {
 		_ = tmp.Close()
 		return fmt.Errorf("security: write temp audit head %s: %w", tmpName, err)
@@ -480,10 +568,10 @@ func writeHead(path string, key []byte, seq int, hash string) error {
 	if err := tmp.Close(); err != nil {
 		return fmt.Errorf("security: close temp audit head %s: %w", tmpName, err)
 	}
-	if err := os.Rename(tmpName, path); err != nil {
+	if err := syscall.Renameat(int(d.Fd()), tmpName, int(d.Fd()), filepath.Base(path)); err != nil {
 		return fmt.Errorf("security: rename audit head %s: %w", path, err)
 	}
-	if err := fsyncDir(dir); err != nil {
+	if err := d.Sync(); err != nil {
 		return fmt.Errorf("security: fsync audit head dir %s: %w", dir, err)
 	}
 	return nil
@@ -733,6 +821,12 @@ func (a *AuditLog) Append(actor, action, detail string) (Entry, error) {
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	// auditsave1290: refuse a log dir swapped for a symlink
+	// after open before the lock/append/head legs follow it
+	// into the victim. Refusal consumes no sequence number.
+	if err := checkAuditLogDir(filepath.Dir(a.path), true); err != nil {
+		return Entry{}, err
+	}
 	unlock, err := acquireAuditLock(a.lockPath)
 	if err != nil {
 		return Entry{}, err

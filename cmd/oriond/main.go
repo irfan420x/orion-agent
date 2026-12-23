@@ -1399,12 +1399,39 @@ func neutralizeRestoredAllowAll(dataDir string) (bool, error) {
 // fstat refusal can fire; the plant is never unlinked. A
 // regular file is truncated and overwritten exactly as
 // os.WriteFile did.
+//
+// allowdir1281: that guarded only the final file — a planted
+// symlink at the parent dir (cfg.DataDir, the only caller's
+// dir) resolved the truncate into the link target, outside the
+// intended dir. Refuse a symlinked or non-directory parent
+// (Lstat: IsDir is false for a link) and open through
+// os.OpenRoot so a post-check swap cannot escape either; the
+// in-place truncate, flags and 0600 are unchanged (deliberately
+// not temp+rename: a planted target link is refused, never
+// replaced). No MkdirAll: an absent dir keeps today's error.
+// The refusal surfaces through neutralizeRestoredAllowAll as a
+// restore warning, never a failed restore; a legitimately
+// symlinked data dir now warns instead of closing the window
+// in its target, while a symlinked ancestor still works.
 func writeAllowAllState(path string, data []byte) error {
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0o600)
+	dir := filepath.Dir(path)
+	info, err := os.Lstat(dir)
 	if err != nil {
 		return err
 	}
-	info, err := f.Stat()
+	if !info.IsDir() {
+		return fmt.Errorf("allow-all state dir %q is not a directory; refusing to write", dir)
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	f, err := root.OpenFile(filepath.Base(path), os.O_WRONLY|os.O_CREATE|os.O_TRUNC|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0o600)
+	if err != nil {
+		return err
+	}
+	info, err = f.Stat()
 	if err != nil {
 		_ = f.Close()
 		return err

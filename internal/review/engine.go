@@ -745,6 +745,36 @@ func (e *Engine) applyMemoryOp(p Proposal) (string, error) {
 	return "memory-updated:" + memory.SafeSlugLabel(existing.Name, p.TargetSlug), nil
 }
 
+// refuseSymlinkSkillsDir refuses a symlinked (or non-directory)
+// SkillsDir itself (skilldir1301): MkdirAll/LoadDir/CreateTemp
+// would follow a planted link at <dataDir>/skills, writing,
+// moving, or rewriting skill files outside the data dir while
+// the lexical containment checks still pass. Only the final
+// component is Lstat'ed; symlinked ancestors above SkillsDir
+// keep working. An absent dir is not an error: applySkill keeps
+// its create-it semantics and applySkillLifecycle its loud
+// not-found refusal. Consistent with skillseed1298 (seeding
+// refuses) and loaddir1299 (loading refuses) for the same dir.
+func refuseSymlinkSkillsDir(dir string) error {
+	// defclean1314: Clean first — Lstat("link/")/Lstat("link/.")
+	// report the target dir, skipping the skilldir1301 refusal.
+	dir = filepath.Clean(dir)
+	info, err := os.Lstat(dir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return fmt.Errorf("review: read skills dir %s: %w", dir, err)
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("review: refusing symlink directory %q: the skills directory must be a real directory, not a symlink", dir)
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("review: refusing non-directory %q: the skills directory must be a real directory", dir)
+	}
+	return nil
+}
+
 // applySkill writes the skill file without ever overwriting an
 // existing one: the content is validated by the real skill parser
 // (delimiter markers, activation directives, name) on a temp file,
@@ -760,8 +790,14 @@ func (e *Engine) applySkill(p Proposal) (string, error) {
 			return "", fmt.Errorf("review: skill proposal %s names unknown tool %q; refusing to apply", p.ID, tool)
 		}
 	}
+	if err := refuseSymlinkSkillsDir(e.SkillsDir); err != nil {
+		return "", err
+	}
 	if err := os.MkdirAll(e.SkillsDir, 0o700); err != nil {
 		return "", fmt.Errorf("review: create skills dir: %w", err)
+	}
+	if err := refuseSymlinkSkillsDir(e.SkillsDir); err != nil {
+		return "", err
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "# %s\n\n%s\n\n%s\n", p.Title, p.Description, p.Body)

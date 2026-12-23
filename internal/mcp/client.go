@@ -356,7 +356,12 @@ func resolveServerCommand(command string) (string, error) {
 // candidate would execute against the child's dataDir cwd, and
 // a "." entry's Join collapses to the bare name, shadowing a
 // later absolute entry. An explicit operator PATH in mcp.json
-// "env" is part of env, so it governs resolution too.
+// "env" is part of env, so it governs resolution too. First
+// executable regular file wins (mcpfifo1258, twin of
+// fifoexec1257): an executable FIFO/device/socket in an early
+// PATH dir must not shadow the real server later in PATH;
+// Stat follows symlinks, so a symlink to a regular server
+// binary still resolves.
 func resolveServerCommandInEnv1228(command string, env []string) (string, error) {
 	command = strings.TrimSpace(command)
 	if command == "" {
@@ -387,7 +392,7 @@ func resolveServerCommandInEnv1228(command string, env []string) (string, error)
 			continue
 		}
 		cand := filepath.Join(dir, command)
-		if fi, err := os.Stat(cand); err == nil && !fi.IsDir() && fi.Mode()&0o111 != 0 {
+		if fi, err := os.Stat(cand); err == nil && fi.Mode().IsRegular() && fi.Mode()&0o111 != 0 {
 			return cand, nil
 		}
 	}

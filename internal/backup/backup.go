@@ -271,6 +271,32 @@ type SnapshotInfo struct {
 	TotalSize int64
 }
 
+// refuseSymlinkBackupDir refuses dir when its final component
+// exists as a symlink or a non-directory (bkpsnap1306). Absent
+// is fine — the caller creates it. Ancestor symlinks are not
+// inspected: only the named backup dir itself must be plain.
+func refuseSymlinkBackupDir(dir string) error {
+	// trailclean1312: Clean first — Lstat("link/") and
+	// Lstat("link/.") report the target directory, so a
+	// trailing-slash/dot spelling skipped the refusal; the
+	// helper must not depend on caller spelling.
+	dir = filepath.Clean(dir)
+	info, err := os.Lstat(dir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return fmt.Errorf("backup: stat backup dir %q: %w", dir, err)
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("backup: backup dir %q is a symlink; refusing to snapshot through it (replace it with a real directory)", dir)
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("backup: backup dir %q is not a directory; refusing to snapshot into it", dir)
+	}
+	return nil
+}
+
 // Snapshot copies dataDir into a new timestamped snapshot under
 // backupDir and returns the snapshot's path. backupDir is created
 // when missing. The snapshot name embeds the creation time plus
@@ -361,13 +387,49 @@ func Snapshot(dataDir, backupDir string) (string, error) {
 	if !info.IsDir() {
 		return "", fmt.Errorf("backup: data dir %q is not a directory", srcAbs)
 	}
-	var randBytes [2]byte
-	if _, err := rand.Read(randBytes[:]); err != nil {
-		return "", fmt.Errorf("backup: random snapshot suffix: %w", err)
+	// Dir-leg containment (bkpsnap1306, saver class rounds
+	// 1267–1305): a planted symlink at backupDir made the old
+	// MkdirAll(dst) a no-op through the link and copied the
+	// whole data dir into the link target. Refuse a symlinked
+	// or non-directory FINAL component of backupDir, before
+	// and after MkdirAll; symlinked ancestors stay allowed
+	// (operator home, macOS /var). A legit symlinked
+	// .orion-backups is now refused — behaviour change flagged
+	// for Vega/Atlas. TOCTOU residual (swap between the
+	// post-check and the copy) is the same class as 1300–1305.
+	if err := refuseSymlinkBackupDir(dstRootAbs); err != nil {
+		return "", err
 	}
-	name := fmt.Sprintf("orion-%s-%s", time.Now().Format("20060102-150405"), hex.EncodeToString(randBytes[:]))
-	dst := filepath.Join(dstRootAbs, name)
-	if err := os.MkdirAll(dst, 0o700); err != nil {
+	if err := os.MkdirAll(dstRootAbs, 0o700); err != nil {
+		return "", fmt.Errorf("backup: create backup dir: %w", err)
+	}
+	if err := refuseSymlinkBackupDir(dstRootAbs); err != nil {
+		return "", err
+	}
+	// Create the snapshot dir exclusively: the name is a
+	// timestamp plus a 16-bit random suffix, so a pre-planted
+	// entry at a predicted name is feasible. MkdirAll would
+	// follow a planted symlink (and a later RemoveAll(dst) on
+	// copy failure would delete through it); a pre-existing
+	// real dir could carry planted symlink subdirs for the
+	// walk to write through. Exclusive Mkdir + fresh-suffix
+	// retry means dst is always a fresh, empty, plain dir
+	// this call created.
+	var dst string
+	for attempt := 0; ; attempt++ {
+		var randBytes [2]byte
+		if _, err := rand.Read(randBytes[:]); err != nil {
+			return "", fmt.Errorf("backup: random snapshot suffix: %w", err)
+		}
+		name := fmt.Sprintf("orion-%s-%s", time.Now().Format("20060102-150405"), hex.EncodeToString(randBytes[:]))
+		dst = filepath.Join(dstRootAbs, name)
+		err := os.Mkdir(dst, 0o700)
+		if err == nil {
+			break
+		}
+		if os.IsExist(err) && attempt < 32 {
+			continue
+		}
 		return "", fmt.Errorf("backup: create snapshot dir: %w", err)
 	}
 	// Pending-cards pair (locks contract r58 §2): both or
@@ -592,6 +654,57 @@ func restoreDstAliases(dataResolved, relSlash string) bool {
 	return filepath.ToSlash(rel) != relSlash
 }
 
+// refuseSymlinkRootDir refuses dir when its final component
+// exists as a symlink or a non-directory (bkprestore1307).
+// Ancestor symlinks are not inspected: only the named root
+// itself must be plain (operator home, macOS /var stay legal).
+// absentOK permits a not-yet-existing root the caller creates
+// (Restore's data dir) or treats as empty (List).
+func refuseSymlinkRootDir(dir, what string, absentOK bool) error {
+	// trailclean1312: Clean first — Lstat("link/") and
+	// Lstat("link/.") report the target directory, so a
+	// trailing-slash/dot spelling (List/Prune take the
+	// operator spelling raw) skipped the refusal.
+	dir = filepath.Clean(dir)
+	info, err := os.Lstat(dir)
+	if err != nil {
+		if absentOK && os.IsNotExist(err) {
+			return nil
+		}
+		return fmt.Errorf("backup: stat %s %q: %w", what, dir, err)
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("backup: %s %q is a symlink; refusing to use it through the link (replace it with a real directory)", what, dir)
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("backup: %s %q is not a directory; refusing to use it", what, dir)
+	}
+	return nil
+}
+
+// snapshotSrcAliases is restoreDstAliases' mirror on the read
+// side (bkprestore1307): it reports whether reading relSlash
+// under the resolved snapshot dir would land somewhere other
+// than its lexical location — a symlinked intermediate dir
+// inside the snapshot (sub -> /elsewhere) pulling an outside
+// file in under a crafter-controlled manifest hash.
+// openRegularRead's O_NOFOLLOW binds only the leaf. Snapshot
+// never emits entries under a symlinked dir (its walk skips
+// symlinks), so no legitimate snapshot needs read-through.
+// Resolution failure also reports true (fail closed).
+func snapshotSrcAliases(snapResolved, relSlash string) bool {
+	src := filepath.Join(snapResolved, filepath.FromSlash(relSlash))
+	parentResolved, err := resolveExistingPrefix(filepath.Dir(src))
+	if err != nil {
+		return true
+	}
+	rel, err := filepath.Rel(snapResolved, filepath.Join(parentResolved, filepath.Base(src)))
+	if err != nil {
+		return true
+	}
+	return filepath.ToSlash(rel) != relSlash
+}
+
 // Restore copies a snapshot back into dataDir. Every file's hash
 // is verified against the manifest BEFORE anything is written,
 // so a corrupt snapshot is refused whole instead of restoring
@@ -617,6 +730,26 @@ func Restore(snapshotPath, dataDir string) error {
 	snapAbs, err := filepath.Abs(snapshotPath)
 	if err != nil {
 		return fmt.Errorf("backup: resolve snapshot path: %w", err)
+	}
+	// Root-leg containment (bkprestore1307): a planted symlink
+	// at snapshotPath was read through for manifest + files,
+	// and one at dataDir was written through (MkdirAll no-ops,
+	// restoreDstAliases resolves through the link). Refuse a
+	// symlinked/non-dir final component of either root before
+	// reading or writing anything; ancestors stay allowed.
+	if err := refuseSymlinkRootDir(snapAbs, "snapshot dir", false); err != nil {
+		return err
+	}
+	dataAbs, err := filepath.Abs(dataDir)
+	if err != nil {
+		return fmt.Errorf("backup: resolve data dir: %w", err)
+	}
+	if err := refuseSymlinkRootDir(dataAbs, "data dir", true); err != nil {
+		return err
+	}
+	snapResolved, err := resolveExistingPrefix(snapAbs)
+	if err != nil {
+		return fmt.Errorf("backup: resolve snapshot dir %q: %w", snapAbs, err)
 	}
 	manData, err := readManifest(filepath.Join(snapAbs, manifestFileName))
 	if err != nil {
@@ -664,10 +797,6 @@ func Restore(snapshotPath, dataDir string) error {
 	}
 	_, liveKeyErr := os.Stat(filepath.Join(dataDir, pendingCardsKeyFileName))
 	restorePendingPair := inManifest[pendingCardsFileName] && inManifest[pendingCardsKeyFileName] && liveKeyErr != nil
-	dataAbs, err := filepath.Abs(dataDir)
-	if err != nil {
-		return fmt.Errorf("backup: resolve data dir: %w", err)
-	}
 	// Resolve the data dir root the same way destinations are
 	// resolved, so a data dir under a symlinked prefix (macOS
 	// /var -> /private/var) compares equal on both sides. A
@@ -699,6 +828,13 @@ func Restore(snapshotPath, dataDir string) error {
 		if skip(f.Path) {
 			continue
 		}
+		// Fail closed on a snapshot-side alias before anything
+		// is read (bkprestore1307): a symlinked intermediate
+		// dir inside the snapshot would pull an outside file
+		// in under the crafter's manifest hash.
+		if snapshotSrcAliases(snapResolved, f.Path) {
+			return fmt.Errorf("backup: snapshot entry %q resolves through a symlinked directory; restore refused", f.Path)
+		}
 		// Fail closed on absurd manifest modes before anything
 		// is written (P1-5 partial, r230): see absurdManifestMode.
 		// Skipped entries are exempt, like hash verification — an
@@ -725,11 +861,22 @@ func Restore(snapshotPath, dataDir string) error {
 	if err := os.MkdirAll(dataDir, 0o700); err != nil {
 		return fmt.Errorf("backup: create data dir: %w", err)
 	}
+	// Re-check the data root after creation (bkprestore1307,
+	// bkpsnap1306 pre+post shape): a link swapped in between
+	// the first check and MkdirAll must not be written through.
+	if err := refuseSymlinkRootDir(dataAbs, "data dir", false); err != nil {
+		return err
+	}
 	for _, f := range man.Files {
 		if skip(f.Path) {
 			// Never replace a live lock file or a live
 			// pending-cards .key (see skip set above).
 			continue
+		}
+		// Re-check the snapshot side at write time too, so a
+		// symlink planted mid-restore is refused, not read.
+		if snapshotSrcAliases(snapResolved, f.Path) {
+			return fmt.Errorf("backup: snapshot entry %q resolves through a symlinked directory; restore refused", f.Path)
 		}
 		src := filepath.Join(snapAbs, filepath.FromSlash(f.Path))
 		dst := filepath.Join(dataDir, filepath.FromSlash(f.Path))
@@ -760,6 +907,14 @@ func hashFile(path string) (string, error) {
 // Snapshot removes it — but a hand-made directory is possible)
 // must not hide the good snapshots.
 func List(backupDir string) ([]SnapshotInfo, error) {
+	// Root-leg containment (bkprestore1307): ReadDir followed a
+	// planted symlink at backupDir and reported the target's
+	// snapshots — which Prune then RemoveAll'd outside the
+	// intended root. Refuse a symlinked/non-dir final
+	// component; absent stays nil, nil; ancestors allowed.
+	if err := refuseSymlinkRootDir(backupDir, "backup dir", true); err != nil {
+		return nil, err
+	}
 	entries, err := os.ReadDir(backupDir)
 	if err != nil {
 		if os.IsNotExist(err) {

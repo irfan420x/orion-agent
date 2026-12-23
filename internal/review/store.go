@@ -1,6 +1,8 @@
 package review
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -54,6 +56,56 @@ type Store struct {
 	now          func() time.Time
 }
 
+// checkReviewDir refuses a symlinked/non-directory final dir
+// (reviewsave1283): Stat follows a planted symlink and MkdirAll
+// is a no-op on it, after which proposal/ledger temp+rename,
+// log append and lock creation all landed in the resolved
+// target. review/ and review/proposals/ are app-constructed,
+// so a planted link there is a real escape. An absent dir is
+// not an error unless mustExist; creation re-checks after
+// MkdirAll. A symlinked ancestor above the checked dir (incl.
+// dataDir itself) is still allowed — callers checking
+// proposals must check review too, since Lstat of proposals
+// alone sees a plain dir inside a swapped review target.
+// Behaviour change: a legitimately symlinked review/proposals
+// dir now refuses instead of silently writing through the link.
+func checkReviewDir(dir string, mustExist bool) error {
+	info, err := os.Lstat(filepath.Clean(dir))
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) && !mustExist {
+			return nil
+		}
+		return fmt.Errorf("review: stat dir %q: %w", dir, err)
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("review: dir %q is not a directory (symlink refused)", dir)
+	}
+	return nil
+}
+
+// createReviewTemp creates an O_EXCL 0600 temp file inside an
+// OpenRoot-bound dir (reviewsave1283): a dir swapped for a
+// symlink after the Lstat check cannot make the temp+rename
+// land outside the intended dir. Rename replaces a symlinked
+// target file itself, never follows it.
+func createReviewTemp(root *os.Root, prefix string) (*os.File, string, error) {
+	for i := 0; i < 8; i++ {
+		var suffix [8]byte
+		if _, err := rand.Read(suffix[:]); err != nil {
+			return nil, "", fmt.Errorf("review: temp file suffix: %w", err)
+		}
+		name := prefix + hex.EncodeToString(suffix[:]) + ".json"
+		tmp, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		if err == nil {
+			return tmp, name, nil
+		}
+		if !errors.Is(err, os.ErrExist) {
+			return nil, "", err
+		}
+	}
+	return nil, "", errors.New("review: create temp file: too many collisions")
+}
+
 // NewStore opens (creating if needed) the review store rooted at
 // dataDir.
 func NewStore(dataDir string) (*Store, error) {
@@ -63,10 +115,16 @@ func NewStore(dataDir string) (*Store, error) {
 	dir := filepath.Join(dataDir, "review")
 	proposalsDir := filepath.Join(dir, "proposals")
 	for _, d := range []string{dir, proposalsDir} {
+		if err := checkReviewDir(d, false); err != nil {
+			return nil, err
+		}
 		_, statErr := os.Stat(d)
 		created := errors.Is(statErr, os.ErrNotExist)
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			return nil, fmt.Errorf("review: create %q: %w", d, err)
+		}
+		if err := checkReviewDir(d, true); err != nil {
+			return nil, err
 		}
 		if created {
 			if err := chmodDirNoFollow(d, 0o700); err != nil {
@@ -235,6 +293,11 @@ func (s *Store) AppendLog(e LogEntry) error {
 	if err != nil {
 		return fmt.Errorf("review: marshal log entry: %w", err)
 	}
+	// reviewsave1283: refuse a review dir swapped for a symlink
+	// after open before the append creates the log in its target.
+	if err := checkReviewDir(s.dir, true); err != nil {
+		return err
+	}
 	// statecap21 r270: a FIFO at the review log path blocked this
 	// O_WRONLY open forever under s.mu; a symlink redirected the
 	// append. O_NONBLOCK|O_NOFOLLOW + regular-only refuse.
@@ -286,6 +349,14 @@ func (s *Store) listLocked() ([]Proposal, error) {
 // total it enforced, so Add can refuse a write that would
 // push the store over the byte cap (statecap35fix r294).
 func (s *Store) listLockedWithBytes() ([]Proposal, int64, error) {
+	// reviewsave1283: refuse dirs swapped for symlinks after
+	// open before reading proposals out of the resolved target.
+	if err := checkReviewDir(s.dir, true); err != nil {
+		return nil, 0, err
+	}
+	if err := checkReviewDir(s.proposalsDir, true); err != nil {
+		return nil, 0, err
+	}
 	entries, err := os.ReadDir(s.proposalsDir)
 	if err != nil {
 		return nil, 0, fmt.Errorf("review: read proposals dir: %w", err)
@@ -346,12 +417,25 @@ func (s *Store) writeLocked(p Proposal) error {
 
 func (s *Store) writeDataLocked(id string, data []byte) error {
 	final := filepath.Join(s.proposalsDir, id+".json")
-	tmp, err := os.CreateTemp(s.proposalsDir, ".tmp-*.json")
+	// reviewsave1283: check BOTH final dirs (a swapped review/
+	// link makes proposals/ Lstat as a plain dir in the target),
+	// then write through OpenRoot.
+	if err := checkReviewDir(s.dir, true); err != nil {
+		return err
+	}
+	if err := checkReviewDir(s.proposalsDir, true); err != nil {
+		return err
+	}
+	root, err := os.OpenRoot(s.proposalsDir)
+	if err != nil {
+		return fmt.Errorf("review: open proposals dir %q: %w", s.proposalsDir, err)
+	}
+	defer root.Close()
+	tmp, tmpName, err := createReviewTemp(root, ".tmp-")
 	if err != nil {
 		return fmt.Errorf("review: create temp proposal: %w", err)
 	}
-	tmpName := tmp.Name()
-	defer os.Remove(tmpName) // no-op after a successful rename
+	defer root.Remove(tmpName) // no-op after a successful rename
 	if err := tmp.Chmod(0o600); err != nil {
 		_ = tmp.Close()
 		return fmt.Errorf("review: chmod temp proposal: %w", err)
@@ -367,8 +451,8 @@ func (s *Store) writeDataLocked(id string, data []byte) error {
 	if err := tmp.Close(); err != nil {
 		return fmt.Errorf("review: close proposal: %w", err)
 	}
-	if err := os.Rename(tmpName, final); err != nil {
-		return fmt.Errorf("review: rename proposal: %w", err)
+	if err := root.Rename(tmpName, id+".json"); err != nil {
+		return fmt.Errorf("review: rename proposal to %q: %w", final, err)
 	}
 	return syncDir(s.proposalsDir)
 }
@@ -445,6 +529,11 @@ var errFlockBusy = errors.New("review: lock busy")
 func (s *Store) flock(name string, blocking bool) (func(), error) {
 	if s == nil || s.dir == "" {
 		return nil, errors.New("review: store not open")
+	}
+	// reviewsave1283: refuse a review dir swapped for a symlink
+	// after open before the lock file is created in its target.
+	if err := checkReviewDir(s.dir, true); err != nil {
+		return nil, err
 	}
 	path := filepath.Join(s.dir, name)
 	// statecap23 r272: O_NOFOLLOW + regular-only — a symlinked

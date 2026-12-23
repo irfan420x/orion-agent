@@ -107,12 +107,46 @@ evidence.
 `,
 }
 
+// refuseSymlinkRolesDir refuses a symlinked (or non-directory)
+// roles dir itself (rolesdir1300): ReadDir/Stat/MkdirAll would
+// follow a planted link at <dataDir>/roles, loading role
+// definitions from — and writing presets into — a directory
+// outside the data dir, defeating the per-file containment. Only
+// the final component is Lstat'ed; symlinked ancestors above the
+// roles dir keep working. An absent dir is not an error: each
+// caller keeps its absent semantics (LoadDir empty set, LoadNamed
+// unknown role, EnsurePresets creates it). Per-file
+// symlink-to-regular inside a real roles dir is deliberate policy
+// (statecap12/35) and is untouched.
+func refuseSymlinkRolesDir(dir string) error {
+	// defclean1314: Clean first — Lstat("link/")/Lstat("link/.")
+	// report the target dir, skipping the rolesdir1300 refusal.
+	dir = filepath.Clean(dir)
+	info, err := os.Lstat(dir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return fmt.Errorf("roles: read %s: %w", dir, err)
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("roles: refusing symlink directory %q: the roles directory must be a real directory, not a symlink", dir)
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("roles: refusing non-directory %q: the roles directory must be a real directory", dir)
+	}
+	return nil
+}
+
 // EnsurePresets writes the built-in preset role files into
 // <dataDir>/roles when they do not exist yet. Existing files are never
 // overwritten (the owner may have edited them). It returns the names
 // it created.
 func EnsurePresets(dataDir string) ([]string, error) {
 	dir := RolesDirFor(dataDir)
+	if err := refuseSymlinkRolesDir(dir); err != nil {
+		return nil, err
+	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("roles: create %s: %w", dir, err)
 	}
@@ -159,6 +193,9 @@ func sortedPresetNames() []string {
 // fails the load loudly.
 func LoadDir(dataDir string, allowedTools map[string]bool) (map[string]Role, error) {
 	dir := RolesDirFor(dataDir)
+	if err := refuseSymlinkRolesDir(dir); err != nil {
+		return nil, err
+	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -400,6 +437,9 @@ func LoadNamed(dataDir, name string, allowedTools map[string]bool) (Role, error)
 	if err := validateName(name, name+".md"); err != nil {
 		return Role{}, fmt.Errorf("roles: %w", err)
 	}
+	if err := refuseSymlinkRolesDir(RolesDirFor(dataDir)); err != nil {
+		return Role{}, err
+	}
 	path := filepath.Join(RolesDirFor(dataDir), name+".md")
 	if _, err := os.Stat(path); err != nil {
 		if os.IsNotExist(err) {
@@ -416,6 +456,9 @@ func Names(dataDir string) []string { return availableNames(dataDir) }
 // availableNames lists the role names present in <dataDir>/roles
 // (sorted) for the "unknown role" error message.
 func availableNames(dataDir string) []string {
+	if err := refuseSymlinkRolesDir(RolesDirFor(dataDir)); err != nil {
+		return nil
+	}
 	entries, err := os.ReadDir(RolesDirFor(dataDir))
 	if err != nil {
 		return nil

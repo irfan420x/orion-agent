@@ -562,8 +562,18 @@ func (s *toolTurnState) sweepStore(root *os.Root) {
 
 // failKey identifies one exact call: folded tool name plus
 // canonical arguments (key order and whitespace do not make a
-// repeat a different call).
+// repeat a different call). shell_exec/code_exec key on
+// their schema-known fields instead (r1247, repeat1182.go):
+// struct unmarshal honours case variants and ignores junk
+// fields, so raw canonical arguments let an identical
+// failing call evade the guard by varying either. The
+// timeout value stays in this key (a longer timeout after
+// timeout failures is a legitimate change, r1219); only
+// its key case folds.
 func failKey(toolName, arguments string) string {
+	if key, ok := semanticCallKey1247(toolName, arguments, true); ok {
+		return key
+	}
 	return permissions.NormalizeToolName(toolName) + "\x00" + CanonicalToolArguments(arguments)
 }
 
@@ -608,7 +618,7 @@ func dedupableTool(name string) bool {
 // the turn continues, and the stub points the model at the
 // result it already has instead of another full copy.
 func (s *toolTurnState) checkDedup(toolName, arguments string) bool {
-	return dedupableTool(toolName) && s.successes[failKey(toolName, arguments)]
+	return dedupableTool(toolName) && s.successes[dedupKey1246(toolName, arguments)]
 }
 
 // dedupStubResult is the short model-facing answer for a deduped
@@ -729,7 +739,7 @@ func (s *toolTurnState) recordOutcome(toolName, arguments string, countAsFailure
 		if s.successes == nil {
 			s.successes = map[string]bool{}
 		}
-		s.successes[key] = true
+		s.successes[dedupKey1246(toolName, arguments)] = true
 	} else {
 		clear(s.successes)
 	}
