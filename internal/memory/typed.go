@@ -610,6 +610,19 @@ func (s *TypedStore) Headers() ([]MemoryHeader, error) {
 
 // listEntriesLocked returns the *.md files in the memories directory.
 // Callers must hold s.mu (read or write).
+//
+// typedlink1332: symlinked *.md entries are skipped. DirEntry.IsDir
+// is false for a symlink to a file, so a planted link passed the
+// filter and List/Headers/Footprint/scanExistingLocked read through
+// it, pulling an outside .md into typed recall (the dir itself was
+// already guarded by checkMemoriesDir). Enumeration therefore only
+// ever yields real entries inside the memories dir; a symlinked
+// ancestor above the dir is still allowed, and explicit Load(name)
+// keeps its pinned symlink-follow semantics
+// (TestStatecap16TypedSymlinkPinned). Residual: a real file swapped
+// for a symlink between this ReadDir and a consumer's path read
+// would still be followed — closing that needs root-bound reads in
+// every consumer, left for reviewer decision.
 func (s *TypedStore) listEntriesLocked() ([]os.DirEntry, error) {
 	if err := checkMemoriesDir(s.memoriesDir); err != nil {
 		return nil, err
@@ -620,7 +633,7 @@ func (s *TypedStore) listEntriesLocked() ([]os.DirEntry, error) {
 	}
 	out := entries[:0]
 	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), ".md") {
+		if e.IsDir() || e.Type()&os.ModeSymlink != 0 || !strings.HasSuffix(e.Name(), ".md") {
 			continue
 		}
 		out = append(out, e)
