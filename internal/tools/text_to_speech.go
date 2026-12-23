@@ -351,6 +351,37 @@ func (t *textToSpeechTool) mediaSendable(outDir string, size int64) string {
 	return fmt.Sprintf("The output dir %s is outside the allowed directories in default access mode, so MEDIA would refuse the audio: full access লাগবে (orion access-mode full), or add %s to media_allow_dirs in ~/.orion/config.json to send speech audio to the user.", outDir, outDir)
 }
 
+// lookPathInEnv1227 resolves name against env's PATH (the
+// scrubbed + ~/.local/bin-augmented child env), not the daemon
+// PATH exec.LookPath would use. A name containing a slash keeps
+// exec.LookPath semantics (absolute, or relative to the daemon
+// cwd, ErrDot included). Bare names search env PATH in order;
+// empty entries are skipped — never an implicit cwd (scratch)
+// lookup. First executable non-directory wins, as LookPath.
+func lookPathInEnv1227(name string, env []string) (string, error) {
+	if strings.ContainsRune(name, '/') {
+		return exec.LookPath(name)
+	}
+	pathVal := ""
+	for _, kv := range env {
+		if v, ok := strings.CutPrefix(kv, "PATH="); ok {
+			pathVal = v
+			break
+		}
+	}
+	for _, dir := range filepath.SplitList(pathVal) {
+		if dir == "" {
+			continue
+		}
+		candidate := filepath.Join(dir, name)
+		info, err := os.Stat(candidate)
+		if err == nil && !info.IsDir() && info.Mode().Perm()&0o111 != 0 {
+			return candidate, nil
+		}
+	}
+	return "", exec.ErrNotFound
+}
+
 // synthesize runs the synthesizer once and returns the final
 // saved path. The synthesizer writes to a temp name inside the
 // output dir; only a validated WAV is renamed to its final
@@ -380,7 +411,15 @@ func (t *textToSpeechTool) synthesize(ctx context.Context, text, voice, outDir s
 	if err != nil {
 		return "", 0, 0, err
 	}
-	bin, err := exec.LookPath(argv[0])
+	// ttspath1227: same ~/.local/bin PATH guarantee shell_exec
+	// (path1216) and code_exec (codeexec1218) already have. The
+	// synthesizer was resolved on the daemon PATH and run with
+	// scrubEnv() verbatim, so a user-installed synthesizer/ffmpeg
+	// in ~/.local/bin was "not found" under a daemon PATH without
+	// it. Resolve against the augmented env and pass that env to
+	// the child (scrub first — cannot resurrect secrets).
+	env := shellEnv1216(scrubEnv())
+	bin, err := lookPathInEnv1227(argv[0], env)
 	if err != nil {
 		if t.backend() == "indic" && len(t.deps.Command) == 0 {
 			return "", 0, 0, fmt.Errorf("Indic TTS python runtime %q not found: create the venv (python3 -m venv ~/.orion/tts-venv && ~/.orion/tts-venv/bin/pip install onnxruntime numpy) or set text_to_speech.python", argv[0])
@@ -397,8 +436,9 @@ func (t *textToSpeechTool) synthesize(ctx context.Context, text, voice, outDir s
 	cmd.Dir = scratch
 	// Scrubbed environment (M-C9b review minor): env-supplied
 	// secrets must not reach the synthesizer, matching
-	// shell_exec/hooks/MCP.
-	cmd.Env = scrubEnv()
+	// shell_exec/hooks/MCP. env is that scrub plus the
+	// ttspath1227 ~/.local/bin PATH guarantee above.
+	cmd.Env = env
 	if stdinText {
 		cmd.Stdin = strings.NewReader(text)
 	}
