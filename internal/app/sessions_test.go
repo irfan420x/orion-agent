@@ -319,8 +319,12 @@ func TestManualCompressResetsBreakerAndRecordsSummary(t *testing.T) {
 	ctx := context.Background()
 	a.wireGlobalTranscript()
 
-	// 170 short messages: count pressure 170/200 = 85%, over the
+	// 170 messages: count pressure 170/200 = 85%, over the
 	// 80% auto-compact trigger, so every turn tries to compact.
+	// Each turn is padded so the token leg also clears the
+	// warning band: short turns alone are count-only pressure
+	// (sideburn1200), which deliberately skips the summariser
+	// and never trips the breaker this test exercises.
 	// The turns are varied (project plan / build), not one
 	// repeated phrase: the manual /compress preservation check
 	// (F-A7-P2-4) requires the summary to share >= 3 distinct
@@ -330,7 +334,7 @@ func TestManualCompressResetsBreakerAndRecordsSummary(t *testing.T) {
 		if i%2 == 1 {
 			role = "assistant"
 		}
-		if err := a.Memory.AddMessage(model.Message{Role: role, Content: compressFixtureMessages[i%len(compressFixtureMessages)]}); err != nil {
+		if err := a.Memory.AddMessage(model.Message{Role: role, Content: compressFixtureMessages[i%len(compressFixtureMessages)] + strings.Repeat(" project plan build detail", 40)}); err != nil {
 			t.Fatalf("seed AddMessage %d: %v", i, err)
 		}
 	}

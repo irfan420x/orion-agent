@@ -1519,11 +1519,16 @@ func TestCIGoEnvHermeticNeverFalseGreen(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(goenvDir, "env"), []byte("GOFLAGS=-skip=TestBroken\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
+		// XDG_CONFIG_HOME is pinned into the temp home: go
+		// resolves the GOENV file under $XDG_CONFIG_HOME/go/env
+		// when set (GitHub runners set it), ignoring $HOME, so
+		// without this the hostile file is never read and the
+		// leg false-fails on CI (actions1209).
 		// Empty env GOFLAGS alone does not override the
 		// GOENV file: the hostile value wins. This is why
 		// the pin also carries GOENV=off.
 		cmd := exec.Command("go", "env", "GOFLAGS")
-		cmd.Env = append(os.Environ(), "HOME="+home, "GOFLAGS=", "GOENV=", "GOTOOLCHAIN=local", "GOWORK=off")
+		cmd.Env = append(os.Environ(), "HOME="+home, "XDG_CONFIG_HOME="+filepath.Join(home, ".config"), "GOFLAGS=", "GOENV=", "GOTOOLCHAIN=local", "GOWORK=off")
 		out, err := cmd.Output()
 		if err != nil {
 			t.Fatalf("go env GOFLAGS with hostile GOENV file: %v", err)
@@ -1533,7 +1538,7 @@ func TestCIGoEnvHermeticNeverFalseGreen(t *testing.T) {
 		}
 		// The full workflow pin neutralises the file.
 		cmd = exec.Command("go", "env", "GOFLAGS", "GOENV", "GOTOOLCHAIN", "GOWORK")
-		cmd.Env = append(os.Environ(), "HOME="+home, "GOFLAGS=", "GOENV=off", "GOTOOLCHAIN=local", "GOWORK=off")
+		cmd.Env = append(os.Environ(), "HOME="+home, "XDG_CONFIG_HOME="+filepath.Join(home, ".config"), "GOFLAGS=", "GOENV=off", "GOTOOLCHAIN=local", "GOWORK=off")
 		out, err = cmd.Output()
 		if err != nil {
 			t.Fatalf("go env with pin: %v", err)
