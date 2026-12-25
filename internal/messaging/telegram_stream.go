@@ -642,10 +642,22 @@ func (g *TelegramGateway) PollStream(ctx context.Context, handler TurnFunc) erro
 	// confirmation discipline and per-chat lock as handleMedia, so
 	// the ack cannot overtake a turn and a crash mid-ack
 	// re-delivers the share instead of confirming and losing it.
+	// It also takes the dispatch FIFO ticket (ciflake1352): the
+	// per-chat lock alone does not order it against the text
+	// update after it in the same batch — both handlers race to
+	// the lock in goroutine-scheduling order, and when the text
+	// won, its turn injected no origin and answered before the
+	// share was stored/acked (the CI -race flake). Waiting for
+	// the ticket before the lock, and releasing it after the
+	// store+ack, makes share-then-question deterministic.
 	handleLocation := func(upd Update) {
 		defer handlers.Done()
 		defer markDecided(upd.UpdateID)
 		defer func() { <-sem }()
+		if stamp, ok := g.dispatchStampFor(upd.UpdateID); ok {
+			g.ticketQueueFor(upd.Message.Chat.ID).wait(stamp.ticket)
+			defer g.ticketQueueFor(upd.Message.Chat.ID).release(stamp.ticket)
+		}
 		lock := chatLock(upd.Message.Chat.ID)
 		lock.Lock()
 		defer lock.Unlock()
@@ -1064,6 +1076,12 @@ func (g *TelegramGateway) PollStream(ctx context.Context, handler TurnFunc) erro
 		// syncCard, card-UX moved card I/O to the worker).
 		mainStream.onMessageID = busySt.noteMessageID
 		turnOwner.onID = busySt.noteMessageID
+		// ciflake1352: bracket creation sends so a queue-mode
+		// reply arriving while the card/streamed message is
+		// being created waits for its id to be noted instead
+		// of being misread as unrelated and queued.
+		turnOwner.onSendStart = busySt.beginTurnMessageSend
+		turnOwner.onSendEnd = func() { busySt.endTurnMessageSend(0) }
 		cardSync.setOnMessageID(busySt.noteMessageID)
 		reply, stats, herr := handler(turnCtx, chatID, text, images, emit)
 		// NOTE: stopTyping is deliberately NOT called here. It
@@ -2166,7 +2184,14 @@ func (g *TelegramGateway) PollStream(ctx context.Context, handler TurnFunc) erro
 				if mediaKind == "location" || mediaKind == "venue" {
 					// A shared location is consent, not content:
 					// stored per (chat, sender) with expiry and acked, never
-					// a turn (telegram_location.go).
+					// a turn (telegram_location.go). Stamp like a
+					// text dispatch (ciflake1352, after the
+					// debounce flush above and the semaphore
+					// slot, like the document branch): the FIFO
+					// ticket orders the store+ack ahead of the
+					// following text turn, whose origin
+					// injection must see the share.
+					g.stampDispatch(upd.UpdateID, upd.Message.Chat.ID)
 					go handleLocation(upd)
 				} else if (mediaKind == "voice" || mediaKind == "audio") && g.speechToTextEnabled() {
 					go handleVoice(upd, mediaKind)

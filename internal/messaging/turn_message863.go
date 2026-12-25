@@ -45,6 +45,16 @@ type turnMessage863 struct {
 	// dead message.
 	htmlEditFailed bool
 	onID           func(int64)
+	// onSendStart/onSendEnd bracket a creation send (first
+	// progress message, or the fresh fallback after an edit
+	// failure) so the busy state knows a turn message is being
+	// created whose id is not noted yet (ciflake1352): a reply
+	// to it can arrive before the send response is processed,
+	// and the queue-mode steer decision waits for the bracket
+	// to close. onID fires inside the bracket, before
+	// onSendEnd, so waiters wake with the id already noted.
+	onSendStart func()
+	onSendEnd   func()
 }
 
 func newTurnMessage863(g *TelegramGateway, ctx context.Context, chatID int64) *turnMessage863 {
@@ -78,14 +88,22 @@ func (o *turnMessage863) sendHTML(text string) (int64, error) {
 		}
 		return o.msgID, nil
 	}
+	if o.onSendStart != nil {
+		o.onSendStart()
+	}
 	id, err := o.g.SendMessageHTML(o.ctx, o.chatID, text)
+	if err == nil {
+		o.msgID = id
+		o.htmlEditFailed = false
+		if o.onID != nil {
+			o.onID(id)
+		}
+	}
+	if o.onSendEnd != nil {
+		o.onSendEnd()
+	}
 	if err != nil {
 		return 0, err
-	}
-	o.msgID = id
-	o.htmlEditFailed = false
-	if o.onID != nil {
-		o.onID(id)
 	}
 	return id, nil
 }
@@ -119,13 +137,21 @@ func (o *turnMessage863) sendPlain(text string) (int64, error) {
 		}
 		return o.msgID, nil
 	}
+	if o.onSendStart != nil {
+		o.onSendStart()
+	}
 	id, err := o.g.SendMessageReturningID(o.ctx, o.chatID, text)
+	if err == nil {
+		o.msgID = id
+		if o.onID != nil {
+			o.onID(id)
+		}
+	}
+	if o.onSendEnd != nil {
+		o.onSendEnd()
+	}
 	if err != nil {
 		return 0, err
-	}
-	o.msgID = id
-	if o.onID != nil {
-		o.onID(id)
 	}
 	return id, nil
 }

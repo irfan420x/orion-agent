@@ -3734,6 +3734,7 @@ func (s *CronScheduler) runJob(ctx context.Context, j *CronJob, at time.Time, ne
 		resCh <- runResult{err: err}
 	}()
 	var runErr error
+	graceResult := false
 	select {
 	case res := <-resCh:
 		runErr = res.err
@@ -3764,6 +3765,7 @@ func (s *CronScheduler) runJob(ctx context.Context, j *CronJob, at time.Time, ne
 				select {
 				case res := <-resCh:
 					runErr = res.err
+					graceResult = true
 				case <-timer.C:
 					// No result was published within the grace: retain
 					// the shutdown outcome, never invent success or
@@ -3833,6 +3835,21 @@ func (s *CronScheduler) runJob(ctx context.Context, j *CronJob, at time.Time, ne
 			nextRun:    outcomeNextRun,
 			lastRun:    at,
 			lastRes:    lastRes,
+			failures:   j.ConsecutiveFailures,
+			disabled:   false,
+			watcherGen: watcherGenOf(j),
+		}
+	}
+	// A genuine error published inside the shutdown grace is
+	// preserved in the wording but earns no failure strike:
+	// shutdown raced its publication, so it is not counted
+	// against the job (success in grace is already kept as ok).
+	if graceResult && runErr != nil {
+		return &cronOutcome{
+			jobID:      j.ID,
+			nextRun:    outcomeNextRun,
+			lastRun:    at,
+			lastRes:    fmt.Sprintf("shutdown: scheduled turn interrupted by daemon shutdown (error: %v)", runErr),
 			failures:   j.ConsecutiveFailures,
 			disabled:   false,
 			watcherGen: watcherGenOf(j),
