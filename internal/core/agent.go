@@ -721,6 +721,16 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 	// first response decides direct vs escape.
 	direct1341 := len(images) == 0 && DirectTurnText1341(input)
 	directPending1341 := direct1341
+	// sentinelleak1345: sentinel escapes are bounded — the
+	// direct escape plus at most one recovery when the
+	// model repeats the sentinel on the escape step; a
+	// further sentinel-only reply is scrubbed to empty and
+	// takes the honest empty-response path, never delivery.
+	sentinelEscapes1345 := 0
+	// sentineluser1346: user typed the sentinel itself —
+	// conversational text, never a tool trigger. First
+	// step tool-free, echo does not escape.
+	userSentinel1346Turn := len(images) == 0 && userSentinel1346(input)
 	// plan is the M-H7 pre-turn cost plan, computed once the
 	// first request's messages exist (below) and carried on
 	// TurnFinished. A turn that fails before then reports the
@@ -1620,8 +1630,14 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 		if directPending1341 {
 			// greet1341: the direct step offers no tools at
 			// all — the provider answers, or escapes via
-			// the sentinel / a tool-call response (never
-			// executed) into the normal lane.
+			// the sentinel / a skill detour into the normal
+			// lane. directsec1342: a hallucinated restricted
+			// call on this step is denied, never executed.
+			toolDefs, stableTools = nil, 0
+		}
+		if userSentinel1346Turn && step == 0 {
+			// sentineluser1346: no tools offered for a
+			// user-typed sentinel.
 			toolDefs, stableTools = nil, 0
 		}
 		if forceFinalStep {
@@ -1688,8 +1704,23 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 		var resp *model.ChatResponse
 		var err error
 		var provider model.Provider
+		// directtimeout1344: the direct step is foreground
+		// (no detach ack), so its attempts share ONE total
+		// budget derived from a.timeout() instead of each
+		// failover hop resetting a fresh step timeout. The
+		// budget context parents every attempt and gates
+		// failover below; after a sentinel escape
+		// directPending1341 is false and the normal lane
+		// keeps its per-attempt bound. See
+		// directtimeout1344.go.
+		stepParent := ctx
+		if directPending1341 {
+			var directCancel context.CancelFunc
+			stepParent, directCancel = context.WithTimeout(ctx, directBudget1344(a.timeout()))
+			defer directCancel()
+		}
 		for {
-			stepCtx, cancel := context.WithTimeout(ctx, a.timeout())
+			stepCtx, cancel := context.WithTimeout(stepParent, a.timeout())
 			provider = a.getProvider()
 			if provider == nil {
 				cancel()
@@ -1697,13 +1728,19 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 				finishTurn(nerr)
 				return "", nerr
 			}
-			streamChunks := 0
+			// sentinelleak1345: chunks pass the sentinel
+			// filter before reaching the caller — the
+			// edited message must never render the
+			// protocol token or its forming prefix.
+			// streamChunks counts only chunks actually
+			// delivered: held text has not reached the
+			// user, so a failed attempt may still fail
+			// over without duplicating anything.
+			var filter1345 *sentinelStreamFilter1345
 			callFn := streamFn
 			if stream {
-				callFn = func(chunk string) error {
-					streamChunks++
-					return streamFn(chunk)
-				}
+				filter1345 = &sentinelStreamFilter1345{fn: streamFn}
+				callFn = filter1345.write
 			}
 			if stream {
 				resp, err = provider.Stream(stepCtx, req, callFn)
@@ -1712,20 +1749,44 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 			}
 			cancel()
 			if err == nil {
+				if filter1345 != nil && resp != nil {
+					if ferr := filter1345.flush(resp.Message.Content); ferr != nil {
+						a.logf("step %d: streaming flush failed: %v", step+1, ferr)
+					}
+				}
 				break
 			}
-			if stream && streamChunks > 0 {
+			if stream && filter1345 != nil && filter1345.flushed > 0 {
+				streamChunks := filter1345.flushed
 				// Chunks already reached the caller: a second
 				// provider would duplicate them. Fail honestly.
 				a.logf("step %d: provider %s failed after delivering %d chunk(s); not failing over (partial reply already sent)", step+1, provider.Name(), streamChunks)
 				break
 			}
-			if _, ok := a.tryFailover(ctx, provider, err, attempted, &hops); !ok {
+			if _, ok := a.tryFailover(stepParent, provider, err, attempted, &hops); !ok {
 				break
 			}
 			// Swapped to the next provider: retry this step.
 		}
 		if err != nil {
+			// directtimeout1344: direct budget expired with
+			// the parent ctx still alive (not a user /stop):
+			// one graceful fallback reply, recorded like
+			// the weather663 deterministic final, instead of
+			// the raw deadline error. A cancelled parent
+			// keeps the honest cancelled error below.
+			// union1349: the budget context itself must have
+			// expired — an immediate provider
+			// DeadlineExceeded with budget remaining is an
+			// honest provider error, not a timeout success.
+			if directPending1341 && errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil && errors.Is(stepParent.Err(), context.DeadlineExceeded) {
+				a.logf("step %d: direct turn budget %v expired; graceful fallback reply", step+1, directBudget1344(a.timeout()))
+				assistantMsg := model.Message{Role: "assistant", Content: directTimeoutReply1344}
+				messages = append(messages, assistantMsg)
+				a.recordMessage(assistantMsg)
+				finishTurn(nil)
+				return directTimeoutReply1344, nil
+			}
 			var perr error
 			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 				perr = fmt.Errorf("core: provider call cancelled at step %d: %w", step+1, err)
@@ -1898,17 +1959,67 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 		// batch, the defect detour, dropped unexecuted —
 		// means the provider semantically needs the normal
 		// lane. Neither is recorded or delivered; the next
-		// step re-plans with tools. A real tool call is the
+		// step re-plans with tools. A safe tool call is the
 		// same semantic signal in executable form and runs
 		// below; a plain text answer is the one reply.
+		// directsec1342: a batch carrying any restricted
+		// (non-safe) call is DENIED whole instead — no tool
+		// was offered and no action was requested, so it is
+		// neither executed nor escaped to re-plan with tools
+		// offered; the turn ends on the denial reply. The
+		// attempted/denied counts still reach TurnFinished.
 		if directPending1341 {
 			directPending1341 = false
-			if directDetour1341(resp.Message.ToolCalls) || strings.TrimSpace(resp.Message.Content) == directNeedsTools1341 {
+			if restricted := directRestricted1342(resp.Message.ToolCalls); restricted > 0 {
+				turnToolCalls += len(resp.Message.ToolCalls)
+				turnGateDeniedCalls += restricted
+				a.logf("step %d: direct turn restricted tool call denied (%d of %d), nothing executed", step+1, restricted, len(resp.Message.ToolCalls))
+				assistantMsg := model.Message{Role: "assistant", Content: directDeniedReply1342}
+				messages = append(messages, assistantMsg)
+				a.recordMessage(assistantMsg)
+				finishTurn(nil)
+				return directDeniedReply1342, nil
+			}
+			if directDetour1341(resp.Message.ToolCalls) || sentinelOnly1345(resp.Message.Content) {
+				sentinelEscapes1345++
 				a.logf("step %d: direct turn escaped to tool lane", step+1)
+				// detachack1343: the escape must be visible
+				// to surfaces that suppressed detach for the
+				// direct shape, so escaped slow work still
+				// gets its one background ack.
+				a.emit(ProgressEvent{Kind: EventDirectEscape1343, Step: step + 1, Usage: usage})
 				messages = append(messages, model.Message{Role: "user", Content: directEscapeSteer1341})
 				continue
 			}
+			if len(resp.Message.ToolCalls) > 0 {
+				// detachack1343: a real tool call on the
+				// direct step is the same escape in
+				// executable form (see above).
+				a.emit(ProgressEvent{Kind: EventDirectEscape1343, Step: step + 1, Usage: usage})
+			}
+		} else if !userSentinel1346Turn && len(resp.Message.ToolCalls) == 0 && sentinelOnly1345(resp.Message.Content) && sentinelEscapes1345 < 2 {
+			// sentinelleak1345: the sentinel repeated on
+			// the escape step (or emitted on a normal
+			// turn) is protocol, not an answer — recover
+			// with one bounded escape instead of
+			// delivering it as the final reply.
+			sentinelEscapes1345++
+			a.logf("step %d: sentinel-only reply escaped to tool lane", step+1)
+			messages = append(messages, model.Message{Role: "user", Content: directEscapeSteer1341})
+			continue
 		}
+		// sentinelleak1345: an embedded sentinel in any
+		// other reply is scrubbed here, before the final
+		// answer, the recorded tool-step message and any
+		// partial summary can render it. A sentinel-only
+		// reply past the escape bound scrubs to empty and
+		// takes the honest empty-response path below.
+		if userSentinel1346Turn && step == 0 && len(resp.Message.ToolCalls) > 0 {
+			// sentineluser1346: no tools were offered; a
+			// hallucinated batch is dropped unexecuted.
+			resp.Message.ToolCalls = nil
+		}
+		resp.Message.Content = scrubSentinel1345(resp.Message.Content)
 
 		// Per-turn token ceiling: cumulative usage reached the
 		// ceiling and the model wants more work — stop before

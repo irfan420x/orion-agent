@@ -28,8 +28,12 @@ package core
 // never executed — escapes to the normal tool lane on the
 // next step, so a short command ("play", "yes, do it" in
 // one token) still reaches tools, one cheap call later.
-// The messaging gateway uses the same predicate to
-// suppress the detach ack: foreground, single message.
+// The messaging gateway uses the same predicate to hold
+// the detach ack while the turn stays direct: foreground,
+// single message. On escape core emits
+// EventDirectEscape1343 (detachack1343) and the gateway
+// arms its detach window, so escaped slow work still gets
+// exactly one background ack.
 
 import (
 	"strings"

@@ -663,7 +663,7 @@ func (g *TelegramGateway) PollStream(ctx context.Context, handler TurnFunc) erro
 	// pending ask_user_question: replyChainTryAnswer reads the
 	// message text, which is empty for a photo, so it returns
 	// false and the photo runs as a normal turn.
-	handleTurnBody := func(upd Update, text string, images []model.ImageContent, voiceOrigin bool, onStarted func(), onResult func(string)) {
+	handleTurnBody := func(upd Update, text string, images []model.ImageContent, voiceOrigin bool, onStarted func(), onResult func(string), onEscape1343 func()) {
 		// panicStream is the running turn's reply streamer, set
 		// once the turn starts (below): a handler panic after text
 		// already streamed must finalise that message with the
@@ -890,6 +890,12 @@ func (g *TelegramGateway) PollStream(ctx context.Context, handler TurnFunc) erro
 		)
 		cardCreated := cardSync.Created
 		emit := func(ev core.ProgressEvent) {
+			// detachack1343: a direct turn escaping to the
+			// tool lane arms the detach window (handleTurn).
+			// Non-blocking by construction (once-close).
+			if ev.Kind == core.EventDirectEscape1343 && onEscape1343 != nil {
+				onEscape1343()
+			}
 			// Streamed reply text (P2-3) goes to the current
 			// turn's reply streamer; step boundaries reset its
 			// per-step buffer. Neither touches the card.
@@ -1333,23 +1339,35 @@ func (g *TelegramGateway) PollStream(ctx context.Context, handler TurnFunc) erro
 	// sendTurnResult to the same chat when it finishes — one goroutine,
 	// one reply, so exactly once.
 	handleTurn := func(upd Update, text string, images []model.ImageContent, voiceOrigin bool) {
-		// greet1341: a trivial single-token turn never
-		// detaches — a slow provider greeting must not ack
-		// "Started in the background"; it runs foreground
-		// and the one reply edits the single message.
-		if g.detachAfter <= 0 || (len(images) == 0 && core.DirectTurnText1341(text)) {
-			handleTurnBody(upd, text, images, voiceOrigin, nil, nil)
+		if g.detachAfter <= 0 {
+			handleTurnBody(upd, text, images, voiceOrigin, nil, nil, nil)
 			return
 		}
+		// greet1341 + detachack1343: a trivial single-token
+		// turn starts direct — a slow provider greeting must
+		// not ack "Started in the background"; it runs
+		// foreground and the one reply edits the single
+		// message. But shape alone cannot decide detach:
+		// core may escape the direct lane to tools
+		// (EventDirectEscape1343), and escaped slow work is
+		// background work that must get exactly one ack.
+		// So a direct turn still runs in this wrapper, with
+		// the detach window armed only on escape: no escape
+		// -> no ack however slow; escape + fast finish ->
+		// no ack; escape + still running past the window ->
+		// one ack (claimDetachAck dedupes, one select path
+		// fires it, so never two).
+		direct1343 := len(images) == 0 && core.DirectTurnText1341(text)
 		started := make(chan struct{})
 		done := make(chan struct{})
+		escaped := make(chan struct{})
 		chatID := upd.Message.Chat.ID
 		var detached atomic.Bool
 		turnDone := g.trackTurn()
 		go func() {
 			defer turnDone()
 			defer close(done)
-			var once sync.Once
+			var once, escapeOnce sync.Once
 			handleTurnBody(upd, text, images, voiceOrigin, func() { once.Do(func() { close(started) }) }, func(reply string) {
 				if detached.Load() {
 					g.updateTurnJob(chatID, upd.UpdateID, func(j *turnJob) bool {
@@ -1357,7 +1375,7 @@ func (g *TelegramGateway) PollStream(ctx context.Context, handler TurnFunc) erro
 						return true
 					})
 				}
-			})
+			}, func() { escapeOnce.Do(func() { close(escaped) }) })
 			if detached.Load() {
 				g.updateTurnJob(chatID, upd.UpdateID, func(*turnJob) bool { return false })
 			}
@@ -1367,6 +1385,15 @@ func (g *TelegramGateway) PollStream(ctx context.Context, handler TurnFunc) erro
 			// Inside the window: unchanged synchronous behaviour.
 			return
 		case <-started:
+		}
+		if direct1343 {
+			// No timer until the escape decision: a direct
+			// answer, however slow, never acks.
+			select {
+			case <-done:
+				return
+			case <-escaped:
+			}
 		}
 		select {
 		case <-done:

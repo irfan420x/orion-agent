@@ -63,7 +63,10 @@ func partialSummary(msgs []model.Message) string {
 	for _, m := range msgs {
 		switch m.Role {
 		case "assistant":
-			if text := strings.TrimSpace(m.Content); text != "" {
+			// sentinelleak1345: protocol token scrubbed
+			// at extraction, before any rune cap could
+			// cut it into a recognisable partial.
+			if text := strings.TrimSpace(scrubSentinel1345(m.Content)); text != "" {
 				if n := len(findings); n == 0 || findings[n-1] != text {
 					findings = append(findings, text)
 				}
@@ -75,7 +78,7 @@ func partialSummary(msgs []model.Message) string {
 				toolCounts[tc.Name]++
 			}
 		case "tool":
-			if text := strings.TrimSpace(m.Content); text != "" {
+			if text := strings.TrimSpace(scrubSentinel1345(m.Content)); text != "" {
 				toolResults = append(toolResults, text)
 			}
 		}
@@ -125,11 +128,11 @@ func partialSummary(msgs []model.Message) string {
 	// and the total cap can never crowd it out (repeat FAIL
 	// class: title in hand, deterministic delivery dropped it).
 	// Skipped when a rendered part already carries it.
-	if title := titleEvidence452(msgs); title != "" &&
+	if title := scrubSentinel1345(titleEvidence452(msgs)); title != "" &&
 		!strings.Contains(strings.Join(parts, "\n"), title) {
 		parts = append([]string{title}, parts...)
 	}
-	return capRunes(strings.Join(parts, "\n\n"), maxPartialSummaryRunes)
+	return scrubSentinel1345(capRunes(strings.Join(parts, "\n\n"), maxPartialSummaryRunes))
 }
 
 // capRunes truncates s to at most n runes, marking the cut.

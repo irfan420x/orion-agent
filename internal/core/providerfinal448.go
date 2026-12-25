@@ -75,7 +75,7 @@ func (e *ProviderStepError) PartialSummary() string {
 	// when the latest result is about:blank or its head cap
 	// would cut the Title line (shared partialSummary already
 	// carries it; this keeps the guarantee if that changes).
-	if title := titleEvidence452(msgs); title != "" {
+	if title := scrubSentinel1345(titleEvidence452(msgs)); title != "" {
 		if !strings.Contains(summary, title) {
 			if summary == "" {
 				summary = title
@@ -89,7 +89,9 @@ func (e *ProviderStepError) PartialSummary() string {
 	if latest == "" {
 		return summary
 	}
-	evidence := "• " + capRunes(security.RedactDisplayText(latest), 400)
+	// sentinelleak1345: scrub before the cap, as in
+	// partialSummary extraction.
+	evidence := "• " + capRunes(security.RedactDisplayText(scrubSentinel1345(latest)), 400)
 	if strings.Contains(summary, evidence) {
 		return summary
 	}

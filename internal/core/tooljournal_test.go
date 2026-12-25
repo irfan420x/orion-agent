@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -171,5 +172,62 @@ func TestToolJournalLegacyRecordReplaysNotFailed(t *testing.T) {
 	got, failed, ok = j.Lookup(100, "echo", `{"text":"hi"}`, 1)
 	if !ok || got != "Error: new failure text" || !failed {
 		t.Errorf("current Lookup = %q failed=%v ok=%v, want result preserved, failed=true, ok=true", got, failed, ok)
+	}
+}
+
+// union1350 (forkjournal1339 Vega residual): a secret canary in
+// browser enter_code arguments AND result must not persist
+// verbatim in either the pending intent or the completion
+// record. Arguments are hashed (lookup needs equality only);
+// the result is redacted/scrubbed before persist. Replay still
+// hits for the identical call and misses for different args.
+func TestToolJournal1350CanaryNotPersisted(t *testing.T) {
+	const canary = "CANARY-SECRET-12345"
+	dir := t.TempDir()
+	j, err := NewToolJournal(dir)
+	if err != nil {
+		t.Fatalf("NewToolJournal: %v", err)
+	}
+	id := TaskIdentity{Surface: "telegram", ChatID: 11, UpdateID: 700}
+	args := CanonicalToolArguments(`{"action":"enter_code","code":"` + canary + `","expect_origin":"https://example.com","selector":"#otp"}`)
+	if _, _, replayed, err := j.BeginBrowserEffect(id, "browser", args, 0); err != nil || replayed {
+		t.Fatalf("BeginBrowserEffect replayed=%v err=%v, want fresh intent", replayed, err)
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, "700.jsonl"))
+	if err != nil {
+		t.Fatalf("read pending journal: %v", err)
+	}
+	if strings.Contains(string(raw), canary) {
+		t.Fatalf("pending journal persists canary verbatim:\n%s", raw)
+	}
+	// Pending intent still blocks an identical re-dispatch.
+	if _, _, replayed, err := j.BeginBrowserEffect(id, "browser", args, 0); err != nil || !replayed {
+		t.Fatalf("BeginBrowserEffect identical replayed=%v err=%v, want replayed unknown-effect", replayed, err)
+	}
+	if err := j.RecordTask(id, "browser", args, "entered code "+canary+" verified=yes", 0, false); err != nil {
+		t.Fatalf("RecordTask: %v", err)
+	}
+	raw, err = os.ReadFile(filepath.Join(dir, "700.jsonl"))
+	if err != nil {
+		t.Fatalf("read journal: %v", err)
+	}
+	if strings.Contains(string(raw), canary) {
+		t.Fatalf("journal persists canary verbatim:\n%s", raw)
+	}
+	got, failed, ok := j.LookupTask(id, "browser", args, 0)
+	if !ok || failed || !strings.Contains(got, "verified=yes") || strings.Contains(got, canary) {
+		t.Errorf("LookupTask = %q failed=%v ok=%v, want redacted replay with verdict", got, failed, ok)
+	}
+	other := CanonicalToolArguments(`{"action":"enter_code","code":"999999","expect_origin":"https://example.com","selector":"#otp"}`)
+	if _, _, ok := j.LookupTask(id, "browser", other, 0); ok {
+		t.Error("LookupTask different code hit, want miss")
+	}
+	// Restart: hashed records still replay from disk.
+	j2, err := NewToolJournal(dir)
+	if err != nil {
+		t.Fatalf("NewToolJournal (restart): %v", err)
+	}
+	if got, _, ok := j2.LookupTask(id, "browser", args, 0); !ok || strings.Contains(got, canary) {
+		t.Errorf("LookupTask after restart = %q ok=%v, want redacted hit", got, ok)
 	}
 }

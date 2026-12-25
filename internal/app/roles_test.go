@@ -103,11 +103,19 @@ func TestRoleExecutorWritesNeedScope(t *testing.T) {
 	}}
 	a := &App{Config: cfg, Provider: prov}
 	role := &subagent.RoleSpec{Role: "coding", Prompt: "p", Tools: []string{"file_read", "file_write"}, WriteScopes: []string{scope}, BudgetTokens: 100000, MaxSteps: 10}
-	if _, _, err := a.newRoleExecutor()(context.Background(), "write", role); err != nil {
+	// union1347: multi-word task — "write" alone is greet1341
+	// direct-lane shape and directsec1342 denies the restricted
+	// file_write batch whole (one request, then reqs[1] panicked
+	// and aborted the app package); this test means the normal
+	// tool lane and the child gate.
+	if _, _, err := a.newRoleExecutor()(context.Background(), "write the files", role); err != nil {
 		t.Fatalf("role executor: %v", err)
 	}
 	if _, err := os.Stat(outside); !os.IsNotExist(err) {
 		t.Errorf("out-of-scope file %q exists: the child gate let the write through", outside)
+	}
+	if len(reqs) < 2 {
+		t.Fatalf("provider requests = %d, want at least 2 (denial fed back on request 2)", len(reqs))
 	}
 	raw, _ := json.Marshal(reqs[1])
 	if !strings.Contains(string(raw), "permission denied") {
@@ -168,6 +176,9 @@ func TestRoleExecutorShellDeniedWhenSandboxOff(t *testing.T) {
 	}
 	if _, err := os.Stat(marker); !os.IsNotExist(err) {
 		t.Errorf("shell marker exists: shell_exec RAN with the sandbox off")
+	}
+	if len(reqs) < 2 {
+		t.Fatalf("provider requests = %d, want at least 2 (denial fed back on request 2)", len(reqs))
 	}
 	raw, _ := json.Marshal(reqs[1])
 	if !strings.Contains(string(raw), "permission denied") {
@@ -295,7 +306,9 @@ func TestRoleExecutorFileRootsAllowScopeOutsideDefaults(t *testing.T) {
 	}}
 	a := &App{Config: cfg, Provider: prov}
 	role := &subagent.RoleSpec{Role: "coding", Prompt: "p", Tools: []string{"file_write"}, WriteScopes: []string{canonScope}, BudgetTokens: 100000, MaxSteps: 5}
-	if _, _, err := a.newRoleExecutor()(context.Background(), "write", role); err != nil {
+	// union1347: multi-word task, normal tool lane (see
+	// TestRoleExecutorWritesNeedScope).
+	if _, _, err := a.newRoleExecutor()(context.Background(), "write the file", role); err != nil {
 		t.Fatalf("role executor: %v", err)
 	}
 	if b, err := os.ReadFile(target); err != nil || string(b) != "ok" {

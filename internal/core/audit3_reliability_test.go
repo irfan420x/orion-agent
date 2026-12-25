@@ -765,11 +765,14 @@ func audit3Conversations() []audit3Conv {
 	}
 
 	// 5x denied destructive command, then a normal turn.
+	// union1347: "DENIED please" — the bare token is greet1341
+	// direct-lane shape and directsec1342's denial reply would
+	// replace the gate-refusal path this scenario measures.
 	for i := 0; i < 5; i++ {
 		convs = append(convs, audit3Conv{
 			name: fmt.Sprintf("denied-%02d", i),
 			turns: []audit3Turn{
-				{input: "DENIED", wantContains: "refused"},
+				{input: "DENIED please", wantContains: "refused"},
 				{input: "CALC 5*5", wantContains: "The answer is 25."},
 			},
 		})
@@ -887,12 +890,16 @@ func audit3Conversations() []audit3Conv {
 
 	// 2x hanging provider: the 5s step timeout must catch it (the
 	// 10s watchdog must NOT be the thing that fires), then recovery.
+	// union1349: "HANG please" — the bare token is greet1341
+	// direct-lane shape and directtimeout1344's graceful
+	// fallback would replace the normal-lane cancelled error
+	// this scenario measures.
 	for i := 0; i < 2; i++ {
 		convs = append(convs, audit3Conv{
 			name: fmt.Sprintf("hang-%02d", i),
 			hang: true,
 			turns: []audit3Turn{
-				{input: "HANG", wantErr: "cancelled", minDuration: 4 * time.Second, maxDuration: 9 * time.Second},
+				{input: "HANG please", wantErr: "cancelled", minDuration: 4 * time.Second, maxDuration: 9 * time.Second},
 				{input: "CALC 2*3", wantContains: "The answer is 6."},
 			},
 		})

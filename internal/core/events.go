@@ -32,6 +32,16 @@ const (
 	// calls is the model's preamble, and the next step's deltas
 	// start a fresh text (EventStepStarted marks the boundary).
 	EventTextDelta EventKind = "text_delta"
+	// EventDirectEscape1343 fires exactly once when a
+	// greet1341 direct (tool-free) turn escapes to the
+	// normal tool lane: the sentinel, a dropped
+	// skill/tool_search detour batch, or a real tool call
+	// on the direct step. A direct answer never fires it.
+	// Surfaces that suppressed detach for the direct shape
+	// (messaging) arm their detach window on this event,
+	// so escaped slow work still gets its one background
+	// ack while a slow direct answer gets none.
+	EventDirectEscape1343 EventKind = "direct_escape"
 )
 
 // ServingUsageBucket is one (provider, serving model) slice of a

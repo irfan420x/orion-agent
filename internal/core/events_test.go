@@ -366,7 +366,12 @@ func TestTurnFinishedExactlyOnceOnProviderError(t *testing.T) {
 	a := newTestAgent(t, testConfig(5), prov, reg, newFakeStore())
 	a.SetEventHandler(rec.handle)
 
-	if _, err := a.Run(context.Background(), "hello"); err == nil {
+	// union1348: multi-word input — "hello" alone is greet1341
+	// direct-lane shape, so the safe calculator call also emits
+	// detachack1343's direct_escape; this test pins the normal
+	// lane's event sequence (escape sequence is pinned by
+	// detachack1343's own tests).
+	if _, err := a.Run(context.Background(), "hello there"); err == nil {
 		t.Fatal("Run: expected provider error, got nil")
 	} else if !strings.Contains(err.Error(), "upstream down") {
 		t.Errorf("Run error = %q, want wrapped provider error", err.Error())

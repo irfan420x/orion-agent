@@ -2,6 +2,8 @@ package core
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -13,6 +15,9 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/irfan/orion/internal/permissions"
+	"github.com/irfan/orion/internal/security"
 )
 
 // ToolJournal is a durable per-update record of completed tool
@@ -400,11 +405,93 @@ func (j *ToolJournal) lookupTaskLocked(id TaskIdentity, tool, canonicalArgs stri
 	}
 	return rec.Result, rec.Failed, true
 }
+
+// journalArgsHash1350 is the stored form of a record's
+// arguments (union1350, forkjournal1339 Vega residual):
+// lookup needs equality only, so the journal persists a
+// SHA-256 of the canonical arguments instead of the verbatim
+// text — a login code, password or token in tool arguments
+// never lands on disk in either the pending intent or the
+// completion record. Records written before this change hold
+// verbatim arguments and still match inside the 24h retention
+// window.
+func journalArgsHash1350(canonicalArgs string) string {
+	sum := sha256.Sum256([]byte(canonicalArgs))
+	return "sha256:" + hex.EncodeToString(sum[:])
+}
+
+func journalArgsMatch1350(stored, canonicalArgs string) bool {
+	return stored == canonicalArgs || stored == journalArgsHash1350(canonicalArgs)
+}
+
+// journalRedactResult1350 scrubs a result before persist
+// (union1350): known secret shapes via security.RedactSecrets
+// for every tool, plus — for browser mutations and for
+// sensitive-named argument fields on any tool, plus the
+// typed-content fields of a browser type/enter_code call —
+// echoed in the result (an enter_code/type result must not
+// re-persist the code/text it just entered). Non-sensitive
+// echoes (click label, origin, action) stay, so a completed
+// mutation still replays its real outcome. Replay returns
+// the redacted text; the first run's model already saw the
+// original.
+func journalRedactResult1350(tool, canonicalArgs, result string) string {
+	result = security.RedactSecrets(result)
+	var parsed any
+	if json.Unmarshal([]byte(canonicalArgs), &parsed) != nil {
+		return result
+	}
+	typedContent := false
+	if permissions.NormalizeToolName(tool) == "browser" {
+		if m, ok := parsed.(map[string]any); ok {
+			switch m["action"] {
+			case "type", "enter_code":
+				typedContent = true
+			}
+		}
+	}
+	var values []string
+	var walk func(key string, v any)
+	walk = func(key string, v any) {
+		switch t := v.(type) {
+		case string:
+			k := strings.ToLower(key)
+			if len(t) >= 4 && (journalSensitiveKey1350(key) || (typedContent && (k == "text" || k == "value" || k == "code"))) {
+				values = append(values, t)
+			}
+		case map[string]any:
+			for k, sub := range t {
+				walk(k, sub)
+			}
+		case []any:
+			for _, sub := range t {
+				walk(key, sub)
+			}
+		}
+	}
+	walk("", parsed)
+	sort.Slice(values, func(i, j int) bool { return len(values[i]) > len(values[j]) })
+	for _, v := range values {
+		result = strings.ReplaceAll(result, v, "[redacted]")
+	}
+	return result
+}
+
+func journalSensitiveKey1350(key string) bool {
+	k := strings.ToLower(key)
+	for _, frag := range []string{"code", "password", "passwd", "secret", "token", "otp", "pin", "credential", "api_key", "apikey", "auth"} {
+		if strings.Contains(k, frag) {
+			return true
+		}
+	}
+	return false
+}
+
 func (j *ToolJournal) lookupRecordLocked(id TaskIdentity, tool, canonicalArgs string, occurrence int) (toolJournalRecord, bool) {
 	var pending toolJournalRecord
 	found := false
 	for _, rec := range j.byUpdate[id.UpdateID] {
-		if rec.ToolName != tool || rec.Arguments != canonicalArgs || rec.Occurrence != occurrence || !journalRecordMatchesTask(id, rec) {
+		if rec.ToolName != tool || !journalArgsMatch1350(rec.Arguments, canonicalArgs) || rec.Occurrence != occurrence || !journalRecordMatchesTask(id, rec) {
 			continue
 		}
 		if rec.Pending {
@@ -463,7 +550,10 @@ func (j *ToolJournal) BeginBrowserEffect(id TaskIdentity, tool, canonicalArgs st
 			return unknownBrowserEffect, true, true, nil
 		}
 	}
-	rec := toolJournalRecord{UpdateID: id.UpdateID, Occurrence: occurrence, ToolName: tool, Arguments: canonicalArgs, Pending: true, Failed: true, Result: unknownBrowserEffect, RecordedAt: time.Now()}
+	// union1350: hashed arguments — the pending intent is
+	// written pre-dispatch, so verbatim args would persist a
+	// code/password even if the process dies before the result.
+	rec := toolJournalRecord{UpdateID: id.UpdateID, Occurrence: occurrence, ToolName: tool, Arguments: journalArgsHash1350(canonicalArgs), Pending: true, Failed: true, Result: unknownBrowserEffect, RecordedAt: time.Now()}
 	if id.Valid() {
 		rec.Surface, rec.ChatID, rec.SenderID = id.Surface, id.ChatID, id.SenderID
 	}
@@ -501,12 +591,14 @@ func (j *ToolJournal) Record(updateID int64, tool, canonicalArgs, result string,
 // legacy Record always did.
 func (j *ToolJournal) RecordTask(id TaskIdentity, tool, canonicalArgs, result string, occurrence int, failed bool) error {
 	updateID := id.UpdateID
+	// union1350: hashed arguments + redacted result (see
+	// journalArgsHash1350 / journalRedactResult1350).
 	rec := toolJournalRecord{
 		UpdateID:   updateID,
 		Occurrence: occurrence,
 		ToolName:   tool,
-		Arguments:  canonicalArgs,
-		Result:     result,
+		Arguments:  journalArgsHash1350(canonicalArgs),
+		Result:     journalRedactResult1350(tool, canonicalArgs, result),
 		Failed:     failed,
 		RecordedAt: time.Now(),
 	}

@@ -107,7 +107,10 @@ func TestRepeatVerdictProgressAndChangedVerdictNotRefused(t *testing.T) {
 	a, _ := obsAgent(t, stepProvider(
 		browserCall310("1", typeArgs310), browserCall310("2", typeArgs310), browserCall310("3", typeArgs310),
 	), yes)
-	if _, err := a.Run(context.Background(), "fill"); err != nil {
+	// union1347: multi-word input — "fill" alone is greet1341
+	// direct-lane shape and directsec1342 denies the restricted
+	// browser batch; this test means the normal tool lane.
+	if _, err := a.Run(context.Background(), "fill the form"); err != nil {
 		t.Fatalf("verified=yes Run: %v", err)
 	}
 	if got := yes.calls.Load(); got != 3 {
@@ -120,7 +123,7 @@ func TestRepeatVerdictProgressAndChangedVerdictNotRefused(t *testing.T) {
 	a2, _ := obsAgent(t, stepProvider(
 		browserCall310("1", typeArgs310), browserCall310("2", typeArgs310), browserCall310("3", typeArgs310),
 	), changed)
-	if _, err := a2.Run(context.Background(), "fill"); err != nil {
+	if _, err := a2.Run(context.Background(), "fill the form"); err != nil {
 		t.Fatalf("changed-verdict Run: %v", err)
 	}
 	if got := changed.calls.Load(); got != 3 {

@@ -9,6 +9,11 @@
 //
 // Opt-in: WithDetachAfter(d) turns it on for a gateway. Zero (the
 // default, and every existing test) is the old synchronous behaviour.
+//
+// greet1341/detachack1343: a direct single-token turn arms the
+// window only when core escapes it to the tool lane
+// (EventDirectEscape1343) — a slow direct answer never acks,
+// escaped slow work acks exactly once (see telegram_stream.go).
 package messaging
 
 import (

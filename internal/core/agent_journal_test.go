@@ -411,7 +411,11 @@ func TestJournalExcludesSubagentTools(t *testing.T) {
 		{answer: "done"},
 	}
 	agent1 := journalTestAgent(t, &journalProvider{steps: script}, reg, j1)
-	if _, err := agent1.Run(WithUpdateID(context.Background(), 100), "spawn"); err != nil {
+	// union1347: multi-word input — a single short token is
+	// greet1341 direct-lane shape, where directsec1342 denies
+	// the restricted subagent_spawn batch whole; this test
+	// means the normal tool lane.
+	if _, err := agent1.Run(WithUpdateID(context.Background(), 100), "spawn a worker"); err != nil {
 		t.Fatalf("run 1: %v", err)
 	}
 	if got := spawn.callCount(); got != 1 {
@@ -425,7 +429,7 @@ func TestJournalExcludesSubagentTools(t *testing.T) {
 		t.Fatalf("NewToolJournal (restart): %v", err)
 	}
 	agent2 := journalTestAgent(t, &journalProvider{steps: script}, reg, j2)
-	if _, err := agent2.Run(WithUpdateID(context.Background(), 100), "spawn"); err != nil {
+	if _, err := agent2.Run(WithUpdateID(context.Background(), 100), "spawn a worker"); err != nil {
 		t.Fatalf("run 2: %v", err)
 	}
 	if got := spawn.callCount(); got != 2 {
