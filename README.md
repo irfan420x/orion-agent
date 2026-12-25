@@ -117,7 +117,7 @@ execution") and [docs/security.md](docs/security.md).
 
 > **Status: v0.2.0-rc25.** The Go core, agent loop, tools, memory, security,
 > Telegram gateway, CLI channel, subagents, skills, and CLI are fully built
-> and tested (5,875 tests total — 5,870 pass, 0 fail, 4 skip in the reference environment; 42/42 packages). The TypeScript desktop/web UI is v0.2 only
+> and tested (5,875 tests total — 5,871 pass, 0 fail, 4 skip in the reference environment; 42/42 packages). The TypeScript desktop/web UI is v0.2 only
 > (see [LANGUAGE_DECISION.md](LANGUAGE_DECISION.md)).
 
 ---
@@ -137,7 +137,7 @@ execution") and [docs/security.md](docs/security.md).
 
 ## Tests
 
-42/42 packages, 5,875 tests total (5,870 passing, 0 failing, 4 skipped in the reference environment).
+42/42 packages, 5,875 tests total (5,871 passing, 0 failing, 4 skipped in the reference environment).
 The reference environment is the CI shape: ubuntu-latest, Go taken
 from `go.mod`, `TMPDIR=/tmp`, `DISPLAY`/`WAYLAND_DISPLAY` unset. The
 pass/skip split varies by host (extra tests skip where optional
