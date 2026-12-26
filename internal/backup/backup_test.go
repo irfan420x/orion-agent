@@ -85,7 +85,7 @@ func TestRC23W3RestoreRefusesCorruptSnapshot(t *testing.T) {
 		t.Fatalf("Snapshot: %v", err)
 	}
 	// Tamper with a snapshot file.
-	if err := os.WriteFile(filepath.Join(snap, "config.json"), []byte(`{"tampered": true}`), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(snap, "data", "config.json"), []byte(`{"tampered": true}`), 0o600); err != nil {
 		t.Fatalf("tamper: %v", err)
 	}
 	target := filepath.Join(t.TempDir(), "restored")

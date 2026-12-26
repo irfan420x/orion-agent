@@ -100,13 +100,16 @@ func TestCmdBackupCorruptConfig(t *testing.T) {
 	if !strings.Contains(stdout, "snapshot: ") || !strings.Contains(stdout, snaps[0]) {
 		t.Errorf("stdout = %q, want the snapshot path %q", stdout, snaps[0])
 	}
-	// The snapshot holds the state files AND the corrupt config.
-	for _, f := range []string{"memory.json", "sessions.json", "config.json", "manifest.json"} {
-		if _, err := os.Stat(filepath.Join(snaps[0], f)); err != nil {
-			t.Errorf("snapshot is missing %s: %v", f, err)
+	// F05 v2: payload under data/, metadata manifest at snapshot root.
+	for _, f := range []string{"memory.json", "sessions.json", "config.json"} {
+		if _, err := os.Stat(filepath.Join(snaps[0], "data", f)); err != nil {
+			t.Errorf("snapshot data/ is missing %s: %v", f, err)
 		}
 	}
-	if got, err := os.ReadFile(filepath.Join(snaps[0], "config.json")); err != nil || string(got) != "{this is not json" {
+	if _, err := os.Stat(filepath.Join(snaps[0], "manifest.json")); err != nil {
+		t.Errorf("snapshot is missing root manifest.json: %v", err)
+	}
+	if got, err := os.ReadFile(filepath.Join(snaps[0], "data", "config.json")); err != nil || string(got) != "{this is not json" {
 		t.Errorf("snapshot config.json = %q (err %v), want the corrupt original preserved", got, err)
 	}
 }

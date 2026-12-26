@@ -45,9 +45,11 @@
 //	path, err := backup.Snapshot(cfg.DataDir, backup.DefaultDir(cfg.DataDir))
 //	// + backup.Prune(dir, backup.DefaultKeep) for rotation.
 //
-// The snapshot format is versioned (manifest version 1); a
-// future format bumps the version and Restore refuses files it
-// does not understand rather than guessing.
+// The snapshot format is versioned: Snapshot writes version 2
+// (payload under data/, manifest.json metadata at the snapshot
+// root — F05, so a user manifest.json cannot collide with the
+// metadata); Restore also reads legacy version 1 (payload at the
+// root) and refuses versions it does not understand.
 package backup
 
 import (
@@ -70,9 +72,23 @@ import (
 // DefaultKeep is how many snapshots rotation keeps.
 const DefaultKeep = 7
 
-// manifestVersion is the only manifest version this code reads or
-// writes.
+// manifestVersion is the legacy v1 format: payload files at the
+// snapshot root, manifest.json beside them — a user file named
+// manifest.json at the data root collided with the metadata
+// (F05). manifestVersionV2 separates them: payload under data/,
+// metadata at the snapshot root. Snapshot writes v2 only;
+// Restore/List read both, so old snapshots stay restorable.
 const manifestVersion = 1
+const manifestVersionV2 = 2
+
+// payloadDirName is the v2 payload directory inside a snapshot.
+const payloadDirName = "data"
+
+// supportedManifestVersion reports whether Restore/List can read
+// a manifest of this version.
+func supportedManifestVersion(v int) bool {
+	return v == manifestVersion || v == manifestVersionV2
+}
 
 // manifestFileName is the manifest's file name inside a snapshot.
 const manifestFileName = "manifest.json"
@@ -432,6 +448,12 @@ func Snapshot(dataDir, backupDir string) (string, error) {
 		}
 		return "", fmt.Errorf("backup: create snapshot dir: %w", err)
 	}
+	// v2 payload root (F05): create data/ even for an empty data
+	// dir so Restore never sees a v2 snapshot without it.
+	if err := os.Mkdir(filepath.Join(dst, payloadDirName), 0o700); err != nil {
+		_ = os.RemoveAll(dst)
+		return "", fmt.Errorf("backup: create snapshot payload dir: %w", err)
+	}
 	// Pending-cards pair (locks contract r58 §2): both or
 	// neither. Decide before the walk — exactly one of cards /
 	// .key present means the pair is already mismatched and
@@ -447,7 +469,7 @@ func Snapshot(dataDir, backupDir string) (string, error) {
 	skipPendingPair := regularPresent(pendingCardsFileName) != regularPresent(pendingCardsKeyFileName)
 	// A snapshot that fails part-way is removed, never left
 	// half-populated for Restore to trip over.
-	man := manifest{Version: manifestVersion, CreatedAt: time.Now(), Source: srcAbs, Quiesced: false, Consistency: liveSnapshotNote}
+	man := manifest{Version: manifestVersionV2, CreatedAt: time.Now(), Source: srcAbs, Quiesced: false, Consistency: liveSnapshotNote}
 	walkErr := filepath.WalkDir(srcAbs, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -470,7 +492,7 @@ func Snapshot(dataDir, backupDir string) (string, error) {
 			return nil
 		}
 		if d.IsDir() {
-			if err := os.MkdirAll(filepath.Join(dst, rel), 0o700); err != nil {
+			if err := os.MkdirAll(filepath.Join(dst, payloadDirName, rel), 0o700); err != nil {
 				return fmt.Errorf("backup: create dir %q: %w", rel, err)
 			}
 			return nil
@@ -499,7 +521,7 @@ func Snapshot(dataDir, backupDir string) (string, error) {
 		if err != nil {
 			return err
 		}
-		sum, err := copyFileHashed(path, filepath.Join(dst, rel), fi.Mode())
+		sum, err := copyFileHashed(path, filepath.Join(dst, payloadDirName, rel), fi.Mode())
 		if err != nil {
 			return err
 		}
@@ -747,8 +769,7 @@ func Restore(snapshotPath, dataDir string) error {
 	if err := refuseSymlinkRootDir(dataAbs, "data dir", true); err != nil {
 		return err
 	}
-	snapResolved, err := resolveExistingPrefix(snapAbs)
-	if err != nil {
+	if _, err := resolveExistingPrefix(snapAbs); err != nil {
 		return fmt.Errorf("backup: resolve snapshot dir %q: %w", snapAbs, err)
 	}
 	manData, err := readManifest(filepath.Join(snapAbs, manifestFileName))
@@ -759,8 +780,22 @@ func Restore(snapshotPath, dataDir string) error {
 	if err := json.Unmarshal(manData, &man); err != nil {
 		return fmt.Errorf("backup: corrupt manifest in %q: %w", snapAbs, err)
 	}
-	if man.Version != manifestVersion {
-		return fmt.Errorf("backup: unsupported manifest version %d in %q (want %d)", man.Version, snapAbs, manifestVersion)
+	if !supportedManifestVersion(man.Version) {
+		return fmt.Errorf("backup: unsupported manifest version %d in %q (want %d or %d)", man.Version, snapAbs, manifestVersion, manifestVersionV2)
+	}
+	// Payload root: v1 files sit at the snapshot root, v2 under
+	// data/ (F05). A symlinked v2 payload dir is refused, never
+	// read through.
+	payloadAbs := snapAbs
+	if man.Version == manifestVersionV2 {
+		payloadAbs = filepath.Join(snapAbs, payloadDirName)
+		if err := refuseSymlinkRootDir(payloadAbs, "snapshot payload dir", false); err != nil {
+			return err
+		}
+	}
+	payloadResolved, err := resolveExistingPrefix(payloadAbs)
+	if err != nil {
+		return fmt.Errorf("backup: resolve snapshot payload dir %q: %w", payloadAbs, err)
 	}
 	// Canonicalise manifest paths once, before any policy
 	// decision: filepath.Join cleans, so matching f.Path
@@ -832,7 +867,7 @@ func Restore(snapshotPath, dataDir string) error {
 		// is read (bkprestore1307): a symlinked intermediate
 		// dir inside the snapshot would pull an outside file
 		// in under the crafter's manifest hash.
-		if snapshotSrcAliases(snapResolved, f.Path) {
+		if snapshotSrcAliases(payloadResolved, f.Path) {
 			return fmt.Errorf("backup: snapshot entry %q resolves through a symlinked directory; restore refused", f.Path)
 		}
 		// Fail closed on absurd manifest modes before anything
@@ -842,7 +877,7 @@ func Restore(snapshotPath, dataDir string) error {
 		if absurdManifestMode(f.Mode) {
 			return fmt.Errorf("backup: manifest in %q has absurd mode %v for %q; restore refused", snapAbs, f.Mode, f.Path)
 		}
-		p := filepath.Join(snapAbs, filepath.FromSlash(f.Path))
+		p := filepath.Join(payloadAbs, filepath.FromSlash(f.Path))
 		sum, err := hashFile(p)
 		if err != nil {
 			return fmt.Errorf("backup: verify %q: %w", f.Path, err)
@@ -875,10 +910,10 @@ func Restore(snapshotPath, dataDir string) error {
 		}
 		// Re-check the snapshot side at write time too, so a
 		// symlink planted mid-restore is refused, not read.
-		if snapshotSrcAliases(snapResolved, f.Path) {
+		if snapshotSrcAliases(payloadResolved, f.Path) {
 			return fmt.Errorf("backup: snapshot entry %q resolves through a symlinked directory; restore refused", f.Path)
 		}
-		src := filepath.Join(snapAbs, filepath.FromSlash(f.Path))
+		src := filepath.Join(payloadAbs, filepath.FromSlash(f.Path))
 		dst := filepath.Join(dataDir, filepath.FromSlash(f.Path))
 		if _, err := copyFileHashed(src, dst, f.Mode); err != nil {
 			return fmt.Errorf("backup: restore %q: %w", f.Path, err)
@@ -933,7 +968,7 @@ func List(backupDir string) ([]SnapshotInfo, error) {
 			continue
 		}
 		var man manifest
-		if err := json.Unmarshal(manData, &man); err != nil || man.Version != manifestVersion {
+		if err := json.Unmarshal(manData, &man); err != nil || !supportedManifestVersion(man.Version) {
 			continue
 		}
 		var total int64

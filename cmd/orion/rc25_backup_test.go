@@ -52,10 +52,10 @@ func TestCmdBackupCorruptConfigHonoursDataDir(t *testing.T) {
 	if len(snaps) != 1 {
 		t.Fatalf("want exactly 1 snapshot, got %d (%v)", len(snaps), snaps)
 	}
-	if got, err := os.ReadFile(filepath.Join(snaps[0], "marker.txt")); err != nil || string(got) != "custom-dir\n" {
+	if got, err := os.ReadFile(filepath.Join(snaps[0], "data", "marker.txt")); err != nil || string(got) != "custom-dir\n" {
 		t.Errorf("snapshot marker.txt = %q (err %v), want the custom dir's marker — the backup targeted the wrong dir", got, err)
 	}
-	if _, err := os.Stat(filepath.Join(snaps[0], "config.json")); err == nil {
+	if _, err := os.Stat(filepath.Join(snaps[0], "data", "config.json")); err == nil {
 		t.Errorf("snapshot contains config.json, but the custom dir has none — the backup targeted ~/.orion, not ORION_DATA_DIR")
 	}
 }

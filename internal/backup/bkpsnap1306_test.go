@@ -92,7 +92,7 @@ func TestBkpsnap1306MissingNestedBackupDirCreated(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Snapshot with missing nested backup dir: %v", err)
 	}
-	got, err := os.ReadFile(filepath.Join(dst, "config.json"))
+	got, err := os.ReadFile(filepath.Join(dst, "data", "config.json"))
 	if err != nil || string(got) != `{"secret":true}` {
 		t.Fatalf("snapshot config = %q err %v", got, err)
 	}
