@@ -1066,6 +1066,7 @@ func (g *TelegramGateway) PollStream(ctx context.Context, handler TurnFunc) erro
 		turnCtx, turnCancel := context.WithCancel(handlerCtx)
 		defer turnCancel()
 		busySt = g.registerBusy(chatID, turnCtx, turnCancel, text)
+		busySt.noteSeenID(upd.Message.MessageID)
 		defer g.unregisterBusy(chatID, busySt)
 		// S2: the streamed reply message is the turn's own message —
 		// a reply to it is a follow-up (steer), not a new task. The

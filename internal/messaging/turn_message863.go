@@ -91,6 +91,13 @@ func (o *turnMessage863) sendHTML(text string) (int64, error) {
 	if o.onSendStart != nil {
 		o.onSendStart()
 	}
+	if o.onSendEnd != nil {
+		// Deferred so a panic in the send (or onID) still
+		// closes the pending bracket (hungsend1354); onID
+		// fires before return, so waiters still wake with
+		// the id noted.
+		defer o.onSendEnd()
+	}
 	id, err := o.g.SendMessageHTML(o.ctx, o.chatID, text)
 	if err == nil {
 		o.msgID = id
@@ -98,9 +105,6 @@ func (o *turnMessage863) sendHTML(text string) (int64, error) {
 		if o.onID != nil {
 			o.onID(id)
 		}
-	}
-	if o.onSendEnd != nil {
-		o.onSendEnd()
 	}
 	if err != nil {
 		return 0, err
@@ -140,15 +144,15 @@ func (o *turnMessage863) sendPlain(text string) (int64, error) {
 	if o.onSendStart != nil {
 		o.onSendStart()
 	}
+	if o.onSendEnd != nil {
+		defer o.onSendEnd() // panic-safe bracket close (hungsend1354)
+	}
 	id, err := o.g.SendMessageReturningID(o.ctx, o.chatID, text)
 	if err == nil {
 		o.msgID = id
 		if o.onID != nil {
 			o.onID(id)
 		}
-	}
-	if o.onSendEnd != nil {
-		o.onSendEnd()
 	}
 	if err != nil {
 		return 0, err

@@ -147,6 +147,15 @@ type busyState struct {
 	// waitTurnMessage waiters. Guarded by mu.
 	pendingMsg     int
 	pendingChanged chan struct{}
+	// maxKnownID is the largest Telegram message id seen in
+	// this chat so far (noted turn messages, arrivals, the
+	// triggering message). pendingFloor is maxKnownID captured
+	// when the first pending creation send began: ids increase
+	// within a chat, so a reply to an id <= pendingFloor can
+	// never be that in-flight creation and must not wait for
+	// it (hungsend1354). Guarded by mu.
+	maxKnownID   int64
+	pendingFloor int64
 	// interrupted is set when an arrival cancelled this run.
 	interrupted bool
 	// ctx is the context the running turn (main or leftover)
@@ -275,12 +284,13 @@ func (g *TelegramGateway) handleBusyArrival(ctx context.Context, chatID int64, s
 	// that run, so it is steered into it (when the run still accepts)
 	// even in the default queue mode. No text markers: the
 	// reply-chain is the owner's own signal.
-	if mode == BusyModeQueue && canSteer && st.waitTurnMessage(upd.Message.ReplyToID(), pendingTurnMessageWait) {
+	if mode == BusyModeQueue && canSteer && st.waitTurnMessage(ctx, upd.Message.ReplyToID(), pendingTurnMessageWait) {
 		if g.steerFor(chatID, text, upd.UpdateID) {
 			g.sendBusyAck(ctx, chatID, st, BusyModeSteer, false)
 			return true
 		}
 	}
+	st.noteSeenID(upd.Message.MessageID)
 	switch mode {
 	case BusyModeQueue:
 		// S2: persist the message in the chat's inbox BEFORE the
@@ -766,7 +776,26 @@ func (s *busyState) beginTurnMessageSend() {
 	if s.pendingChanged == nil {
 		s.pendingChanged = make(chan struct{})
 	}
+	if s.pendingMsg == 0 {
+		s.pendingFloor = s.maxKnownID
+	}
 	s.pendingMsg++
+}
+
+// noteSeenID records a Telegram message id seen in this chat,
+// raising the floor future pending sends capture
+// (hungsend1354). It never raises an already-captured
+// pendingFloor, so a related reply arriving during a pending
+// send still waits and steers.
+func (s *busyState) noteSeenID(id int64) {
+	if s == nil || id == 0 {
+		return
+	}
+	s.mu.Lock()
+	if id > s.maxKnownID {
+		s.maxKnownID = id
+	}
+	s.mu.Unlock()
 }
 
 // endTurnMessageSend completes a beginTurnMessageSend: id is the
@@ -784,6 +813,9 @@ func (s *busyState) endTurnMessageSend(id int64) {
 			s.sentIDs = map[int64]struct{}{}
 		}
 		s.sentIDs[id] = struct{}{}
+		if id > s.maxKnownID {
+			s.maxKnownID = id
+		}
 	}
 	if s.pendingMsg > 0 {
 		s.pendingMsg--
@@ -802,7 +834,7 @@ func (s *busyState) endTurnMessageSend(id int64) {
 // would queue a related reply instead of steering it. With no
 // send pending it is exactly isTurnMessage, so an unrelated
 // reply is never delayed.
-func (s *busyState) waitTurnMessage(id int64, timeout time.Duration) bool {
+func (s *busyState) waitTurnMessage(ctx context.Context, id int64, timeout time.Duration) bool {
 	if s == nil || id == 0 {
 		return false
 	}
@@ -813,7 +845,12 @@ func (s *busyState) waitTurnMessage(id int64, timeout time.Duration) bool {
 			s.mu.Unlock()
 			return true
 		}
-		if s.pendingMsg == 0 {
+		if s.pendingMsg == 0 || id <= s.pendingFloor {
+			// No send pending, or the reply target predates
+			// everything known when the pending send began —
+			// it cannot be the in-flight creation, so an
+			// unrelated old reply never waits on a hung send
+			// (hungsend1354).
 			s.mu.Unlock()
 			return false
 		}
@@ -827,9 +864,16 @@ func (s *busyState) waitTurnMessage(id int64, timeout time.Duration) bool {
 			return s.isTurnMessage(id)
 		}
 		timer := time.NewTimer(remaining)
+		var ctxDone <-chan struct{}
+		if ctx != nil {
+			ctxDone = ctx.Done()
+		}
 		select {
 		case <-changed:
 			timer.Stop()
+		case <-ctxDone:
+			timer.Stop()
+			return s.isTurnMessage(id)
 		case <-timer.C:
 			return s.isTurnMessage(id)
 		}
@@ -848,6 +892,9 @@ func (s *busyState) noteMessageID(id int64) {
 		s.sentIDs = map[int64]struct{}{}
 	}
 	s.sentIDs[id] = struct{}{}
+	if id > s.maxKnownID {
+		s.maxKnownID = id
+	}
 	s.mu.Unlock()
 }
 
