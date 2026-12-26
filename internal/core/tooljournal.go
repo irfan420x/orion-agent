@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -430,19 +431,34 @@ func journalArgsMatch1350(stored, canonicalArgs string) bool {
 // sensitive-named argument fields on any tool, plus the
 // typed-content fields of a browser type/enter_code call —
 // echoed in the result (an enter_code/type result must not
-// re-persist the code/text it just entered). Non-sensitive
-// echoes (click label, origin, action) stay, so a completed
-// mutation still replays its real outcome. Replay returns
-// the redacted text; the first run's model already saw the
-// original.
+// re-persist the code/text it just entered). echo1353: every
+// string argument value len>=8, any key, nested, is also
+// scrubbed when echoed — a secret under an innocuous key
+// (q/query/text/url) must not persist via the echo. Short
+// echoes (<8) stay. echo1353 neighbour (Vega FIX-NEEDED
+// 1df3d7ec): the browser click label (text on action=click,
+// incl. chain steps), a validated expect_origin (scheme://
+// host[:port] only — an origin-shaped value carrying a
+// path/query canary is NOT exempt) and the action name stay,
+// so a completed mutation still replays its real outcome
+// (label/origin fidelity, Vega scope acceptance 2).
+// Tradeoff stated: a secret deliberately placed as a click
+// label would persist if echoed — the label is visible page
+// text by construction, and sensitive/typed fields are
+// never exempt. Unknown-shape
+// secrets present only in the result (not echoed from args)
+// remain out of scope; sensitive values <4 chars are an
+// accepted residual. Replay returns the redacted text; the
+// first run's model already saw the original.
 func journalRedactResult1350(tool, canonicalArgs, result string) string {
 	result = security.RedactSecrets(result)
 	var parsed any
 	if json.Unmarshal([]byte(canonicalArgs), &parsed) != nil {
 		return result
 	}
+	isBrowser := permissions.NormalizeToolName(tool) == "browser"
 	typedContent := false
-	if permissions.NormalizeToolName(tool) == "browser" {
+	if isBrowser {
 		if m, ok := parsed.(map[string]any); ok {
 			switch m["action"] {
 			case "type", "enter_code":
@@ -451,30 +467,71 @@ func journalRedactResult1350(tool, canonicalArgs, result string) string {
 		}
 	}
 	var values []string
-	var walk func(key string, v any)
-	walk = func(key string, v any) {
+	mustScrub := map[string]bool{}
+	exempt := map[string]bool{}
+	plain := map[string]bool{}
+	// action is the enclosing browser action map's action, for
+	// its direct string fields only (chain steps carry their
+	// own); deeper nesting resets it via the slice/map cases.
+	var walk func(key string, v any, action string)
+	walk = func(key string, v any, action string) {
 		switch t := v.(type) {
 		case string:
 			k := strings.ToLower(key)
-			if len(t) >= 4 && (journalSensitiveKey1350(key) || (typedContent && (k == "text" || k == "value" || k == "code"))) {
+			must := len(t) >= 4 && (journalSensitiveKey1350(key) || (typedContent && (k == "text" || k == "value" || k == "code")))
+			if must {
+				mustScrub[t] = true
+			}
+			if isBrowser && action != "" && (k == "action" ||
+				(k == "expect_origin" && journalValidOrigin1353(t)) ||
+				(action == "click" && k == "text")) {
+				exempt[t] = true
+			} else if len(t) >= 8 {
+				// Same value also under a plain key: not exempt.
+				plain[t] = true
+			}
+			if len(t) >= 8 || must {
 				values = append(values, t)
 			}
 		case map[string]any:
+			own := ""
+			if isBrowser {
+				if a, ok := t["action"].(string); ok {
+					own = a
+				}
+			}
 			for k, sub := range t {
-				walk(k, sub)
+				walk(k, sub, own)
 			}
 		case []any:
 			for _, sub := range t {
-				walk(key, sub)
+				walk(key, sub, "")
 			}
 		}
 	}
-	walk("", parsed)
+	walk("", parsed, "")
 	sort.Slice(values, func(i, j int) bool { return len(values[i]) > len(values[j]) })
 	for _, v := range values {
+		if exempt[v] && !plain[v] && !mustScrub[v] {
+			continue
+		}
 		result = strings.ReplaceAll(result, v, "[redacted]")
 	}
 	return result
+}
+
+// journalValidOrigin1353 reports whether v is exactly an
+// http(s) origin (scheme://host[:port], optional trailing
+// slash) — no userinfo, path, query or fragment a canary
+// could hide in. Only such expect_origin values are exempt
+// from the echo1353 len>=8 scrub.
+func journalValidOrigin1353(v string) bool {
+	u, err := url.Parse(v)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil {
+		return false
+	}
+	origin := u.Scheme + "://" + u.Host
+	return v == origin || v == origin+"/"
 }
 
 func journalSensitiveKey1350(key string) bool {
