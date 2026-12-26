@@ -902,21 +902,198 @@ func Restore(snapshotPath, dataDir string) error {
 	if err := refuseSymlinkRootDir(dataAbs, "data dir", false); err != nil {
 		return err
 	}
+	// F06: recover a restore interrupted mid-install before
+	// starting a new one, so the data dir returns to the whole
+	// previous state first.
+	if err := recoverInterruptedRestore(dataDir); err != nil {
+		return err
+	}
+	var entries []manifestFile
+	seen := map[string]bool{}
 	for _, f := range man.Files {
 		if skip(f.Path) {
-			// Never replace a live lock file or a live
-			// pending-cards .key (see skip set above).
 			continue
 		}
-		// Re-check the snapshot side at write time too, so a
-		// symlink planted mid-restore is refused, not read.
+		if seen[f.Path] {
+			return fmt.Errorf("backup: manifest has duplicate path %q; restore refused", f.Path)
+		}
+		seen[f.Path] = true
 		if snapshotSrcAliases(payloadResolved, f.Path) {
 			return fmt.Errorf("backup: snapshot entry %q resolves through a symlinked directory; restore refused", f.Path)
 		}
+		// Preflight every destination before writing anything:
+		// a directory (or non-dir ancestor) where a file must
+		// land refuses the whole restore with the previous
+		// state untouched.
+		if err := preflightRestoreDst(dataDir, f.Path); err != nil {
+			return err
+		}
+		entries = append(entries, f)
+	}
+	// Stage verified copies inside the data dir (same
+	// filesystem, so install is rename). A staging failure —
+	// including no free space — happens before any destination
+	// is touched.
+	stageDir, err := os.MkdirTemp(dataDir, restoreStagePrefix+"*")
+	if err != nil {
+		return fmt.Errorf("backup: create restore staging dir: %w", err)
+	}
+	defer os.RemoveAll(stageDir)
+	journal := restoreJournal{State: "staging"}
+	for _, f := range entries {
 		src := filepath.Join(payloadAbs, filepath.FromSlash(f.Path))
+		staged := filepath.Join(stageDir, "new", filepath.FromSlash(f.Path))
+		sum, err := copyFileHashed(src, staged, f.Mode)
+		if err != nil {
+			return fmt.Errorf("backup: stage %q: %w", f.Path, err)
+		}
+		if sum != f.SHA256 {
+			return fmt.Errorf("backup: staged %q hash mismatch; restore refused", f.Path)
+		}
 		dst := filepath.Join(dataDir, filepath.FromSlash(f.Path))
-		if _, err := copyFileHashed(src, dst, f.Mode); err != nil {
-			return fmt.Errorf("backup: restore %q: %w", f.Path, err)
+		je := restoreJournalEntry{Path: f.Path}
+		if fi, err := os.Lstat(dst); err == nil && fi.Mode().IsRegular() {
+			je.Existed = true
+			je.Mode = fi.Mode().Perm()
+			backupCopy := filepath.Join(stageDir, "old", filepath.FromSlash(f.Path))
+			if _, err := copyFileHashed(dst, backupCopy, fi.Mode()); err != nil {
+				return fmt.Errorf("backup: save previous %q for rollback: %w", f.Path, err)
+			}
+		} else if err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("backup: stat destination %q: %w", f.Path, err)
+		}
+		journal.Entries = append(journal.Entries, je)
+	}
+	// Journal before install: if the process dies mid-install,
+	// the next Restore finds stage+journal and rolls back to
+	// the whole previous state (recoverInterruptedRestore).
+	journal.State = "installing"
+	jdata, err := json.Marshal(journal)
+	if err != nil {
+		return fmt.Errorf("backup: encode restore journal: %w", err)
+	}
+	if err := writeManifestFile(filepath.Join(stageDir, restoreJournalName), jdata); err != nil {
+		return fmt.Errorf("backup: write restore journal: %w", err)
+	}
+	var installed []restoreJournalEntry
+	for i, f := range entries {
+		if restoreInstallHook != nil {
+			if err := restoreInstallHook(f.Path); err != nil {
+				rbErr := rollbackRestore(dataDir, stageDir, installed)
+				if rbErr != nil {
+					return fmt.Errorf("backup: restore %q: %w (rollback also failed: %v; staging kept at %q)", f.Path, err, rbErr, stageDir)
+				}
+				return fmt.Errorf("backup: restore %q: %w (rolled back to previous state)", f.Path, err)
+			}
+		}
+		dst := filepath.Join(dataDir, filepath.FromSlash(f.Path))
+		if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
+			rbErr := rollbackRestore(dataDir, stageDir, installed)
+			if rbErr != nil {
+				return fmt.Errorf("backup: restore %q: %w (rollback also failed: %v)", f.Path, err, rbErr)
+			}
+			return fmt.Errorf("backup: restore %q: %w (rolled back to previous state)", f.Path, err)
+		}
+		staged := filepath.Join(stageDir, "new", filepath.FromSlash(f.Path))
+		if err := os.Rename(staged, dst); err != nil {
+			rbErr := rollbackRestore(dataDir, stageDir, installed)
+			if rbErr != nil {
+				return fmt.Errorf("backup: restore %q: %w (rollback also failed: %v)", f.Path, err, rbErr)
+			}
+			return fmt.Errorf("backup: restore %q: %w (rolled back to previous state)", f.Path, err)
+		}
+		installed = append(installed, journal.Entries[i])
+	}
+	return nil
+}
+
+const restoreStagePrefix = ".orion-restore-staging-"
+const restoreJournalName = "restore-journal.json"
+
+// restoreInstallHook is a test seam: when set, it runs before
+// each install rename and may fail the install.
+var restoreInstallHook func(relSlash string) error
+
+type restoreJournalEntry struct {
+	Path    string      `json:"path"`
+	Existed bool        `json:"existed"`
+	Mode    fs.FileMode `json:"mode,omitempty"`
+}
+
+type restoreJournal struct {
+	State   string                `json:"state"`
+	Entries []restoreJournalEntry `json:"entries"`
+}
+
+func preflightRestoreDst(dataDir, relSlash string) error {
+	parts := strings.Split(relSlash, "/")
+	cur := dataDir
+	for i, part := range parts {
+		cur = filepath.Join(cur, part)
+		fi, err := os.Lstat(cur)
+		if err != nil {
+			if os.IsNotExist(err) {
+				return nil // remaining tail does not exist yet
+			}
+			return fmt.Errorf("backup: preflight %q: %w", relSlash, err)
+		}
+		last := i == len(parts)-1
+		if !last && !fi.IsDir() {
+			return fmt.Errorf("backup: destination %q conflicts with existing non-directory %q; restore refused", relSlash, strings.Join(parts[:i+1], "/"))
+		}
+		if last && fi.IsDir() {
+			return fmt.Errorf("backup: destination %q is an existing directory; restore refused", relSlash)
+		}
+		if last && !fi.Mode().IsRegular() && fi.Mode()&fs.ModeSymlink == 0 {
+			return fmt.Errorf("backup: destination %q is not a regular file; restore refused", relSlash)
+		}
+	}
+	return nil
+}
+
+func rollbackRestore(dataDir, stageDir string, installed []restoreJournalEntry) error {
+	for i := len(installed) - 1; i >= 0; i-- {
+		je := installed[i]
+		dst := filepath.Join(dataDir, filepath.FromSlash(je.Path))
+		if !je.Existed {
+			if err := os.Remove(dst); err != nil && !os.IsNotExist(err) {
+				return fmt.Errorf("remove installed %q: %w", je.Path, err)
+			}
+			continue
+		}
+		old := filepath.Join(stageDir, "old", filepath.FromSlash(je.Path))
+		if _, err := copyFileHashed(old, dst, je.Mode); err != nil {
+			return fmt.Errorf("restore previous %q: %w", je.Path, err)
+		}
+	}
+	return nil
+}
+
+// recoverInterruptedRestore rolls back any staging dir left by
+// a restore that died mid-install (journal state "installing"),
+// then removes it. Staging dirs without a journal never touched
+// a destination and are simply removed.
+func recoverInterruptedRestore(dataDir string) error {
+	entries, err := os.ReadDir(dataDir)
+	if err != nil {
+		return fmt.Errorf("backup: scan data dir for interrupted restore: %w", err)
+	}
+	for _, e := range entries {
+		if !e.IsDir() || !strings.HasPrefix(e.Name(), restoreStagePrefix) {
+			continue
+		}
+		stageDir := filepath.Join(dataDir, e.Name())
+		jdata, err := os.ReadFile(filepath.Join(stageDir, restoreJournalName))
+		if err == nil {
+			var journal restoreJournal
+			if jerr := json.Unmarshal(jdata, &journal); jerr == nil && journal.State == "installing" {
+				if rbErr := rollbackRestore(dataDir, stageDir, journal.Entries); rbErr != nil {
+					return fmt.Errorf("backup: recover interrupted restore in %q: %w", stageDir, rbErr)
+				}
+			}
+		}
+		if err := os.RemoveAll(stageDir); err != nil {
+			return fmt.Errorf("backup: remove interrupted restore staging %q: %w", stageDir, err)
 		}
 	}
 	return nil
