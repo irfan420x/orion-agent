@@ -538,7 +538,14 @@ func readLine(r *bufio.Reader) (line []byte, overlong, terminated bool, rawLen i
 		frag, rerr := r.ReadSlice('\n')
 		rawLen += int64(len(frag))
 		if len(frag) > 0 && !overlong {
-			if len(line)+len(frag) > maxTranscriptLineBytes {
+			// The cap is on the encoded line itself; the
+			// terminating newline is framing, not content
+			// (F10: a line of exactly cap bytes is readable).
+			effective := len(line) + len(frag)
+			if frag[len(frag)-1] == '\n' {
+				effective--
+			}
+			if effective > maxTranscriptLineBytes {
 				overlong = true
 				line = nil
 			} else {
@@ -867,6 +874,14 @@ func (t *Transcript) appendLocked(r Record) error {
 	if err != nil {
 		t.seq--
 		return fmt.Errorf("session: encode transcript record: %w", err)
+	}
+	// F10: the write cap matches the encoded-line read cap. A
+	// longer line would be accepted here and read back as one
+	// corrupt overlong line, so reject it whole: no bytes
+	// written, count unchanged, seq not consumed.
+	if len(data) > maxTranscriptLineBytes {
+		t.seq--
+		return fmt.Errorf("session: encoded transcript record %d bytes over %d byte cap; refusing to append", len(data), maxTranscriptLineBytes)
 	}
 	if t.needSep {
 		// Torn tail: keep the fragment its own line.

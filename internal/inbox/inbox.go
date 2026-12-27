@@ -234,6 +234,12 @@ func (s *Store) writeLocked(items []Item) error {
 		return fmt.Errorf("inbox: encode: %w", err)
 	}
 	data = append(data, '\n')
+	// F10: the write cap matches the read cap, JSON envelope
+	// included. Reject before the rename so the previous rows
+	// stay readable and the count is unchanged.
+	if len(data) > maxInboxBytes {
+		return fmt.Errorf("inbox: encoded inbox %d bytes over %d byte cap; refusing to write (previous rows preserved)", len(data), maxInboxBytes)
+	}
 	// inboxsave1270: write through os.OpenRoot so a post-check
 	// dir swap cannot escape either. Rename replaces a symlinked
 	// inbox.json itself, never follows it.

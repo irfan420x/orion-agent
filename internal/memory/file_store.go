@@ -25,6 +25,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"os"
 	"path/filepath"
@@ -51,6 +52,11 @@ var (
 	ErrClosed = errors.New("memory: store is closed")
 	// ErrEmptyKey is returned when a fact key is empty.
 	ErrEmptyKey = errors.New("memory: fact key must not be empty")
+	// ErrStateTooLarge is returned when the encoded state would
+	// exceed the read cap even after history compaction (F09).
+	// The write is refused whole: the previous good file and
+	// the in-memory state are preserved.
+	ErrStateTooLarge = errors.New("memory: encoded state over byte cap")
 )
 
 // persisted is the on-disk JSON shape for a FileStore.
@@ -241,6 +247,13 @@ func NewFileStore(dataDir string) (*FileStore, error) {
 	}
 
 	facts, messages, err := fs.readDiskState()
+	if errors.Is(err, errStateFileOverCap) {
+		// F09: a pre-cap-fix writer could land a memory.json
+		// the reader now refuses. Recover it at open (copy
+		// kept, history compacted to fit) instead of bricking
+		// the store on every restart.
+		facts, messages, err = fs.recoverOversizeState()
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -269,15 +282,23 @@ func (s *FileStore) readDiskState() (map[string]Fact, []model.Message, error) {
 	if len(strings.TrimSpace(string(data))) == 0 {
 		return facts, messages, nil
 	}
+	return parsePersistedState(data, s.filePath)
+}
+
+// parsePersistedState parses one memory.json payload (normal
+// read and oversize recovery share it).
+func parsePersistedState(data []byte, path string) (map[string]Fact, []model.Message, error) {
+	facts := make(map[string]Fact)
+	messages := []model.Message{}
 	var p persisted
 	if err := json.Unmarshal(data, &p); err != nil {
-		return nil, nil, fmt.Errorf("memory: corrupt file %q: %w", s.filePath, err)
+		return nil, nil, fmt.Errorf("memory: corrupt file %q: %w", path, err)
 	}
 	// Only version 1 (and version 0, written before the field existed)
 	// is understood. A newer version means the file was written by a
 	// newer Orion; refuse rather than silently misreading it.
 	if p.Version != 0 && p.Version != 1 {
-		return nil, nil, fmt.Errorf("memory: unsupported memory file version %d in %q (supported: 0, 1)", p.Version, s.filePath)
+		return nil, nil, fmt.Errorf("memory: unsupported memory file version %d in %q (supported: 0, 1)", p.Version, path)
 	}
 	for _, f := range p.Facts {
 		// Store the trimmed key: a fact saved as " key " must be
@@ -569,12 +590,15 @@ func (s *FileStore) flushLocked(ops []pendingMemoryOp) error {
 		s.pending = nil
 		return nil
 	}
-	landed, err := s.writeStateLocked(facts, messages)
+	landed, finalMessages, err := s.writeStateLocked(facts, messages)
 	if err != nil && !landed {
 		s.facts = origFacts
 		s.messages = origMessages
 		return err
 	}
+	// F09 compaction may have dropped oldest messages to fit
+	// the read cap; in-memory state must match what landed.
+	messages = finalMessages
 	if err != nil {
 		// Landed: rename succeeded, only the dir fsync failed.
 		// Returning the error would invite a retry/rollback
@@ -636,13 +660,16 @@ func applyMemoryOp(facts map[string]Fact, messages []model.Message, op pendingMe
 	return facts, messages, false
 }
 
-// writeStateLocked writes state to disk atomically: encode to a temp
-// file in the same directory (0600), fsync it, then rename over
-// memory.json. It reports whether the write landed (rename
-// succeeded): pre-rename errors are not-landed, a post-rename
-// dir-fsync error is landed (contract §2). Callers must hold s.mu
-// (write) and the flock.
-func (s *FileStore) writeStateLocked(factMap map[string]Fact, messages []model.Message) (bool, error) {
+// encodeStateWithinCap encodes state as memory.json bytes that
+// the bounded reader will accept (F09): the JSON size is checked
+// against maxMemoryFileBytes BEFORE any write. Over cap, history
+// is compacted first — oldest messages dropped, the newest
+// always kept — and the encode retried. If facts plus the newest
+// message alone exceed the cap, the write is refused whole
+// (ErrStateTooLarge) rather than silently dropping the newest
+// turn or a fact. Returns the bytes and the message slice they
+// encode, so in-memory state matches what lands.
+func encodeStateWithinCap(factMap map[string]Fact, messages []model.Message) ([]byte, []model.Message, error) {
 	facts := make([]Fact, 0, len(factMap))
 	for _, f := range factMap {
 		facts = append(facts, f)
@@ -650,18 +677,187 @@ func (s *FileStore) writeStateLocked(factMap map[string]Fact, messages []model.M
 	sort.Slice(facts, func(i, j int) bool { return facts[i].Key < facts[j].Key })
 	msgs := make([]model.Message, len(messages))
 	copy(msgs, messages)
-	if msgs == nil {
-		msgs = []model.Message{}
+	for {
+		p := persisted{Version: 1, Facts: facts, Messages: msgs}
+		data, err := json.MarshalIndent(p, "", "  ")
+		if err != nil {
+			return nil, nil, fmt.Errorf("memory: encode state: %w", err)
+		}
+		data = append(data, '\n')
+		if len(data) <= maxMemoryFileBytes {
+			return data, msgs, nil
+		}
+		if len(msgs) <= 1 {
+			return nil, nil, fmt.Errorf("%w: encoded state %d bytes over %d byte cap; refusing to write (previous state preserved)", ErrStateTooLarge, len(data), maxMemoryFileBytes)
+		}
+		// Drop enough oldest messages to cover the excess.
+		// Compact per-message sizes underestimate the indented
+		// saving, so one pass normally suffices; the loop
+		// re-encodes and verifies either way.
+		excess := len(data) - maxMemoryFileBytes
+		drop, freed := 0, 0
+		for drop < len(msgs)-1 && freed < excess {
+			b, merr := json.Marshal(msgs[drop])
+			if merr != nil {
+				return nil, nil, fmt.Errorf("memory: encode state: %w", merr)
+			}
+			freed += len(b)
+			drop++
+		}
+		if drop == 0 {
+			drop = 1
+		}
+		log.Printf("memory: encoded state %d bytes over %d byte cap; compacting history: dropping %d oldest message(s)", len(data), maxMemoryFileBytes, drop)
+		kept := make([]model.Message, len(msgs)-drop)
+		copy(kept, msgs[drop:])
+		msgs = kept
 	}
-	p := persisted{Version: 1, Facts: facts, Messages: msgs}
-	data, err := json.MarshalIndent(p, "", "  ")
+}
+
+// maxMemoryRecoveryBytes bounds the one-time oversize recovery
+// read at open (F09): an old file up to 4x the read cap is
+// parsed and compacted back under the cap; anything larger is
+// refused with the original and a recovery copy preserved.
+const maxMemoryRecoveryBytes = 4 * maxMemoryFileBytes
+
+// recoverOversizeState handles a memory.json over the read cap
+// at open (written before the F09 write cap existed). Under the
+// same locks a mutation takes, it keeps an exact recovery copy
+// (memory.json.oversize-*.bak, 0600) BEFORE touching the
+// original, then rewrites the state compacted to fit. Any
+// failure — unparseable, over the recovery bound, or facts plus
+// the newest message still over cap — leaves the original
+// byte-identical and returns a byte-cap refusal naming the copy.
+func (s *FileStore) recoverOversizeState() (map[string]Fact, []model.Message, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := checkFileStoreDir(s.dataDir, true); err != nil {
+		return nil, nil, err
+	}
+	unlockPath := s.lockPath()
+	defer unlockPath()
+	lock, err := filelock.Acquire(context.Background(), s.filePath)
 	if err != nil {
-		return false, fmt.Errorf("memory: encode state: %w", err)
+		return nil, nil, err
 	}
-	data = append(data, '\n')
+	defer lock.Release()
+	// Another process may have recovered (or replaced) the file
+	// since the first read: a within-cap file is a plain open.
+	data, err := readMemoryFileBounded(s.filePath, maxMemoryFileBytes)
+	if err == nil {
+		if len(strings.TrimSpace(string(data))) == 0 {
+			return make(map[string]Fact), []model.Message{}, nil
+		}
+		return parsePersistedState(data, s.filePath)
+	}
+	if errors.Is(err, os.ErrNotExist) {
+		return make(map[string]Fact), []model.Message{}, nil
+	}
+	if !errors.Is(err, errStateFileOverCap) {
+		return nil, nil, fmt.Errorf("memory: read %q: %w", s.filePath, err)
+	}
+	copyName, err := s.copyOversizeRecoveryLocked()
+	if err != nil {
+		return nil, nil, err
+	}
+	data, err = readMemoryFileBounded(s.filePath, maxMemoryRecoveryBytes)
+	if err != nil {
+		return nil, nil, fmt.Errorf("memory: %q over %d byte cap and over the %d byte recovery bound; original preserved, recovery copy %q: %w", s.filePath, maxMemoryFileBytes, maxMemoryRecoveryBytes, copyName, err)
+	}
+	facts, messages, err := parsePersistedState(data, s.filePath)
+	if err != nil {
+		return nil, nil, fmt.Errorf("memory: %q over %d byte cap and unrecoverable (%v); original preserved, recovery copy %q", s.filePath, maxMemoryFileBytes, err, copyName)
+	}
+	landed, finalMessages, err := s.writeStateLocked(facts, messages)
+	if err != nil && !landed {
+		return nil, nil, fmt.Errorf("memory: recover oversize %q: %w (original preserved, recovery copy %q)", s.filePath, err, copyName)
+	}
+	if err != nil {
+		log.Printf("memory: %q recovery write landed but dir fsync failed: %v", s.filePath, err)
+	}
+	log.Printf("memory: recovered oversize %q (%d bytes) compacted to %d message(s); recovery copy %q", s.filePath, len(data), len(finalMessages), copyName)
+	return facts, finalMessages, nil
+}
+
+// copyOversizeRecoveryLocked streams the current memory.json to
+// a fresh memory.json.oversize-<rand>.bak (0600, fsynced, dir
+// fsynced) inside the data dir. Callers hold s.mu, the path mu
+// and the flock. The original is only read.
+func (s *FileStore) copyOversizeRecoveryLocked() (string, error) {
+	src, err := os.OpenFile(s.filePath, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return "", fmt.Errorf("memory: open oversize %q for recovery copy: %w", s.filePath, err)
+	}
+	defer src.Close()
+	if info, serr := src.Stat(); serr != nil || !info.Mode().IsRegular() {
+		return "", fmt.Errorf("memory: oversize %q is not a regular file; refusing recovery", s.filePath)
+	}
+	root, err := os.OpenRoot(s.dataDir)
+	if err != nil {
+		return "", fmt.Errorf("memory: open data dir %q: %w", s.dataDir, err)
+	}
+	defer root.Close()
+	var dst *os.File
+	var name string
+	for i := 0; i < 8; i++ {
+		var suffix [8]byte
+		if _, err := rand.Read(suffix[:]); err != nil {
+			return "", fmt.Errorf("memory: recovery copy suffix: %w", err)
+		}
+		name = memoryFileName + ".oversize-" + hex.EncodeToString(suffix[:]) + ".bak"
+		dst, err = root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, os.ErrExist) {
+			return "", fmt.Errorf("memory: create recovery copy: %w", err)
+		}
+	}
+	if dst == nil {
+		return "", errors.New("memory: create recovery copy: too many collisions")
+	}
+	if err := dst.Chmod(0o600); err != nil {
+		dst.Close()
+		root.Remove(name)
+		return "", fmt.Errorf("memory: chmod recovery copy: %w", err)
+	}
+	if _, err := io.Copy(dst, src); err != nil {
+		dst.Close()
+		root.Remove(name)
+		return "", fmt.Errorf("memory: write recovery copy: %w", err)
+	}
+	if err := dst.Sync(); err != nil {
+		dst.Close()
+		root.Remove(name)
+		return "", fmt.Errorf("memory: sync recovery copy: %w", err)
+	}
+	if err := dst.Close(); err != nil {
+		root.Remove(name)
+		return "", fmt.Errorf("memory: close recovery copy: %w", err)
+	}
+	if err := memorySyncDir(s.dataDir); err != nil {
+		return "", fmt.Errorf("memory: sync data dir %q after recovery copy: %w", s.dataDir, err)
+	}
+	return name, nil
+}
+
+// writeStateLocked writes state to disk atomically: encode to a temp
+// file in the same directory (0600), fsync it, then rename over
+// memory.json. It reports whether the write landed (rename
+// succeeded): pre-rename errors are not-landed, a post-rename
+// dir-fsync error is landed (contract §2). The encoded size is
+// checked against the read cap before the temp file exists
+// (F09, encodeStateWithinCap); the returned messages are the
+// ones the landed bytes encode. Callers must hold s.mu (write)
+// and the flock.
+func (s *FileStore) writeStateLocked(factMap map[string]Fact, messages []model.Message) (bool, []model.Message, error) {
+	data, msgs, err := encodeStateWithinCap(factMap, messages)
+	if err != nil {
+		return false, nil, err
+	}
 
 	if err := checkFileStoreDir(s.dataDir, true); err != nil {
-		return false, err
+		return false, nil, err
 	}
 	// filesave1280: write through os.OpenRoot so a dir swapped
 	// for a symlink after the Lstat check cannot make the
@@ -669,7 +865,7 @@ func (s *FileStore) writeStateLocked(factMap map[string]Fact, messages []model.M
 	// a symlinked target file itself, never follows it.
 	root, err := os.OpenRoot(s.dataDir)
 	if err != nil {
-		return false, fmt.Errorf("memory: open data dir %q: %w", s.dataDir, err)
+		return false, nil, fmt.Errorf("memory: open data dir %q: %w", s.dataDir, err)
 	}
 	defer root.Close()
 	var tmp *os.File
@@ -677,7 +873,7 @@ func (s *FileStore) writeStateLocked(factMap map[string]Fact, messages []model.M
 	for i := 0; i < 8; i++ {
 		var suffix [8]byte
 		if _, err := rand.Read(suffix[:]); err != nil {
-			return false, fmt.Errorf("memory: temp file suffix: %w", err)
+			return false, nil, fmt.Errorf("memory: temp file suffix: %w", err)
 		}
 		tmpName = ".memory-" + hex.EncodeToString(suffix[:]) + ".tmp"
 		tmp, err = root.OpenFile(tmpName, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
@@ -685,41 +881,41 @@ func (s *FileStore) writeStateLocked(factMap map[string]Fact, messages []model.M
 			break
 		}
 		if !errors.Is(err, os.ErrExist) {
-			return false, fmt.Errorf("memory: create temp file: %w", err)
+			return false, nil, fmt.Errorf("memory: create temp file: %w", err)
 		}
 	}
 	if tmp == nil {
-		return false, errors.New("memory: create temp file: too many collisions")
+		return false, nil, errors.New("memory: create temp file: too many collisions")
 	}
 	// Best-effort cleanup on any failure path; after a successful
 	// rename the temp path no longer exists and Remove is a no-op.
 	defer root.Remove(tmpName)
 	if err := tmp.Chmod(0o600); err != nil {
 		tmp.Close()
-		return false, fmt.Errorf("memory: chmod temp file: %w", err)
+		return false, nil, fmt.Errorf("memory: chmod temp file: %w", err)
 	}
 	if _, err := tmp.Write(data); err != nil {
 		tmp.Close()
-		return false, fmt.Errorf("memory: write temp file: %w", err)
+		return false, nil, fmt.Errorf("memory: write temp file: %w", err)
 	}
 	if err := tmp.Sync(); err != nil {
 		tmp.Close()
-		return false, fmt.Errorf("memory: sync temp file: %w", err)
+		return false, nil, fmt.Errorf("memory: sync temp file: %w", err)
 	}
 	if err := tmp.Close(); err != nil {
-		return false, fmt.Errorf("memory: close temp file: %w", err)
+		return false, nil, fmt.Errorf("memory: close temp file: %w", err)
 	}
 	if err := root.Rename(tmpName, memoryFileName); err != nil {
-		return false, fmt.Errorf("memory: rename temp file to %q: %w", s.filePath, err)
+		return false, nil, fmt.Errorf("memory: rename temp file to %q: %w", s.filePath, err)
 	}
 	// Fsync the directory so the rename itself is durable: without
 	// this a crash (or kill -9 followed by a power loss) could roll
 	// memory.json back to its previous contents even though the
 	// rename returned success.
 	if err := memorySyncDir(s.dataDir); err != nil {
-		return true, fmt.Errorf("memory: sync data dir %q: %w", s.dataDir, err)
+		return true, msgs, fmt.Errorf("memory: sync data dir %q: %w", s.dataDir, err)
 	}
-	return true, nil
+	return true, msgs, nil
 }
 
 // syncDir fsyncs a directory so renames into it survive a crash.

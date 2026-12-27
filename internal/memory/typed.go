@@ -929,6 +929,13 @@ func (s *TypedStore) listEntriesLocked() ([]os.DirEntry, error) {
 // memories directory: temp file (0600) + fsync + rename + directory
 // fsync, mirroring FileStore.saveLocked. Callers must hold s.mu (write).
 func (s *TypedStore) writeFileLocked(fileName string, data []byte) error {
+	// F10: the write cap matches the read cap, frontmatter
+	// header included. An over-cap file would be accepted here
+	// and refused by every later Load/List/Headers, so reject
+	// before touching the previous good file.
+	if len(data) > maxTypedMemoryBytes {
+		return fmt.Errorf("memory: typed memory %q encoded %d bytes over %d byte cap; refusing to write (previous file preserved)", fileName, len(data), maxTypedMemoryBytes)
+	}
 	if err := checkMemoriesDir(s.memoriesDir); err != nil {
 		return err
 	}

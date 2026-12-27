@@ -370,23 +370,30 @@ func (a *Agent) recordMessage(msg model.Message) {
 	// turn — is unaffected; only the persisted copy is stripped.
 	msg = stripImagesForStorage(msg)
 	var before []model.Message
-	if all, err := a.memory.RecentMessages(0); err == nil && len(all) >= memory.MaxMessages {
+	if all, err := a.memory.RecentMessages(0); err == nil {
 		before = all
 	}
+	// F09: a memory append failure (e.g. the encoded state is
+	// over the byte cap and this turn was explicitly rejected)
+	// is handled separately from the transcript result — the
+	// transcript still records the turn below. Returning here
+	// would lose it from both stores.
 	if err := a.memory.AddMessage(msg); err != nil {
-		a.logf("memory AddMessage (%s) failed: %v", msg.Role, err)
-		return
-	}
-	if len(before) > 0 {
-		if after, err := a.memory.RecentMessages(0); err == nil && len(after) == memory.MaxMessages {
-			// The store was at (or over) its cap and is still
-			// pinned at it after the add: the oldest
-			// len(before)+1-MaxMessages turns were dropped.
-			n := len(before) + 1 - memory.MaxMessages
-			if n > len(before) {
-				n = len(before)
-			}
-			if n > 0 {
+		a.logf("memory AddMessage (%s) failed (turn still recorded in transcript): %v", msg.Role, err)
+	} else if len(before) > 0 {
+		if after, err := a.memory.RecentMessages(0); err == nil {
+			// Turns dropped by this add: the FIFO count cap
+			// or the F09 byte-cap compaction (oldest first,
+			// either way). Verify the retained slice really
+			// is the suffix of before+msg before spilling, so
+			// a concurrent store change cannot fabricate a
+			// drop.
+			n := len(before) + 1 - len(after)
+			if n > 0 && len(after) > 0 && after[len(after)-1].Role == msg.Role && after[len(after)-1].Content == msg.Content &&
+				(n >= len(before) || (after[0].Role == before[n].Role && after[0].Content == before[n].Content)) {
+				if n > len(before) {
+					n = len(before)
+				}
 				a.spillDroppedTurns(before[:n])
 			}
 		}
@@ -472,23 +479,25 @@ func truncateRunesForLog(s string, n int) string {
 }
 
 // recordSummary appends a compaction summary to the wired
-// transcript, if any. It returns the transcript error: a failed
-// summary persist aborts the compaction before anything is dropped
-// (Audit 5 F-A5-P2-1) — the transcript is the unbounded backstop,
-// and dropping the prefix while the summary never landed there
-// would silently lose it. With no transcript wired there is
-// nothing to persist and the call succeeds.
-func (a *Agent) recordSummary(summary string) error {
+// transcript, if any. It reports whether a transcript is wired
+// and the transcript error: a failed summary persist aborts the
+// compaction before anything is dropped (Audit 5 F-A5-P2-1) —
+// the transcript is the unbounded backstop, and dropping the
+// prefix while the summary never landed there would silently
+// lose it. With no transcript wired there is nothing to persist
+// and the call succeeds with wired=false, so the caller knows
+// the memory fact is the summary's only copy (F09).
+func (a *Agent) recordSummary(summary string) (bool, error) {
 	a.transcriptMu.RLock()
 	sink := a.transcript
 	a.transcriptMu.RUnlock()
 	if sink == nil {
-		return nil
+		return false, nil
 	}
 	if err := sink.AppendSummary(summary); err != nil {
-		return fmt.Errorf("core: transcript AppendSummary: %w", err)
+		return true, fmt.Errorf("core: transcript AppendSummary: %w", err)
 	}
-	return nil
+	return true, nil
 }
 
 // maybeAutoCompact measures the retained history's pressure and,
@@ -655,17 +664,28 @@ func (a *Agent) maybeAutoCompact(ctx context.Context, all []model.Message) bool 
 		a.noteCompactionFailure(errors.New("summary preserved nothing from the summarised turns (no shared content tokens, or below the length floor)"))
 		return false
 	}
-	// Summary-before-drop: persist the summary FIRST (fact +
-	// transcript), and only then drop the summarised prefix.
-	// Either persist failing aborts the compaction with history
-	// untouched.
-	if err := appendSummaryFact(a.memory, summary); err != nil {
-		a.noteCompactionFailure(fmt.Errorf("store summary: %w", err))
-		return false
-	}
-	if err := a.recordSummary(summary); err != nil {
+	// Summary-before-drop: persist the summary FIRST, and only
+	// then drop the summarised prefix. The two persists are
+	// handled separately (F09): the transcript goes first and
+	// its failure still aborts with history untouched (it is
+	// the backstop). A memory-fact failure after the transcript
+	// landed — e.g. the F09 byte cap rejecting memory.json —
+	// does not suppress the transcript record or the drop: the
+	// summary is durable in the transcript, and dropping the
+	// prefix is what relieves the oversize history. With no
+	// transcript wired the fact is the only copy, so its
+	// failure aborts as before.
+	wired, err := a.recordSummary(summary)
+	if err != nil {
 		a.noteCompactionFailure(err)
 		return false
+	}
+	if err := appendSummaryFact(a.memory, summary); err != nil {
+		if !wired {
+			a.noteCompactionFailure(fmt.Errorf("store summary: %w", err))
+			return false
+		}
+		a.logf("auto-compaction: summary fact store failed (summary preserved in transcript, proceeding): %v", err)
 	}
 	if err := a.memory.ReplaceMessages(kept); err != nil {
 		a.noteCompactionFailure(fmt.Errorf("drop summarised messages: %w", err))

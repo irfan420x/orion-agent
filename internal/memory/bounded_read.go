@@ -1,6 +1,7 @@
 package memory
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -32,6 +33,11 @@ const (
 	maxTypedMemoryBytes = 1 << 20
 )
 
+// errStateFileOverCap marks a bounded-read refusal for size
+// alone, so FileStore open can attempt oversize recovery (F09)
+// while every other caller keeps the plain refusal.
+var errStateFileOverCap = errors.New("state file over byte cap")
+
 func readMemoryFileBounded(path string, capBytes int64) ([]byte, error) {
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
@@ -50,7 +56,7 @@ func readMemoryFileBounded(path string, capBytes int64) ([]byte, error) {
 		return nil, err
 	}
 	if int64(len(data)) > capBytes {
-		return nil, fmt.Errorf("state file %q over %d byte cap; refusing to load", path, capBytes)
+		return nil, fmt.Errorf("state file %q over %d byte cap; refusing to load: %w", path, capBytes, errStateFileOverCap)
 	}
 	return data, nil
 }
