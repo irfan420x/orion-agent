@@ -136,6 +136,23 @@ const (
 	// closeGrace is how long Close waits after SIGTERM before
 	// SIGKILL: enough for a well-behaved server to exit cleanly.
 	closeGrace = 2 * time.Second
+	// serverReplyTimeout bounds answering a server-initiated
+	// request (ping, roots/list) in answerServerRequest (F25):
+	// that path has no caller context, and it runs on the reader
+	// goroutine, so an unbounded write to a server that is not
+	// reading its stdin would wedge both the reply and the
+	// reader. On expiry the transport is killed (see writeJSON).
+	serverReplyTimeout = 5 * time.Second
+	// writeUnblockGrace bounds how long writeJSON waits, after
+	// killing the transport on a context deadline, for the
+	// blocked Write goroutine to actually return (F25). Closing
+	// stdin and killing the process make the real pipe write
+	// fail promptly; the grace only caps the pathological case
+	// where the write still does not return, so the caller's
+	// deadline stays honoured (deadline + grace at worst). The
+	// client is already marked dead by then, so later calls
+	// fail fast instead of queueing behind the wedged writer.
+	writeUnblockGrace = time.Second
 )
 
 // namePattern is what server names and tool names must match:
@@ -567,8 +584,22 @@ func (c *Client) Start(ctx context.Context) error {
 	if initResult.ProtocolVersion != "" && initResult.ProtocolVersion != protocolVersion {
 		c.logf("server %q speaks protocol %q (client asked %q); continuing", c.name, initResult.ProtocolVersion, protocolVersion)
 	}
-	// The initialized notification has no ID and expects no reply.
-	_ = c.notify("notifications/initialized", map[string]any{})
+	// The initialized notification has no ID and expects no
+	// reply, but the write itself is still bounded (F25): a
+	// server that answered initialize and then stopped reading
+	// its stdin must not wedge Start on a full pipe. It gets a
+	// fresh initializeTimeout rather than hctx's remainder, so a
+	// slow-but-successful handshake does not starve it. A failed
+	// notification means the transport is broken (or was killed
+	// on the deadline), so Start fails instead of handing the
+	// manager a client that only looks started.
+	nctx, ncancel := context.WithTimeout(ctx, initializeTimeout)
+	err = c.notify(nctx, "notifications/initialized", map[string]any{})
+	ncancel()
+	if err != nil {
+		_ = c.Close()
+		return fmt.Errorf("mcp: server %q: initialized notification: %w", c.name, err)
+	}
 	return nil
 }
 
@@ -742,13 +773,26 @@ func (c *Client) answerServerRequest(env envelope) {
 	} else {
 		resp["result"] = result
 	}
-	_ = c.writeJSON(resp)
+	// Bounded write (F25): this runs on the reader goroutine
+	// with no caller context, so it gets serverReplyTimeout. A
+	// server not reading its stdin must not wedge the reader
+	// forever; on expiry writeJSON kills the transport. The
+	// error is logged, not discarded, so a broken reply path is
+	// visible instead of silent.
+	ctx, cancel := context.WithTimeout(context.Background(), serverReplyTimeout)
+	defer cancel()
+	if err := c.writeJSON(ctx, resp); err != nil {
+		c.logf("server %q: reply to %s failed: %v", c.name, env.Method, err)
+	}
 }
 
 // Call performs one JSON-RPC request and decodes its result into
-// out (nil out means "ignore the result"). It honours ctx: a
-// cancelled or timed-out call returns ctx.Err() and its late
-// response is dropped. A dead server returns the death error.
+// out (nil out means "ignore the result"). It honours ctx in both
+// phases (F25): the write is ctx-bound (see writeJSON — a server
+// that never reads its stdin cannot wedge the call past the
+// deadline), and a cancelled or timed-out wait for the response
+// returns ctx.Err() with its late response dropped. A dead server
+// returns the death error immediately.
 func (c *Client) Call(ctx context.Context, method string, params any, out any) error {
 	if ctx == nil {
 		ctx = context.Background()
@@ -773,7 +817,7 @@ func (c *Client) Call(ctx context.Context, method string, params any, out any) e
 	if params != nil {
 		req["params"] = params
 	}
-	if err := c.writeJSON(req); err != nil {
+	if err := c.writeJSON(ctx, req); err != nil {
 		return err
 	}
 	select {
@@ -797,19 +841,75 @@ func (c *Client) Call(ctx context.Context, method string, params any, out any) e
 	}
 }
 
-// notify sends a JSON-RPC notification (no ID, no reply expected).
-func (c *Client) notify(method string, params any) error {
+// notify sends a JSON-RPC notification (no ID, no reply
+// expected). ctx bounds the write exactly like a Call write
+// (F25); callers with no natural deadline must pass a timeout
+// context, never an unbounded one.
+func (c *Client) notify(ctx context.Context, method string, params any) error {
 	req := map[string]any{"jsonrpc": "2.0", "method": method}
 	if params != nil {
 		req["params"] = params
 	}
-	return c.writeJSON(req)
+	return c.writeJSON(ctx, req)
+}
+
+// killTransport tears the transport down after a write failure or
+// a write deadline (F25): mark dead first (the first death error
+// wins, so it stays the descriptive write error, and pending
+// calls wake immediately), then close stdin and kill the process
+// group so a Write blocked on a full pipe — a server that never
+// reads its stdin — actually unblocks with an error instead of
+// holding writeMu forever. Idempotent in effect: markDead keeps
+// the first error, closing an already-closed stdin errors
+// harmlessly, and killing a dead group is ignored.
+func (c *Client) killTransport(err error) {
+	c.markDead(err)
+	c.mu.Lock()
+	stdin := c.stdin
+	c.mu.Unlock()
+	if stdin != nil {
+		_ = stdin.Close()
+	}
+	c.killProcess()
 }
 
 // writeJSON marshals v as one NDJSON line and writes it, holding
-// writeMu so a call and a server-request reply can never interleave
-// half-lines on the same pipe.
-func (c *Client) writeJSON(v any) error {
+// writeMu so a call and a server-request reply can never
+// interleave half-lines on the same pipe.
+//
+// The write is ctx-bound (F25). The old code took writeMu and
+// called stdin.Write directly, and Call only selected on ctx
+// after the write returned — so a hung server that never reads
+// its stdin filled the pipe, blocked Write holding writeMu
+// forever, and the caller's timeout never fired. Now the
+// lock+write runs in a goroutine and the caller selects on ctx:
+//
+//   - ctx already done before any byte is written (checked on
+//     entry and again after acquiring writeMu, for a writer that
+//     queued behind another): return ctx.Err(), write nothing,
+//     and leave a healthy server alive — no half-line exists.
+//   - ctx expires while Write is in flight: the line may be
+//     partially in the pipe, so the transport can never be
+//     trusted again. killTransport closes stdin, kills the
+//     process, and marks the client dead, which unblocks Write;
+//     no half-line is ever left in front of a live server, and
+//     every later call fails fast with the death error instead
+//     of queueing behind the wedged writer. The wait for the
+//     writer goroutine is capped at writeUnblockGrace so the
+//     return stays bounded even if the write never unblocks.
+//   - Write itself errors (broken pipe, short write): the stream
+//     is desynced the same way, so the transport is killed and
+//     marked dead before the error is returned.
+func (c *Client) writeJSON(ctx context.Context, v any) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := c.deadError(); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	data, err := json.Marshal(v)
 	if err != nil {
 		return fmt.Errorf("mcp: encode request: %w", err)
@@ -821,12 +921,55 @@ func (c *Client) writeJSON(v any) error {
 	if stdin == nil {
 		return errors.New("mcp: server stdin is closed")
 	}
-	c.writeMu.Lock()
-	defer c.writeMu.Unlock()
-	if _, err := stdin.Write(data); err != nil {
-		return fmt.Errorf("mcp: write to server %q: %w", c.name, err)
+	result := make(chan error, 1)
+	go func() {
+		c.writeMu.Lock()
+		defer c.writeMu.Unlock()
+		// Re-check after acquiring writeMu: this writer may
+		// have queued behind another while its ctx expired or
+		// the transport died. Writing then would put a line
+		// into a dead pipe for a caller that has already
+		// given up.
+		if err := c.deadError(); err != nil {
+			result <- err
+			return
+		}
+		if err := ctx.Err(); err != nil {
+			result <- err
+			return
+		}
+		n, err := stdin.Write(data)
+		if err == nil && n != len(data) {
+			err = io.ErrShortWrite
+		}
+		if err != nil {
+			werr := fmt.Errorf("mcp: write to server %q: %w", c.name, err)
+			c.killTransport(werr)
+			result <- werr
+			return
+		}
+		result <- nil
+	}()
+	select {
+	case err := <-result:
+		return err
+	case <-ctx.Done():
+		// The write may have completed at the same moment the
+		// deadline fired; a finished write (full line, or a
+		// real error) is reported as-is instead of killing a
+		// server over a race.
+		select {
+		case err := <-result:
+			return err
+		default:
+		}
+		c.killTransport(fmt.Errorf("mcp: server %q: write blocked past context deadline; killing it", c.name))
+		select {
+		case <-result:
+		case <-time.After(writeUnblockGrace):
+		}
+		return ctx.Err()
 	}
-	return nil
 }
 
 // ToolInfo is one tool a server advertises via tools/list.
