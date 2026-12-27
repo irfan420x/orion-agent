@@ -95,6 +95,13 @@ type preparedToolCall struct {
 	args       json.RawMessage
 	result     tools.ToolResult
 	gateDenied bool
+	// gateDenialSource is the gate's typed decision source when
+	// gateDenied (networkdenial.go): prompt/prompt-never is an
+	// owner decline, prompt-failed means nobody was
+	// asked. gateDenialReason is the raw gate reason, for the
+	// terminal denial notice. Never sniffed from result text.
+	gateDenialSource string
+	gateDenialReason string
 	// failed is the typed tool-failure signal for turn outcome
 	// counting (tool_errors): set by prepare refusals (invalid
 	// arguments, hook block, skill/plan refusal), by an execution
@@ -273,7 +280,7 @@ func (a *Agent) prepareToolCall(ctx context.Context, tc model.ToolCall) *prepare
 		return p
 	}
 	if g := a.permissionGate(); g != nil {
-		allowed, reason, approvedCtx := g.Check(ctx, tc.Name, tc.Arguments)
+		allowed, reason, source, approvedCtx := g.CheckDetailed(ctx, tc.Name, tc.Arguments)
 		if !allowed {
 			a.logf("tool %q denied by permission gate: %s", tc.Name, reason)
 			// The typed denial signal (second return value):
@@ -285,8 +292,14 @@ func (a *Agent) prepareToolCall(ctx context.Context, tc model.ToolCall) *prepare
 			// counting it here counts every real denial and
 			// nothing else.
 			prefix := fmt.Sprintf("Error: permission denied for tool %q: ", boundedName)
-			p.result = tools.ToolResult{Text: prefix + sanitiseReason("permission gate", reason, len(prefix))}
+			// Network denials name whose decision it was
+			// (networkdenial.go): a prompter failure is not an
+			// owner decline, and neither is routed around.
+			suffix := networkDenialSuffix(tc.Name, source)
+			p.result = tools.ToolResult{Text: prefix + sanitiseReason("permission gate", reason, len(prefix)+len(suffix)) + suffix}
 			p.gateDenied = true
+			p.gateDenialSource = source
+			p.gateDenialReason = reason
 			// r600: typed unclassified-name flag for the
 			// r593 breaker; never reason-text sniffing.
 			p.unknownTool593 = unknownGateDenial600(tc.Name)

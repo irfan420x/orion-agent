@@ -125,7 +125,11 @@ type toolTurnState struct {
 	// captureDenial18 is the F18 denied-capture anti-bypass
 	// state (capturedenial18.go): armed only by a gate-denied
 	// screenshot/ground proposal, never by input words.
-	captureDenial18   captureDenialState18
+	captureDenial18 captureDenialState18
+	// networkDenial is the network gate-denial terminal guard
+	// state (networkdenial.go): armed only by an owner-denied
+	// ClassNetwork proposal, never by input words.
+	networkDenial     networkDenialState
 	invalidBrowser432 int
 	// invalidCalls592 is the r592 consecutive invalid-argument
 	// call count (invalidcall592.go); any success resets it.
@@ -224,9 +228,27 @@ type FailLoopError struct {
 	// again unchanged. Attempts is how many identical
 	// successes preceded the stop.
 	RepeatSuccess1182 bool
+	// NetworkGateDenial marks the network gate-denial stop
+	// (networkdenial.go): either a network tool's approval could
+	// not be requested at all (GateDenialSource prompt-failed,
+	// Tool is the denied tool, LastError the gate
+	// reason), or a further network tool was requested after the
+	// owner declined one (GateDenialSource prompt, Tool is the
+	// refused bypass tool, DeniedTool the owner-declined tool).
+	NetworkGateDenial bool
+	GateDenialSource  string
+	DeniedTool        string
 }
 
 func (e *FailLoopError) Error() string {
+	if e.NetworkGateDenial && e.DeniedTool != "" {
+		return fmt.Sprintf("core: stopped a network-denial bypass: tool %q was not executed because the owner declined the network tool call %q this turn — a denial is not routed around with another network tool; report the denial to the owner",
+			e.Tool, e.DeniedTool)
+	}
+	if e.NetworkGateDenial {
+		return fmt.Sprintf("core: stopped after an approval-gate denial: tool %q was denied because approval could not be requested (%s) — this is not an owner decline; nobody could be asked this turn, so trying another network tool cannot succeed. Re-run interactively or with --yes to approve gated tools",
+			e.Tool, e.LastError)
+	}
 	if e.DesktopFailFast {
 		return fmt.Sprintf("core: stopped by desktop fail-fast: launch and browser both failed this turn and observation was requested again after a no-retry warning (last tool %q); whether the page opened is unknown; failure reasons: %s — report the failure to the owner or change the approach",
 			e.Tool, e.LastError)

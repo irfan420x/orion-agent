@@ -306,6 +306,23 @@ func (a *Agent) executeToolWave(ctx context.Context, step int, wave []model.Tool
 			}
 			continue
 		}
+		// Network gate-denial guard (networkdenial.go): after the
+		// owner declined a network tool this turn, a further
+		// network tool is a bypass attempt — refused here, before
+		// the gate (no repeat approval card) and execution, and
+		// the turn ends instead of re-sending the prompt floor
+		// per routed-around step.
+		if loopErr := state.checkNetworkDenial(tc.Name); loopErr != nil {
+			a.logf("step %d: network-denial guard stopped the turn: network tool %q requested after the owner declined %q", step, tools.BoundEchoedName(foldedName), loopErr.DeniedTool)
+			prepared[i] = &preparedToolCall{
+				tc: tc, eventName: tc.Name,
+				result:      tools.TextOnly(fmt.Sprintf("Error: tool %q was not executed: the owner declined the network tool call %q this turn, and a denial is not routed around with another network tool. Report the denial to the owner.", tools.BoundEchoedName(foldedName), loopErr.DeniedTool)),
+				failed:      true,
+				done:        true,
+				loopRefused: true,
+			}
+			continue
+		}
 		// Fail-loop guard (P2): an identical call that already
 		// failed maxIdenticalFailures times this turn is refused
 		// here, in the decision phase — before the fetch budget,
@@ -559,7 +576,18 @@ func (a *Agent) executeToolWave(ctx context.Context, step int, wave []model.Tool
 		decideCtx, decideCancel := context.WithTimeout(ctx, a.timeout())
 		prepared[i] = a.prepareToolCall(decideCtx, tc)
 		decideCancel()
+		// Network gate-denial guard (networkdenial.go): fold the
+		// typed denial now, in the decision phase, so a
+		// prompter-failed network denial trips before siblings
+		// are decided/executed. An owner decline only pends:
+		// same-wave siblings keep per-call approval, and the
+		// bypass block arms below for later waves/steps.
+		state.recordNetworkDenialDecision(prepared[i])
 	}
+	// Wave decision phase complete: every sibling was prompted
+	// on its own merits, so an owner decline in this wave now
+	// arms the bypass block for later waves/steps only.
+	state.promoteNetworkDenial()
 
 	// Cancellation between decision and execution: approved calls
 	// do not run. Their slots get a cancellation result so history
