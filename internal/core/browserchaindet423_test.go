@@ -18,41 +18,6 @@ import (
 	"github.com/irfan/orion/internal/model"
 )
 
-func TestChainDet423PhrasingsSynthesized(t *testing.T) {
-	cases := []struct {
-		name  string
-		input string
-	}{
-		{"tokens-budget", "open duckduckgo.com in the browser, type orion agent and click Search, tell me the results title, keep it under 25000 tokens"},
-		{"password-mention-not-typed", "this needs no password: open duckduckgo.com in the browser, type orion agent and click Search, tell me the results title"},
-		{"colon", "open duckduckgo.com in the browser, type: orion agent, click: Search, tell me the results title"},
-		{"gerund", "open duckduckgo.com in the browser, after typing orion agent and clicking Search, tell me the results title"},
-		{"quoted-only", `open duckduckgo.com in the browser, put "orion agent" in the search box and press Search, tell me the results title`},
-		{"submit-search-box", "open duckduckgo.com in the browser, type orion agent in the search box and submit, tell me the results title"},
-		{"bengali-search", "ব্রাউজারে duckduckgo.com খুলে orion agent সার্চ করে টাইটেল বলো"},
-		{"bengali-field", "ব্রাউজারে duckduckgo.com খুলে সার্চ বক্সে orion agent লিখে Search বাটনে ক্লিক করে টাইটেল বলো"},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			tool := &chainSynthStub409{}
-			prov := plainThenTitle409()
-			a, _, _ := budgetTestAgent(t, prov, tool)
-			a.RestoreRevealedTools([]string{"browser"})
-			out, err := a.Run(context.Background(), tc.input)
-			if err != nil || out != "results title read" {
-				t.Fatalf("synth task = %q, %v; want chain executed then title", out, err)
-			}
-			if tool.calls.Load() != 1 || prov.calls() != 2 {
-				t.Errorf("executions/calls = %d/%d, want 1/2 (no refusal round-trip)", tool.calls.Load(), prov.calls())
-			}
-			args := tool.lastArgs()
-			if !strings.Contains(args, `"value":"orion agent"`) || !strings.Contains(args, `"text":"Search"`) {
-				t.Errorf("executed args = %s, want synthesized value=orion agent text=Search", args)
-			}
-		})
-	}
-}
-
 // Typed secrets still never synthesize: otp in typed-value context
 // falls back to refusal+escape plain navigate.
 func TestChainDet423SecretStillNotSynthesized(t *testing.T) {

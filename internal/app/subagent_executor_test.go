@@ -189,10 +189,12 @@ func TestSubagentExecutorChildRegistryHasNoComputerUseTools(t *testing.T) {
 // file and the file_write would create a file if either ever
 // executed; their absence on disk is the proof neither ran.
 // input is in the list too: it is removed from the child
-// registry AND denied by the gate, so the gate is the backstop
-// even for a tool the registry no longer lists. file_delete has
-// no registered tool at all — the gate denies it as unclassified
-// before the registry is ever consulted.
+// registry, and file_delete has no registered tool at all.
+// Since F17 the validation seam rejects unknown tools before
+// approval/gate (unknown_tool correction, never executed, no
+// approval audit entry); registered destructive/network tools
+// still reach the child gate and are denied + audit-recorded.
+// Either way nothing executes.
 func TestSubagentExecutorChildDestructiveToolsDenied(t *testing.T) {
 	dir := t.TempDir()
 	marker := filepath.Join(dir, "shell-marker")
@@ -247,18 +249,23 @@ func TestSubagentExecutorChildDestructiveToolsDenied(t *testing.T) {
 	if len(requests) != len(calls)+1 {
 		t.Fatalf("provider calls = %d, want %d (%d denied calls + final answer)", len(requests), len(calls)+1, len(calls))
 	}
-	// Each request after a denied call must carry the gate
-	// denial fed back as the tool result: "permission denied"
-	// is produced ONLY by the gate path in executeToolResult —
-	// a registry error would read "Error executing tool" and a
-	// tool that ran would return its own output instead.
+	// Each request after a blocked call must carry the block
+	// fed back as the tool result: "permission denied" for
+	// registered tools (gate path), "unknown_tool" for the
+	// unregistered input/file_delete (F17 validation seam,
+	// before any approval). A tool that ran would return its
+	// own output instead.
 	for i, tc := range calls {
 		raw, err := json.Marshal(requests[i+1])
 		if err != nil {
 			t.Fatalf("marshal request %d: %v", i+2, err)
 		}
-		if !strings.Contains(string(raw), "permission denied") {
-			t.Errorf("request after %q call does not contain a gate denial:\n%s", tc.Name, raw)
+		want := "permission denied"
+		if tc.Name == "input" || tc.Name == "file_delete" {
+			want = "unknown_tool"
+		}
+		if !strings.Contains(string(raw), want) {
+			t.Errorf("request after %q call does not contain %q:\n%s", tc.Name, want, raw)
 		}
 	}
 	// Nothing ran: the shell marker and the written file must
@@ -282,8 +289,11 @@ func TestSubagentExecutorChildDestructiveToolsDenied(t *testing.T) {
 			decisions = append(decisions, e.Detail)
 		}
 	}
-	if len(decisions) != len(calls) {
-		t.Fatalf("child approval_decision entries = %v, want %d (one per denied call)", decisions, len(calls))
+	// Only the 3 registered tools reach the gate; the 2
+	// unknown tools are rejected at validation (F17) and
+	// produce no approval decision.
+	if len(decisions) != 3 {
+		t.Fatalf("child approval_decision entries = %v, want 3 (one per gate-denied registered call)", decisions)
 	}
 	for _, d := range decisions {
 		if !strings.Contains(d, "decision=denied") || !strings.Contains(d, "source=child-") {

@@ -1,21 +1,26 @@
 // Package tools — central schema validation for tool arguments.
 //
 // Registry.Execute validates every call against the tool's own
-// Definition before the tool runs: required parameters must be
-// present, and every supplied parameter must match its declared JSON
-// type (string, integer, number, boolean, object, array) and, when
+// Definition before the tool runs, and the agent's F17 proposal
+// seam calls Registry.Validate with the same check BEFORE the
+// permission gate, so approval is only ever asked for a proposal
+// that can execute as proposed. Error details name the parameter
+// and the expectation, never the supplied value: a sensitive
+// argument must not reach logs or correction results. Required
+// parameters must be present, and every supplied parameter must
+// match its declared JSON type (string, integer, number, boolean,
+// object, array) and, when
 // the schema declares one, its enum and its numeric/string bounds
 // (minimum, maximum, minLength, maxLength, pattern). Validation
 // recurses into nested object properties/required and array items,
 // so a nested schema (e.g. todo_write's todos[].content/status) is
 // enforced here, not only at the top level. A validation failure is
 // a clean invalid_args ToolError — never a panic, never a
-// half-executed tool — and validation runs inside Execute, after the
-// agent's permission gate has already decided the call (the gate runs
-// in core before Execute is reached) and before any tool code,
-// denylist check, or side effect. A call that fails validation
-// therefore cannot bypass the gate or the denylist: it never reaches
-// the tool at all.
+// half-executed tool — and validation runs before any tool code,
+// denylist check, or side effect (in core, before the gate; inside
+// Execute, underneath it). A call that fails validation therefore
+// cannot bypass the gate or the denylist: it never reaches the
+// tool at all.
 //
 // Schemas are the definitions tools already publish to the model
 // (model.ToolDefinition.Parameters, OpenAI-style JSON Schema), so
@@ -206,7 +211,7 @@ func validateValue(tool, name string, val any, schema map[string]any) error {
 			}
 		}
 		if !matched {
-			return invalid("parameter %q must be one of %v, got %v", name, enum, val)
+			return invalid("parameter %q must be one of %v", name, enum)
 		}
 	}
 	// Numeric bounds (minimum/maximum): only numbers are checked;
@@ -215,10 +220,10 @@ func validateValue(tool, name string, val any, schema map[string]any) error {
 	// Go-built definition; either form is read.
 	if f, ok := val.(float64); ok {
 		if min, ok := numericBound(schema["minimum"]); ok && f < min {
-			return invalid("parameter %q must be >= %v, got %v", name, schema["minimum"], val)
+			return invalid("parameter %q must be >= %v", name, schema["minimum"])
 		}
 		if max, ok := numericBound(schema["maximum"]); ok && f > max {
-			return invalid("parameter %q must be <= %v, got %v", name, schema["maximum"], val)
+			return invalid("parameter %q must be <= %v", name, schema["maximum"])
 		}
 	}
 	// String bounds (minLength/maxLength/pattern): lengths count
@@ -235,7 +240,7 @@ func validateValue(tool, name string, val any, schema map[string]any) error {
 		}
 		if pat, ok := schema["pattern"].(string); ok && pat != "" {
 			if re, err := regexp.Compile(pat); err == nil && !re.MatchString(s) {
-				return invalid("parameter %q must match pattern %q, got %q", name, pat, s)
+				return invalid("parameter %q must match pattern %q", name, pat)
 			}
 		}
 	}
@@ -502,4 +507,24 @@ func toStringSlice(v any) []string {
 	default:
 		return nil
 	}
+}
+
+// Validate is the identity+schema half of the F17 proposal seam:
+// the folded name must resolve to a registered tool and the
+// arguments must satisfy that tool's published schema. It never
+// executes anything and never mutates the arguments, so the bytes
+// validated here are the bytes approval is asked for and the bytes
+// execution receives. Registry.Execute re-runs the same schema
+// check underneath (agent-less callers, defence in depth); it is
+// the same function, not a second decision path. A nil registry
+// validates nothing, matching PlanModeBlocks/BeginTurn.
+func (r *Registry) Validate(name string, args json.RawMessage) error {
+	if r == nil {
+		return nil
+	}
+	t, ok := r.Get(name)
+	if !ok {
+		return &ToolError{Tool: name, Kind: "unknown_tool", Err: fmt.Errorf("unknown tool")}
+	}
+	return validateArgs(t.Definition(), args)
 }

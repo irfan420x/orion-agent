@@ -34,7 +34,7 @@ func (s *verdictStubTool) Execute(_ context.Context, _ json.RawMessage) (string,
 	return s.text(s.calls.Add(1)), nil
 }
 
-const typeArgs310 = `{"action":"type","selector":"#q","text":"hello"}`
+const typeArgs310 = `{"action":"type","selector":"#q","value":"hello","expect_origin":"https://example.com"}`
 
 func browserCall310(id, args string) model.ToolCall {
 	return model.ToolCall{ID: id, Name: "browser", Arguments: args}
@@ -77,7 +77,7 @@ func TestRepeatVerdictStubbornRepeatTrips(t *testing.T) {
 	browser := &verdictStubTool{name: "browser", text: func(int32) string {
 		return "Browser session (firefox): scroll down did not move the page (scrollY 900 -> 900 of 900). verified=no; do not repeat the same scroll."
 	}}
-	args := `{"action":"scroll","direction":"down"}`
+	args := `{"action":"scroll","direction":"down","expect_origin":"https://example.com"}`
 	a, _ := obsAgent(t, stepProvider(
 		browserCall310("1", args), browserCall310("2", args),
 		browserCall310("3", args), // stub

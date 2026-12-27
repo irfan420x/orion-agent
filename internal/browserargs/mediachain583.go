@@ -1,23 +1,24 @@
 package browserargs
 
-// r583 mediachain583: deterministic media chain leg shared shape.
-// A navigate to a YouTube results URL carrying exactly the
-// first-video selector (and no type value / click text) is the
-// media chain: the executor extracts the first video href
+// F19 media first-video leg, explicit only: a provider-proposed
+// navigate to a YouTube results URL carrying exactly the
+// first-video selector (and no type value / click text) opens
+// the first result: the executor extracts the first video href
 // in-page, navigates the watch URL and verifies the title,
-// returning a compact verdict with no snapshot. The selector is
-// a sentinel agreed by core (rewrite), gate (card wording) and
-// executor — it is never run through the click finder, whose
-// exactly-one rule refuses it by construction (every result
-// matches), which was the Atlas a06ddbaa click-denial path.
+// returning a compact verdict with no snapshot. Orion never
+// substitutes this shape for a snapshot/click/navigate the
+// provider proposed. The selector is a sentinel agreed by the
+// tool description, gate (card wording) and executor — it is
+// never run through the click finder, whose exactly-one rule
+// refuses it by construction (every result matches).
 
 import (
 	"net/url"
 	"strings"
 )
 
-// MediaFirstVideoSelector583 is the sentinel chain selector for
-// the deterministic media chain leg.
+// MediaFirstVideoSelector583 is the sentinel selector for the
+// explicit first-video leg.
 const MediaFirstVideoSelector583 = "ytd-video-renderer a#video-title"
 
 // YouTubeHost583 reports whether host is a YouTube web host the
@@ -30,8 +31,8 @@ func YouTubeHost583(host string) bool {
 	return false
 }
 
-// MediaChain583 reports whether this call is the deterministic
-// media chain leg (see file header).
+// MediaChain583 reports whether this call is the explicit
+// first-video leg (see file header).
 func (a Args) MediaChain583() bool {
 	if a.Action != "navigate" || a.Selector != MediaFirstVideoSelector583 ||
 		a.Value != "" || a.Text != "" {

@@ -859,12 +859,12 @@ starting fresh.
 
 Destructive and network tools never run on Telegram without approval
 when a gate is installed. Tools are classified (`permissions.Classify`)
-into three explicit classes (45 built-in tools): **destructive** (9) —
+into three explicit classes (46 built-in tools): **destructive** (9) —
 `browser`, `code_exec`, `file_edit`, `file_write`, `input`, `launch`,
-`shell_exec`, `subagent_spawn`, `text_to_speech`; **network** (12) —
+`shell_exec`, `subagent_spawn`, `text_to_speech`; **network** (13) —
 `cron_once`, `cron_schedule`, `geocode`, `ground`, `image_generate`,
 `place_nearby`, `place_search`, `reverse_geocode`, `route`,
-`screenshot`, `web_fetch`, `web_search`, and every
+`screenshot`, `weather`, `web_fetch`, `web_search`, and every
 `mcp__<server>__<tool>` (an MCP server is an external process with
 unknown capabilities); **safe** (24) — an explicit allowlist:
 `ask_user_question`, `calculator`, `cron_cancel`, `cron_enable`,

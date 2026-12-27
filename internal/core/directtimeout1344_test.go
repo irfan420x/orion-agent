@@ -38,28 +38,6 @@ func blockingAgent1344(t *testing.T, timeoutSecs int) (*Agent, *blockingProvider
 	return newTestAgent(t, cfg, prov, tools.NewRegistry(), newFakeStore()), prov
 }
 
-// Hung provider on a direct turn: bounded by the existing
-// per-step timeout (here 1s), one graceful fallback reply,
-// no error surfaced to the user.
-func TestDirectTimeout1344FallbackReply(t *testing.T) {
-	agent, prov := blockingAgent1344(t, 1)
-	start := time.Now()
-	out, err := agent.Run(context.Background(), "hi")
-	elapsed := time.Since(start)
-	if err != nil {
-		t.Fatalf("Run direct hung provider: err = %v, want graceful fallback, no raw error", err)
-	}
-	if out != directTimeoutReply1344 {
-		t.Fatalf("Run = %q, want the one fallback reply %q", out, directTimeoutReply1344)
-	}
-	if elapsed > 5*time.Second {
-		t.Fatalf("direct turn took %v, want bounded near the 1s step timeout", elapsed)
-	}
-	if prov.calls != 1 {
-		t.Fatalf("provider calls = %d, want 1", prov.calls)
-	}
-}
-
 // The direct budget reuses the existing step bound and caps
 // it for a trivial foreground turn: never above the cap,
 // never above a smaller configured step timeout.

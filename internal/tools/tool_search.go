@@ -322,6 +322,7 @@ var deferredCatalogPurpose = map[string]string{
 	"geocode":           "address/place name to coordinates",
 	"reverse_geocode":   "coordinates to nearest address",
 	"route":             "directions and travel time between places",
+	"weather":           "structured weather forecast for a place and date range",
 }
 
 // catalogPurpose returns the one-line purpose for a deferred tool:

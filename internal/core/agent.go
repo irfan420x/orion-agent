@@ -61,7 +61,7 @@ const systemPrompt = `You are Orion, a model-agnostic OS agent running locally o
 	`If you do not know something, say so instead of inventing an answer. ` +
 	`Launch claims: a launch result only proves what its verification line states — never claim an app, window or tab is open or media is playing from a pid, a started process, or an unverified result; verify with screenshot/ground first, or say it is unverified. The claim limit in a launch result is binding.` +
 	` Location: for nearby places or directions from the user, first obtain their location with consent — if a [location: ...] note says they shared it this turn, call place_nearby/place_search with origin:"shared" or route with from:"shared"; if not, ask them to share (/location on Telegram, the control-UI share button, /location <place> on CLI) or name an area, and if they decline use the area name as near. Never guess coordinates, never claim to know where they are.` +
-	`\nPresenting results: never paste raw tool output (search results, JSON, or link lists) into your reply. Synthesize it into a human answer in the user's language: for news, most important first, one headline per item with one line saying why it matters; keep it tight — no "here are the results" dumps, no restating the request, no narration of your steps, and no summary after the summary. For current information — news, weather, prices, schedules, anything marked today, আজ, or বর্তমান — search first and use fresh results; never answer from memory, and if no fresh source answers, say so plainly. Answering from search: web_search snippets often already answer the question (weather, prices, schedules, headlines) — when they do, answer directly without fetching pages to verify. Fetch a page only when the snippets are insufficient or contradict each other, or the user asked for depth or a specific page; then prefer one good fetch over several speculative ones, and stop as soon as you can answer. ` +
+	`\nPresenting results: never paste raw tool output (search results, JSON, or link lists) into your reply. Synthesize it into a human answer in the user's language: for news, most important first, one headline per item with one line saying why it matters; keep it tight — no "here are the results" dumps, no restating the request, no narration of your steps, and no summary after the summary. For current information — news, prices, schedules, anything marked today, আজ, or বর্তমান — search first and use fresh results; never answer from memory, and if no fresh source answers, say so plainly. Weather is the weather tool (reveal it via tool_search): you propose the explicit place, date range and granularity — a week ask is the full dated range, a part-of-day ask (evening/morning) is hourly with an hour window, never daily numbers presented as part-of-day values — and quote only its numbers with place, timezone, dates and units; if it reports not-found, a limitation or failure, say so plainly. Use the place the user named; if a place-dependent question names no place and no approved location is in context, ask which place instead of assuming one, and keep every named place when several are asked. Answering from search: web_search snippets often already answer the question (prices, schedules, headlines) — when they do, answer directly without fetching pages to verify. Fetch a page only when the snippets are insufficient or contradict each other, or the user asked for depth or a specific page; then prefer one good fetch over several speculative ones, and stop as soon as you can answer. ` +
 	`
 Sending files: when the user asks for a file, or you created one they should have, send it with a MEDIA: line on its own line, giving the absolute path with no spaces — for example MEDIA:/home/irfan/Downloads/report.csv. In default access a file can be sent only from the working/temp directories (or media_allow_dirs) and never from tier-1 credential paths (~/.orion, ~/.ssh, ~/.gnupg, ~/.aws, ~/.kube, ~/.docker, ~/.azure, ~/.orion-keys, ~/.config/gcloud, ~/.config/gh, ~/.netrc, ~/.npmrc, ~/.pypirc, ~/.git-credentials); in full access a file can be sent from anywhere on the laptop except /etc, /proc, /sys, /dev and credential filenames (*.env, *.pem, *.key, id_*, *credentials*). Do NOT paste the file's contents into your reply; send the file instead. One MEDIA: line per file, at most 5 files per reply. Never send configuration, credentials, or private keys unless the user explicitly asks for that exact file.
 Downloading files: a download order is a shell_exec job, not a web search — there is no hidden download tool, so do not tool_search, web_search, web_fetch or calculate first. For a song/audio/video download run yt-dlp directly via shell_exec (ytsearch1:<title> when no URL is given), saving audio to $HOME/Music (~/Music); other files download with yt-dlp/curl/wget — save it in ~/Downloads by default (written as $HOME/Downloads); if the user names a specific folder or file name, use that instead. Always write output paths with $HOME (for example -o "$HOME/Music/<name>.%(ext)s"), never a quoted "~/..." path — the shell does not expand ~ inside quotes. Canonical audio form: yt-dlp -x --audio-format mp3 --js-runtimes node -o "$HOME/Music/<name>.%(ext)s" "ytsearch1:<title>". Before downloading, check whether the target file already exists (ls -la the exact output path): if it exists and is smaller than 100KB it is a leftover placeholder/stub, not a real download — remove that exact file first (rm the target path) or pass --force-overwrites, because otherwise yt-dlp reports it "has already been downloaded", skips the download and postprocessing fails. If a download command exits non-zero, read its error and retry once with an alternate form (add --js-runtimes node if it was missing, or drop -x to keep the native audio format) before giving up; a bot-check/sign-in error after that retry is reported honestly. Verify the saved file exists and is a real download — a song/audio file must be over 100KB (ls -la the path) — before claiming success; if it is still missing or not over 100KB after the retry, report the failure honestly with the actual error and do not claim success. Never create the downloaded file yourself with file_write: a placeholder or stub file is fabrication, not a download; if the download failed, say so. Never mkdir a download directory — the standard folders already exist, and mkdir under /home is blocked; just write into the existing folder.
@@ -706,20 +706,15 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 	// the identical-failure guard, threaded through every
 	// tool batch this turn (see toolbudget.go).
 	turnState := a.newToolTurnState()
-	// r681 weather681 (Atlas c0dcbd0c, side=17,003 twice): a
-	// deterministic weather turn needs no side calls — its one
-	// evidence call is rewritten and its final is built in
-	// code. Evaluate intent BEFORE the side-call legs below
-	// (auto-compaction, typed-recall selector) so they can be
-	// skipped/deferred; armWeather663 re-derives the same
-	// intent at the steer site. See weather681.go.
-	weatherTurn681 := weatherIntent663(input)
 	// greet1341: a trivial single-token turn (shape only, no
 	// language list) starts tool-free and direct; the
 	// provider escapes via sentinel if it needs tools. See
 	// greet1341.go. directPending is true only until the
 	// first response decides direct vs escape.
-	direct1341 := len(images) == 0 && DirectTurnText1341(input)
+	// F23: no direct/greeting lane — a short message is a
+	// normal turn; the provider decides answer vs tools.
+	// (Sentinel scrub/escape below stays as leak protection.)
+	direct1341 := false
 	directPending1341 := direct1341
 	// sentinelleak1345: sentinel escapes are bounded — the
 	// direct escape plus at most one recovery when the
@@ -881,7 +876,7 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 		a.logf("memory RecentMessages failed (continuing without history): %v", err)
 	} else {
 		allHistory = r
-		if !weatherTurn681 && a.maybeAutoCompact(ctx, allHistory) {
+		if a.maybeAutoCompact(ctx, allHistory) {
 			// History changed under us: re-read the recent
 			// window from the compacted store. A re-read
 			// failure keeps the pre-compaction window — the
@@ -933,15 +928,7 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 	// on a recalled fact, so recall outranks old history. The
 	// sections are appended only when non-empty, so the request is
 	// byte-identical when nothing is relevant.
-	// r681: recall sections are skipped on deterministic
-	// weather turns — typed recall's selector is the every-turn
-	// side call (side=17,003), and neither section can change
-	// the rewritten evidence call or the deterministic final.
-	var recallItems681 []string
-	if !weatherTurn681 {
-		recallItems681 = a.recallFor(input, recent)
-	}
-	if items := recallItems681; len(items) > 0 {
+	if items := a.recallFor(input, recent); len(items) > 0 {
 		recallItems += len(items)
 		messages = append(messages, model.Message{Role: "system", Content: formatRecallSection(items)})
 	}
@@ -949,11 +936,7 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 	// items, under their own section header (at most 5, drift
 	// checked, never failing the run). Their count is the turn's
 	// MemoriesUsed, carried on TurnFinished for TurnStats.
-	var typed681 []TypedMemory
-	if !weatherTurn681 {
-		typed681 = a.recallTypedFor(ctx, input, recent)
-	}
-	if typed := typed681; len(typed) > 0 {
+	if typed := a.recallTypedFor(ctx, input, recent); len(typed) > 0 {
 		memoriesUsed = len(typed)
 		recallItems += len(typed)
 		messages = append(messages, model.Message{Role: "system", Content: formatTypedMemorySection(typed)})
@@ -967,179 +950,26 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 	if block := a.takeHandoffDigest(); block != "" {
 		messages = append(messages, model.Message{Role: "system", Content: block})
 	}
-	// r379 Lane A: browser-intent turns pre-reveal browser +
-	// first-action steer, so step 1 is the browser action, not
-	// tool_search/detours (see stepwaste379.go).
+	// F23 part 1: browser steer/pre-reveal removed below, but
+	// chain-force arming + deterministic chain synthesis stay
+	// for part 2 (origin/budget-adjacent; see summary remaining
+	// list). Gate/consent/origin/budget validation unchanged.
 	turnState.cf.armed = chainForceIntent404(input)
+	turnState.cf.secretTurn439 = chainSecretRefuse423(input, "", "")
 	// r459 detfinal459: deterministic simple-flow Title final
 	// (r456) only on inputs with no type/click/search intent;
 	// armed-but-empty / unarmed-paraphrase chain turns must
 	// not read as open-only (detfinal459.go).
 	detfinalSimpleOK459 := !chainIntent459(input)
-	if turnState.cf.armed {
-		// r409: extract type value + click label from the
-		// owner's own input for deterministic chain synthesis
-		// (browserchainsynth409.go).
-		turnState.cs = extractChainSynth409(input)
-		if turnState.cs.value == "" && turnState.cs.label == "" {
-			// r412: armed-but-empty was invisible live (Atlas
-			// e1b3cdac). Log lengths only, never input text.
-			a.logf("chain-synth armed but no owner value/label extracted (input %d bytes); plain navigate will fall back to chain-force refusal+escape", len(input))
-		}
-	}
-	// r663 weather663: weather/rain turns pre-reveal
-	// web_search+web_fetch + one lean steer naming the exact
-	// single evidence call, so step 1 is that call and the
-	// deterministic Bengali final ends the turn with no repeat
-	// search and no provider re-ask (Atlas d1677f47, see
-	// weather663.go). Intent is disjoint from media/account.
-	turnState.armWeather663(input)
-	if a.preRevealWeather663(turnState) {
-		messages = append(messages, model.Message{Role: "system", Content: turnState.weatherSteer663()})
-	}
-	// r580 mediaplay580: media-play turns (gan chalao / play a
-	// song) pre-reveal browser+input/ground/launch + media
-	// first-action steer, so step 1 is the YouTube play action,
-	// not tool_search/skill/shell detours (see mediaplay580.go).
-	// The media steer replaces the browser/computer steers on
-	// that turn; the screenshot steer below is unchanged.
-	mediaSteer580 := a.preRevealMediaPlay580(input)
-	// r583 mediachain583: arm the deterministic media chain so
-	// the first browser navigate/snapshot/click becomes the
-	// results→first-video→watch chain (mediachain583.go).
-	turnState.armMediaChain583(input)
-	if mediaSteer580 {
-		messages = append(messages, model.Message{Role: "system", Content: mediaPlaySteer878(input)})
-	}
-	// r581 mediacontrol581: media-control turns (gan bondho /
-	// pause / volume) pre-reveal the same bundle + control
-	// first-action steer, so step 1 is the control action on
-	// the playing page (see mediacontrol581.go). Play turns
-	// stay owned by the r580 steer above.
-	mediaControlSteer581 := !mediaSteer580 && a.preRevealMediaControl581(input)
-	if mediaControlSteer581 {
-		messages = append(messages, model.Message{Role: "system", Content: mediaControlFirstActionSteer581})
-	}
-	// r587 winstate587: window-state turns (calculator ta
-	// maximize koro / settings ta samne ano) pre-reveal
-	// ground+input + state first-action steer, so step 1 is
-	// ground, not tool_search/skill/shell-wmctrl detours (see
-	// winstate587.go). Computed before the browser steer so a
-	// browser-named maximize turn rides this steer, not the
-	// browser379 steer it mis-armed on; every steer below
-	// yields to it. Media turns stay owned by r580/r581 above.
-	winStateSteer587 := !mediaSteer580 && !mediaControlSteer581 && a.preRevealWinState587(input)
-	if winStateSteer587 {
-		messages = append(messages, model.Message{Role: "system", Content: winStateFirstActionSteer587})
-	}
-	browserSteer561 := a.preRevealBrowser379(input)
-	// r654 acctsteer654: multi-step account tasks (benchmark
-	// 4df03ca7) ride the sequence steer (navigate -> enter_code
-	// -> chain -> accept_dialog -> verify) instead of the
-	// search-flow 379 steer; yields to media/winstate above.
-	// browserSteer561 is set so every steer below also yields.
-	accountSteer654 := !mediaSteer580 && !mediaControlSteer581 && !winStateSteer587 && a.preRevealAccount654(input)
-	if accountSteer654 {
-		messages = append(messages, model.Message{Role: "system", Content: accountFirstActionSteer654})
-		browserSteer561 = true
-	} else if browserSteer561 && !mediaSteer580 && !mediaControlSteer581 && !winStateSteer587 {
-		messages = append(messages, model.Message{Role: "system", Content: browserFirstActionSteer379})
-	}
-	// r865 dlopen865: Downloads-folder-open turns pre-reveal
-	// launch+ground+input + proof steer (launch kind=file,
-	// then ground must show the file-manager window on
-	// Downloads before any open claim; see dlopen865.go).
-	dlOpenSteer865 := a.preRevealDlOpen865(input)
-	if dlOpenSteer865 && !mediaSteer580 && !mediaControlSteer581 && !winStateSteer587 && !browserSteer561 {
-		// r896 folder896: steer picker names the asked
-		// standard folder (Downloads steer byte-identical).
-		messages = append(messages, model.Message{Role: "system", Content: dlOpenSteer896(input)})
-	}
-	// r582 applaunch582: named-app launch turns (calculator /
-	// terminal kholo) pre-reveal launch+ground+input + launch
-	// first-action steer, so step 1 is the launch itself, not
-	// tool_search/skill/shell detours (see applaunch582.go).
-	// The steer rides only when neither steer above already
-	// does; the bundle still reveals as the fallback path.
-	appLaunchSteer582 := a.preRevealAppLaunch582(input)
-	if appLaunchSteer582 && !dlOpenSteer865 && !mediaSteer580 && !mediaControlSteer581 && !winStateSteer587 && !browserSteer561 {
-		messages = append(messages, model.Message{Role: "system", Content: appLaunchFirstActionSteer582})
-	}
-	// r585 winclose585: window/app close+minimize turns
-	// (window ta bondho koro) pre-reveal ground+input +
-	// close first-action steer, so step 1 is ground, not
-	// tool_search/skill/shell-kill detours (see
-	// winclose585.go). The steer rides only when no steer
-	// above already does; the bundle still reveals.
-	winCloseSteer585 := a.preRevealWinClose585(input)
-	if winCloseSteer585 && !dlOpenSteer865 && !mediaSteer580 && !mediaControlSteer581 && !winStateSteer587 && !browserSteer561 && !appLaunchSteer582 {
-		messages = append(messages, model.Message{Role: "system", Content: winCloseFirstActionSteer585})
-	}
-	// r588 appinput588: named-app interact turns (notepad e
-	// hello lekho / settings e scroll koro) pre-reveal
-	// launch+ground+input + interact first-action steer, so
-	// step 1 is ground, not tool_search/skill/shell-xdotool
-	// detours (see appinput588.go). r589 union onto main
-	// 647ce3fe: intent disjoint from winstate587, and this
-	// steer yields to winStateSteer587. The bundle still
-	// reveals.
-	appInputSteer588 := a.preRevealAppInput588(input)
-	if appInputSteer588 && !dlOpenSteer865 && !mediaSteer580 && !mediaControlSteer581 && !winStateSteer587 && !browserSteer561 && !appLaunchSteer582 && !winCloseSteer585 {
-		messages = append(messages, model.Message{Role: "system", Content: appInputFirstActionSteer588})
-	}
-	// r900 dark900: dark-mode/night-light toggle turns
-	// (dark mode on koro / night light chalu koro)
-	// pre-reveal launch+ground+input + toggle first-action
-	// steer, so step 1 is ground, not tool_search/skill/
-	// shell-gsettings detours (see dark900.go). Wiring sits
-	// before bright894 so nettoggle899's pending agent.go
-	// hunk (after bright894) stays disjoint. The steer
-	// rides only when no steer above already does; the
-	// bundle still reveals.
-	darkSteer900 := a.preRevealDark900(input)
-	if darkSteer900 && !dlOpenSteer865 && !mediaSteer580 && !mediaControlSteer581 && !winStateSteer587 && !browserSteer561 && !appLaunchSteer582 && !winCloseSteer585 && !appInputSteer588 {
-		messages = append(messages, model.Message{Role: "system", Content: darkFirstActionSteer900})
-	}
-	// r894 bright894: display-brightness turns (brightness
-	// baraw / screen er alo komao) pre-reveal launch+ground+
-	// input + brightness first-action steer, so step 1 is
-	// ground, not tool_search/skill/shell-brightnessctl
-	// detours (see bright894.go). The steer rides only when
-	// no steer above already does; the bundle still reveals.
-	brightSteer894 := a.preRevealBrightness894(input)
-	if brightSteer894 && !dlOpenSteer865 && !mediaSteer580 && !mediaControlSteer581 && !winStateSteer587 && !browserSteer561 && !appLaunchSteer582 && !winCloseSteer585 && !appInputSteer588 {
-		messages = append(messages, model.Message{Role: "system", Content: brightnessFirstActionSteer894})
-	}
-	// r549 shot549: screenshot-intent turns pre-reveal screenshot
-	// + first-action steer and arm the decision-phase guard, so
-	// step 1 is the capture, not tool_search/shell detours
-	// (Atlas 0dbd62b9 live fail; see shot549.go).
-	turnState.shot549.armed = a.armScreenshot549(input)
-	if turnState.shot549.armed {
-		messages = append(messages, model.Message{Role: "system", Content: screenshotFirstActionSteer549})
-	}
-	// r561 computeruse561: desktop-intent turns pre-reveal
-	// input/ground/launch + first-action steer, so step 1 is the
-	// desktop action, not tool_search/skill/shell probes (Atlas
-	// pivot 4b193ee7; see computeruse561.go). The bundle reveals
-	// even on browser/screenshot turns (fallback path); the steer
-	// rides only when neither steer above already does.
-	// r899 nettoggle899: wifi/bluetooth toggle turns (wifi
-	// bondho koro / bluetooth on koro) pre-reveal launch+
-	// ground+input + toggle first-action steer, so step 1
-	// is ground, not tool_search/skill/shell-nmcli detours
-	// (see nettoggle899.go). The steer rides only when no
-	// steer above already does; the bundle still reveals.
-	netToggleSteer899 := a.preRevealNetToggle899(input)
-	if netToggleSteer899 && !dlOpenSteer865 && !mediaSteer580 && !mediaControlSteer581 && !winStateSteer587 && !browserSteer561 && !appLaunchSteer582 && !winCloseSteer585 && !appInputSteer588 && !brightSteer894 {
-		messages = append(messages, model.Message{Role: "system", Content: netToggleFirstActionSteer899})
-	}
-	if a.preRevealComputerUse561(input) && !dlOpenSteer865 && !browserSteer561 && !mediaSteer580 && !mediaControlSteer581 && !winStateSteer587 && !appLaunchSteer582 && !winCloseSteer585 && !appInputSteer588 && !brightSteer894 && !netToggleSteer899 && !turnState.shot549.armed {
-		messages = append(messages, model.Message{Role: "system", Content: computerUseFirstActionSteer561})
-	}
-	if direct1341 {
-		messages = append(messages, model.Message{Role: "system", Content: directSteer1341})
-	}
+	// F23: media, window, browser/account, download/open,
+	// app, dark/brightness, network, computer-use, direct,
+	// weather (F20) and screenshot (F18) turns are NOT
+	// phrase-matched here: no pre-reveal, no imposed
+	// first-action steer, no deterministic chain arming.
+	// The provider reads BN/EN/Banglish, negation, quotation
+	// and multi-task requests itself and discovers deferred
+	// tools through tool_search; gate/consent/origin/budget
+	// checks at execution are unchanged.
 	userMsg := model.Message{Role: "user", Content: input, Images: images}
 	messages = append(messages, userMsg)
 	// recordMessage stores in memory AND appends to the wired
@@ -1158,13 +988,8 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 	// (deferred: it launches a background goroutine and never
 	// blocks the turn). The transcript snapshot is taken when the
 	// deferred call runs, i.e. after the turn's messages are final.
-	// r681: weather turns do not count toward extraction —
-	// the background side call it can launch would fold into
-	// the next turn; deterministic Q&A carries nothing durable.
 	defer func() {
-		if !weatherTurn681 {
-			a.noteTurnCompleted(ctx, messages)
-		}
+		a.noteTurnCompleted(ctx, messages)
 	}()
 
 	// deferred holds tool calls beyond the per-step cap
@@ -1238,6 +1063,25 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 	// unioned r317): 0, 50 or 75 of the EFFECTIVE ceiling; each
 	// tier rides exactly one step (stepbudget289.go).
 	budgetCheckpointTierSent := 0
+	// F22 continue-after-verify: deterministic leg results
+	// (verify PASS / media / weather) handed back to the
+	// provider instead of ending the turn; pendingF22 rides
+	// until the final answer (appended verbatim if omitted)
+	// or an explicit partial report. handedVerifyF22 dedups
+	// re-collection of the same authenticated PASS.
+	var pendingF22 []evidenceF22
+	handedVerifyF22 := ""
+	deliverPartialF22 := func(reason string) (string, bool) {
+		if len(pendingF22) == 0 {
+			return "", false
+		}
+		answer := partialEvidenceF22(pendingF22, reason)
+		assistantMsg := model.Message{Role: "assistant", Content: answer}
+		messages = append(messages, assistantMsg)
+		a.recordMessage(assistantMsg)
+		finishTurn(nil)
+		return answer, true
+	}
 
 	for step := 0; step < a.maxSteps(); step++ {
 		lastStep = step + 1
@@ -1247,86 +1091,27 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 			finishTurn(rerr)
 			return "", rerr
 		}
-		// r623 mediafinal623: the deterministic media chain leg
-		// already produced its verdict (opened / NOT opened /
-		// denied / failed). Deliver it now, before steer drain
-		// (a queued steer stays pending for the caller, no-loss)
-		// and before any provider call — no repeat navigate, no
-		// tool-free final for a toolcall-only model to 400 on.
-		if turnState.mc583.final != "" {
-			answer := turnState.mc583.final
-			assistantMsg := model.Message{Role: "assistant", Content: answer}
-			messages = append(messages, assistantMsg)
-			a.recordMessage(assistantMsg)
-			a.logf("step %d: deterministic media final (r623): chain verdict delivered, no provider final call", step+1)
-			finishTurn(nil)
-			return answer, nil
-		}
-
-		// r681 weather681: the Open-Meteo fetch failed or was
-		// unusable — execute exactly one deterministic search
-		// fallback through the normal tool batch (permission
-		// gate included, no extra provider call), then loop
-		// delivers the deterministic final it records.
-		if turnState.wx663.fallbackPending681 {
-			turnState.wx663.fallbackPending681 = false
-			turnState.wx663.callID = "weather681-fallback"
-			args681 := turnState.weatherFallbackArgs681()
-			call681 := model.ToolCall{ID: turnState.wx663.callID, Name: "web_search", Arguments: args681}
-			assistantMsg681 := model.Message{Role: "assistant", ToolCalls: []model.ToolCall{call681}}
-			messages = append(messages, assistantMsg681)
-			a.recordMessage(assistantMsg681)
-			batchStats681 := toolBatchStats{}
-			batchErr681 := a.executeToolBatch(ctx, step+1, []model.ToolCall{call681}, usage, &fetchCount, &searchedUsable, turnState, &batchStats681, func(toolMsg model.Message) {
-				messages = append(messages, toolMsg)
-				a.recordMessage(toolMsg)
-			})
-			turnToolCalls += batchStats681.calls
-			turnGateDeniedCalls += batchStats681.gateDenied
-			turnToolErrors += batchStats681.toolErrors
-			turnToolResultBytes += batchStats681.resultBytes
-			if batchStats681.resultMaxBytes > turnToolResultMaxBytes {
-				turnToolResultMaxBytes = batchStats681.resultMaxBytes
-			}
-			turnToolCapHits += batchStats681.capHits
-			a.logf("step %d: weather681 Open-Meteo fallback search executed (no provider re-ask)", step+1)
-			if batchErr681 != nil {
-				finishTurn(batchErr681)
-				return "", batchErr681
-			}
-		}
-
-		// r663 weather663: the single evidence call already
-		// produced the deterministic Bengali final. Deliver it
-		// now, before steer drain and any provider call — no
-		// repeat search, and a provider error after evidence
-		// cannot lose the answer (mediafinal623 pattern).
-		if turnState.wx663.final != "" {
-			answer := turnState.wx663.final
-			assistantMsg := model.Message{Role: "assistant", Content: answer}
-			messages = append(messages, assistantMsg)
-			a.recordMessage(assistantMsg)
-			a.logf("step %d: deterministic weather final (r663): evidence delivered, no provider final call", step+1)
-			finishTurn(nil)
-			return answer, nil
-		}
-
-		// r655 verifyfinal655: latest tool result is an
-		// anchored VERIFY PASS — the end state is proven.
-		// Deliver deterministically before steer drain and
-		// any provider call (mediafinal623 pattern): no
-		// tool-free 400 coin flip, no extra prompt, no model
-		// rephrasing of a deterministic verdict. FAIL is not
-		// terminal here; a recovery leg may still fix it.
+		// F22: an authenticated VERIFY PASS (r655/862) is
+		// evidence, not turn end. Hand it back to the provider
+		// this step, tools offered, so remaining legs of the
+		// same request can finish. (Media/weather deterministic
+		// finals were removed by F19/F20; their tool results
+		// already return to the provider ordinarily.)
+		var newEvidenceF22 []evidenceF22
 		if step > 0 {
-			if answer := latestVerifyPassFinal862(ctx, messages); answer != "" {
-				assistantMsg := model.Message{Role: "assistant", Content: answer}
-				messages = append(messages, assistantMsg)
-				a.recordMessage(assistantMsg)
-				a.logf("step %d: deterministic verify final (r655): VERIFY PASS delivered, no provider final call", step+1)
-				finishTurn(nil)
-				return answer, nil
+			if answer := latestVerifyPassFinal862(ctx, messages); answer != "" && answer != handedVerifyF22 {
+				handedVerifyF22 = answer
+				pendingF22 = dropVerifyEvidenceF22(pendingF22)
+				newEvidenceF22 = append(newEvidenceF22, evidenceF22{kind: "verify", text: answer})
+				a.logf("step %d: VERIFY PASS (r655) handed back to provider (F22), turn continues", step+1)
 			}
+		}
+		if len(newEvidenceF22) > 0 {
+			pendingF22 = append(pendingF22, newEvidenceF22...)
+			messages = append(messages, model.Message{
+				Role:    "system",
+				Content: handbackNoticeF22(newEvidenceF22),
+			})
 		}
 
 		// Steered messages join the run at the step boundary:
@@ -1384,11 +1169,11 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 		// r418: used is browser work only (main + subagent);
 		// side-channel overhead must not eat this budget
 		// (simpleBrowserUsedSoFar, Atlas a5ba04bd).
-		if step > 0 && (simpleBrowserFlow || turnState.armedBudgetBinds439()) && a.simpleBrowserBudgetActive() { // r434: armed legs undone keep 25k even after a failed complex latch
+		if step > 0 && (simpleBrowserFlow || turnState.armedBudgetBinds439()) && a.simpleBrowserBudgetActive() {
 			used := a.simpleBrowserUsedSoFar(usage)
 			switch {
 			case used >= simpleBrowserBudgetTokens && (turnState.cf.chainDone || deterministicVerifyFinal862(ctx, messages) != "" || (simpleBrowserFlow && detfinalSimpleOK459 && !turnState.armedUndone434() && deterministicChainFinal454(messages) != "")):
-				// r439 passcap: legs already done (a synth leg may
+				// r439 passcap: legs already done (an explicit leg may
 				// legitimately execute past 25k, r434) — deliver
 				// the tool-free final with the evidence in hand
 				// instead of a ceiling error that discards it.
@@ -1411,6 +1196,9 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 					Messages: append([]model.Message(nil), messages...),
 				}
 				a.logf("step %d: simple browser budget: %d used >= %d (side %d excluded, r418); stopping before further spend", step+1, used, simpleBrowserBudgetTokens, a.sideChannelUsageSoFar().TotalTokens)
+				if answer, ok := deliverPartialF22("the turn token budget stopped further work"); ok {
+					return answer, nil
+				}
 				finishTurn(cerr)
 				return "", cerr
 			case lastPromptTokens > 0 && saturatingAdd(used, saturatingAdd(lastPromptTokens, lastPromptTokens)) >= simpleBrowserBudgetTokens:
@@ -1460,7 +1248,7 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 				// the homepage title with the action undone
 				// (Atlas 1b4a1e93). Grant on intent too; still
 				// bounded once, titleInHand456 guard intact, no
-				// arming/synth/refusal widening.
+				// arming/refusal widening.
 				chainGrant416 := (turnState.cf.armed || !detfinalSimpleOK459) && !turnState.cf.chainDone && !chainReserveUsed416 && !titleInHand456
 				if reserveGrant416 || chainGrant416 {
 					if !reserveGrant416 {
@@ -1534,6 +1322,14 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 				}
 			}
 			if answer != "" {
+				if len(pendingF22) > 0 {
+					// F22: budget stops the continuation —
+					// explicit partial, evidence verbatim,
+					// remaining work stated not done.
+					answer, _ = deliverPartialF22("the turn token budget stopped further work")
+					a.logf("step %d: F22 partial on force-final: evidence delivered, remaining not done", step+1)
+					return answer, nil
+				}
 				assistantMsg := model.Message{Role: "assistant", Content: answer}
 				messages = append(messages, assistantMsg)
 				a.recordMessage(assistantMsg)
@@ -1541,6 +1337,11 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 				finishTurn(nil)
 				return answer, nil
 			}
+		}
+		if forceFinalStep && len(pendingF22) > 0 {
+			answer, _ := deliverPartialF22("the turn token budget stopped further work")
+			a.logf("step %d: F22 partial on force-final (no chain final): evidence delivered", step+1)
+			return answer, nil
 		}
 		if step > 0 && !forceFinalStep {
 			// Hard budget stop (r384): projected cost (used +
@@ -1555,6 +1356,9 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 					Messages: append([]model.Message(nil), messages...),
 				}
 				a.logf("step %d: hard budget stop: %d used + ~%d next prompt >= ceiling %d; stopping before further spend", step+1, used, nextEst, ceiling)
+				if answer, ok := deliverPartialF22("the turn token budget stopped further work"); ok {
+					return answer, nil
+				}
 				finishTurn(cerr)
 				return "", cerr
 			} else if flowActive && !graceNoticeSent {
@@ -1724,6 +1528,9 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 			provider = a.getProvider()
 			if provider == nil {
 				cancel()
+				if answer, ok := deliverPartialF22("no provider is available to finish it"); ok {
+					return answer, nil
+				}
 				nerr := fmt.Errorf("core: no provider configured at step %d", step+1)
 				finishTurn(nerr)
 				return "", nerr
@@ -1769,10 +1576,21 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 			// Swapped to the next provider: retry this step.
 		}
 		if err != nil {
+			// F22: provider failure after evidence is in hand
+			// (failover already exhausted) delivers the
+			// explicit partial — verified leg verbatim,
+			// remaining work not done — instead of an error
+			// that loses the leg. A user cancel (parent ctx
+			// done) keeps the honest cancelled error.
+			if len(pendingF22) > 0 && ctx.Err() == nil {
+				a.logf("step %d: F22 partial on provider failure: %v", step+1, err)
+				answer, _ := deliverPartialF22("the provider failed before finishing it")
+				return answer, nil
+			}
 			// directtimeout1344: direct budget expired with
 			// the parent ctx still alive (not a user /stop):
 			// one graceful fallback reply, recorded like
-			// the weather663 deterministic final, instead of
+			// other deterministic finals, instead of
 			// the raw deadline error. A cancelled parent
 			// keeps the honest cancelled error below.
 			// union1349: the budget context itself must have
@@ -1810,6 +1628,9 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 			return "", perr
 		}
 		if resp == nil {
+			if answer, ok := deliverPartialF22("the provider failed before finishing it"); ok {
+				return answer, nil
+			}
 			nerr := fmt.Errorf("core: provider returned nil response at step %d", step+1)
 			finishTurn(nerr)
 			return "", nerr
@@ -1864,25 +1685,11 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 		if lastPromptTokens < 0 {
 			lastPromptTokens = 0
 		}
-		// r434 rewrite-before-classify: r409 chainsynth (plain
-		// navigate -> one-call chain from owner intent) and r432
-		// standalone repair run HERE, before pending complex/
-		// flow/backstop classification, so a deterministic leg
-		// is never refused as its raw simple/invalid shape.
-		// History, approval card and execution still show the
-		// same repaired call (toolCalls copies these args).
-		for i := range resp.Message.ToolCalls {
-			if media := turnState.rewriteMediaChain583(resp.Message.ToolCalls[i].Name, resp.Message.ToolCalls[i].Arguments); media != "" {
-				a.logf("step %d: mediachain583 rewrote browser call of tool %q into deterministic YouTube results→first-video→watch chain (no snapshot, no click)", step+1, tools.BoundEchoedName(resp.Message.ToolCalls[i].Name))
-				resp.Message.ToolCalls[i].Arguments = media
-			} else if synth := turnState.synthesizeChain409(resp.Message.ToolCalls[i].Name, resp.Message.ToolCalls[i].Arguments); synth != "" {
-				a.logf("step %d: chain-synth completed navigate-shaped call of tool %q into navigate+type+click chain from owner intent (missing legs only; no selector added, default resolves in-page)", step+1, tools.BoundEchoedName(resp.Message.ToolCalls[i].Name))
-				resp.Message.ToolCalls[i].Arguments = synth
-			} else if repaired := turnState.repairStandalone432(resp.Message.ToolCalls[i].Name, resp.Message.ToolCalls[i].Arguments); repaired != "" {
-				a.logf("step %d: clickrepair completed standalone call of tool %q from owner intent (validity-checked repair, origin-bound)", step+1, tools.BoundEchoedName(resp.Message.ToolCalls[i].Name))
-				resp.Message.ToolCalls[i].Arguments = repaired
-			}
-		}
+		// F19: proposed tool arguments reach classification,
+		// approval and execution unchanged. No media/synth/repair
+		// rewrite adds type/click/navigation/first-video legs;
+		// a snapshot stays a read and invalid shapes return the
+		// tool's specific error for the provider to correct.
 		// Per-step token accounting (r289, unioned r317): one
 		// journal line per provider step — this step's reported
 		// usage beside the cumulative turn total (main + side +
@@ -1949,6 +1756,9 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 		// and finishTurn still records the spend that already
 		// happened, so the next turn is refused too.
 		if err := a.checkTurnUsageLimit(usage); err != nil {
+			if answer, ok := deliverPartialF22("the daily token budget stopped further work"); ok {
+				return answer, nil
+			}
 			berr := fmt.Errorf("core: daily token budget reached during turn: %w", err)
 			finishTurn(berr)
 			return "", berr
@@ -2060,6 +1870,9 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 							Messages: append([]model.Message(nil), messages...),
 						}
 						a.logf("step %d: simple browser budget backstop: %v", step+1, cerr)
+						if answer, ok := deliverPartialF22("the turn token budget stopped further work"); ok {
+							return answer, nil
+						}
 						finishTurn(cerr)
 						return "", cerr
 					}
@@ -2067,6 +1880,9 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 			}
 			if cerr := a.checkTurnCeiling(usage, messages, pendingFlow); cerr != nil {
 				a.logf("step %d: %v", step+1, cerr)
+				if answer, ok := deliverPartialF22("the turn token budget stopped further work"); ok {
+					return answer, nil
+				}
 				finishTurn(cerr)
 				return "", cerr
 			}
@@ -2086,26 +1902,6 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 			// On a ceiling-forced final step the reminder is
 			// suppressed: re-planning deferred calls would pay
 			// another full prompt past the ceiling (r249 guard).
-			// r663 weather663: a text-only answer on an armed
-			// weather turn is the model answering from memory
-			// without fresh evidence. Remind once to make the
-			// one evidence call; a second text answer (or a
-			// ceiling-forced final) gets the honest
-			// deterministic final instead of stale memory.
-			if turnState.wx663.armed && turnState.wx663.final == "" {
-				if !turnState.wx663.reminded && !forceFinalStep {
-					turnState.wx663.reminded = true
-					a.logf("step %d: weather turn answered without evidence; reminding once to make the single evidence call", step+1)
-					messages = append(messages, model.Message{Role: "user", Content: turnState.weatherSteer663()})
-					continue
-				}
-				answer := fmt.Sprintf("%s-এর আবহাওয়ার নিশ্চিত তথ্য এখন পাইনি — যাচাই করা তথ্য ছাড়া আন্দাজে বলছি না। একটু পরে আবার জিজ্ঞেস করো।", turnState.wx663.location)
-				assistantMsg := model.Message{Role: "assistant", Content: answer}
-				messages = append(messages, assistantMsg)
-				a.recordMessage(assistantMsg)
-				finishTurn(nil)
-				return answer, nil
-			}
 			if len(deferred) > 0 && !forceFinalStep {
 				names := make([]string, 0, len(deferred))
 				for _, tc := range deferred {
@@ -2140,6 +1936,9 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 			// answer (reasoning ate the output budget) — the
 			// truncation notice alone is delivered below.
 			if strings.TrimSpace(resp.Message.Content) == "" && !isFilteredFinish602(resp.FinishReason) && !isLengthFinish599(resp.FinishReason) {
+				if answer, ok := deliverPartialF22("the provider returned no answer to finish it"); ok {
+					return answer, nil
+				}
 				nerr := fmt.Errorf("core: provider returned an empty response at step %d", step+1)
 				finishTurn(nerr)
 				return "", nerr
@@ -2152,6 +1951,9 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 			// streamcut608: same for a stream cut with no
 			// terminal marker ("stream_truncated").
 			finalText := finalAnswerText608(finalAnswerText602(finalAnswerText599(resp.Message.Content, resp.FinishReason), resp.FinishReason), resp.FinishReason)
+			// F22: handed-back evidence rides the final
+			// verbatim even if the provider omitted it.
+			finalText = ensureEvidenceF22(finalText, pendingF22)
 			assistantMsg := model.Message{Role: "assistant", Content: finalText}
 			messages = append(messages, assistantMsg)
 			a.recordMessage(assistantMsg)
@@ -2200,19 +2002,6 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 				}
 			}
 		}
-		// r663 weather663: rewrite the turn's first tool call
-		// into the one exact lean evidence call, whatever detour
-		// the model picked; the prepare phase stubs every other
-		// call on an armed weather turn, so no repeat search can
-		// execute. History/approval/execution show the rewritten
-		// call (toolCalls copies these fields).
-		if len(toolCalls) > 0 {
-			if name, args, ok := turnState.rewriteWeather663(toolCalls[0].ID); ok {
-				a.logf("step %d: weather663 rewrote first call of tool %q into the single lean %s evidence call", step+1, tools.BoundEchoedName(toolCalls[0].Name), name)
-				toolCalls[0].Name = name
-				toolCalls[0].Arguments = args
-			}
-		}
 		// Parallel tool calls (M-H3): independent calls from one
 		// step execute in that step (see parallel_tools.go for the
 		// wave/barrier scheduler, sequential approvals, bounded
@@ -2238,9 +2027,8 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 		for _, tc := range toolCalls {
 			deferred = removeDeferred(deferred, tc)
 		}
-		// r434: synth409/repair432 rewrite already applied to
-		// resp.Message.ToolCalls before pending classification
-		// above; toolCalls inherits the repaired arguments.
+		// F19: toolCalls carries the provider's proposed
+		// arguments unchanged (no synth/repair rewrite).
 		assistantMsg := model.Message{
 			Role:      "assistant",
 			Content:   resp.Message.Content,
@@ -2300,11 +2088,26 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 		}
 		turnToolCapHits += batchStats.capHits
 		if batchErr != nil {
+			if answer, ok := deliverPartialF22("a tool step failed before finishing it"); ok && ctx.Err() == nil {
+				return answer, nil
+			}
 			finishTurn(batchErr)
 			return "", batchErr
 		}
+		// F22 supersede: a newer authenticated VERIFY FAIL
+		// invalidates a handed-back PASS — it must never be
+		// appended as current success after re-check failed.
+		if len(pendingF22) > 0 {
+			if det := deterministicVerifyFinal862(ctx, messages); strings.Contains(det, "VERIFY FAIL") {
+				pendingF22 = dropVerifyEvidenceF22(pendingF22)
+				handedVerifyF22 = ""
+			}
+		}
 	}
 
+	if answer, ok := deliverPartialF22("the turn step limit stopped further work"); ok {
+		return answer, nil
+	}
 	merr := &MaxStepsError{Messages: stripSoftBudgetNotices(messages)}
 	finishTurn(merr)
 	return "", merr

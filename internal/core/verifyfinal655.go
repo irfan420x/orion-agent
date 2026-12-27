@@ -1,8 +1,7 @@
 package core
 
 // r655 lane A verifyfinal655 (benchmark 4df03ca7): verify650
-// computes a deterministic VERIFY PASS/FAIL verdict, and
-// acctsteer654 tells the model to answer only from it — but
+// computes a deterministic VERIFY PASS/FAIL verdict — but
 // core never parsed the verdict. The final still needed a
 // provider call: the or-free tool-free 400 coin flip (r454),
 // an extra prompt burn, and a model free to claim success on
@@ -25,10 +24,10 @@ package core
 // neutralised inside payloads, so a page cannot forge the
 // anchor. Turn-scoped like titleEvidence452.
 //
-// PASS in the LATEST tool result is terminal: verify is the
-// end-state assertion (definition: "end mutating tasks with
-// it"), so agent.go delivers it at the step boundary with
-// zero provider call. FAIL is deliberately NOT terminal —
+// PASS in the LATEST tool result was terminal (r655);
+// F22 (continuef22.go) hands the authenticated verdict back
+// to the provider at the step boundary so remaining legs of
+// the same request can finish, preserving it verbatim. FAIL is deliberately NOT terminal —
 // a recovery leg (accept_dialog, re-click) may still fix
 // the state — but deterministicVerifyFinal655 lets the
 // force-final/over-budget paths deliver the honest FAIL

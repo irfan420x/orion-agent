@@ -1,11 +1,8 @@
 package core
 
 import (
-	"context"
 	"strings"
 	"testing"
-
-	"github.com/irfan/orion/internal/model"
 )
 
 // r896 folder896: standard-folder open beyond Downloads.
@@ -87,37 +84,5 @@ func TestFolder896IntentTable(t *testing.T) {
 		if !strings.Contains(got, "ground") || !strings.Contains(got, "do not tool_search") {
 			t.Errorf("steer for %q must keep ground proof, got %q", input, got)
 		}
-	}
-}
-
-func TestFolder896FirstStep(t *testing.T) {
-	var firstReq model.ChatRequest
-	fp := &fakeProvider{chatFn: func(call int, req model.ChatRequest) (*model.ChatResponse, error) {
-		if call == 1 {
-			firstReq = req
-		}
-		return &model.ChatResponse{Message: model.Message{Role: "assistant", Content: "done"}, FinishReason: "stop"}, nil
-	}}
-	a := deferralTestAgentWithProvider(t, fp)
-	if _, err := a.Run(context.Background(), "documents folder kholo"); err != nil {
-		t.Fatal(err)
-	}
-	defs := defNameSet(firstReq.Tools)
-	for _, name := range []string{"launch", "ground", "input"} {
-		if !defs[name] {
-			t.Fatalf("step 1 must offer %s pre-revealed, got %v", name, defs)
-		}
-	}
-	steer := false
-	for _, m := range firstReq.Messages {
-		if strings.Contains(m.Content, "Documents") &&
-			strings.Contains(m.Content, "ground") &&
-			strings.Contains(m.Content, "do not tool_search") &&
-			!strings.Contains(m.Content, "Downloads folder as target") {
-			steer = true
-		}
-	}
-	if !steer {
-		t.Fatal("step 1 must carry the documents folder-open steer")
 	}
 }

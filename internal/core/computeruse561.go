@@ -16,8 +16,9 @@ package core
 // Fix, same pattern as r379/r549: on a desktop/computer-use
 // intent turn, pre-reveal input+ground+launch before step 1 and
 // ride a first-action steer naming the detours to skip. The
-// steer rides only when neither the browser (r379) nor the
-// screenshot (r549) steer already rides — those turns still get
+// steer rides only when the browser (r379) steer does not
+// already ride (F18 removed the screenshot word-steer) — those
+// turns still get
 // the bundle revealed as the fallback path, without a second,
 // potentially conflicting steer. Non-desktop turns are
 // byte-identical: no reveal, no steer.
@@ -59,7 +60,7 @@ const computerUseFirstActionSteer561 = "Desktop task: the input, ground and laun
 // session when the turn is a desktop task and the tools are
 // registered and skill-allowed, so step 1 already offers them.
 // Returns true when at least one tool was revealed (the steer
-// may ride, subject to the r379/r549 steers in agent.go).
+// may ride, subject to the r379 steer in agent.go).
 func (a *Agent) preRevealComputerUse561(input string) bool {
 	if !computerUseIntent561(input) {
 		return false

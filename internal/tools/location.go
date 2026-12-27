@@ -569,6 +569,9 @@ var (
 		// services; 1s spacing keeps Orion a polite client.
 		"overpass": newMinIntervalLimiter(time.Second),
 		"osrm":     newMinIntervalLimiter(time.Second),
+		// Open-Meteo (weather tool) is a free fair-use service;
+		// 1s spacing, same politeness bound.
+		"open-meteo": newMinIntervalLimiter(time.Second),
 	}
 )
 

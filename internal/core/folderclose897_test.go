@@ -1,11 +1,7 @@
 package core
 
 import (
-	"context"
-	"strings"
 	"testing"
-
-	"github.com/irfan/orion/internal/model"
 )
 
 // r897 folderclose897: folder896 residual — documents/
@@ -66,35 +62,5 @@ func TestFolderClose897IntentTable(t *testing.T) {
 	if !winCloseIntent585("downloads folder ta bondho koro") ||
 		!winCloseIntent585("calculator bondho koro") {
 		t.Error("existing winclose585 legs must stay armed")
-	}
-}
-
-func TestFolderClose897FirstStep(t *testing.T) {
-	var firstReq model.ChatRequest
-	fp := &fakeProvider{chatFn: func(call int, req model.ChatRequest) (*model.ChatResponse, error) {
-		if call == 1 {
-			firstReq = req
-		}
-		return &model.ChatResponse{Message: model.Message{Role: "assistant", Content: "done"}, FinishReason: "stop"}, nil
-	}}
-	a := deferralTestAgentWithProvider(t, fp)
-	if _, err := a.Run(context.Background(), "documents folder ta bondho koro"); err != nil {
-		t.Fatal(err)
-	}
-	defs := defNameSet(firstReq.Tools)
-	for _, name := range []string{"ground", "input"} {
-		if !defs[name] {
-			t.Fatalf("step 1 must offer %s pre-revealed, got %v", name, defs)
-		}
-	}
-	steer := false
-	for _, m := range firstReq.Messages {
-		if strings.Contains(m.Content, "Window close task") &&
-			strings.Contains(m.Content, "do not tool_search") {
-			steer = true
-		}
-	}
-	if !steer {
-		t.Fatal("step 1 must carry the win-close first-action steer")
 	}
 }

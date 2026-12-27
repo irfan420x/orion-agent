@@ -39,8 +39,8 @@ func TestDeferGrepCoreExcludesDeferredIncludes(t *testing.T) {
 	if len(core) != 11 {
 		t.Fatalf("core set = %d tools, want 11 (12 - grep)", len(core))
 	}
-	if len(deferred) != 34 {
-		t.Fatalf("deferred set = %d tools, want 34 (33 + grep)", len(deferred))
+	if len(deferred) != 35 {
+		t.Fatalf("deferred set = %d tools, want 35 (33 + grep + weather F21)", len(deferred))
 	}
 }
 

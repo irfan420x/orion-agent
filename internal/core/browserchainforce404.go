@@ -1,38 +1,12 @@
 package core
 
-// r404 lane A chainforce: Atlas 4c9d442d live fail (main a402fcb5
-// deployed) — navigate, repeat navigate deduped with chain steer,
-// model did not chain, ceiling 30200/25000, type/click/title NOT
-// done. Atlas: chain must be forced/default, not steer; cost per
-// step too high.
-//
-// Root cause: the chain is advisory at every layer (tool
-// description ONE-CALL ACT, r379/r400 first-action steer, r400
-// dedup stub, r396 continuation notice) and the weak model ignored
-// all four. Recovery arithmetic cannot fit either: navigate +
-// dedup-stub step + chain + final = 4 prompts, and the first plain
-// navigate's snapshot rides every later prompt — the 30,200 ceiling
-// hit before type/click. The continuation step also offered the
-// full catalogue, so the model could detour instead of chaining
-// and every definition was re-sent in that prompt.
-//
-// Enforcement, bounded:
-//   - The FIRST plain navigate on a type/click-intent browser turn
-//     is refused before execution, once, demanding the one-call
-//     chain. The executed navigate + snapshot never enters history.
-//     A second plain navigate executes (escape hatch: unknown
-//     selectors / model cannot chain — no loop trip, no dead end).
-//     Read-only/open-only turns and turns where a browser call
-//     already acted are untouched. The stub batch reuses the r400
-//     stub-only bookkeeping: no simple-step charge, one recovery
-//     continuation at the reserve.
-//   - The chain-continuation / recovery step offers ONLY the
-//     browser definition (agent.go): browser-or-answer, catalogue
-//     cost shed from that prompt. Precedent:
-//     withoutExpensiveObservationTools (r314).
-//
-// Security: intent is read from the owner's own input only; the
-// stub echoes no URL or argument text; no new exec/network sink.
+// F19 (formerly r404 chainforce): the first-plain-navigate
+// refusal is removed. A plain navigate executes exactly as the
+// provider proposed it; Orion never demands or synthesizes a
+// one-call type/click chain. What survives is turn bookkeeping
+// only: whether the turn carries type/click intent (evidence
+// withholding, detfinal459) and whether explicit legs completed
+// or were gate-denied (terminal for deterministic retry).
 
 import (
 	"encoding/json"
@@ -43,26 +17,22 @@ import (
 	"github.com/irfan/orion/internal/permissions"
 )
 
-// chainForceState is the per-turn first-plain-navigate refusal
-// state, embedded in toolTurnState.
+// chainForceState is the per-turn armed/leg bookkeeping state,
+// embedded in toolTurnState.
 type chainForceState struct {
-	armed        bool // type/click-intent browser turn
-	stubbed      bool // refusal already given this turn
-	browserActed bool // a browser call already executed this turn
-	// chainDone (r416): type/click legs executed successfully,
-	// or the owner denied the chain at the gate (terminal for
-	// deterministic retry — never re-prompt a denied chain).
-	// While false on an armed turn, synth completion and the
-	// reserve chain exemption stay available.
+	armed bool // type/click-intent browser turn
+	// secretTurn439: typed-secret/login turn, exempt from the
+	// armed 25k budget (browserarmedbudget434.go).
+	secretTurn439 bool
+	// chainDone (r416): an explicit type/click leg executed
+	// successfully, or the owner denied a leg at the gate
+	// (terminal for deterministic retry — never re-prompt a
+	// denied leg).
 	chainDone bool
-	// chainDenied (r432): the gate-denied half of chainDone,
-	// split out so standalone repair never re-prompts a denied
-	// leg while a successful split type still allows its click
-	// leg to repair (browserclickrepair432.go).
+	// chainDenied: the gate-denied half of chainDone.
 	chainDenied bool
-	// typeDone456 / clickDone456 (r456): per-leg completion
-	// against the extracted legs; chainDone is set only when
-	// every extracted leg succeeded (browserarmedsplit456.go).
+	// typeDone456 / clickDone456: per-leg completion of the
+	// provider's explicit legs (browserarmedsplit456.go).
 	typeDone456  bool
 	clickDone456 bool
 }
@@ -96,31 +66,6 @@ func chainForceIntent404(input string) bool {
 	return chainForceVerb416.MatchString(s)
 }
 
-// checkChainForce404 decides one call in the decision phase,
-// before the gate and execution. Only the first plain navigate of
-// an armed turn with no prior browser action is refused.
-func (s *toolTurnState) checkChainForce404(toolName, arguments string) bool {
-	if !s.cf.armed || s.cf.stubbed || s.cf.browserActed {
-		return false
-	}
-	if plainNavigateKey400b(toolName, arguments) == "" {
-		return false
-	}
-	s.cf.stubbed = true
-	return true
-}
-
-// recordChainForceOutcome404 folds one executed call outcome: any
-// valid browser execution (success or failure) means the page
-// state is real and later plain navigates are the model's
-// informed choice. An invalid call never executed (r432), so it
-// must not disarm the first-plain-navigate refusal.
-func (s *toolTurnState) recordChainForceOutcome404(toolName, arguments string) {
-	if validBrowserCall432(toolName, arguments) {
-		s.cf.browserActed = true
-	}
-}
-
 // browserChainLegs416 reports whether a browser call carries
 // type/click legs: a click/type action, or a navigate with a
 // non-empty value/text leg. Malformed arguments carry no legs.
@@ -144,17 +89,13 @@ func browserChainLegs416(arguments string) bool {
 }
 
 // recordChainOutcome416 folds one executed browser call into
-// cf.chainDone (r416): legs done on success, and terminally
-// done on gate denial so deterministic completion never
-// re-prompts a chain the owner refused. An execution failure
-// leaves legs undone — synth/reserve may still help the model
-// retry with the failure evidence in hand. r456: success marks
-// only the legs this call carried; chainDone requires every
-// extracted leg done (split type-ok / click-undone is not
-// chain-complete). r521: legs are content-checked against
-// the extracted intent, but gate denial stays terminal for
-// any leg-shaped call — a denied wrong-content click must
-// never be re-prompted by synth/reserve either.
+// cf.chainDone: explicit legs done on success, and terminally
+// done on gate denial so no deterministic retry re-prompts a
+// leg the owner refused. An execution failure leaves legs
+// undone — the reserve may still grant the provider a retry
+// with the failure evidence in hand. Success marks only the
+// legs this call carried; chainDone requires both leg kinds
+// (split type-ok / click-undone is not chain-complete).
 func (s *toolTurnState) recordChainOutcome416(toolName, arguments string, failed, gateDenied bool) {
 	if permissions.NormalizeToolName(toolName) != "browser" {
 		return
@@ -182,12 +123,6 @@ func (s *toolTurnState) recordChainOutcome416(toolName, arguments string, failed
 	if s.chainLegsComplete456() {
 		s.cf.chainDone = true
 	}
-}
-
-// chainForceStubResult404 refuses the split flow and names the
-// exact chain shape. No URL/argument echo.
-func chainForceStubResult404() string {
-	return "[plain navigate refused: browser was not executed — this task needs typing/clicking, so the chain is the default, not navigate-then-act. Make ONE browser call now: action=navigate with url+selector+value+text (e.g. selector=input[name=q] value=<query> text=Search). If the selectors are genuinely unknown, repeat the plain navigate and it will execute.]"
 }
 
 // onlyBrowserToolDefs404 narrows a step's definitions to the

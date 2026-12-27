@@ -120,7 +120,7 @@ func TestFetchBudgetCapsFollowUpFetchesAfterSearch(t *testing.T) {
 		[2]string{"web_fetch", fetchArgs(4)},
 	)
 	a, _, fetch, mem := fetchBudgetAgent(t, prov, fakeSearchResults)
-	out, err := a.Run(context.Background(), "dhaka niye research kore page gula compare koro") // r663: non-weather vehicle (weather is single-call deterministic now)
+	out, err := a.Run(context.Background(), "dhaka niye research kore page gula compare koro")
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}

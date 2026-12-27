@@ -33,11 +33,6 @@ func TestMedia672DisarmGuards(t *testing.T) {
 		if mediaPlayIntent580(in) {
 			t.Errorf("%q armed media-play, want model path", in)
 		}
-		s := &toolTurnState{}
-		s.armMediaChain583(in)
-		if s.mc583.query != "" {
-			t.Errorf("%q armed chain query=%q, want disarmed", in, s.mc583.query)
-		}
 	}
 	controlNo := []string{
 		"don't pause the song",
@@ -68,11 +63,6 @@ func TestMedia672DisarmGuards(t *testing.T) {
 	for _, in := range playYes {
 		if !mediaPlayIntent580(in) {
 			t.Errorf("%q real play ask not armed", in)
-		}
-		s := &toolTurnState{}
-		s.armMediaChain583(in)
-		if s.mc583.query == "" {
-			t.Errorf("%q chain not armed", in)
 		}
 	}
 	controlYes := []string{

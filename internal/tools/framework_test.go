@@ -441,7 +441,7 @@ func TestKnownBuiltInToolsMatchesFactorySet(t *testing.T) {
 // for a tool that no longer exists fails loudly here too.
 func TestClassifyMapsMatchFactorySet(t *testing.T) {
 	wantDestructive := map[string]bool{"shell_exec": true, "file_write": true, "file_edit": true, "subagent_spawn": true, "input": true, "text_to_speech": true, "browser": true, "launch": true, "code_exec": true}
-	wantNetwork := map[string]bool{"cron_schedule": true, "cron_once": true, "web_fetch": true, "web_search": true, "ground": true, "screenshot": true, "image_generate": true, "place_search": true, "place_nearby": true, "geocode": true, "reverse_geocode": true, "route": true}
+	wantNetwork := map[string]bool{"cron_schedule": true, "cron_once": true, "web_fetch": true, "web_search": true, "ground": true, "screenshot": true, "image_generate": true, "place_search": true, "place_nearby": true, "geocode": true, "reverse_geocode": true, "route": true, "weather": true}
 	gotDestructive := map[string]bool{}
 	gotNetwork := map[string]bool{}
 	for _, name := range fullBuiltInToolNames(t) {

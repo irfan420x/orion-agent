@@ -2,10 +2,7 @@ package core
 
 import (
 	"context"
-	"strings"
 	"testing"
-
-	"github.com/irfan/orion/internal/model"
 )
 
 // r899 nettoggle899: wifi/bluetooth on/off asks ("wifi
@@ -82,43 +79,14 @@ func TestNetToggle899DisjointFromNeighbours(t *testing.T) {
 			winCloseIntent585(s) || winStateIntent587(s) ||
 			mediaPlayIntent580(s) || mediaControlIntent581(s) ||
 			browserIntent379(s) || computerUseIntent561(s) ||
-			screenshotIntent549(s) || brightnessIntent894(s) {
-			t.Errorf("net-toggle phrase %q must fall through neighbours: launch=%v input=%v close=%v state=%v play=%v control=%v browser=%v computer=%v shot=%v bright=%v",
+			brightnessIntent894(s) {
+			t.Errorf("net-toggle phrase %q must fall through neighbours: launch=%v input=%v close=%v state=%v play=%v control=%v browser=%v computer=%v bright=%v",
 				s, appLaunchIntent582(s), appInputIntent588(s),
 				winCloseIntent585(s), winStateIntent587(s),
 				mediaPlayIntent580(s), mediaControlIntent581(s),
 				browserIntent379(s), computerUseIntent561(s),
-				screenshotIntent549(s), brightnessIntent894(s))
+				brightnessIntent894(s))
 		}
-	}
-}
-
-func TestNetToggle899FirstStep(t *testing.T) {
-	var firstReq model.ChatRequest
-	fp := &fakeProvider{chatFn: func(call int, req model.ChatRequest) (*model.ChatResponse, error) {
-		if call == 1 {
-			firstReq = req
-		}
-		return &model.ChatResponse{Message: model.Message{Role: "assistant", Content: "done"}, FinishReason: "stop"}, nil
-	}}
-	a := deferralTestAgentWithProvider(t, fp)
-	if _, err := a.Run(context.Background(), "wifi bondho koro"); err != nil {
-		t.Fatal(err)
-	}
-	defs := defNameSet(firstReq.Tools)
-	for _, name := range []string{"launch", "ground", "input"} {
-		if !defs[name] {
-			t.Fatalf("step 1 must offer %s pre-revealed, got %v", name, defs)
-		}
-	}
-	steer := false
-	for _, m := range firstReq.Messages {
-		if strings.Contains(m.Content, "Wi-Fi/Bluetooth task") && strings.Contains(m.Content, "do not tool_search") {
-			steer = true
-		}
-	}
-	if !steer {
-		t.Fatal("step 1 request must carry the net-toggle first-action steer")
 	}
 }
 

@@ -6,25 +6,21 @@ import "testing"
 // ("gan shunte chai" / "গান শুনতে চাই" / "gan shunbo") carried
 // no mediaVerb580 verb, so the deterministic chain never armed
 // and step 1 detoured like the pre-580 song fail. Listen asks
-// arm with a clean query; negation/how/multi stay disarmed.
+// arm the media pre-reveal/steer; negation/how/multi stay disarmed.
+// F19: no deterministic chain/query is armed from these words.
 func TestMedia874ListenAskArms(t *testing.T) {
-	yes := map[string]string{
-		"ami ekta bangla gan shunte chai":     "bangla song",
-		"ekta gan shunte chai":                "song",
-		"gan shunbo":                          "song",
-		"ami arijit singh er gan shunte chai": "arijit singh er",
-		"একটা বাংলা গান শুনতে চাই":  "বাংলা গান",
-		"আমি গান শুনবো":             "song",
-		"youtube e gan shunte chai": "song",
+	yes := []string{
+		"ami ekta bangla gan shunte chai",
+		"ekta gan shunte chai",
+		"gan shunbo",
+		"ami arijit singh er gan shunte chai",
+		"একটা বাংলা গান শুনতে চাই",
+		"আমি গান শুনবো",
+		"youtube e gan shunte chai",
 	}
-	for in, wantQ := range yes {
+	for _, in := range yes {
 		if !mediaPlayIntent580(in) {
 			t.Errorf("%q listen ask not armed", in)
-		}
-		s := &toolTurnState{}
-		s.armMediaChain583(in)
-		if s.mc583.query != wantQ {
-			t.Errorf("%q chain query=%q, want %q", in, s.mc583.query, wantQ)
 		}
 	}
 	no := []string{
@@ -37,11 +33,6 @@ func TestMedia874ListenAskArms(t *testing.T) {
 	for _, in := range no {
 		if mediaPlayIntent580(in) {
 			t.Errorf("%q armed media-play, want model path", in)
-		}
-		s := &toolTurnState{}
-		s.armMediaChain583(in)
-		if s.mc583.query != "" {
-			t.Errorf("%q armed chain query=%q, want disarmed", in, s.mc583.query)
 		}
 	}
 }

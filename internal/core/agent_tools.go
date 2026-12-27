@@ -206,15 +206,49 @@ func (a *Agent) prepareToolCall(ctx context.Context, tc model.ToolCall) *prepare
 	boundedName := tools.BoundEchoedName(tc.Name)
 	args, ok := parseToolArguments(tc)
 	if !ok {
-		a.logf("tool %q: invalid JSON arguments, feeding error back to model", boundedName)
-		prefix := fmt.Sprintf("Error: invalid arguments for tool %q: ", boundedName)
-		suffix := " is not a JSON object"
-		p.result = tools.ToolResult{Text: prefix + sanitiseReason(tc.Name, tc.Arguments, len(prefix)+len(suffix)) + suffix}
+		// F17: specific bounded correction, no echo of the raw
+		// arguments (they can carry sensitive values) in the
+		// result or the log. The r592 breaker bounds repeats.
+		a.logf("tool %q: proposal rejected at validation (malformed_arguments); correction returned to model", boundedName)
+		p.result = tools.ToolResult{Text: fmt.Sprintf("Error: invalid proposal for tool %q (malformed_arguments): arguments must be a JSON object. Correct the proposal and resend it with JSON-object arguments; do not repeat it unchanged.", boundedName)}
 		p.failed = true
 		p.done = true
 		return p
 	}
 	p.args = args
+	// F17 single validation seam (proposal17.go): identity,
+	// schema, browser origin and skill restriction are decided
+	// BEFORE the permission gate, so approval is only asked for
+	// a proposal that can execute exactly as proposed. A
+	// rejection is a specific correction result; the typed
+	// flags feed the existing bounded-retry breakers (r593
+	// unknown tool, r594 schema-invalid). Nothing here mutates
+	// the name or arguments the gate and execution will see.
+	if verr := a.validateProposal17(tc, args); verr != nil {
+		a.logf("tool %q: proposal rejected at validation (%s); correction returned to model", boundedName, verr.class)
+		p.unknownTool593 = verr.unknownTool
+		p.invalidArgs594 = verr.invalidArgs
+		p.failed = true
+		p.done = true
+		if verr.class == "skill_restricted" {
+			// Preserve the pre-F17 skill-refusal wording and
+			// its M-I4 friction counter; only the decision
+			// point moved, before approval.
+			if active, ok := a.activeSkillState(); ok {
+				if store := a.skillStatsStore(); store != nil {
+					a.recordSkillStat("blocked", store.RecordBlocked(active.name))
+				}
+			}
+			prefix := fmt.Sprintf("Error: tool %q is not allowed while a skill is active: ", boundedName)
+			suffix := ". End the skill with the skill tool (action \"end\") or use an allowed tool."
+			p.result = tools.ToolResult{Text: prefix + sanitiseReason("skill", verr.detail, len(prefix)+len(suffix)) + suffix}
+			return p
+		}
+		prefix := fmt.Sprintf("Error: invalid proposal for tool %q (%s): ", boundedName, verr.class)
+		suffix := ". Correct the proposal and resend it; do not repeat it unchanged."
+		p.result = tools.ToolResult{Text: prefix + sanitiseReason(tc.Name, verr.detail, len(prefix)+len(suffix)) + suffix}
+		return p
+	}
 	// Permission/confirmation gate (P1-O2): consulted before the
 	// registry runs anything. A denial is returned as error text
 	// for the model — the loop continues, the model is told not to
@@ -291,10 +325,10 @@ func (a *Agent) prepareToolCall(ctx context.Context, tc model.ToolCall) *prepare
 	// the point to check the journal. A hit returns the recorded
 	// result without executing — no gate re-decision is needed,
 	// the call already passed it once, and replay executes
-	// nothing. The occurrence index is consumed here, so a call
-	// refused below by the skill restriction (which never
-	// executes) still advances the count identically in both
-	// runs of the same call sequence (see ToolJournal).
+	// nothing. The occurrence index is consumed here; calls
+	// refused earlier (F17 validation, gate, hooks) never reach
+	// it in either run of the same call sequence, so the count
+	// still agrees between deliveries (see ToolJournal).
 	if !journalExcludedCall(tc.Name, args) {
 		if j := a.toolJournal(); j != nil {
 			if uid := UpdateIDFromContext(ctx); uid != 0 {
@@ -331,43 +365,21 @@ func (a *Agent) prepareToolCall(ctx context.Context, tc model.ToolCall) *prepare
 	// searches), while the reveal — which deferred tools are
 	// offered for the rest of the turn — is agent-loop state
 	// (see executeToolSearchTool in deferral.go).
-	// Skill/tool_search dispatch happens in the execution phase;
-	// every other tool is checked against the active skill and
-	// plan mode here, in the decision phase, so a restriction a
+	// Skill/tool_search dispatch happens in the execution phase.
+	// The active-skill restriction was already decided at the
+	// F17 validation seam above (before the gate); plan mode is
+	// checked here, in the decision phase, so a restriction a
 	// serial-barrier sibling just activated applies to this call.
 	if tc.Name == "skill" || tc.Name == "tool_search" {
 		return p
 	}
-	if allowed, reason := a.skillAllows(tc.Name); !allowed {
-		// Skill allowed-tool enforcement: while a skill with a tool
-		// restriction is active, any other tool is refused here — after
-		// the gate has decided, before the registry (and its schema
-		// validation) is reached — so a call planned before the skill
-		// was invoked cannot slip through, and a refused call never
-		// reaches tool code or the denylist. A refused call never
-		// executed, so it is not journalled: a re-delivered turn
-		// re-decides it (and its occurrence was already consumed
-		// above, so the sequence still agrees).
-		a.logf("tool %q blocked by active skill: %s", tc.Name, reason)
-		// M-I4 friction counter for the active skill.
-		if active, ok := a.activeSkillState(); ok {
-			if store := a.skillStatsStore(); store != nil {
-				a.recordSkillStat("blocked", store.RecordBlocked(active.name))
-			}
-		}
-		prefix := fmt.Sprintf("Error: tool %q is not allowed while a skill is active: ", boundedName)
-		suffix := ". End the skill with the skill tool (action \"end\") or use an allowed tool."
-		p.result = tools.ToolResult{Text: prefix + sanitiseReason("skill", reason, len(prefix)+len(suffix)) + suffix}
-		p.failed = true
-		p.done = true
-		return p
-	} else if blocked, reason := a.tools.PlanModeBlocks(ctx, tc.Name); blocked {
+	if blocked, reason := a.tools.PlanModeBlocks(ctx, tc.Name); blocked {
 		// Plan-mode enforcement: while a plan is pending approval
 		// for this chat, no mutating tool runs — the agent
 		// presents the plan and waits for the user's decision
 		// first (see internal/tools plan_mode.go). A refused call
 		// never executed, so it is not journalled: a re-delivered
-		// turn re-decides it (like the skill restriction above).
+		// turn re-decides it.
 		a.logf("tool %q blocked by plan mode: %s", tc.Name, reason)
 		prefix := fmt.Sprintf("Error: tool %q is blocked while a plan is pending approval: ", boundedName)
 		suffix := ". Wait for the plan decision, or call exit_plan_mode to abandon the plan."

@@ -105,7 +105,14 @@ func TestVerifyFinal655PassNoProviderFinal(t *testing.T) {
 	if !strings.Contains(out, "VERIFY PASS") || !strings.Contains(out, "Free") {
 		t.Fatalf("out = %q, want verdict final", out)
 	}
-	if provCalls != 1 {
-		t.Fatalf("provider calls = %d, want 1 (no final call, provider-error-proof)", provCalls)
+	// F22: the PASS is handed back for any remaining leg
+	// (tools offered, so no tool-free 400 shape); this
+	// provider then fails, and the explicit partial must
+	// still deliver the verdict — evidence is never lost.
+	if provCalls != 2 {
+		t.Fatalf("provider calls = %d, want 2 (F22 hand-back, then partial on failure)", provCalls)
+	}
+	if !strings.Contains(strings.ToLower(out), "partial") {
+		t.Fatalf("out = %q, want labelled partial after provider failure", out)
 	}
 }

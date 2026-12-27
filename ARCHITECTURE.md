@@ -156,7 +156,7 @@ internal/taskid  Leaf home of the task identity (surface/chat/
                verification and the single-message owner key on
                the same identity without an import cycle. Pure,
                platform-independent.
-internal/tools   Registry + 45 classified tools (shell, files, web, calculator,
+internal/tools   Registry + 46 classified tools (shell, files, web, calculator,
                datetime, process list, skill, grep, glob, todo/task,
                subagent; MCP tools register dynamically). Central
                schema validation in Registry.Execute. Shell delegates denylist

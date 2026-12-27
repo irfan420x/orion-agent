@@ -17,40 +17,6 @@ import (
 	"github.com/irfan/orion/internal/model"
 )
 
-func TestChainDet427PhrasingsSynthesized(t *testing.T) {
-	cases := []struct {
-		name  string
-		input string
-	}{
-		{"site-field-suffix", "open duckduckgo.com in the browser, type orion agent in the DuckDuckGo search box and click Search, tell me the results title"},
-		{"put-in-box", "open duckduckgo.com in the browser, put orion agent in the search box and click Search, tell me the results title"},
-		{"input-verb", "open duckduckgo.com in the browser, input orion agent and click Search, tell me the results title"},
-		{"value-before-field", "open duckduckgo.com in the browser, orion agent in the search box, click Search, tell me the results title"},
-		{"banglish-type-kore", "browser e duckduckgo.com khule search box e orion agent type kore Search click kore title bolo"},
-		{"banglish-likhe", "browser e duckduckgo.com khule search box e orion agent likhe Search button e click kore title bolo"},
-		{"banglish-search-kore", "browser e duckduckgo.com khule orion agent search kore title bolo"},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			tool := &chainSynthStub409{}
-			prov := plainThenTitle409()
-			a, _, _ := budgetTestAgent(t, prov, tool)
-			a.RestoreRevealedTools([]string{"browser"})
-			out, err := a.Run(context.Background(), tc.input)
-			if err != nil || out != "results title read" {
-				t.Fatalf("synth task = %q, %v; want chain executed then title", out, err)
-			}
-			if tool.calls.Load() != 1 || prov.calls() != 2 {
-				t.Errorf("executions/calls = %d/%d, want 1/2 (no refusal round-trip)", tool.calls.Load(), prov.calls())
-			}
-			args := tool.lastArgs()
-			if !strings.Contains(args, `"value":"orion agent"`) || !strings.Contains(args, `"text":"Search"`) {
-				t.Errorf("executed args = %s, want synthesized value=orion agent text=Search", args)
-			}
-		})
-	}
-}
-
 // Innocent paths: read-only turn never synthesizes; typing a
 // password via put/input never synthesizes (leg recheck / typed
 // secret context), falling back to refusal+escape plain navigate.

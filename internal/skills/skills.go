@@ -126,7 +126,7 @@ var knownBuiltInTools = map[string]bool{
 	"todo_write":     true, "tool_search": true,
 	"web_fetch": true, "web_search": true,
 	"place_search": true, "place_nearby": true, "geocode": true,
-	"reverse_geocode": true, "route": true,
+	"reverse_geocode": true, "route": true, "weather": true,
 }
 
 // KnownBuiltInTools returns the names of every built-in tool

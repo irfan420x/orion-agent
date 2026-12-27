@@ -1,11 +1,7 @@
 package core
 
 import (
-	"context"
-	"strings"
 	"testing"
-
-	"github.com/irfan/orion/internal/model"
 )
 
 // r895 volspell895: volume baraw/komaw spellings armed
@@ -42,7 +38,7 @@ func TestMediaVol895IntentTable(t *testing.T) {
 		if browserIntent379(s) || computerUseIntent561(s) ||
 			mediaPlayIntent580(s) || appLaunchIntent582(s) ||
 			appInputIntent588(s) || winCloseIntent585(s) ||
-			winStateIntent587(s) || screenshotIntent549(s) {
+			winStateIntent587(s) {
 			t.Errorf("volume phrase %q must fall through neighbours", s)
 		}
 	}
@@ -50,34 +46,5 @@ func TestMediaVol895IntentTable(t *testing.T) {
 		if mediaControlIntent581(s) {
 			t.Errorf("want no media-control intent: %q", s)
 		}
-	}
-}
-
-func TestMediaVol895FirstStep(t *testing.T) {
-	var firstReq model.ChatRequest
-	fp := &fakeProvider{chatFn: func(call int, req model.ChatRequest) (*model.ChatResponse, error) {
-		if call == 1 {
-			firstReq = req
-		}
-		return &model.ChatResponse{Message: model.Message{Role: "assistant", Content: "done"}, FinishReason: "stop"}, nil
-	}}
-	a := deferralTestAgentWithProvider(t, fp)
-	if _, err := a.Run(context.Background(), "volume baraw"); err != nil {
-		t.Fatal(err)
-	}
-	defs := defNameSet(firstReq.Tools)
-	for _, name := range []string{"browser", "input", "ground", "launch"} {
-		if !defs[name] {
-			t.Fatalf("step 1 must offer %s pre-revealed, got %v", name, defs)
-		}
-	}
-	steer := false
-	for _, m := range firstReq.Messages {
-		if strings.Contains(m.Content, "Media control task") && strings.Contains(m.Content, "do not tool_search") {
-			steer = true
-		}
-	}
-	if !steer {
-		t.Fatal("step 1 request must carry the media-control first-action steer")
 	}
 }

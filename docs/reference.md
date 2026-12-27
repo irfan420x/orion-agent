@@ -48,7 +48,15 @@ keyless OpenStreetMap — Nominatim search/geocode, Overpass nearby
 POIs by category, OSRM walk/drive/bike directions; provider-
 abstracted, cached, rate-limited to provider policy, fixed
 provider hosts only, approval-gated as network tools, deferred
-via tool_search), `calculator` (full expression parser),
+via tool_search), `weather` (structured forecast on free keyless
+Open-Meteo, place names resolved through the location geocode
+seam — no fixed place list or default city; the provider proposes
+place/coords, explicit date range, current/daily/hourly
+granularity with an hour window for part-of-day asks, timezone
+and units, and the result states resolved place, timezone, date
+range, units, source and retrieval time, with daily rows labelled
+whole-day and any part-of-day limitation explicit; unknown place
+or source failure yields no forecast numbers), `calculator` (full expression parser),
 `datetime`, `process_list`, `skill` (invoke a skill from the user
 data dir; lazy body load; allowed-tools enforced),
 `ask_user_question` (ask the user a question mid-turn and wait for

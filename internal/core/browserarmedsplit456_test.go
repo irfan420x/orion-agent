@@ -1,12 +1,10 @@
 package core
 
-// r456 lane B armedsplit456: Vega armedbudget434 FIX-NEEDED
-// 30b469e0 — recordChainOutcome416 set cf.chainDone on ANY
-// successful leg, so a split type-ok / click-undone turn was
-// treated as chain-complete (reserve continuation, synth/repair
-// completion and detfinal all key off chainDone). Per-leg
-// completion vs extracted legs: chainDone only when every
-// extracted leg succeeded (gate denial / no-legs legacy aside).
+// F19 armed split (formerly r456): one explicit leg succeeding
+// must not mark the turn chain-complete while the other leg is
+// undone (reserve continuation and detfinal key off chainDone).
+// chainDone only when both explicit leg kinds succeeded, or on
+// gate denial.
 
 import (
 	"context"

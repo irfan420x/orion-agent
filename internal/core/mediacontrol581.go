@@ -128,7 +128,8 @@ var (
 	// to the channel", "comments gula dekhao", "share
 	// price") never arm; a media noun or channel is
 	// required, so bare verbs and file shares keep
-	// today's path. Unsubscribe stays acct654-owned:
+	// today's path. Unsubscribe is not media-engage (F18: no
+	// account word-steer owns it either; provider decides):
 	// \bsubscribe cannot match inside "unsubscribe".
 	mediaEngageVerb898 = regexp.MustCompile(`\b(?:subscribe|comment|share)\s+(?:koro|kor|dao|de|lekho|likho|to|on|the|this|that)\b`)
 	mediaEngageNoun898 = regexp.MustCompile(`\b(?:gan|song|songs|music|video|youtube|spotify|playlist|channel)\b`)

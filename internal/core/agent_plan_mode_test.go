@@ -55,6 +55,11 @@ func TestAgentPlanModeBlocksDestructiveTool(t *testing.T) {
 	if err := reg.Register(planBlockerFake{}); err != nil {
 		t.Fatalf("Register(planBlockerFake): %v", err)
 	}
+	// F17: shell_exec must be a registered identity to reach the
+	// plan-mode check (unknown tools get a correction result).
+	if err := reg.Register(&gateStubTool{name: "shell_exec"}); err != nil {
+		t.Fatalf("Register(shell_exec stub): %v", err)
+	}
 	a := newTestAgent(t, testConfig(5), &fakeProvider{}, reg, newFakeStore())
 
 	got, _ := a.executeTool(context.Background(), model.ToolCall{

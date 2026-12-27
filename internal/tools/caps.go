@@ -103,6 +103,9 @@ var toolResultCaps = map[string]int{
 	"geocode":         8 * 1024,
 	"reverse_geocode": 8 * 1024,
 	"route":           8 * 1024,
+	// Weather evidence is bounded by construction (<=16 daily
+	// or <=72 hourly rows); 8 KiB is the compact budget.
+	"weather": 8 * 1024,
 }
 
 // CapForTool returns the effective model-visible cap for one

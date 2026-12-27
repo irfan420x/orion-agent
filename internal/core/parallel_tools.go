@@ -88,6 +88,7 @@ var parallelSafeTools = map[string]bool{
 	"geocode":         true,
 	"reverse_geocode": true,
 	"route":           true,
+	"weather":         true,
 }
 
 // parallelSafeTool reports whether name (folded) may overlap with
@@ -302,21 +303,6 @@ func (a *Agent) executeToolWave(ctx context.Context, step int, wave []model.Tool
 			}
 			continue
 		}
-		// r663 weather663: an armed weather turn executes
-		// exactly one evidence call (rewritten in agent.go);
-		// every other call is stubbed before the gate, so a
-		// repeat search/fetch or detour cannot execute or
-		// re-prompt. Deduped bookkeeping, not a failure.
-		if state.wx663.armed && tc.ID != state.wx663.callID {
-			a.logf("step %d: weather663 stubbed extra call of tool %q (single evidence call only)", step, tools.BoundEchoedName(foldedName))
-			prepared[i] = &preparedToolCall{
-				tc: tc, eventName: tc.Name,
-				result:  tools.TextOnly("Weather turn: single evidence call only; this extra call was not executed. The system answers deterministically from the evidence already gathered."),
-				done:    true,
-				deduped: true,
-			}
-			continue
-		}
 		// Fail-loop guard (P2): an identical call that already
 		// failed maxIdenticalFailures times this turn is refused
 		// here, in the decision phase — before the fetch budget,
@@ -463,49 +449,34 @@ func (a *Agent) executeToolWave(ctx context.Context, step int, wave []model.Tool
 			}
 			continue
 		}
-		// Screenshot-force (r549): on a screenshot-intent turn,
-		// shell/code own-capture attempts are refused before the
-		// gate (no bypass of the screenshot approval/sensitive
-		// union, no ceiling burn — Atlas 0dbd62b9), repeat trips;
-		// the first non-capture detour before a capture executed
-		// is refused once with an executing escape hatch (r404
-		// pattern, deduped bookkeeping).
-		if stub, loopErr := state.checkShotForce549(tc.Name, tc.Arguments); loopErr != nil {
-			a.logf("step %d: screenshot-force guard stopped the turn: own-capture via tool %q requested again after own-capture block", step, tools.BoundEchoedName(foldedName))
+		// Capture-denial anti-bypass (F18): after the owner denied
+		// a model-proposed screenshot/ground this turn, shell/code
+		// own-capture attempts are refused before the gate (no
+		// bypass of the denial or the screenshot approval/
+		// sensitive union), repeat trips. Keyed on the denied
+		// proposal, never on input words (capturedenial18.go).
+		if stub, loopErr := state.checkCaptureDenial18(tc.Name, tc.Arguments); loopErr != nil {
+			a.logf("step %d: capture-denial guard stopped the turn: own-capture via tool %q requested again after denied capture", step, tools.BoundEchoedName(foldedName))
 			prepared[i] = &preparedToolCall{
 				tc: tc, eventName: tc.Name,
-				result:      tools.TextOnly(fmt.Sprintf("Error: tool %q was not executed: the turn was stopped by the screenshot own-capture guard (shell/code screen capture requested again after the block on a screenshot task). Use the screenshot tool, or read the screenshot image already delivered and answer from it.", tools.BoundEchoedName(foldedName))),
+				result:      tools.TextOnly(fmt.Sprintf("Error: tool %q was not executed: the turn was stopped by the capture-denial guard (shell/code screen capture requested again after the owner denied a capture this turn). Do not bypass the denial; report it to the owner.", tools.BoundEchoedName(foldedName))),
 				failed:      true,
 				done:        true,
 				loopRefused: true,
 			}
 			continue
 		} else if stub {
-			a.logf("step %d: screenshot-force guard refused tool %q on screenshot task (capture-first / own-capture block)", step, tools.BoundEchoedName(foldedName))
+			a.logf("step %d: capture-denial guard refused own-capture tool %q after denied capture proposal", step, tools.BoundEchoedName(foldedName))
 			prepared[i] = &preparedToolCall{
 				tc: tc, eventName: tc.Name,
-				result:  tools.TextOnly(shotForceStubResult549(isCaptureAttempt549(tc.Name, tc.Arguments))),
+				result:  tools.TextOnly(captureDenialStub18()),
 				done:    true,
 				deduped: true,
 			}
 			continue
 		}
-		// Chain-force (r404): first plain navigate on a
-		// type/click-intent turn is refused before execution,
-		// once — the chain is the default, not steer (Atlas
-		// 4c9d442d). Stub-only bookkeeping like r400: no
-		// simple-step charge, one recovery continuation.
-		if state.checkChainForce404(tc.Name, tc.Arguments) {
-			a.logf("step %d: chain-force refused first plain navigate of tool %q (type/click task must chain in ONE call)", step, tools.BoundEchoedName(foldedName))
-			prepared[i] = &preparedToolCall{
-				tc: tc, eventName: tc.Name,
-				result:       tools.TextOnly(chainForceStubResult404()),
-				done:         true,
-				deduped:      true,
-				navDedupStub: true,
-			}
-			continue
-		}
+		// F19: a plain navigate executes as proposed; no
+		// chain-force refusal demands synthesized legs.
 		// Repeat-plain-navigate dedup (r400): the identical plain
 		// navigate already succeeded and the page is open.
 		// Refused here, before the gate (no repeat approval card)
@@ -686,22 +657,12 @@ func (a *Agent) executeToolWave(ctx context.Context, step int, wave []model.Tool
 			// text-sniffed) into the denied-call breaker.
 			state.recordDeniedCall596(p.tc.Name, p.denied596, p.failed, p.gateDenied, p.result.Text)
 			// r416: fold type/click leg outcome (success or gate
-			// denial = legs done/terminal) for synth completion
-			// and the reserve chain exemption.
+			// denial = legs done/terminal) for the reserve
+			// chain exemption (F19: bookkeeping only).
 			state.recordChainOutcome416(p.tc.Name, p.tc.Arguments, p.failed, p.gateDenied)
-			// r623 mediafinal623: fold the media chain verdict into
-			// the deterministic final agent.go delivers before any
-			// further provider call (no repeat navigate/final 400).
-			state.recordMediaOutcome623(p.tc.Name, p.tc.Arguments, p.failed, p.gateDenied, p.result.Text)
-			// r663 weather663: fold the single evidence verdict
-			// into the deterministic Bengali final agent.go
-			// delivers before any further provider call.
-			if !p.deduped {
-				state.recordWeatherOutcome663(p.tc.Name, p.failed, p.gateDenied, p.result.Text)
-			}
-			// r549: fold capture outcome (executed ends forcing;
-			// gate denial ends forcing, own-capture block stays).
-			state.recordShotOutcome549(p.tc.Name, p.failed, p.gateDenied)
+			// F18: a gate-denied screenshot/ground proposal arms
+			// the own-capture anti-bypass block for this turn.
+			state.recordCaptureOutcome18(p.tc.Name, p.gateDenied)
 		}
 		// P1 aggregate budget at the append seam: the text
 		// admitted here is what every later step re-sends.

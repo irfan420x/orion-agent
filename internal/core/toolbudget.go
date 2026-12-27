@@ -119,30 +119,14 @@ type toolTurnState struct {
 	// nd is the r400 repeat-plain-navigate dedup state
 	// (browsernavdedup400b.go).
 	nd navDedupState
-	// cf is the r404 first-plain-navigate chain-force state
+	// cf is the armed type/click leg bookkeeping state
 	// (browserchainforce404.go).
 	cf chainForceState
-	// cs is the r409 deterministic chain-synthesis intent
-	// extracted from owner input (browserchainsynth409.go).
-	cs chainSynth409
-	// shot549 is the r549 screenshot-intent forcing state
-	// (shot549.go).
-	shot549 shotForceState549
-	// mc583 is the r583 deterministic media chain state
-	// (mediachain583.go).
-	mc583 mediaChainState583
-	// wx663 is the r663 deterministic weather state
-	// (weather663.go): armed intent, exact lean evidence call,
-	// deterministic Bengali final.
-	wx663 weatherState663
-	// r432 clickrepair state (browserclickrepair432.go): last
-	// successful browser origin for expect_origin fill, invalid
-	// browser call count for the terminal trip, and once-per-leg
-	// repair marks.
-	lastOrigin432     string
+	// captureDenial18 is the F18 denied-capture anti-bypass
+	// state (capturedenial18.go): armed only by a gate-denied
+	// screenshot/ground proposal, never by input words.
+	captureDenial18   captureDenialState18
 	invalidBrowser432 int
-	repairedClick432  bool
-	repairedType432   bool
 	// invalidCalls592 is the r592 consecutive invalid-argument
 	// call count (invalidcall592.go); any success resets it.
 	invalidCalls592 int
@@ -201,11 +185,12 @@ type FailLoopError struct {
 	// open) and requested again unchanged instead of chaining
 	// the type/click in one call.
 	NavRepeat bool
-	// ShotCapture549 marks the r549 stop: on a screenshot-intent
-	// turn the model attempted its own shell/code screen capture
-	// again after the own-capture block stub. Attempts is how
-	// many own-capture attempts were refused.
-	ShotCapture549 bool
+	// CaptureDenial18 marks the F18 stop: after the owner denied
+	// a screenshot/ground proposal, the model attempted its own
+	// shell/code screen capture again after the own-capture
+	// block stub. Attempts is how many own-capture attempts were
+	// refused.
+	CaptureDenial18 bool
 	// InvalidCall592 marks the r592 stop: consecutive tool
 	// calls whose arguments were not a JSON object (never
 	// executed) reached the threshold with varying payloads
@@ -254,8 +239,8 @@ func (e *FailLoopError) Error() string {
 		return fmt.Sprintf("core: stopped a repeat-navigate loop: tool %q was asked to navigate plain to the already-open page again after a dedup warning instead of chaining the type/click in one call — act on the open page, change the approach, or ask the owner how to proceed",
 			e.Tool)
 	}
-	if e.ShotCapture549 {
-		return fmt.Sprintf("core: stopped a screenshot own-capture loop: tool %q was asked to capture the screen via shell/code again after the own-capture block (%d attempts refused) instead of using the screenshot tool — read the delivered screenshot image or report to the owner",
+	if e.CaptureDenial18 {
+		return fmt.Sprintf("core: stopped a screenshot own-capture loop: tool %q was asked to capture the screen via shell/code again after the owner denied a capture this turn (%d attempts refused) — do not bypass the denial, report it to the owner",
 			e.Tool, e.Attempts)
 	}
 	if e.ObservationLoop {
@@ -685,7 +670,6 @@ func (s *toolTurnState) recordOutcome(toolName, arguments string, countAsFailure
 	// on every outcome (failure arms a leg, success clears it).
 	s.recordDesktopOutcome(toolName, countAsFailure, resultText)
 	key := failKey(toolName, arguments)
-	s.recordChainForceOutcome404(toolName, arguments)
 	if countAsFailure {
 		// r1195: a failure does not reset the task-scoped
 		// identical-success counts (repeat1182.go); the
@@ -712,9 +696,6 @@ func (s *toolTurnState) recordOutcome(toolName, arguments string, countAsFailure
 	// r592: a success is correction/progress proof; the
 	// consecutive invalid-argument count resets.
 	s.invalidCalls592 = 0
-	// r432: remember the successful browser origin for
-	// standalone expect_origin repair fill.
-	s.recordOrigin432(toolName, arguments)
 	// Round 290: fold the success into the observation-loop guard
 	// (observation success may arm it; any other success is progress
 	// and resets it).

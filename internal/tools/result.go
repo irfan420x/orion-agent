@@ -86,6 +86,9 @@ var externalContentTools = map[string]bool{
 	"geocode":         true,
 	"reverse_geocode": true,
 	"route":           true,
+	// Weather results carry provider-supplied place names and
+	// forecast data: untrusted data, delimited like location.
+	"weather": true,
 }
 
 // externalErrorTools are the tools whose ERROR text can carry

@@ -1,16 +1,13 @@
 package core
 
-// r434 lane A armedbudget: Atlas 29b2da76 live FAIL 55,984 tok,
-// ceiling 65,536, type/click/title NOT done. Valid-but-failed
-// complex call latched complexFlow and switched OFF the 25k
-// enforcement while armed legs stayed undone; pending
-// classification also ran before synth/repair rewrite.
+// F19 armed budget (formerly r434): a valid-but-failed complex
+// call must not switch OFF the 25k enforcement on an armed
+// type/click turn; secret/login turns keep interactive grace.
 
 import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"strings"
 	"sync"
 	"testing"
 
@@ -84,34 +81,7 @@ func TestArmedUndone434FailedComplexKeeps25k(t *testing.T) {
 	}
 }
 
-// Rewrite-before-classify: at >=25k used, a plain navigate that
-// synth completes into the chain is pending-complex and must
-// execute, not die in the simple backstop.
-func TestArmedUndone434SynthLegExecutesPastBackstop(t *testing.T) {
-	tool := &armedStub434{fail: map[string]bool{"click": true}}
-	prov := &fakeProvider{chatFn: func(call int, req model.ChatRequest) (*model.ChatResponse, error) {
-		switch call {
-		case 1:
-			return step432("b1", `{"action":"click","text":"Search","expect_origin":"https://duckduckgo.com"}`, 13000), nil
-		case 2:
-			return step432("b2", `{"action":"navigate","url":"https://duckduckgo.com/"}`, 13000), nil
-		}
-		return final432("results title read", 1000), nil
-	}}
-	a, _, _ := budgetTestAgent(t, prov, tool)
-	a.RestoreRevealedTools([]string{"browser"})
-	out, err := a.Run(context.Background(), armedInput432)
-	if err != nil || out != "results title read" {
-		t.Fatalf("synth past backstop = %q, %v", out, err)
-	}
-	exec := tool.executed()
-	if len(exec) != 2 || !strings.Contains(exec[1], `"value":"orion agent"`) ||
-		!strings.Contains(exec[1], `"text":"Search"`) {
-		t.Errorf("executions = %v, want failed click then synthesized chain", exec)
-	}
-}
-
-// Innocent path: armed secret/login turn extracts no legs, so
+// Innocent path: armed secret/login turn is budget-exempt, so
 // the armed budget never binds and r289 grace governs even
 // when complex legs keep failing.
 func TestArmedUndone434SecretLoginKeepsGrace(t *testing.T) {

@@ -78,7 +78,7 @@ func failFastAgent(t *testing.T, p model.Provider) (*Agent, *fakeStore, *obsStub
 
 func TestDesktopFailFastRefusesScreenshotAfterLaunchBrowserFail(t *testing.T) {
 	a, mem, shot, _ := failFastAgent(t, stepProvider(
-		obsCall("1", "launch"), obsCall("2", "browser"),
+		obsCall("1", "launch"), model.ToolCall{ID: "2", Name: "browser", Arguments: `{"action":"navigate","url":"https://example.com"}`},
 		obsCall("3", "screenshot"), // refused: stub, no execution
 	))
 	out, err := a.Run(context.Background(), "open groq login")
@@ -102,7 +102,7 @@ func TestDesktopFailFastRefusesScreenshotAfterLaunchBrowserFail(t *testing.T) {
 
 func TestDesktopFailFastStubbornObservationTrips(t *testing.T) {
 	a, _, shot, ground := failFastAgent(t, stepProvider(
-		obsCall("1", "launch"), obsCall("2", "browser"),
+		obsCall("1", "launch"), model.ToolCall{ID: "2", Name: "browser", Arguments: `{"action":"navigate","url":"https://example.com"}`},
 		obsCall("3", "screenshot"), // stub
 		obsCall("4", "ground"),     // trips
 		obsCall("5", "screenshot"), // never reached
@@ -138,7 +138,7 @@ func TestDesktopFailFastSuccessClearsLeg(t *testing.T) {
 	// browser fails first via a second agent would need stateful stub;
 	// here launch fails, browser succeeds: never both legs down.
 	a, _ := obsAgent(t, stepProvider(
-		obsCall("1", "launch"), obsCall("2", "browser"), obsCall("3", "screenshot"),
+		obsCall("1", "launch"), model.ToolCall{ID: "2", Name: "browser", Arguments: `{"action":"navigate","url":"https://example.com"}`}, obsCall("3", "screenshot"),
 	), launch, browser, shot)
 	if _, err := a.Run(context.Background(), "open groq login"); err != nil {
 		t.Fatalf("Run: %v", err)

@@ -39,7 +39,10 @@ type evalRow907 struct {
 // evalBundle907 maps a corpus intent to the coarse domain
 // bundle whose tools count as a correct first action
 // (evalharness905 mapping, from the preReveal reveal sets on
-// main). ok=false means the row is excluded from routing
+// main; F18 removed the account/screenshot word steers, so
+// those corpus rows now score the provider's own first action
+// against the same bundle). ok=false means the row is excluded
+// from routing
 // score: chainIntent459 is an evidence gate, not routing.
 func evalBundle907(intent string) (bundle []string, ok bool) {
 	switch intent {

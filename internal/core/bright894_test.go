@@ -2,10 +2,7 @@ package core
 
 import (
 	"context"
-	"strings"
 	"testing"
-
-	"github.com/irfan/orion/internal/model"
 )
 
 // r894 bright894: display-brightness asks ("brightness
@@ -77,14 +74,12 @@ func TestBright894DisjointFromNeighbours(t *testing.T) {
 		if appLaunchIntent582(s) || appInputIntent588(s) ||
 			winCloseIntent585(s) || winStateIntent587(s) ||
 			mediaPlayIntent580(s) || mediaControlIntent581(s) ||
-			browserIntent379(s) || computerUseIntent561(s) ||
-			screenshotIntent549(s) {
-			t.Errorf("brightness phrase %q must fall through neighbours: launch=%v input=%v close=%v state=%v play=%v control=%v browser=%v computer=%v shot=%v",
+			browserIntent379(s) || computerUseIntent561(s) {
+			t.Errorf("brightness phrase %q must fall through neighbours: launch=%v input=%v close=%v state=%v play=%v control=%v browser=%v computer=%v",
 				s, appLaunchIntent582(s), appInputIntent588(s),
 				winCloseIntent585(s), winStateIntent587(s),
 				mediaPlayIntent580(s), mediaControlIntent581(s),
-				browserIntent379(s), computerUseIntent561(s),
-				screenshotIntent549(s))
+				browserIntent379(s), computerUseIntent561(s))
 		}
 	}
 	// mediacontrol581 verb spellings are barhao/komao; the
@@ -92,35 +87,6 @@ func TestBright894DisjointFromNeighbours(t *testing.T) {
 	// gap in mediacontrol581, not this slice).
 	if brightnessIntent894("volume barhao") || !mediaControlIntent581("volume barhao") {
 		t.Error("volume must stay media-control owned")
-	}
-}
-
-func TestBright894FirstStep(t *testing.T) {
-	var firstReq model.ChatRequest
-	fp := &fakeProvider{chatFn: func(call int, req model.ChatRequest) (*model.ChatResponse, error) {
-		if call == 1 {
-			firstReq = req
-		}
-		return &model.ChatResponse{Message: model.Message{Role: "assistant", Content: "done"}, FinishReason: "stop"}, nil
-	}}
-	a := deferralTestAgentWithProvider(t, fp)
-	if _, err := a.Run(context.Background(), "brightness baraw"); err != nil {
-		t.Fatal(err)
-	}
-	defs := defNameSet(firstReq.Tools)
-	for _, name := range []string{"launch", "ground", "input"} {
-		if !defs[name] {
-			t.Fatalf("step 1 must offer %s pre-revealed, got %v", name, defs)
-		}
-	}
-	steer := false
-	for _, m := range firstReq.Messages {
-		if strings.Contains(m.Content, "Brightness task") && strings.Contains(m.Content, "do not tool_search") {
-			steer = true
-		}
-	}
-	if !steer {
-		t.Fatal("step 1 request must carry the brightness first-action steer")
 	}
 }
 

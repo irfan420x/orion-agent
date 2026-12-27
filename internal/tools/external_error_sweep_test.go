@@ -387,7 +387,7 @@ func TestExternalErrorSweepMixedCaseNameStillSanitised(t *testing.T) {
 // framework class — requires a deliberate edit here.
 func TestExternalErrorSweepClassificationExactSets(t *testing.T) {
 	want := map[string][]string{
-		"externalContentTools": {"browser", "code_exec", "file_read", "geocode", "grep", "place_nearby", "place_search", "reverse_geocode", "route", "shell_exec", "web_fetch", "web_search"},
+		"externalContentTools": {"browser", "code_exec", "file_read", "geocode", "grep", "place_nearby", "place_search", "reverse_geocode", "route", "shell_exec", "weather", "web_fetch", "web_search"},
 		"externalErrorTools": {
 			"ask_user_question", "cron_cancel", "cron_enable", "cron_list", "cron_once",
 			"cron_schedule", "enter_plan_mode", "exit_plan_mode", "file_edit", "file_list",

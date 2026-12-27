@@ -20,7 +20,7 @@ package core
 // gated on it, so hops share the budget instead of resetting
 // it. When the budget expires (parent ctx still alive — not a
 // user /stop), the turn ends with one graceful fallback reply
-// recorded like the weather663 deterministic final, instead
+// recorded like other deterministic finals, instead
 // of the raw deadline error. After a sentinel escape the
 // normal lane keeps its normal per-step bound; non-direct
 // turns are unchanged.
@@ -34,8 +34,7 @@ import "time"
 const directTurnCap1344 = 30 * time.Second
 
 // directTimeoutReply1344 is the single graceful reply when
-// the direct budget expires. Bilingual, like the weather663
-// deterministic final: deterministic code does not classify
+// the direct budget expires. Bilingual: deterministic code does not classify
 // the user's language (no language list), so it answers in
 // both of the owner's languages in one short message.
 const directTimeoutReply1344 = "⏱ Provider সাড়া দিচ্ছে না — একটু পরে আবার বলো। (Provider timed out — please try again shortly.)"

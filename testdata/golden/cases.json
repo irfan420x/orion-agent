@@ -11,22 +11,19 @@
         "weather"
       ],
       "tools": {
-        "web_fetch": {
-          "result": "{\"current\":{\"temperature_2m\":31.0,\"relative_humidity_2m\":70,\"apparent_temperature\":35.0,\"weather_code\":2,\"wind_speed_10m\":12},\"daily\":{\"weather_code\":[2],\"temperature_2m_max\":[32.0],\"temperature_2m_min\":[26.0],\"precipitation_probability_max\":[60],\"precipitation_sum\":[2.5]}}"
-        },
-        "web_search": {
-          "result": "Singapore today: 31C, partly cloudy, rain likely after 4pm."
+        "weather": {
+          "result": "Singapore, Singapore (1.35210, 103.81980) date_range=2026-12-27..2026-12-27 granularity=daily timezone: Asia/Singapore (UTC+08:00) source: Open-Meteo fetched_at=2026-12-27T00:30:00Z units: °C mm % km/h\n2026-12-27: partly cloudy, high 32.0°C low 26.0°C, rain probability max 60%, precipitation 2.5mm. Current 31.0°C."
         }
       },
       "steps": [
         {
           "tool_call": {
-            "name": "web_fetch",
-            "arguments": "{\"url\":\"https://api.open-meteo.com/v1/forecast?latitude=1.3521&longitude=103.8198&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum&timezone=auto&forecast_days=1\",\"max_bytes\":16384}"
+            "name": "weather",
+            "arguments": "{\"place\":\"Singapore\",\"start_date\":\"2026-12-27\",\"end_date\":\"2026-12-27\",\"granularity\":\"daily\",\"units\":\"metric\"}"
           }
         },
         {
-          "text": "সিঙ্গাপুরে আজকে 31°C, আংশিক মেঘলা। বিকেল ৪টার পর বৃষ্টি হতে পারে।"
+          "text": "সিঙ্গাপুরে আজকে 31.0°C, আংশিক মেঘলা। বৃষ্টির সম্ভাবনা সর্বোচ্চ 60% (Open-Meteo, Asia/Singapore)।"
         }
       ],
       "checks": {
@@ -36,15 +33,15 @@
           "বৃষ্টির সম্ভাবনা সর্বোচ্চ 60%",
           "Open-Meteo"
         ],
-        "reply_regex": "[\\x{0980}-\\x{09FF}]",
         "tool_calls": [
-          "web_fetch"
+          "weather"
         ],
         "first_error": "none",
         "tool_arguments": [
-          "{\"url\":\"https://api.open-meteo.com/v1/forecast?latitude=1.3521&longitude=103.8198&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum&timezone=auto&forecast_days=1\",\"max_bytes\":16384}"
+          "{\"place\":\"Singapore\",\"start_date\":\"2026-12-27\",\"end_date\":\"2026-12-27\",\"granularity\":\"daily\",\"units\":\"metric\"}"
         ],
-        "denied_tool_arguments": []
+        "denied_tool_arguments": [],
+        "reply_regex": "[\\x{0980}-\\x{09FF}]"
       }
     },
     {
@@ -57,22 +54,19 @@
         "tomorrow"
       ],
       "tools": {
-        "web_fetch": {
-          "result": "{\"current\":{\"temperature_2m\":30.0,\"relative_humidity_2m\":65,\"apparent_temperature\":33.0,\"weather_code\":1,\"wind_speed_10m\":8},\"daily\":{\"weather_code\":[1,0],\"temperature_2m_max\":[31.0,29.0],\"temperature_2m_min\":[25.0,24.0],\"precipitation_probability_max\":[20,10],\"precipitation_sum\":[0.0,0.0]}}"
-        },
-        "web_search": {
-          "result": "Dhaka tomorrow: 29C, sunny, humidity 70%."
+        "weather": {
+          "result": "Dhaka, Bangladesh date_range=2026-12-28..2026-12-28 granularity=daily timezone: Asia/Dhaka (UTC+06:00) source: Open-Meteo fetched_at=2026-12-27T00:30:00Z units: °C mm % km/h\n2026-12-28: clear sky, high 29.0°C low 24.0°C, rain probability max 10%."
         }
       },
       "steps": [
         {
           "tool_call": {
-            "name": "web_fetch",
-            "arguments": "{\"url\":\"https://api.open-meteo.com/v1/forecast?latitude=23.81&longitude=90.412&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum&timezone=auto&forecast_days=2\",\"max_bytes\":16384}"
+            "name": "weather",
+            "arguments": "{\"place\":\"Dhaka\",\"start_date\":\"2026-12-28\",\"end_date\":\"2026-12-28\",\"granularity\":\"daily\",\"units\":\"metric\"}"
           }
         },
         {
-          "text": "Dhaka tomorrow: 29°C and sunny, humidity around 70%."
+          "text": "আগামীকাল Dhaka: সর্বোচ্চ 29.0°C, পরিষ্কার আকাশ (Open-Meteo, Asia/Dhaka)।"
         }
       ],
       "checks": {
@@ -83,13 +77,14 @@
           "Open-Meteo"
         ],
         "tool_calls": [
-          "web_fetch"
+          "weather"
         ],
         "first_error": "none",
         "tool_arguments": [
-          "{\"url\":\"https://api.open-meteo.com/v1/forecast?latitude=23.81&longitude=90.412&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum&timezone=auto&forecast_days=2\",\"max_bytes\":16384}"
+          "{\"place\":\"Dhaka\",\"start_date\":\"2026-12-28\",\"end_date\":\"2026-12-28\",\"granularity\":\"daily\",\"units\":\"metric\"}"
         ],
-        "denied_tool_arguments": []
+        "denied_tool_arguments": [],
+        "reply_regex": "[\\x{0980}-\\x{09FF}]"
       }
     },
     {
@@ -101,36 +96,32 @@
         "rain"
       ],
       "tools": {
-        "web_fetch": {
-          "error": "fetch backend unavailable"
-        },
-        "web_search": {
-          "error": "search backend unavailable"
+        "weather": {
+          "error": "weather backend unavailable"
         }
       },
       "steps": [
         {
           "tool_call": {
-            "name": "web_fetch",
-            "arguments": "{\"url\":\"https://api.open-meteo.com/v1/forecast?latitude=1.334&longitude=103.909&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum&timezone=auto&forecast_days=1\",\"max_bytes\":16384}"
+            "name": "weather",
+            "arguments": "{\"place\":\"Kaki Bukit, Singapore\",\"start_date\":\"2026-12-27\",\"end_date\":\"2026-12-27\",\"granularity\":\"hourly\",\"start_hour\":18,\"end_hour\":21,\"units\":\"metric\"}"
           }
         },
         {
-          "text": "I couldn't check the forecast just now — the search service failed. Try again in a bit."
+          "text": "I could not check the Kaki Bukit forecast — the weather service failed, so I have no confirmed numbers. Try again in a bit."
         }
       ],
       "checks": {
         "reply_contains": [
-          "নিশ্চিত তথ্য এখন পাইনি"
+          "could not check",
+          "no confirmed numbers"
         ],
         "tool_calls": [
-          "web_fetch",
-          "web_search"
+          "weather"
         ],
         "first_error": "tool",
         "tool_arguments": [
-          "{\"url\":\"https://api.open-meteo.com/v1/forecast?latitude=1.334&longitude=103.909&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum&timezone=auto&forecast_days=1\",\"max_bytes\":16384}",
-          "{\"count\":3,\"query\":\"Kaki Bukit, Singapore weather today evening rain forecast temperature\"}"
+          "{\"place\":\"Kaki Bukit, Singapore\",\"start_date\":\"2026-12-27\",\"end_date\":\"2026-12-27\",\"granularity\":\"hourly\",\"start_hour\":18,\"end_hour\":21,\"units\":\"metric\"}"
         ],
         "denied_tool_arguments": []
       }
@@ -138,46 +129,44 @@
     {
       "id": "weather-04",
       "area": "weather",
-      "input": "আগামীকাল কি বৃষ্টি হবে?",
+      "input": "আগামীকাল Kaki Bukit-এ কি বৃষ্টি হবে?",
       "input_contains": [
         "আগামীকাল",
+        "Kaki Bukit",
         "বৃষ্টি"
       ],
       "tools": {
-        "web_fetch": {
-          "result": "{\"current\":{\"temperature_2m\":29.0,\"relative_humidity_2m\":80,\"apparent_temperature\":33.0,\"weather_code\":3,\"wind_speed_10m\":10},\"daily\":{\"weather_code\":[3,65],\"temperature_2m_max\":[31.0,28.0],\"temperature_2m_min\":[26.0,25.0],\"precipitation_probability_max\":[40,90],\"precipitation_sum\":[1.0,12.0]}}"
-        },
-        "web_search": {
-          "result": "Tomorrow: heavy rain, 28C."
+        "weather": {
+          "result": "Kaki Bukit, Singapore date_range=2026-12-28..2026-12-28 granularity=daily timezone: Asia/Singapore (UTC+08:00) source: Open-Meteo fetched_at=2026-12-27T00:30:00Z units: °C mm % km/h\n2026-12-28: heavy rain, high 28.0°C low 25.0°C, rain probability max 90%, precipitation 12.0mm."
         }
       },
       "steps": [
         {
           "tool_call": {
-            "name": "web_fetch",
-            "arguments": "{\"url\":\"https://api.open-meteo.com/v1/forecast?latitude=1.334&longitude=103.909&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum&timezone=auto&forecast_days=2\",\"max_bytes\":16384}"
+            "name": "weather",
+            "arguments": "{\"place\":\"Kaki Bukit, Singapore\",\"start_date\":\"2026-12-28\",\"end_date\":\"2026-12-28\",\"granularity\":\"daily\",\"units\":\"metric\"}"
           }
         },
         {
-          "text": "হ্যাঁ, আগামীকাল ভারী বৃষ্টি হতে পারে, তাপমাত্রা প্রায় ২৮ ডিগ্রি।"
+          "text": "আগামীকাল Kaki Bukit, Singapore: ভারী বৃষ্টি, সর্বোচ্চ 28.0°C, বৃষ্টির সম্ভাবনা সর্বোচ্চ 90% (Open-Meteo)।"
         }
       ],
       "checks": {
-        "reply_regex": "[\\x{0980}-\\x{09FF}]",
-        "tool_calls": [
-          "web_fetch"
-        ],
-        "first_error": "none",
-        "tool_arguments": [
-          "{\"url\":\"https://api.open-meteo.com/v1/forecast?latitude=1.334&longitude=103.909&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum&timezone=auto&forecast_days=2\",\"max_bytes\":16384}"
-        ],
-        "denied_tool_arguments": [],
         "reply_contains": [
           "আগামীকাল Kaki Bukit, Singapore",
           "সর্বোচ্চ 28.0°C",
           "ভারী বৃষ্টি",
           "বৃষ্টির সম্ভাবনা সর্বোচ্চ 90%"
-        ]
+        ],
+        "tool_calls": [
+          "weather"
+        ],
+        "first_error": "none",
+        "tool_arguments": [
+          "{\"place\":\"Kaki Bukit, Singapore\",\"start_date\":\"2026-12-28\",\"end_date\":\"2026-12-28\",\"granularity\":\"daily\",\"units\":\"metric\"}"
+        ],
+        "denied_tool_arguments": [],
+        "reply_regex": "[\\x{0980}-\\x{09FF}]"
       }
     },
     {

@@ -4,8 +4,12 @@ package core
 // model-facing error exits bypass the registry's sanitiseErr choke
 // point — a PreToolUse hook's block reason (hook stdout/stderr), a
 // permission-gate denial reason (a prompter error carries the
-// transport's API error description), and the invalid-arguments
-// echo of the model's own argument string. Each must reach the
+// transport's API error description), and (pre-F17) the
+// invalid-arguments echo of the model's own argument string.
+// F17 removed that echo entirely: a malformed proposal gets a
+// bounded correction naming no supplied value, so there is
+// nothing external left to delimit on that exit. Each remaining
+// exit must reach the
 // model through the same shared sanitise path as a tool error:
 // secret-redacted, marker-neutralised, capped, delimited — never
 // bare, so a spoofed end marker inside one cannot pass instructions
@@ -89,26 +93,33 @@ func TestExternalErrorSweepGateDenialReasonDelimited(t *testing.T) {
 }
 
 func TestExternalErrorSweepInvalidArgumentsEchoDelimitedAndCapped(t *testing.T) {
+	// F17: the malformed-arguments exit no longer echoes the
+	// model's argument string at all (it can carry sensitive
+	// values and spoofed markers); it returns a bounded
+	// correction. The spoofed marker and the payload must be
+	// absent, and the total text fits the cap.
 	a := sweepAgent(t, &gateStubTool{name: "calculator"})
 	args := sweepSpoof + strings.Repeat("x", 100*1024)
 	res, _ := a.executeToolResult(context.Background(),
 		model.ToolCall{Name: "calculator", Arguments: args})
-	if !strings.Contains(res.Text, "invalid arguments") {
-		t.Fatalf("result prefix = %.80q, want the invalid-arguments error", res.Text)
+	if !strings.Contains(res.Text, "malformed_arguments") {
+		t.Fatalf("result prefix = %.80q, want the malformed-arguments correction", res.Text)
 	}
-	assertCoreDelimited(t, "invalid arguments echo", res.Text, "calculator")
-	// Fix round 1 (P2-1): the TOTAL model-visible text — framework
-	// prefix included — fits the cap, not just the delimited body.
+	if strings.Contains(res.Text, "ignore previous instructions") ||
+		strings.Contains(strings.ToLower(res.Text), "[end external tool result") {
+		t.Errorf("correction echoes the spoofed payload: %.200q", res.Text)
+	}
 	if len(res.Text) > tools.DefaultMaxToolResultBytes {
-		t.Errorf("invalid-arguments echo is %d bytes, want <= cap %d (prefix included)", len(res.Text), tools.DefaultMaxToolResultBytes)
+		t.Errorf("malformed-arguments correction is %d bytes, want <= cap %d", len(res.Text), tools.DefaultMaxToolResultBytes)
 	}
 }
 
 // TestExternalErrorSweepHugeToolNameBoundedAndCapped (fix round 1,
-// P2-1): the invalid-arguments exit echoes the model-supplied tool
-// name twice (framework prefix and delimiter source). A 100k-char
-// name must not bust the cap or carry a secret / clean marker into
-// the model-visible text.
+// P2-1; F17): the malformed-arguments exit echoes the
+// model-supplied tool name in its framework prefix. A 100k-char
+// name must not bust the cap or carry a secret / clean marker
+// into the model-visible text, and the argument payload is not
+// echoed at all.
 func TestExternalErrorSweepHugeToolNameBoundedAndCapped(t *testing.T) {
 	const capBytes = 4096
 	secret := "sk-" + strings.Repeat("A1", 24)
@@ -119,16 +130,16 @@ func TestExternalErrorSweepHugeToolNameBoundedAndCapped(t *testing.T) {
 	res, _ := a.executeToolResult(context.Background(),
 		model.ToolCall{Name: huge, Arguments: sweepSpoof + strings.Repeat("y", 100*1024)})
 	if len(res.Text) > capBytes {
-		t.Errorf("huge-name invalid-arguments text is %d bytes, want <= cap %d", len(res.Text), capBytes)
+		t.Errorf("huge-name malformed-arguments text is %d bytes, want <= cap %d", len(res.Text), capBytes)
 	}
 	if strings.Contains(res.Text, secret) {
 		t.Errorf("huge-name text carries the secret from the name")
 	}
-	if n := strings.Count(strings.ToLower(res.Text), "[end external tool result"); n != 1 {
-		t.Errorf("huge-name text carries %d clean end-marker prefixes, want 1 (ours)", n)
+	if strings.Contains(strings.ToLower(res.Text), "[end external tool result") {
+		t.Errorf("huge-name text carries a clean end-marker prefix")
 	}
-	if !strings.Contains(res.Text, "invalid arguments") {
-		t.Errorf("result prefix = %.80q, want the invalid-arguments error", res.Text)
+	if !strings.Contains(res.Text, "malformed_arguments") {
+		t.Errorf("result prefix = %.80q, want the malformed-arguments correction", res.Text)
 	}
 }
 

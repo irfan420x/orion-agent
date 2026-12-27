@@ -67,8 +67,7 @@ func TestMedia898EngageArms(t *testing.T) {
 	// Gap pin: neighbouring intents miss the engage form.
 	if browserIntent379("channel ta subscribe koro") ||
 		computerUseIntent561("channel ta subscribe koro") ||
-		appInputIntent588("video te comment lekho") ||
-		accountTaskIntent654("channel ta subscribe koro") {
+		appInputIntent588("video te comment lekho") {
 		t.Error("neighbour intent unexpectedly owns engage form")
 	}
 	// Steer pin: the control steer names the engage class.
