@@ -3,6 +3,7 @@ package messaging
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 	"sync"
@@ -250,7 +251,14 @@ func ApprovalPrompterRouted(gw *TelegramGateway, cards *ApprovalCards, ownerID i
 	// TestW3DaemonAndTelegramPollGatePrompts, pre-existing on
 	// rc12). The captured writer is the same destination in
 	// production; only the read moves to setup time.
-	stderr := os.Stderr
+	return approvalPrompterRouted(gw, cards, ownerID, logPrefix, os.Stderr)
+}
+
+// approvalPrompterRouted is ApprovalPrompterRouted with an injected
+// log writer, so tests never swap the os.Stderr global (the swap
+// itself raced with concurrent readers under full-package -race,
+// CI run 740).
+func approvalPrompterRouted(gw *TelegramGateway, cards *ApprovalCards, ownerID int64, logPrefix string, stderr io.Writer) permissions.Prompter {
 	return func(ctx context.Context, req permissions.ApprovalRequest) error {
 		targetChat := req.ChatID
 		text := ApprovalPromptText(req)
@@ -307,7 +315,12 @@ func InstallApprovalExpiryRouted(gate *permissions.Gate, gw *TelegramGateway, ca
 	// rc12: the expiry goroutine's Fprintf read os.Stderr while
 	// the test's capture helper restored it). The captured
 	// writer is the same destination in production.
-	stderr := os.Stderr
+	installApprovalExpiryRouted(gate, gw, cards, ownerID, logPrefix, os.Stderr)
+}
+
+// installApprovalExpiryRouted is InstallApprovalExpiryRouted with
+// an injected log writer (see approvalPrompterRouted).
+func installApprovalExpiryRouted(gate *permissions.Gate, gw *TelegramGateway, cards *ApprovalCards, ownerID int64, logPrefix string, stderr io.Writer) {
 	gate.SetOnExpire(func(req permissions.ApprovalRequest) {
 		msgID, ok := cards.Take(req.ID)
 		if !ok {

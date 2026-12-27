@@ -1,46 +1,53 @@
 // rc13 coordinator regression test: the approval log lines must
-// write to the stderr captured when the hook was installed, not to
-// whatever os.Stderr points at when the hook fires. Root cause of a
-// data race found by -race in TestW3DaemonAndTelegramPollGatePrompts
-// (pre-existing on rc12, 1/10 runs): the expiry goroutine's
-// Fprintf read the os.Stderr global while the test's capture helper
-// restored it. The fix captures os.Stderr once at install time in
-// ApprovalPrompter, InstallApprovalExpiry, and (at entry) in
-// HandleApprovalCallback. This test pins the install-time capture
-// deterministically, without needing -race timing: it installs the
-// hook while stderr is pipe A, swaps stderr to pipe B, lets the
-// request expire, and asserts the "approval expired" line landed in
-// A, not B. On unfixed code the line lands in B and the test fails.
+// write to the writer captured when the hook was installed, not to
+// whatever os.Stderr points at when the hook fires.
+//
+// CI run 740 (-race, full package) then showed the test itself was
+// the race: it swapped the os.Stderr global (pipe A -> B, deferred
+// restore) while other messaging goroutines read that global — 6
+// data races, sole failing test. The fix injects the log writer
+// (approvalPrompterRouted / installApprovalExpiryRouted), so this
+// test never touches os.Stderr: it installs with a buffer, lets the
+// request expire, and asserts the prompt + expiry lines landed in
+// the buffer and the global is untouched.
 package messaging
 
 import (
+	"bytes"
 	"context"
-	"io"
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/irfan/orion/internal/permissions"
 )
 
+// rc13SyncBuffer is a goroutine-safe bytes.Buffer: the expiry hook and
+// its edit goroutine write while the test polls.
+type rc13SyncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *rc13SyncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *rc13SyncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
 func TestRC13ApprovalExpiryLogsToInstallTimeStderr(t *testing.T) {
-	oldStderr := os.Stderr
-	defer func() { os.Stderr = oldStderr }()
+	stderrBefore := os.Stderr
+	logs := &rc13SyncBuffer{}
 
-	rA, wA, err := os.Pipe()
-	if err != nil {
-		t.Fatalf("pipe A: %v", err)
-	}
-	rB, wB, err := os.Pipe()
-	if err != nil {
-		t.Fatalf("pipe B: %v", err)
-	}
-
-	// Install the hook while stderr is pipe A: the fix captures
-	// it here; the unfixed code reads the global at fire time.
-	os.Stderr = wA
 	fake := newQueueFake()
 	srv := httptest.NewServer(fake)
 	defer srv.Close()
@@ -49,12 +56,9 @@ func TestRC13ApprovalExpiryLogsToInstallTimeStderr(t *testing.T) {
 		t.Fatal(err)
 	}
 	cards := NewApprovalCards()
-	gate := permissions.NewGate(permissions.NewRuleStore(""), ApprovalPrompter(gw, cards, "test"))
+	gate := permissions.NewGate(permissions.NewRuleStore(""), approvalPrompterRouted(gw, cards, 0, "test", logs))
 	gate.SetTimeout(150 * time.Millisecond)
-	InstallApprovalExpiry(gate, gw, cards, "test")
-
-	// Swap stderr to pipe B before the request is even made.
-	os.Stderr = wB
+	installApprovalExpiryRouted(gate, gw, cards, 0, "test", logs)
 
 	ctx := permissions.WithApprovalContext(context.Background(), 77, 77)
 	resultCh := make(chan bool, 1)
@@ -86,18 +90,13 @@ func TestRC13ApprovalExpiryLogsToInstallTimeStderr(t *testing.T) {
 		}
 		return false
 	})
-
-	// Both pipes are drained only now: the hook has fired and the
-	// edit completed, so no writer is still active.
-	_ = wA.Close()
-	_ = wB.Close()
-	os.Stderr = oldStderr
-	outA, _ := io.ReadAll(rA)
-	outB, _ := io.ReadAll(rB)
-	if !strings.Contains(string(outA), "approval expired: request "+reqID) {
-		t.Errorf("pipe A (install-time stderr) = %q, want it to contain the expiry line for request %s", string(outA), reqID)
+	waitFor(t, "expiry line in injected writer", func() bool {
+		return strings.Contains(logs.String(), "approval expired: request "+reqID)
+	})
+	if !strings.Contains(logs.String(), "approval prompt:") {
+		t.Errorf("injected writer = %q, want it to contain the prompt line", logs.String())
 	}
-	if strings.Contains(string(outB), "approval expired: request "+reqID) {
-		t.Errorf("pipe B (stderr at fire time) = %q, want it NOT to contain the expiry line for request %s (the hook must use the install-time writer)", string(outB), reqID)
+	if os.Stderr != stderrBefore {
+		t.Error("os.Stderr global was swapped; the injected-writer path must never touch it")
 	}
 }
