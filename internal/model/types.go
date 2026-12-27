@@ -27,6 +27,20 @@ type Message struct {
 	Images     []ImageContent `json:"images,omitempty"`
 	ToolCalls  []ToolCall     `json:"tool_calls,omitempty"`
 	ToolCallID string         `json:"tool_call_id,omitempty"`
+	// ReasoningContent is provider-private reasoning text (the
+	// wire field reasoning_content) returned with an assistant
+	// tool-call message. Some adapters (DeepSeek thinking mode)
+	// require it echoed back on the NEXT request of the same
+	// turn or reject that request. It is transient by contract
+	// (F30): json:"-" keeps it out of every persisted history,
+	// transcript and log encoding, the agent records a stripped
+	// copy, and only an adapter that requires the echo may put
+	// it on the wire — never another provider, never a later
+	// turn. ReasoningContentPresent distinguishes an explicitly
+	// empty reasoning_content ("") the provider sent — which
+	// must still be echoed as present — from no field at all.
+	ReasoningContent        string `json:"-"`
+	ReasoningContentPresent bool   `json:"-"`
 }
 
 // ImageContent is one image attached to a message. Data is the

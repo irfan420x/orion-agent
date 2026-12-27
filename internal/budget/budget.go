@@ -10,9 +10,19 @@
 // turn boundary by the daemon (see the call-site snippet in the rc8
 // report; the coordinator wires it into runTurn).
 //
-// Semantics: Check is a pure pre-flight test — "would recording
+// Semantics: Check is a pre-flight test — "would recording
 // tokens more for this chat today exceed the budget?" — and Record
-// is the enforcing commit. Record ALWAYS accounts the tokens
+// is the enforcing commit. With a file set, Check re-reads the
+// latest state under the same flock Record writes under (F28), so
+// a second instance's spend is never invisible to a stale
+// snapshot; Reserve goes further and persists a hold on the
+// projected tokens under that flock (read latest, check, reserve
+// atomically), so concurrent instances racing for the last
+// allocation cannot both be approved. The hold counts against
+// Check/Reserve until ReleaseReservation reconciles it — after
+// the result is recorded, on cancel, or by TTL expiry after a
+// crash/restart (a persisted hold is never silently lost, and
+// never blocks forever). Record ALWAYS accounts the tokens
 // (accounting must reflect reality, including a turn that pushed a
 // chat over the budget) and returns a *BudgetExceededError when the
 // new total is over the limit, so the caller can refuse the NEXT
@@ -213,6 +223,35 @@ type Budget struct {
 	// pending holds day-stamped deltas/alerts whose persist
 	// failed pre-rename; Save/next op retries only these.
 	pending []pendingBudgetOp
+	// reservations holds live F28 holds by ID. With a file set
+	// the disk copy is the truth (Reserve persists before it
+	// returns); every flock read adopts it, pruning expired or
+	// past-day holds.
+	reservations map[string]reservation
+}
+
+// reservationTTL bounds an F28 hold: long enough for the longest
+// turn (config timeout caps at 3600s), short enough that a
+// crashed owner's unreconciled hold frees the chat the same day.
+const reservationTTL = 2 * time.Hour
+
+// reservation is one persisted pending-usage hold (F28).
+type reservation struct {
+	id        string
+	chatID    int64
+	tokens    int
+	day       string
+	expiresAt time.Time
+}
+
+// Reservation is a live budget hold returned by Reserve. Release
+// it with ReleaseReservation once the actual spend is recorded
+// (result) or the work is abandoned (cancel).
+type Reservation struct {
+	ID        string
+	ChatID    int64
+	Tokens    int
+	ExpiresAt time.Time
 }
 
 // pendingBudgetOp is one Record/MarkAlerted delta, rebased onto
@@ -240,7 +279,7 @@ func NewWithClock(limit int, now func() time.Time) *Budget {
 	if now == nil {
 		now = time.Now
 	}
-	return &Budget{limit: limit, now: now, usage: map[int64]*chatDay{}}
+	return &Budget{limit: limit, now: now, usage: map[int64]*chatDay{}, reservations: map[string]reservation{}}
 }
 
 // Limit returns the configured per-chat daily token limit (<= 0
@@ -426,10 +465,23 @@ func (b *Budget) entryLocked(chatID int64) *chatDay {
 }
 
 // Check reports whether recording tokens more for chatID today would
-// exceed the budget. It does not record anything. A negative tokens
-// value is a caller error. With an unlimited budget (limit <= 0)
-// Check always passes.
+// exceed the budget, counting recorded usage plus live F28
+// reservations. It does not record anything. With a file set it
+// first re-reads the latest state under flock (F28), so another
+// instance's spend or hold is seen, never a stale snapshot; a
+// refresh failure refuses (fail closed — the cap cannot be
+// verified). A negative tokens value is a caller error. With an
+// unlimited budget (limit <= 0) Check always passes and does no IO.
 func (b *Budget) Check(chatID int64, tokens int) error {
+	return b.CheckExcluding(chatID, tokens, "")
+}
+
+// CheckExcluding is Check ignoring one reservation (the caller's
+// own hold): the mid-turn abort check compares cumulative actual
+// usage against the limit, and counting the turn's own projected
+// hold as well would double-count the same spend. Other
+// instances' holds still count.
+func (b *Budget) CheckExcluding(chatID int64, tokens int, excludeReservationID string) error {
 	if tokens < 0 {
 		return fmt.Errorf("budget: tokens must not be negative, got %d", tokens)
 	}
@@ -438,10 +490,295 @@ func (b *Budget) Check(chatID int64, tokens int) error {
 	if b.limit <= 0 {
 		return nil
 	}
-	e := b.entryLocked(chatID)
-	if e.used+tokens > b.limit {
-		return &BudgetExceededError{ChatID: chatID, Used: e.used, Requested: tokens, Limit: b.limit, Zone: b.locationLocked().String()}
+	if err := b.refreshLocked(); err != nil {
+		return err
 	}
+	e := b.entryLocked(chatID)
+	used := e.used + b.reservedLocked(chatID, excludeReservationID)
+	if used+tokens > b.limit {
+		return &BudgetExceededError{ChatID: chatID, Used: used, Requested: tokens, Limit: b.limit, Zone: b.locationLocked().String()}
+	}
+	return nil
+}
+
+// reservedLocked sums live holds for chatID, ignoring excludeID.
+// Expired/past-day holds never count (pruned on adoption; the
+// day/expiry re-check here covers a hold ageing in memory).
+// Caller holds b.mu.
+func (b *Budget) reservedLocked(chatID int64, excludeID string) int {
+	today := b.today()
+	now := b.now()
+	total := 0
+	for id, r := range b.reservations {
+		if id == excludeID || r.chatID != chatID {
+			continue
+		}
+		if r.day < today || !r.expiresAt.After(now) {
+			continue
+		}
+		total += r.tokens
+	}
+	return total
+}
+
+// Reserve atomically checks and holds tokens for chatID (F28):
+// under the same flock Record writes under, it re-reads the
+// latest state, validates recorded + reserved + tokens against
+// the limit, and persists the hold before returning — so two
+// instances racing for the last allocation cannot both be
+// approved, and a crash leaves a hold that reconciles by TTL
+// expiry instead of vanishing. With an unlimited budget it is a
+// no-op hold (empty ID, no IO). Without a file the hold is
+// in-memory only (single-process). A persist failure refuses:
+// no hold, no spend. Release with ReleaseReservation after
+// recording the result, or on cancel.
+func (b *Budget) Reserve(chatID int64, tokens int) (Reservation, error) {
+	if tokens < 0 {
+		return Reservation{}, fmt.Errorf("budget: tokens must not be negative, got %d", tokens)
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.limit <= 0 {
+		return Reservation{ChatID: chatID, Tokens: tokens}, nil
+	}
+	id, err := newReservationID()
+	if err != nil {
+		return Reservation{}, err
+	}
+	hold := reservation{id: id, chatID: chatID, tokens: tokens, day: b.effectiveDayLocked(), expiresAt: b.now().Add(reservationTTL)}
+	if b.file == "" {
+		if err := b.checkHoldLocked(hold); err != nil {
+			return Reservation{}, err
+		}
+		b.reservations[id] = hold
+		return Reservation{ID: id, ChatID: chatID, Tokens: tokens, ExpiresAt: hold.expiresAt}, nil
+	}
+	release, key, err := lockBudgetPath(b.file)
+	if err != nil {
+		return Reservation{}, err
+	}
+	defer release()
+	f, err := readBudgetFile(key)
+	if err != nil {
+		return Reservation{}, err
+	}
+	b.adoptLocked(f)
+	hold.day = b.effectiveDayLocked()
+	if err := b.checkHoldLocked(hold); err != nil {
+		return Reservation{}, err
+	}
+	b.reservations[id] = hold
+	if err := b.persistLocked(key); err != nil {
+		delete(b.reservations, id)
+		return Reservation{}, err
+	}
+	return Reservation{ID: id, ChatID: chatID, Tokens: tokens, ExpiresAt: hold.expiresAt}, nil
+}
+
+// checkHoldLocked validates a prospective hold against recorded
+// plus already-reserved tokens. Caller holds b.mu and has
+// adopted the latest state.
+func (b *Budget) checkHoldLocked(hold reservation) error {
+	e := b.entryLocked(hold.chatID)
+	used := e.used + b.reservedLocked(hold.chatID, "")
+	if used+hold.tokens > b.limit {
+		return &BudgetExceededError{ChatID: hold.chatID, Used: used, Requested: hold.tokens, Limit: b.limit, Zone: b.locationLocked().String()}
+	}
+	return nil
+}
+
+// ReleaseReservation reconciles a hold (F28): call it after the
+// actual spend is recorded (result) or the work is abandoned
+// (cancel). It removes the hold from the persisted state under
+// flock, adopting the latest state first so a concurrent
+// instance's spend is kept. Idempotent: an empty, unknown or
+// already-expired ID is a no-op success. A persist failure
+// returns the error and the hold stays on disk until its TTL —
+// bounded, never permanent.
+func (b *Budget) ReleaseReservation(id string) error {
+	if id == "" {
+		return nil
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.file == "" {
+		delete(b.reservations, id)
+		return nil
+	}
+	release, key, err := lockBudgetPath(b.file)
+	if err != nil {
+		return err
+	}
+	defer release()
+	f, err := readBudgetFile(key)
+	if err != nil {
+		return err
+	}
+	b.adoptLocked(f)
+	if _, ok := b.reservations[id]; !ok {
+		return nil
+	}
+	delete(b.reservations, id)
+	return b.persistLocked(key)
+}
+
+func newReservationID() (string, error) {
+	var raw [16]byte
+	if _, err := rand.Read(raw[:]); err != nil {
+		return "", fmt.Errorf("budget: reservation id: %w", err)
+	}
+	return hex.EncodeToString(raw[:]), nil
+}
+
+// refreshLocked adopts the latest persisted state under flock
+// (F28). No file = nothing to refresh. Caller holds b.mu.
+func (b *Budget) refreshLocked() error {
+	if b.file == "" {
+		return nil
+	}
+	release, key, err := lockBudgetPath(b.file)
+	if err != nil {
+		return err
+	}
+	defer release()
+	f, err := readBudgetFile(key)
+	if err != nil {
+		return err
+	}
+	b.adoptLocked(f)
+	return nil
+}
+
+// adoptLocked replaces in-memory usage/reservations with the
+// persisted state f (F28): disk is the truth for recorded spend
+// and holds. Two in-memory-only remainders are re-applied on
+// top, never persisted by adoption itself: pending deltas whose
+// flush failed pre-rename (not on disk by construction), and
+// never-persisted entries of the resulting day absent on disk
+// (recorded before SetFile — the flushLocked preserve rule).
+// Expired/past-day holds are pruned. Caller holds b.mu.
+func (b *Budget) adoptLocked(f budgetFile) {
+	today := b.today()
+	resulting := today
+	merged := map[int64]*chatDay{}
+	if f.Day >= today {
+		resulting = f.Day
+		merged = budgetFileUsage(f)
+		for _, e := range merged {
+			e.day = resulting
+		}
+	}
+	for chatID, e := range b.usage {
+		if e.day != resulting {
+			continue
+		}
+		if _, ok := merged[chatID]; ok {
+			continue
+		}
+		if e.used == 0 && e.prompt == 0 && e.completion == 0 && e.subagent == 0 && e.cacheHit == 0 && !e.alerted {
+			continue
+		}
+		cp := *e
+		cp.byModel = map[modelKey]*modelDay{}
+		for k, md := range e.byModel {
+			mdCp := *md
+			cp.byModel[k] = &mdCp
+		}
+		merged[chatID] = &cp
+	}
+	for _, op := range b.pending {
+		if op.day < today {
+			continue
+		}
+		e, ok := merged[op.chatID]
+		if !ok {
+			e = &chatDay{day: resulting, byModel: map[modelKey]*modelDay{}}
+			merged[op.chatID] = e
+		}
+		e.used += op.delta.used
+		e.prompt += op.delta.prompt
+		e.completion += op.delta.completion
+		e.subagent += op.delta.subagent
+		e.cacheHit += op.delta.cacheHit
+		if op.delta != (modelDay{}) {
+			md := e.byModel[op.key]
+			if md == nil {
+				md = &modelDay{}
+				e.byModel[op.key] = md
+			}
+			md.used += op.delta.used
+			md.prompt += op.delta.prompt
+			md.completion += op.delta.completion
+			md.subagent += op.delta.subagent
+			md.cacheHit += op.delta.cacheHit
+		}
+		if op.alert {
+			e.alerted = true
+		}
+	}
+	b.usage = merged
+	if resulting > today {
+		b.adoptedDay = resulting
+	} else {
+		b.adoptedDay = ""
+	}
+	b.reservations = liveReservations(f, today, b.now())
+}
+
+// liveReservations filters persisted holds to live ones: stamped
+// today or later (a future adopted day counts) and unexpired.
+// Invalid rows (empty ID, negative tokens) are dropped.
+func liveReservations(f budgetFile, today string, now time.Time) map[string]reservation {
+	out := map[string]reservation{}
+	for _, fr := range f.Reservations {
+		if fr.ID == "" || fr.Tokens < 0 || fr.Day < today {
+			continue
+		}
+		expires := time.Unix(fr.ExpiresUnix, 0)
+		if !expires.After(now) {
+			continue
+		}
+		out[fr.ID] = reservation{id: fr.ID, chatID: fr.ChatID, tokens: fr.Tokens, day: fr.Day, expiresAt: expires}
+	}
+	return out
+}
+
+// persistLocked writes the adopted in-memory state (usage +
+// holds) to key. Caller holds b.mu and the flock. A landed
+// dir-fsync failure is success with a warning, matching
+// flushLocked; a pre-rename failure is returned. The adopted
+// state already includes pending deltas (adoptLocked re-applies
+// them), so a landed write clears pending — otherwise the next
+// adopt re-applies them on top of the persisted total. A
+// not-landed write keeps pending for retry.
+func (b *Budget) persistLocked(key string) error {
+	day := b.effectiveDayLocked()
+	usage := map[int64]*chatDay{}
+	for chatID, e := range b.usage {
+		if e.day == day {
+			usage[chatID] = e
+		}
+	}
+	live := map[string]reservation{}
+	today := b.today()
+	now := b.now()
+	for id, r := range b.reservations {
+		if r.day >= today && r.expiresAt.After(now) {
+			live[id] = r
+		}
+	}
+	data, err := marshalBudgetFile(day, usage, live)
+	if err != nil {
+		return err
+	}
+	landed, err := writeBudgetFileAtomic(key, data)
+	if err != nil && !landed {
+		return err
+	}
+	if err != nil {
+		log.Printf("budget: %q write landed but dir fsync failed: %v", b.file, err)
+	}
+	b.pending = nil
 	return nil
 }
 
@@ -581,7 +918,11 @@ func (b *Budget) Remaining(chatID int64) int {
 	if b.limit <= 0 {
 		return -1
 	}
-	rem := b.limit - b.entryLocked(chatID).used
+	// Best-effort latest state (F28): display must not fail on
+	// a refresh error, but it must not show another instance's
+	// spend/holds as still available either.
+	_ = b.refreshLocked()
+	rem := b.limit - b.entryLocked(chatID).used - b.reservedLocked(chatID, "")
 	if rem < 0 {
 		return 0
 	}
@@ -636,6 +977,19 @@ type budgetFile struct {
 	Version int                       `json:"version"`
 	Day     string                    `json:"day"`
 	Chats   map[string]budgetFileChat `json:"chats"`
+	// Reservations are live F28 pending-usage holds. omitempty
+	// so files written before F28 load as no holds, and a file
+	// with no live holds stays byte-shaped as before.
+	Reservations []budgetFileReservation `json:"reservations,omitempty"`
+}
+
+// budgetFileReservation is one persisted F28 hold.
+type budgetFileReservation struct {
+	ID          string `json:"id"`
+	ChatID      int64  `json:"chat_id"`
+	Tokens      int    `json:"tokens"`
+	Day         string `json:"day"`
+	ExpiresUnix int64  `json:"expires_unix"`
 }
 
 type budgetFileChat struct {
@@ -682,6 +1036,7 @@ func (b *Budget) SetFile(path string) (int, error) {
 	b.loadedChats = 0
 	b.adoptedDay = ""
 	b.pending = nil
+	b.reservations = map[string]reservation{}
 	if strings.TrimSpace(path) == "" {
 		return 0, fmt.Errorf("budget: persistence path must not be empty")
 	}
@@ -692,7 +1047,8 @@ func (b *Budget) SetFile(path string) (int, error) {
 	today := b.today()
 	if f.Day < today {
 		// Yesterday's spend never counts against today. A
-		// missing/empty file (Day "") lands here too.
+		// missing/empty file (Day "") lands here too. Past-day
+		// holds are pruned with it (F28).
 		b.file = path
 		return 0, nil
 	}
@@ -704,8 +1060,31 @@ func (b *Budget) SetFile(path string) (int, error) {
 	if f.Day > today {
 		b.adoptedDay = f.Day
 	}
+	// F28 restart reconcile: live holds survive the restart and
+	// keep counting; expired/past-day holds are pruned and the
+	// pruned state is written back under flock (re-read first,
+	// so a concurrent instance's spend/holds are kept). The
+	// write-back is best-effort: expiry is re-evaluated on
+	// every read, so a failed write-back cannot resurrect a
+	// hold — it only leaves dead rows for the next write.
+	b.reservations = liveReservations(f, today, b.now())
 	b.file = path
 	b.loadedChats = restored
+	if len(b.reservations) < len(f.Reservations) {
+		if release, key, err := lockBudgetPath(path); err != nil {
+			log.Printf("budget: reconcile expired reservations in %q: %v", path, err)
+		} else {
+			if f2, err := readBudgetFile(key); err != nil {
+				log.Printf("budget: reconcile expired reservations in %q: %v", path, err)
+			} else {
+				b.adoptLocked(f2)
+				if err := b.persistLocked(key); err != nil {
+					log.Printf("budget: reconcile expired reservations in %q: %v", path, err)
+				}
+			}
+			release()
+		}
+	}
 	return restored, nil
 }
 
@@ -857,6 +1236,15 @@ var budgetPathMus = struct {
 // (absolute, symlinked dir resolved) used for read/write, so
 // two spellings of one file queue on one mu and one lock file.
 func lockBudgetPath(path string) (func(), string, error) {
+	// The flock file lives beside the data file; on a fresh
+	// data dir neither exists yet and Acquire would fail
+	// ENOENT, refusing every Check/Reserve. Create the dir
+	// (0700, matching writeBudgetFileAtomic) first.
+	if dir := filepath.Dir(path); dir != "" && dir != "." {
+		if _, err := os.Stat(dir); os.IsNotExist(err) {
+			_ = os.MkdirAll(dir, 0o700)
+		}
+	}
 	key := path
 	if abs, err := filepath.Abs(path); err == nil {
 		key = abs
@@ -1020,7 +1408,10 @@ func (b *Budget) flushLocked(ops []pendingBudgetOp) error {
 		}
 		merged[chatID] = &cp
 	}
-	data, err := marshalBudgetFile(resulting, merged)
+	// F28: a Record rewrite must never drop another instance's
+	// live hold — carry the disk holds (pruned) through.
+	holds := liveReservations(f, today, b.now())
+	data, err := marshalBudgetFile(resulting, merged, holds)
 	if err != nil {
 		b.pending = live
 		return err
@@ -1035,6 +1426,7 @@ func (b *Budget) flushLocked(ops []pendingBudgetOp) error {
 	}
 	b.pending = nil
 	b.usage = merged
+	b.reservations = holds
 	if resulting > today {
 		b.adoptedDay = resulting
 	} else {
@@ -1045,8 +1437,19 @@ func (b *Budget) flushLocked(ops []pendingBudgetOp) error {
 
 // marshalBudgetFile encodes merged usage as the on-disk shape,
 // models sorted for deterministic bytes.
-func marshalBudgetFile(day string, usage map[int64]*chatDay) ([]byte, error) {
+func marshalBudgetFile(day string, usage map[int64]*chatDay, holds map[string]reservation) ([]byte, error) {
 	f := budgetFile{Version: 1, Day: day, Chats: map[string]budgetFileChat{}}
+	holdIDs := make([]string, 0, len(holds))
+	for id := range holds {
+		holdIDs = append(holdIDs, id)
+	}
+	sort.Strings(holdIDs)
+	for _, id := range holdIDs {
+		r := holds[id]
+		f.Reservations = append(f.Reservations, budgetFileReservation{
+			ID: r.id, ChatID: r.chatID, Tokens: r.tokens, Day: r.day, ExpiresUnix: r.expiresAt.Unix(),
+		})
+	}
 	for chatID, e := range usage {
 		fc := budgetFileChat{Used: e.used, Prompt: e.prompt, Completion: e.completion, Subagent: e.subagent, CacheHit: e.cacheHit, AlertedToday: e.alerted}
 		keys := make([]modelKey, 0, len(e.byModel))

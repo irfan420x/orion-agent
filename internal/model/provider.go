@@ -827,7 +827,9 @@ func estimateUsage(req ChatRequest, msg Message, reported Usage) Usage {
 	// docs/prompt-cache-discipline.md), so budget/footer/turn-log
 	// numbers on estimated turns understated the wire cost.
 	estPrompt := CountTokens(joinContents(req.Messages)) + estimateToolDefinitionTokens(req.Tools)
-	estCompletion := CountTokens(msg.Content)
+	// F30: reasoning tokens are completion tokens the provider
+	// generated (and re-bills as prompt on the echo step).
+	estCompletion := CountTokens(msg.Content) + CountTokens(msg.ReasoningContent)
 	reported.EstimatedTokens = estPrompt + estCompletion
 	// Source classification (P3): `mixed` only when heuristic
 	// tokens actually fill a field. Two shapes estimated

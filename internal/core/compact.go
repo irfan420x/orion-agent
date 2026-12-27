@@ -369,6 +369,12 @@ func (a *Agent) recordMessage(msg model.Message) {
 	// in-flight transcript — what the provider actually sees this
 	// turn — is unaffected; only the persisted copy is stripped.
 	msg = stripImagesForStorage(msg)
+	// F30 backstop: reasoning_content is same-turn transient.
+	// Whatever a caller hands here, the persisted copy (memory
+	// store and transcript alike) never carries it — an
+	// in-memory store would otherwise hand it back next turn
+	// even though its JSON form drops it.
+	msg = msg.WithoutReasoningContent()
 	var before []model.Message
 	if all, err := a.memory.RecentMessages(0); err == nil {
 		before = all

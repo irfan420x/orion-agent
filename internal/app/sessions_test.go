@@ -65,7 +65,7 @@ func TestChatTranscriptWiredAndMigratesLegacyHistory(t *testing.T) {
 	}
 	for i, r := range recs {
 		if !r.Migrated || r.Message == nil || r.Message.Content != seeded[i].Content {
-			t.Fatalf("record %d: migrated=%v content=%q, want migrated seed %q", i, r.Migrated, r.Message, seeded[i].Content)
+			t.Fatalf("record %d: migrated=%v content=%v, want migrated seed %q", i, r.Migrated, r.Message, seeded[i].Content)
 		}
 		if r.Timestamp.IsZero() {
 			t.Fatalf("record %d has no timestamp", i)

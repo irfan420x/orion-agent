@@ -13,32 +13,36 @@ import (
 // OOM), and a negative anthropic block index must not panic.
 
 func TestMergeStreamToolCallsHugeIndex639(t *testing.T) {
-	var dst []openAIToolCall
-	mergeStreamToolCalls(&dst, []openAIToolCall{
-		{Index: 200000, ID: "evil", Type: "function", Function: openAIToolCallFunction{Name: "boom"}},
-		{Index: 0, ID: "call_1", Type: "function", Function: openAIToolCallFunction{Name: "get_weather", Arguments: "{}"}},
+	acc := &streamToolCallAccF31{}
+	acc.merge([]openAIToolCall{
+		{Index: intPtrF31(200000), ID: "evil", Type: "function", Function: openAIToolCallFunction{Name: "boom"}},
+		{Index: intPtrF31(0), ID: "call_1", Type: "function", Function: openAIToolCallFunction{Name: "get_weather", Arguments: "{}"}},
 	})
-	if len(dst) != 1 {
-		t.Fatalf("len(dst) = %d, want 1 (huge index dropped, no padding)", len(dst))
+	if len(acc.calls) != 1 {
+		t.Fatalf("len(calls) = %d, want 1 (huge index dropped, no padding)", len(acc.calls))
 	}
-	if dst[0].ID != "call_1" || dst[0].Function.Name != "get_weather" {
-		t.Fatalf("dst[0] = %+v, want the legit call", dst[0])
+	if acc.calls[0].id != "call_1" || acc.calls[0].name != "get_weather" {
+		t.Fatalf("calls[0] = %+v, want the legit call", acc.calls[0])
 	}
 }
 
+func intPtrF31(v int) *int { return &v }
+
 func TestMergeStreamToolCallsIndexBoundary639(t *testing.T) {
-	var dst []openAIToolCall
-	mergeStreamToolCalls(&dst, []openAIToolCall{
-		{Index: 1024, ID: "over", Type: "function", Function: openAIToolCallFunction{Name: "over"}},
+	acc := &streamToolCallAccF31{}
+	acc.merge([]openAIToolCall{
+		{Index: intPtrF31(1024), ID: "over", Type: "function", Function: openAIToolCallFunction{Name: "over"}},
 	})
-	if len(dst) != 0 {
-		t.Fatalf("len(dst) = %d, want 0 (index at cap dropped)", len(dst))
+	if len(acc.calls) != 0 {
+		t.Fatalf("len(calls) = %d, want 0 (index at cap dropped)", len(acc.calls))
 	}
-	mergeStreamToolCalls(&dst, []openAIToolCall{
-		{Index: 1023, ID: "edge", Type: "function", Function: openAIToolCallFunction{Name: "edge"}},
+	acc.merge([]openAIToolCall{
+		{Index: intPtrF31(1023), ID: "edge", Type: "function", Function: openAIToolCallFunction{Name: "edge"}},
 	})
-	if len(dst) != 1024 || dst[1023].ID != "edge" {
-		t.Fatalf("len(dst) = %d, want 1024 with edge call last", len(dst))
+	// F31: the accumulator no longer pads to the index; the edge
+	// call is kept as the single accumulated call.
+	if len(acc.calls) != 1 || acc.calls[0].id != "edge" {
+		t.Fatalf("calls = %+v, want single edge call, no padding", acc.calls)
 	}
 }
 

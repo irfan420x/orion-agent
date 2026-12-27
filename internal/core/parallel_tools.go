@@ -32,8 +32,11 @@ package core
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"path"
+	"strings"
 	"sync"
 	"time"
 
@@ -625,6 +628,19 @@ func (a *Agent) executeToolWave(ctx context.Context, step int, wave []model.Tool
 			stats.gateDenied++
 		}
 		a.noteToolCallExecuted(foldedName)
+		// F34: a benign shell search probe (typed exit code 1
+		// from a single grep/rg-family command — no match) is
+		// an answered question, not a tool failure: it counts
+		// neither as a tool error nor toward the fail-loop /
+		// same-error guards below. Classification uses the
+		// typed ExitCode and the command argument only, never
+		// result text, so a number the command printed cannot
+		// flip the status and a missing command (127) is never
+		// conflated with a no-match (1). p.result.Failed and
+		// the model-visible text stay as the tool reported
+		// them; only counting/guard bookkeeping differs.
+		benignProbe := !p.gateDenied && isBenignShellProbeFailure(p.tc.Name, p.tc.Arguments, p.result.ExitCode)
+		effectiveFailed := p.failed && !benignProbe
 		// Typed failure counting (outcome-honesty slice 2):
 		// p.failed is set by prepare refusals, execution errors
 		// and in-band Failed results; p.gateDenied by the gate.
@@ -633,9 +649,9 @@ func (a *Agent) executeToolWave(ctx context.Context, step int, wave []model.Tool
 		// payload does not. A gate denial is counted in
 		// gateDenied only, never as a tool error (M-G1).
 		var toolErr error
-		if p.failed || p.gateDenied {
+		if effectiveFailed || p.gateDenied {
 			toolErr = errors.New(p.result.Text)
-			if p.failed && !p.gateDenied {
+			if effectiveFailed && !p.gateDenied {
 				stats.toolErrors++
 			}
 		}
@@ -646,20 +662,20 @@ func (a *Agent) executeToolWave(ctx context.Context, step int, wave []model.Tool
 		// refusal) counts toward the guard only — toolErrors
 		// above stays driven by failed/gateDenied alone.
 		if !p.loopRefused && !p.deduped {
-			state.recordOutcome(p.tc.Name, p.tc.Arguments, p.failed || p.gateDenied || p.loopCounted, p.failed || p.gateDenied, p.result.Text)
+			state.recordOutcome(p.tc.Name, p.tc.Arguments, effectiveFailed || p.gateDenied || p.loopCounted, effectiveFailed || p.gateDenied, p.result.Text)
 			// r593: fold unknown-tool outcome (typed flag,
 			// never text-sniffed) into the unknown-call breaker.
-			state.recordUnknownCall593(p.tc.Name, p.unknownTool593, p.failed, p.gateDenied, p.result.Text)
+			state.recordUnknownCall593(p.tc.Name, p.unknownTool593, effectiveFailed, p.gateDenied, p.result.Text)
 			// r594: fold schema-invalid outcome (typed flag,
 			// never text-sniffed) into the invalid-args breaker.
-			state.recordInvalidArgs594(p.tc.Name, p.invalidArgs594, p.failed, p.gateDenied, p.result.Text)
+			state.recordInvalidArgs594(p.tc.Name, p.invalidArgs594, effectiveFailed, p.gateDenied, p.result.Text)
 			// r596: fold denied outcome (typed flag, never
 			// text-sniffed) into the denied-call breaker.
-			state.recordDeniedCall596(p.tc.Name, p.denied596, p.failed, p.gateDenied, p.result.Text)
+			state.recordDeniedCall596(p.tc.Name, p.denied596, effectiveFailed, p.gateDenied, p.result.Text)
 			// r416: fold type/click leg outcome (success or gate
 			// denial = legs done/terminal) for the reserve
 			// chain exemption (F19: bookkeeping only).
-			state.recordChainOutcome416(p.tc.Name, p.tc.Arguments, p.failed, p.gateDenied)
+			state.recordChainOutcome416(p.tc.Name, p.tc.Arguments, effectiveFailed, p.gateDenied)
 			// F18: a gate-denied screenshot/ground proposal arms
 			// the own-capture anti-bypass block for this turn.
 			state.recordCaptureOutcome18(p.tc.Name, p.gateDenied)
@@ -691,4 +707,120 @@ func (a *Agent) executeToolWave(ctx context.Context, step int, wave []model.Tool
 		stats.navDedupOnly = stats.navDedupOnly && navDedupOnly
 	}
 	return cancelErr
+}
+
+// benignShellProbeCommands are the search commands whose exit
+// code 1 means exactly "no match" (grep family and ripgrep; a
+// missing file or bad pattern is exit 2, a missing binary 127).
+// The set is deliberately narrow and fail-closed: any other
+// command exiting 1 keeps counting as a failure.
+var benignShellProbeCommands = map[string]bool{
+	"grep":  true,
+	"egrep": true,
+	"fgrep": true,
+	"rg":    true,
+}
+
+// isBenignShellProbeFailure reports whether a shell_exec result
+// is a benign search probe: typed exit code exactly 1 from a
+// single simple grep/rg-family command. It reads only the typed
+// code and the command argument — never result text — so a
+// number inside the output cannot change the classification,
+// and 127 (command missing) or 2 (search error) never match.
+// Compound commands (pipes, ;, &&, ||, redirects, subshells,
+// substitutions) fail closed: their exit code is not provably
+// the search command's no-match signal.
+func isBenignShellProbeFailure(toolName, arguments string, exitCode *int) bool {
+	if permissions.NormalizeToolName(toolName) != "shell_exec" {
+		return false
+	}
+	if exitCode == nil || *exitCode != 1 {
+		return false
+	}
+	var args struct {
+		Command string `json:"command"`
+	}
+	if err := json.Unmarshal([]byte(arguments), &args); err != nil {
+		return false
+	}
+	command := strings.TrimSpace(args.Command)
+	if command == "" || !isSingleSimpleShellCommand(command) {
+		return false
+	}
+	first := shellFirstToken(command)
+	// A quoted program name ('grep' / "grep") runs the same
+	// binary; strip one matching quote pair.
+	if len(first) >= 2 && (first[0] == '\'' || first[0] == '"') && first[len(first)-1] == first[0] {
+		first = first[1 : len(first)-1]
+	}
+	return benignShellProbeCommands[path.Base(first)]
+}
+
+// isSingleSimpleShellCommand reports whether command contains no
+// unquoted shell operator that would make its exit code belong
+// to something other than the first program: separators, pipes,
+// redirects, grouping, substitution, or a newline. Quoted text
+// (a grep pattern containing ';' or '$') is not an operator.
+func isSingleSimpleShellCommand(command string) bool {
+	var quote byte // 0, '\'', or '"'
+	for i := 0; i < len(command); i++ {
+		c := command[i]
+		if quote == '\'' {
+			if c == '\'' {
+				quote = 0
+			}
+			continue
+		}
+		if c == '\\' && i+1 < len(command) {
+			i++ // escaped byte is literal, in or out of double quotes
+			continue
+		}
+		if quote == '"' {
+			if c == '"' {
+				quote = 0
+			} else if c == '$' || c == '`' {
+				return false // substitution still runs inside double quotes
+			}
+			continue
+		}
+		switch c {
+		case '\'', '"':
+			quote = c
+		case ';', '&', '|', '<', '>', '(', ')', '`', '$', '\n', '\r':
+			return false
+		}
+	}
+	return quote == 0
+}
+
+// shellFirstToken returns the first whitespace-delimited token,
+// honouring quotes so a quoted program name stays one token.
+func shellFirstToken(command string) string {
+	var quote byte
+	for i := 0; i < len(command); i++ {
+		c := command[i]
+		if quote == '\'' {
+			if c == '\'' {
+				quote = 0
+			}
+			continue
+		}
+		if c == '\\' && i+1 < len(command) {
+			i++
+			continue
+		}
+		if quote == '"' {
+			if c == '"' {
+				quote = 0
+			}
+			continue
+		}
+		switch c {
+		case '\'', '"':
+			quote = c
+		case ' ', '\t':
+			return command[:i]
+		}
+	}
+	return command
 }

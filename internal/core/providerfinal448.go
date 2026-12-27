@@ -53,7 +53,7 @@ func (e *ProviderStepError) Transcript() []model.Message {
 	if e == nil {
 		return nil
 	}
-	return stripSoftBudgetNotices(e.Messages)
+	return model.StripReasoningContent(stripSoftBudgetNotices(e.Messages))
 }
 
 // PartialSummary renders the findings in hand: the shared
@@ -134,7 +134,7 @@ func providerStepError448(perr error, messages []model.Message) error {
 	}
 	return &ProviderStepError{
 		Err:      perr,
-		Messages: append([]model.Message(nil), messages...),
+		Messages: model.StripReasoningContent(messages), // F30
 	}
 }
 

@@ -1184,9 +1184,17 @@ func (a *App) compressWith(ctx context.Context, keepRecent int, sessionMemory st
 	// bucket (globalBudgetChatID) — the same chatID 0 CLI
 	// subagent spawns use. A nil Budget means unbudgeted.
 	if a.Budget != nil {
-		if err := a.Budget.Check(globalBudgetChatID, projectedCompressTokens(a.Memory, keepRecent, sessionMemory)); err != nil {
+		// F28: hold the projection during the provider call;
+		// sink records actual, deferred release reconciles.
+		res, err := a.Budget.Reserve(globalBudgetChatID, projectedCompressTokens(a.Memory, keepRecent, sessionMemory))
+		if err != nil {
 			return 0, 0, 0, err
 		}
+		defer func() {
+			if err := a.Budget.ReleaseReservation(res.ID); err != nil && a.Logger != nil {
+				a.Logger.Printf("app: release budget reservation: %v", err)
+			}
+		}()
 	}
 	// Metering (F-A6-1, F-A8-1): the CLI/global /compress runs
 	// outside any turn, so its tokens never pass through
@@ -1272,14 +1280,26 @@ func (a *App) checkGlobalTurnBudget(agent *core.Agent, input string) (clear func
 	if a == nil || a.Budget == nil {
 		return clear, nil
 	}
-	if err := a.Budget.Check(globalBudgetChatID, a.projectedGlobalTurnTokens(input)); err != nil {
+	// F28: reserve the projection against the latest shared
+	// state; clear (deferred by callers, after
+	// recordGlobalTurnUsage) releases the hold, reconciling
+	// pending usage on result and cancel alike.
+	res, err := a.Budget.Reserve(globalBudgetChatID, a.projectedGlobalTurnTokens(input))
+	if err != nil {
 		return clear, err
 	}
 	if agent != nil {
 		agent.SetTurnUsageLimitCheck(func(u model.Usage) error {
-			return a.Budget.Check(globalBudgetChatID, u.TotalTokens)
+			return a.Budget.CheckExcluding(globalBudgetChatID, u.TotalTokens, res.ID)
 		})
-		clear = func() { agent.SetTurnUsageLimitCheck(nil) }
+	}
+	clear = func() {
+		if agent != nil {
+			agent.SetTurnUsageLimitCheck(nil)
+		}
+		if err := a.Budget.ReleaseReservation(res.ID); err != nil && a.Logger != nil {
+			a.Logger.Printf("app: release budget reservation: %v", err)
+		}
 	}
 	return clear, nil
 }

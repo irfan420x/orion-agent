@@ -89,6 +89,12 @@ const discordMaxSendAttempts = 4
 // matching Telegram's maxPollHandlers.
 const discordMaxConcurrentTurns = 8
 
+// discordMaxQueuedTurnsPerSession bounds turns waiting behind
+// the running turn of one session. Queued turns hold no global
+// slot (F26); beyond this bound new turns are refused with a
+// busy reply instead of queueing without limit.
+const discordMaxQueuedTurnsPerSession = 16
+
 // DiscordConfig is the adapter's configuration, resolved from
 // config.DiscordSettings by the caller (messaging does not read
 // config files; config.DiscordConfig is the on-disk shape).
@@ -124,7 +130,7 @@ type DiscordGateway struct {
 	hasSeq    bool
 	seenIDs   map[string]bool
 	seenOrder []string
-	locks     map[int64]*sync.Mutex
+	queues    map[int64]*discordSessionQueue
 	turnsWG   sync.WaitGroup
 	sem       chan struct{}
 	// origins is the shared consented-location store: Discord has
@@ -201,7 +207,7 @@ func NewDiscordGateway(cfg DiscordConfig, opts ...DiscordOption) (*DiscordGatewa
 		httpClient:      &http.Client{Timeout: 30 * time.Second},
 		backoffBase:     time.Second,
 		seenIDs:         make(map[string]bool),
-		locks:           make(map[int64]*sync.Mutex),
+		queues:          make(map[int64]*discordSessionQueue),
 		sem:             make(chan struct{}, discordMaxConcurrentTurns),
 	}
 	for _, id := range cfg.AllowedUserIDs {
@@ -689,75 +695,166 @@ func (g *DiscordGateway) maybeHandle(ctx context.Context, handler TurnFunc, msg 
 
 	sessionID := permissions.DiscordSessionID(msg.ChannelID, msg.Author.ID)
 	senderID := permissions.DiscordSenderID(msg.Author.ID)
+	job := &discordTurnJob{
+		ctx: ctx, handler: handler, msg: msg,
+		sessionID: sessionID, senderID: senderID, text: text,
+	}
 	g.turnsWG.Add(1)
-	go func() {
-		defer g.turnsWG.Done()
-		defer func() {
-			if r := recover(); r != nil {
-				g.logf("discord: turn panic recovered: %v", r)
-				g.sendFinalReply(ctx, msg.ChannelID, "panic apology", "Sorry, I hit an error.")
-			}
+	if !g.enqueueDiscordTurn(job) {
+		g.turnsWG.Done()
+		g.logf("discord: session queue full (%d queued), refusing turn in channel %s",
+			discordMaxQueuedTurnsPerSession, msg.ChannelID)
+		g.turnsWG.Add(1)
+		go func() {
+			defer g.turnsWG.Done()
+			g.sendFinalReply(ctx, msg.ChannelID, "busy reply",
+				"⏳ I'm still working through earlier messages in this chat — please resend that in a moment.")
 		}()
-		select {
-		case g.sem <- struct{}{}:
-			defer func() { <-g.sem }()
-		case <-ctx.Done():
-			return
-		}
-		lock := g.sessionLock(sessionID)
-		lock.Lock()
-		defer lock.Unlock()
-
-		_ = g.sendTyping(ctx, msg.ChannelID) // best-effort indicator; a failure is cosmetic
-		turnCtx := WithSurface(WithSenderID(ctx, senderID), SurfaceDiscord)
-		turnCtx, text = injectOrigin(turnCtx, g.origins, SurfaceDiscord, sessionID, senderID, 0, text) // ownerID 0: the control-UI grant never falls back to Discord
-		// The Discord message snowflake is the turn's update id
-		// for the durable tool journal, the same exactly-once
-		// discipline Telegram update ids get: a turn redelivered
-		// after a restart replays recorded tool results instead
-		// of re-executing them. The full task identity
-		// (taskid859) scopes that replay to this surface and
-		// session — no reliance on snowflake magnitude to avoid
-		// colliding with Telegram counters.
-		if uid, err := strconv.ParseInt(msg.ID, 10, 64); err == nil && uid != 0 {
-			turnCtx = core.WithTaskIdentity(turnCtx, core.TaskIdentity{
-				Surface: SurfaceDiscord, ChatID: sessionID, SenderID: senderID, UpdateID: uid,
-			})
-		}
-		reply, stats, err := handler(turnCtx, sessionID, text, nil, func(core.ProgressEvent) {})
-		if err != nil {
-			g.sendFinalReply(ctx, msg.ChannelID, "error reply", g.redactText(userErrorMessage(err)))
-			return
-		}
-		if strings.TrimSpace(reply) == "" {
-			return
-		}
-		reply, mediaReqs, mediaExcess := extractMediaTags(reply, 0)
-		if len(mediaReqs)+len(mediaExcess) > 0 {
-			reply = strings.TrimSpace(reply) +
-				"\n\n📎 (A file was prepared, but file delivery is not available on Discord yet — ask on Telegram to receive it.)"
-		}
-		if stats != nil {
-			reply += "\n\n" + FormatFooter(stats)
-		}
-		reply = g.redactText(RedactDisplayText(reply))
-		if err := g.SendMessage(ctx, msg.ChannelID, reply); err != nil {
-			g.logf("discord: reply send failed for channel %s: %v", msg.ChannelID, g.redactErr(err))
-		}
-	}()
+	}
 }
 
-// sessionLock returns the per-session turn mutex. The map is
-// bounded by allowlisted (channel, user) pairs actually seen.
-func (g *DiscordGateway) sessionLock(sessionID int64) *sync.Mutex {
+// discordTurnJob is one queued Discord turn.
+type discordTurnJob struct {
+	ctx       context.Context
+	handler   TurnFunc
+	msg       discordMessage
+	sessionID int64
+	senderID  int64
+	text      string
+}
+
+// discordSessionQueue is one session's FIFO turn queue, guarded
+// by DiscordGateway.mu. Exactly one worker drains it while
+// running is true, so same-session turns keep arrival order.
+type discordSessionQueue struct {
+	pending []*discordTurnJob
+	running bool
+}
+
+// enqueueDiscordTurn queues job on its session's FIFO queue and
+// starts the session worker if none is running. Queued jobs
+// hold no global slot: only the worker, when it reaches the
+// head job, waits for one — so one busy session cannot starve
+// others (F26). Returns false when the queue is full; the
+// caller owns turnsWG accounting for a refused job. Cancelled
+// queued jobs are pruned (and accounted) here so they do not
+// consume queue bound.
+func (g *DiscordGateway) enqueueDiscordTurn(job *discordTurnJob) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	lock, ok := g.locks[sessionID]
+	q, ok := g.queues[job.sessionID]
 	if !ok {
-		lock = &sync.Mutex{}
-		g.locks[sessionID] = lock
+		q = &discordSessionQueue{}
+		g.queues[job.sessionID] = q
 	}
-	return lock
+	kept := q.pending[:0]
+	for _, pending := range q.pending {
+		if pending.ctx.Err() != nil {
+			g.turnsWG.Done()
+			continue
+		}
+		kept = append(kept, pending)
+	}
+	// Clear pruned tail references before reslicing.
+	for i := len(kept); i < len(q.pending); i++ {
+		q.pending[i] = nil
+	}
+	q.pending = kept
+	if q.running && len(q.pending) >= discordMaxQueuedTurnsPerSession {
+		return false
+	}
+	q.pending = append(q.pending, job)
+	if !q.running {
+		q.running = true
+		go g.runDiscordSessionQueue(job.sessionID, q)
+	}
+	return true
+}
+
+// runDiscordSessionQueue drains one session's queue in FIFO
+// order, one turn at a time, then retires the queue.
+func (g *DiscordGateway) runDiscordSessionQueue(sessionID int64, q *discordSessionQueue) {
+	for {
+		g.mu.Lock()
+		if len(q.pending) == 0 {
+			q.running = false
+			if g.queues[sessionID] == q {
+				delete(g.queues, sessionID)
+			}
+			g.mu.Unlock()
+			return
+		}
+		job := q.pending[0]
+		q.pending[0] = nil
+		q.pending = q.pending[1:]
+		g.mu.Unlock()
+		g.runDiscordTurn(job)
+	}
+}
+
+// runDiscordTurn runs the head job of a session queue. It is
+// the only place a global slot is taken, and only for work
+// that is ready to run; waiting is ctx-aware both in the queue
+// (checked here and pruned on enqueue) and for the slot.
+func (g *DiscordGateway) runDiscordTurn(job *discordTurnJob) {
+	ctx, handler, msg := job.ctx, job.handler, job.msg
+	sessionID, senderID, text := job.sessionID, job.senderID, job.text
+	defer g.turnsWG.Done()
+	defer func() {
+		if r := recover(); r != nil {
+			g.logf("discord: turn panic recovered: %v", r)
+			g.sendFinalReply(ctx, msg.ChannelID, "panic apology", "Sorry, I hit an error.")
+		}
+	}()
+	if ctx.Err() != nil {
+		return // cancelled while queued
+	}
+	select {
+	case g.sem <- struct{}{}:
+		defer func() { <-g.sem }()
+	case <-ctx.Done():
+		return
+	}
+	if ctx.Err() != nil {
+		return // cancelled while taking the slot
+	}
+
+	_ = g.sendTyping(ctx, msg.ChannelID) // best-effort indicator; a failure is cosmetic
+	turnCtx := WithSurface(WithSenderID(ctx, senderID), SurfaceDiscord)
+	turnCtx, text = injectOrigin(turnCtx, g.origins, SurfaceDiscord, sessionID, senderID, 0, text) // ownerID 0: the control-UI grant never falls back to Discord
+	// The Discord message snowflake is the turn's update id
+	// for the durable tool journal, the same exactly-once
+	// discipline Telegram update ids get: a turn redelivered
+	// after a restart replays recorded tool results instead
+	// of re-executing them. The full task identity
+	// (taskid859) scopes that replay to this surface and
+	// session — no reliance on snowflake magnitude to avoid
+	// colliding with Telegram counters.
+	if uid, err := strconv.ParseInt(msg.ID, 10, 64); err == nil && uid != 0 {
+		turnCtx = core.WithTaskIdentity(turnCtx, core.TaskIdentity{
+			Surface: SurfaceDiscord, ChatID: sessionID, SenderID: senderID, UpdateID: uid,
+		})
+	}
+	reply, stats, err := handler(turnCtx, sessionID, text, nil, func(core.ProgressEvent) {})
+	if err != nil {
+		g.sendFinalReply(ctx, msg.ChannelID, "error reply", g.redactText(userErrorMessage(err)))
+		return
+	}
+	if strings.TrimSpace(reply) == "" {
+		return
+	}
+	reply, mediaReqs, mediaExcess := extractMediaTags(reply, 0)
+	if len(mediaReqs)+len(mediaExcess) > 0 {
+		reply = strings.TrimSpace(reply) +
+			"\n\n📎 (A file was prepared, but file delivery is not available on Discord yet — ask on Telegram to receive it.)"
+	}
+	if stats != nil {
+		reply += "\n\n" + FormatFooter(stats)
+	}
+	reply = g.redactText(RedactDisplayText(reply))
+	if err := g.SendMessage(ctx, msg.ChannelID, reply); err != nil {
+		g.logf("discord: reply send failed for channel %s: %v", msg.ChannelID, g.redactErr(err))
+	}
 }
 
 // markSeen records a message id for resume-replay dedupe,

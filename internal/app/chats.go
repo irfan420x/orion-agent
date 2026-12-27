@@ -707,11 +707,25 @@ func (a *App) runChatTurnWithImages(ctx context.Context, chatID int64, input str
 			ctx = core.WithMistakeSource(ctx, "session:"+sessionID)
 		}
 	}
+	// F28: reserve the projected tokens atomically against the
+	// latest shared state (another instance may be spending the
+	// same chat's budget concurrently); the hold is released
+	// when this turn returns — after recordTurnUsage on the
+	// result path, bare on cancel/early error — so pending
+	// usage always reconciles.
+	budgetReservationID := ""
 	if a.Budget != nil {
-		if err := a.Budget.Check(chatID, a.projectedTurnTokens(chatID, input)); err != nil {
+		res, err := a.Budget.Reserve(chatID, a.projectedTurnTokens(chatID, input))
+		if err != nil {
 			a.logTurnRefused(chatID, err)
 			return "", nil, err
 		}
+		budgetReservationID = res.ID
+		defer func() {
+			if err := a.Budget.ReleaseReservation(budgetReservationID); err != nil && a.Logger != nil {
+				a.Logger.Printf("app: chat %d: release budget reservation: %v", chatID, err)
+			}
+		}()
 		// Mid-turn abort (F-A5-6): installed for this turn only
 		// and cleared afterwards. The agent is per-chat and its
 		// runs are serialised, so no other turn can observe the
@@ -731,7 +745,7 @@ func (a *App) runChatTurnWithImages(ctx context.Context, chatID int64, input str
 		// count with the turn-end sweep that charges them.
 		agent.SetTurnUsageLimitCheck(func(u model.Usage) error {
 			u.TotalTokens += a.pendingSubagentTokens(chatID)
-			return a.Budget.Check(chatID, u.TotalTokens)
+			return a.Budget.CheckExcluding(chatID, u.TotalTokens, budgetReservationID)
 		})
 		// Clear through the variable, not the value: an override
 		// turn replaces agent below, and the hook must come off
@@ -756,7 +770,7 @@ func (a *App) runChatTurnWithImages(ctx context.Context, chatID int64, input str
 		if a.Budget != nil {
 			agent.SetTurnUsageLimitCheck(func(u model.Usage) error {
 				u.TotalTokens += a.pendingSubagentTokens(chatID)
-				return a.Budget.Check(chatID, u.TotalTokens)
+				return a.Budget.CheckExcluding(chatID, u.TotalTokens, budgetReservationID)
 			})
 		}
 	}
@@ -1967,9 +1981,18 @@ func (a *App) compressForChatWith(ctx context.Context, chatID int64, keepRecent 
 	// budget.ErrBudgetExceeded. A nil Budget means unbudgeted,
 	// exactly as for turns.
 	if a.Budget != nil {
-		if err := a.Budget.Check(chatID, projectedCompressTokens(cs.store, keepRecent, sessionMemory)); err != nil {
+		// F28: hold the projection while the provider call runs;
+		// the sink records actual spend, the deferred release
+		// reconciles the hold on result and cancel alike.
+		res, err := a.Budget.Reserve(chatID, projectedCompressTokens(cs.store, keepRecent, sessionMemory))
+		if err != nil {
 			return 0, 0, 0, err
 		}
+		defer func() {
+			if err := a.Budget.ReleaseReservation(res.ID); err != nil && a.Logger != nil {
+				a.Logger.Printf("app: chat %d: release budget reservation: %v", chatID, err)
+			}
+		}()
 	}
 	// Metering (F-A6-1): /compress runs outside any turn, so its
 	// summarisation tokens never pass through TurnFinished — the

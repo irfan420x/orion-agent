@@ -230,6 +230,10 @@ func semanticCallKey1247(toolName, arguments string, includeTimeout bool) (strin
 // only, walked in JSON order with last-variant-wins (r1235).
 func semanticCallKey1246(folded, arguments string, fields []string) (string, bool) {
 	dec := json.NewDecoder(strings.NewReader(strings.TrimSpace(arguments)))
+	// F32: exact numbers, aligned with CanonicalToolArguments —
+	// a big numeric field (start_line, timeout_seconds, …)
+	// must not float64-round into its neighbour's key.
+	dec.UseNumber()
 	tok, err := dec.Token()
 	if err != nil {
 		return "", false
@@ -253,7 +257,7 @@ func semanticCallKey1246(folded, arguments string, fields []string) (string, boo
 		}
 		for _, field := range fields {
 			if strings.EqualFold(key, field) {
-				semantic[field] = v
+				semantic[field] = normalizeJSONNumbersF32(v)
 				break
 			}
 		}

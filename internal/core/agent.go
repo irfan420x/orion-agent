@@ -355,7 +355,7 @@ func (e *MaxStepsError) Error() string { return "core: max steps exceeded" }
 // not from the user and must not be resumed or summarised as
 // conversation.
 func (e *MaxStepsError) Transcript() []model.Message {
-	return stripSoftBudgetNotices(e.Messages)
+	return model.StripReasoningContent(stripSoftBudgetNotices(e.Messages))
 }
 
 // toolResultCapBytes is this agent's own tool-result cap
@@ -1193,7 +1193,7 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 				cerr := &TurnCeilingError{
 					Ceiling:  simpleBrowserBudgetTokens,
 					Used:     used,
-					Messages: append([]model.Message(nil), messages...),
+					Messages: model.StripReasoningContent(messages), // F30
 				}
 				a.logf("step %d: simple browser budget: %d used >= %d (side %d excluded, r418); stopping before further spend", step+1, used, simpleBrowserBudgetTokens, a.sideChannelUsageSoFar().TotalTokens)
 				if answer, ok := deliverPartialF22("the turn token budget stopped further work"); ok {
@@ -1353,7 +1353,7 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 				cerr := &TurnCeilingError{
 					Ceiling:  ceiling,
 					Used:     used,
-					Messages: append([]model.Message(nil), messages...),
+					Messages: model.StripReasoningContent(messages), // F30
 				}
 				a.logf("step %d: hard budget stop: %d used + ~%d next prompt >= ceiling %d; stopping before further spend", step+1, used, nextEst, ceiling)
 				if answer, ok := deliverPartialF22("the turn token budget stopped further work"); ok {
@@ -1867,7 +1867,7 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 						cerr := &TurnCeilingError{
 							Ceiling:  simpleBrowserBudgetTokens,
 							Used:     used,
-							Messages: append([]model.Message(nil), messages...),
+							Messages: model.StripReasoningContent(messages), // F30
 						}
 						a.logf("step %d: simple browser budget backstop: %v", step+1, cerr)
 						if answer, ok := deliverPartialF22("the turn token budget stopped further work"); ok {
@@ -2029,13 +2029,17 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 		}
 		// F19: toolCalls carries the provider's proposed
 		// arguments unchanged (no synth/repair rewrite).
+		// F30: ephemeral in-flight copy carries reasoning_content
+		// for this turn's next request; recorded copy is stripped.
 		assistantMsg := model.Message{
-			Role:      "assistant",
-			Content:   resp.Message.Content,
-			ToolCalls: toolCalls,
+			Role:                    "assistant",
+			Content:                 resp.Message.Content,
+			ToolCalls:               toolCalls,
+			ReasoningContent:        resp.Message.ReasoningContent,
+			ReasoningContentPresent: resp.Message.ReasoningContentPresent,
 		}
 		messages = append(messages, assistantMsg)
-		a.recordMessage(assistantMsg)
+		a.recordMessage(assistantMsg.WithoutReasoningContent())
 
 		batchStats := toolBatchStats{}
 		batchErr := a.executeToolBatch(ctx, step+1, toolCalls, usage, &fetchCount, &searchedUsable, turnState, &batchStats, func(toolMsg model.Message) {
@@ -2108,7 +2112,7 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 	if answer, ok := deliverPartialF22("the turn step limit stopped further work"); ok {
 		return answer, nil
 	}
-	merr := &MaxStepsError{Messages: stripSoftBudgetNotices(messages)}
+	merr := &MaxStepsError{Messages: model.StripReasoningContent(stripSoftBudgetNotices(messages))}
 	finishTurn(merr)
 	return "", merr
 }

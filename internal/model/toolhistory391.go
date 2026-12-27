@@ -83,7 +83,10 @@ func flattenToolHistoryForToolFree(msgs []Message) []Message {
 			}
 			out = appendFlattened393(out, Message{Role: m.Role, Content: b.String(), Images: m.Images})
 		default:
-			out = appendFlattened393(out, m)
+			// F30: a tool-free request has no tool-call
+			// message to echo reasoning on; the flattened
+			// copy must not carry the private field.
+			out = appendFlattened393(out, m.WithoutReasoningContent())
 		}
 	}
 	return out

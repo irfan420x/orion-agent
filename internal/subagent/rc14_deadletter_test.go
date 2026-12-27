@@ -128,7 +128,10 @@ func TestRC14DeadLetterChargedTaskEvictedContributesZero(t *testing.T) {
 // before eviction, so the fold is exact, not a double-count.
 func TestRC14DeadLetterLateUsageLandsExactlyOnce(t *testing.T) {
 	release := make(chan struct{})
-	m := NewManagerWithExecutor(4, func(ctx context.Context, brief string) (string, Usage, error) {
+	// F27: a timed-out task holds its slot until its executor
+	// returns, so flooding the registry with maxEntries+1 live
+	// unsettled executors needs a limit that admits them all.
+	m := NewManagerWithExecutor(maxEntries+1, func(ctx context.Context, brief string) (string, Usage, error) {
 		// Ignores ctx entirely: blocks until released, then
 		// reports its tokens (700 for the slow task, 100 for
 		// fillers).

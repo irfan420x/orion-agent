@@ -176,7 +176,9 @@ func repairHistory(msgs []model.Message) ([]model.Message, int) {
 // estimate only has to keep the request comfortably inside the
 // window, not predict the provider's exact count.
 func messageTokens(m model.Message) int {
-	n := model.CountTokens(m.Content) + 4
+	// F30: echoed reasoning_content is resent every later step
+	// of the turn, so the history budget must charge for it.
+	n := model.CountTokens(m.Content) + model.CountTokens(m.ReasoningContent) + 4
 	// Images cost vision tokens the text estimator cannot see:
 	// charge the estimated per-image cost so a screenshot-heavy
 	// request trims history instead of blowing the window.

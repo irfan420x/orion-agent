@@ -10,10 +10,9 @@ import (
 
 // --- Audit 2: stream merging ---------------------------------------------
 
-// TestOpenAIStreamDropsPaddedEmptyToolCalls: mergeStreamToolCalls pads
-// the list when a delta index jumps (here the first delta is index 1).
-// The padded entry has no name and can never execute — Stream must
-// drop it instead of handing the agent a nameless tool call.
+// TestOpenAIStreamDropsPaddedEmptyToolCalls: a delta index jump
+// (here the first delta is index 1) must not invent a nameless
+// padded call — Stream returns exactly the one real call.
 func TestOpenAIStreamDropsPaddedEmptyToolCalls(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")

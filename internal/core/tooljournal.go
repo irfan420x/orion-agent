@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math/big"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -735,24 +736,127 @@ func (j *ToolJournal) Dir() string { return j.dir }
 // arguments key on their trimmed raw text — parseToolArguments
 // rejects those before the journal is ever consulted, so the
 // fallback is unreachable in production, only defensive.
+//
+// F32: numbers decode with UseNumber and normalise exactly
+// (canonicalJSONNumberF32), never through float64 —
+// 9007199254740992 and 9007199254740993 are distinct calls
+// and must not replay or repeat-match each other, while
+// spellings of one value (1, 1.0, 10e-1) stay one call. Only
+// a single complete JSON value canonicalises; trailing data
+// keys on the raw text, never as the first value alone. This
+// is the one canonicaliser behind the journal key
+// (agent_tools.go journalArg), the toolbudget fail/dedup keys
+// and the semantic-field keys (repeat1182.go), so every
+// comparison agrees.
 func CanonicalToolArguments(raw string) string {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
 		return "{}"
 	}
+	dec := json.NewDecoder(strings.NewReader(trimmed))
+	dec.UseNumber()
 	var v any
-	if err := json.Unmarshal([]byte(trimmed), &v); err != nil {
+	if err := dec.Decode(&v); err != nil {
+		return trimmed
+	}
+	var extra any
+	if err := dec.Decode(&extra); err != io.EOF {
 		return trimmed
 	}
 	m, ok := v.(map[string]any)
 	if !ok {
 		return trimmed
 	}
-	b, err := json.Marshal(m)
+	b, err := json.Marshal(normalizeJSONNumbersF32(m))
 	if err != nil {
 		return trimmed
 	}
 	return string(b)
+}
+
+// normalizeJSONNumbersF32 rewrites every json.Number in a
+// decoded value to its exact canonical literal, recursively.
+func normalizeJSONNumbersF32(v any) any {
+	switch t := v.(type) {
+	case json.Number:
+		return json.RawMessage(canonicalJSONNumberF32(string(t)))
+	case map[string]any:
+		for k, sub := range t {
+			t[k] = normalizeJSONNumbersF32(sub)
+		}
+		return t
+	case []any:
+		for i, sub := range t {
+			t[i] = normalizeJSONNumbersF32(sub)
+		}
+		return t
+	default:
+		return v
+	}
+}
+
+// canonicalJSONNumberF32 returns the exact canonical literal
+// for one JSON number: the value is digits × 10^exp with
+// leading/trailing zeros stripped, emitted in plain decimal
+// when short and in scientific form otherwise. The emission
+// is a deterministic function of the exact value, so equal
+// values (1, 1.0, 1e0, -0, 0) share one literal and distinct
+// values never collide — at any magnitude, with output length
+// bounded by the input length (1e1000000 stays scientific, it
+// does not expand). The exponent is a big.Int: a literal like
+// 1e99999999999999999999 must stay distinct from its neighbour
+// and equal to 10e99999999999999999998.
+func canonicalJSONNumberF32(lit string) string {
+	s := lit
+	neg := false
+	if strings.HasPrefix(s, "-") {
+		neg, s = true, s[1:]
+	}
+	exp := new(big.Int)
+	if i := strings.IndexAny(s, "eE"); i >= 0 {
+		if _, ok := exp.SetString(s[i+1:], 10); !ok {
+			return lit // unreachable: decoder validated the literal
+		}
+		s = s[:i]
+	}
+	intPart, fracPart := s, ""
+	if i := strings.IndexByte(s, '.'); i >= 0 {
+		intPart, fracPart = s[:i], s[i+1:]
+	}
+	digits := strings.TrimLeft(intPart+fracPart, "0")
+	if digits == "" {
+		return "0"
+	}
+	// value = digits × 10^exp, with the fraction folded in.
+	exp.Sub(exp, big.NewInt(int64(len(fracPart))))
+	trimmed := strings.TrimRight(digits, "0")
+	exp.Add(exp, big.NewInt(int64(len(digits)-len(trimmed))))
+	digits = trimmed
+	sign := ""
+	if neg {
+		sign = "-"
+	}
+	// pos = digits before the decimal point in plain form.
+	if exp.IsInt64() {
+		if e := exp.Int64(); e >= -int64(len(digits))-6 && e <= 64 {
+			pos := len(digits) + int(e)
+			switch {
+			case e >= 0:
+				return sign + digits + strings.Repeat("0", int(e))
+			case pos > 0:
+				return sign + digits[:pos] + "." + digits[pos:]
+			default:
+				return sign + "0." + strings.Repeat("0", -pos) + digits
+			}
+		}
+	}
+	// Scientific: d[.ddd]e<pos-1>, exact at any magnitude.
+	sciExp := new(big.Int).Add(exp, big.NewInt(int64(len(digits)-1)))
+	mant := digits[:1]
+	if len(digits) > 1 {
+		mant += "." + digits[1:]
+	}
+	return sign + mant + "e" + sciExp.String()
 }
 
 // updateIDKey is the context key for the Telegram update id of

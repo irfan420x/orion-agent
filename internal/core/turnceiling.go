@@ -47,7 +47,7 @@ func (e *TurnCeilingError) Error() string {
 // Transcript returns the turn's messages without the in-flight
 // soft-budget notices, like MaxStepsError.Transcript.
 func (e *TurnCeilingError) Transcript() []model.Message {
-	return stripSoftBudgetNotices(e.Messages)
+	return model.StripReasoningContent(stripSoftBudgetNotices(e.Messages))
 }
 
 // PartialSummary renders the partial findings of a ceiling-stopped
@@ -144,7 +144,7 @@ func (a *Agent) checkTurnCeiling(usage model.Usage, messages []model.Message, fl
 	return &TurnCeilingError{
 		Ceiling:  ceiling,
 		Used:     used,
-		Messages: append([]model.Message(nil), messages...),
+		Messages: model.StripReasoningContent(messages), // F30
 	}
 }
 

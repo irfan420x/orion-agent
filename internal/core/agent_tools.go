@@ -424,6 +424,10 @@ func (a *Agent) executePreparedToolCall(ctx context.Context, p *preparedToolCall
 	var images []model.ImageContent
 	toolFailed := false
 	capHit := false
+	// exitCode carries the typed process exit code (F34) from
+	// the tool result to the prepared call, where parallel
+	// finalisation classifies it. Nil unless the tool set it.
+	var exitCode *int
 	effectUnknown := false
 	if tc.Name == "skill" {
 		var res tools.ToolResult
@@ -492,6 +496,7 @@ func (a *Agent) executePreparedToolCall(ctx context.Context, p *preparedToolCall
 		result = res.Text
 		images = res.Images
 		capHit = res.Truncated
+		exitCode = res.ExitCode
 		// In-band failure (a failed subagent child, a screenshot
 		// the model never saw): the
 		// payload is the result, but the turn counts a tool
@@ -531,7 +536,7 @@ func (a *Agent) executePreparedToolCall(ctx context.Context, p *preparedToolCall
 	if effectUnknown {
 		result += "\n" + unknownBrowserEffect
 	}
-	p.result = tools.ToolResult{Text: result, Images: images, Failed: toolFailed, Truncated: capHit}
+	p.result = tools.ToolResult{Text: result, Images: images, Failed: toolFailed, ExitCode: exitCode, Truncated: capHit}
 	// Record the executed call durably (F-A9-1) before the result
 	// is returned to the loop: the record is on disk before the
 	// model sees the result, so a kill after this point replays

@@ -21,7 +21,7 @@ package model
 // cap at 8 per step) while bounding padding to ~1024 entries.
 // The openai negative-index clamp to 0 is pre-existing behaviour
 // and stays. Pure platform-independent core (Windows-ready: no
-// OS calls); wiring is one guard in mergeStreamToolCalls and one
+// OS calls); wiring is one guard in the F31 stream accumulator and one
 // nil return from anthropic's blockAt.
 
 // maxStreamIndex639 bounds a server-supplied stream delta index

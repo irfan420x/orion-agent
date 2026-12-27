@@ -559,6 +559,16 @@ type ToolResult struct {
 	// text for an "Error" prefix instead (success content can
 	// start with "Error", and in-band failures do not).
 	Failed bool
+	// ExitCode is the typed process exit code (F34), set only
+	// by a tool that ran a process and observed its exit
+	// (shell_exec). Nil means "no process exit code" — every
+	// other tool, and shell paths that never ran or timed out
+	// (those return errors, not results). The pointer keeps a
+	// real exit 0 distinct from absent. Core classifies from
+	// this number (search-no-match 1 vs command-missing 127);
+	// it must never parse the "exit_code: N" text prefix or any
+	// number inside the output instead.
+	ExitCode *int
 	// Truncated is the typed cap-hit signal: the registry's
 	// model-visible cap actually cut this success result's text
 	// (set only by Registry.ExecuteResult, after redaction/

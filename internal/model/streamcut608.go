@@ -20,7 +20,9 @@ package model
 // keeps its exact previous finish, and non-streaming Chat is
 // untouched (a complete HTTP body is its own terminal marker).
 // Tool-call turns keep executing their complete calls —
-// invalidcall592 owns truncated arguments — and core appends its
+// invalidcall592 owns truncated arguments; F31 later stopped
+// OpenAI-compatible truncated-stream calls executing at all —
+// and core appends its
 // cut notice to a no-tool-call final answer
 // (internal/core/streamcut608.go). Pure constant, no OS calls:
 // platform-independent (Windows-ready), thin wiring per provider.

@@ -9,8 +9,11 @@ package tools
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/irfan/orion/internal/model"
@@ -21,6 +24,16 @@ import (
 type AuxVisionDeps struct {
 	Provider string
 	Model    string
+	// RouteKey is the opaque cooldown identity of this route:
+	// a hash of its endpoint and credential(s), built by
+	// AuxVisionRouteKey. It is deliberately NOT the provider or
+	// model name (F33): a same-named route with a fresh key or a
+	// different endpoint is a different route and must never be
+	// benched by another route's 401/402, while the same
+	// endpoint+credential under any name is the same dead route.
+	// Empty = no identity, never benched (manual/test wiring).
+	// The raw credential is never stored here or in the cache.
+	RouteKey string
 	Describe func(ctx context.Context, image []byte, mimeType, prompt string) (string, model.Usage, error)
 	// Fallbacks are further vision routes tried in order when
 	// this route errors or returns an empty description (token
@@ -31,6 +44,110 @@ type AuxVisionDeps struct {
 }
 
 func (d AuxVisionDeps) available() bool { return d.Describe != nil }
+
+// AuxVisionRouteKey builds a route's cooldown identity from its
+// endpoint and credential(s). Only the SHA-256 hash is returned
+// and stored — the secret itself never enters the cache, logs,
+// or error text. Endpoint spelling is normalised (trimmed, no
+// trailing slash) so the same endpoint written two ways is one
+// route; changing the endpoint or any credential is a new route.
+func AuxVisionRouteKey(endpoint string, credentials ...string) string {
+	h := sha256.New()
+	h.Write([]byte(strings.TrimRight(strings.TrimSpace(endpoint), "/")))
+	for _, c := range credentials {
+		if c = strings.TrimSpace(c); c == "" {
+			continue
+		}
+		h.Write([]byte{0})
+		h.Write([]byte(c))
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// Route-scoped cooldown (F33): a route that fails auth (401/403)
+// or billing (402) is benched for its failover class's cooldown
+// (5m / 60m, model.FailoverClass.Cooldown) instead of being
+// retried at full timeout on every screenshot/ground call. Only
+// those classes bench: a transient or empty-description failure
+// says nothing about the credential, so the route stays live.
+// The cache is keyed solely by RouteKey, bounded, and expired
+// entries are evicted on access.
+const auxVisionCooldownMax = 64
+
+var (
+	auxVisionCooldownMu sync.Mutex
+	auxVisionCooldowns  = map[string]time.Time{} // RouteKey -> benched until
+	auxVisionNow        = time.Now               // test seam
+)
+
+// auxVisionCooledUntil reports whether routeKey is benched now.
+func auxVisionCooledUntil(routeKey string) (time.Time, bool) {
+	if routeKey == "" {
+		return time.Time{}, false
+	}
+	now := auxVisionNow()
+	auxVisionCooldownMu.Lock()
+	defer auxVisionCooldownMu.Unlock()
+	until, ok := auxVisionCooldowns[routeKey]
+	if !ok {
+		return time.Time{}, false
+	}
+	if !now.Before(until) {
+		delete(auxVisionCooldowns, routeKey)
+		return time.Time{}, false
+	}
+	return until, true
+}
+
+// auxVisionBench records a cooldown for routeKey after an
+// auth/billing failure. Other classes never bench.
+func auxVisionBench(routeKey string, err error) {
+	if routeKey == "" {
+		return
+	}
+	class := model.ClassifyProviderError(err)
+	if class != model.FailoverAuth && class != model.FailoverBilling {
+		return
+	}
+	now := auxVisionNow()
+	until := now.Add(class.Cooldown())
+	auxVisionCooldownMu.Lock()
+	defer auxVisionCooldownMu.Unlock()
+	for k, exp := range auxVisionCooldowns {
+		if !now.Before(exp) {
+			delete(auxVisionCooldowns, k)
+		}
+	}
+	if _, exists := auxVisionCooldowns[routeKey]; !exists && len(auxVisionCooldowns) >= auxVisionCooldownMax {
+		// Bound the cache: evict the entry expiring soonest.
+		var soonestKey string
+		var soonest time.Time
+		for k, exp := range auxVisionCooldowns {
+			if soonestKey == "" || exp.Before(soonest) {
+				soonestKey, soonest = k, exp
+			}
+		}
+		delete(auxVisionCooldowns, soonestKey)
+	}
+	auxVisionCooldowns[routeKey] = until
+}
+
+// auxVisionClearBench drops any bench after a success (the route
+// proved itself live, e.g. balance topped up mid-cooldown race).
+func auxVisionClearBench(routeKey string) {
+	if routeKey == "" {
+		return
+	}
+	auxVisionCooldownMu.Lock()
+	delete(auxVisionCooldowns, routeKey)
+	auxVisionCooldownMu.Unlock()
+}
+
+func resetAuxVisionCooldownsForTest() {
+	auxVisionCooldownMu.Lock()
+	auxVisionCooldowns = map[string]time.Time{}
+	auxVisionCooldownMu.Unlock()
+}
 
 const auxVisionTimeout = 90 * time.Second
 
@@ -75,6 +192,11 @@ func describeWithAux(ctx context.Context, aux AuxVisionDeps, image []byte, mimeT
 		if route.Describe == nil {
 			continue
 		}
+		if until, cooled := auxVisionCooledUntil(route.RouteKey); cooled {
+			failures = append(failures, fmt.Sprintf("%s/%s: cooling down after an auth/billing failure until %s",
+				route.Provider, route.Model, until.UTC().Format(time.RFC3339)))
+			continue
+		}
 		cctx, cancel := context.WithTimeout(ctx, auxVisionTimeout)
 		desc, usage, err := route.Describe(cctx, image, mimeType, prompt)
 		cancel()
@@ -86,9 +208,11 @@ func describeWithAux(ctx context.Context, aux AuxVisionDeps, image []byte, mimeT
 			}
 		}
 		if err != nil {
+			auxVisionBench(route.RouteKey, err)
 			failures = append(failures, fmt.Sprintf("%s/%s: %v", route.Provider, route.Model, err))
 			continue
 		}
+		auxVisionClearBench(route.RouteKey)
 		if r := []rune(desc); len(r) > auxDescriptionMaxChars {
 			desc = string(r[:auxDescriptionMaxChars]) + "\n[description truncated]"
 		}

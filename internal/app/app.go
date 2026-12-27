@@ -795,9 +795,21 @@ func buildAuxVisionDeps(entry config.ProviderConfig, providerName, modelName str
 	if err != nil {
 		return tools.AuxVisionDeps{}, false
 	}
+	// F33 route identity: endpoint + credential hash, never the
+	// provider/model name and never the raw key. An empty base
+	// URL means the provider kind's built-in default endpoint,
+	// so that default is the endpoint identity; a changed key or
+	// endpoint yields a new identity and is never benched by the
+	// old route's 401/402.
+	endpoint := strings.TrimSpace(entry.BaseURL)
+	if endpoint == "" {
+		endpoint = "default-endpoint:" + strings.ToLower(strings.TrimSpace(providerName))
+	}
+	credentials := append([]string{entry.APIKey}, entry.APIKeys...)
 	return tools.AuxVisionDeps{
 		Provider: providerName,
 		Model:    modelName,
+		RouteKey: tools.AuxVisionRouteKey(endpoint, credentials...),
 		Describe: func(ctx context.Context, image []byte, mimeType, prompt string) (string, model.Usage, error) {
 			resp, err := provider.Chat(ctx, model.ChatRequest{
 				MaxTokens: 1024,

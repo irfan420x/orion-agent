@@ -87,7 +87,7 @@ type openAITool struct {
 
 type openAIToolCall struct {
 	ID       string                 `json:"id"`
-	Index    int                    `json:"index,omitempty"` // stream deltas only
+	Index    *int                   `json:"index,omitempty"` // stream deltas only; nil = absent, distinct from 0 (F31)
 	Type     string                 `json:"type,omitempty"`  // "function"
 	Function openAIToolCallFunction `json:"function"`
 }
@@ -146,6 +146,12 @@ type openAIMessage struct {
 	Content    any              `json:"content"`
 	ToolCalls  []openAIToolCall `json:"tool_calls,omitempty"`
 	ToolCallID string           `json:"tool_call_id,omitempty"`
+	// ReasoningContent is the F30 echo: set only on an assistant
+	// tool-call message, only for an adapter that requires it
+	// (echoesReasoningContent). A pointer so an explicitly empty
+	// reasoning_content the provider sent is echoed as present
+	// ("") instead of being dropped as absent.
+	ReasoningContent *string `json:"reasoning_content,omitempty"`
 }
 
 // openAIContentPart is one block in a multi-part message content
@@ -304,8 +310,14 @@ type openAIChatResponse struct {
 			Content string `json:"content"`
 			// Refusal carries a safety refusal instead of
 			// content (refusal604); null on normal answers.
-			Refusal   string           `json:"refusal,omitempty"`
-			ToolCalls []openAIToolCall `json:"tool_calls,omitempty"`
+			Refusal string `json:"refusal,omitempty"`
+			// ReasoningContent (F30): provider-private
+			// reasoning returned with a tool-call message.
+			// A pointer so an explicit "" stays distinct
+			// from absent/null; captured transiently on
+			// Message, echoed only where required.
+			ReasoningContent *string          `json:"reasoning_content,omitempty"`
+			ToolCalls        []openAIToolCall `json:"tool_calls,omitempty"`
 		} `json:"message"`
 		FinishReason string `json:"finish_reason"`
 	} `json:"choices"`
@@ -320,8 +332,12 @@ type openAIStreamChunk struct {
 			Content string `json:"content,omitempty"`
 			// Refusal fragments stream a safety refusal
 			// instead of content (refusal604).
-			Refusal   string           `json:"refusal,omitempty"`
-			ToolCalls []openAIToolCall `json:"tool_calls,omitempty"`
+			Refusal string `json:"refusal,omitempty"`
+			// ReasoningContent fragments (F30) accumulate
+			// onto the returned message; they are never
+			// emitted as user-visible chunks.
+			ReasoningContent *string          `json:"reasoning_content,omitempty"`
+			ToolCalls        []openAIToolCall `json:"tool_calls,omitempty"`
 		} `json:"delta"`
 		FinishReason string `json:"finish_reason,omitempty"`
 	} `json:"choices"`
@@ -390,6 +406,16 @@ func (e *openAIAPIError) describe() string {
 // 400); the placeholder keeps the transcript honest about what
 // was sent.
 func toOpenAIMessages(msgs []Message) []openAIMessage {
+	return toOpenAIMessagesEcho(msgs, false)
+}
+
+// toOpenAIMessagesEcho is toOpenAIMessages with the F30 echo
+// switch: echoReasoning is true only for an adapter that
+// requires reasoning_content back (echoesReasoningContent), and
+// even then the field rides only on the assistant tool-call
+// message it arrived with — never on user/tool/system messages,
+// never on a plain assistant answer.
+func toOpenAIMessagesEcho(msgs []Message, echoReasoning bool) []openAIMessage {
 	// Find the last user message that carries usable images.
 	lastImageIdx := -1
 	for i := len(msgs) - 1; i >= 0; i-- {
@@ -420,6 +446,11 @@ func toOpenAIMessages(msgs []Message) []openAIMessage {
 			flushToolImages()
 		}
 		om := openAIMessage{Role: m.Role, Content: m.Content, ToolCallID: m.ToolCallID}
+		if echoReasoning && m.Role == "assistant" && len(m.ToolCalls) > 0 &&
+			(m.ReasoningContentPresent || m.ReasoningContent != "") {
+			rc := m.ReasoningContent
+			om.ReasoningContent = &rc
+		}
 		for _, tc := range m.ToolCalls {
 			args := tc.Arguments
 			if strings.TrimSpace(args) == "" {
@@ -563,7 +594,7 @@ func toOpenAITools(tools []ToolDefinition) []openAITool {
 func (p *openAIProvider) buildRequest(req ChatRequest, stream bool) openAIChatRequest {
 	r := openAIChatRequest{
 		Model:    p.cfg.Model,
-		Messages: toOpenAIMessages(toolFreeMessages(req)),
+		Messages: toOpenAIMessagesEcho(toolFreeMessages(req), p.echoesReasoningContent()),
 		Stream:   stream,
 	}
 	if tools := toOpenAITools(req.Tools); tools != nil {
@@ -676,6 +707,13 @@ func (p *openAIProvider) Chat(ctx context.Context, req ChatRequest) (*ChatRespon
 	// the refusal dies as an empty-response error.
 	content, finishReason := applyRefusal604(choice.Message.Content, choice.Message.Refusal, choice.FinishReason)
 	msg := Message{Role: choice.Message.Role, Content: content}
+	if choice.Message.ReasoningContent != nil {
+		// F30: capture transiently (json:"-" on Message);
+		// echoed only by an adapter that requires it, on
+		// the next request of this turn.
+		msg.ReasoningContent = *choice.Message.ReasoningContent
+		msg.ReasoningContentPresent = true
+	}
 	if msg.Role == "" {
 		msg.Role = "assistant"
 	}
@@ -705,7 +743,7 @@ func (p *openAIProvider) Chat(ctx context.Context, req ChatRequest) (*ChatRespon
 // Stream performs a streaming completion, calling fn for each content
 // delta as it arrives, and returns the full response: the accumulated
 // content, any tool calls the model requested, and the finish reason.
-// Tool-call deltas are merged by their stream index (arguments arrive
+// Tool-call deltas are merged by present index and ID (F31; arguments arrive
 // as fragments and are concatenated). The stream setup is retried on
 // 429/5xx, like Chat; once chunks flow, a failure is reported, never
 // silently restarted. If the SSE stream yields nothing usable (no
@@ -747,7 +785,9 @@ func (p *openAIProvider) Stream(ctx context.Context, req ChatRequest, fn func(ch
 
 		var content strings.Builder
 		var refusal strings.Builder // refusal604 fragments
-		var toolCalls []openAIToolCall
+		var reasoning strings.Builder
+		reasoningPresent := false // F30: any reasoning_content fragment arrived
+		toolCalls := &streamToolCallAccF31{}
 		var streamUsage *openAIUsage
 		servingModel := ""
 		finishReason := ""
@@ -797,7 +837,7 @@ func (p *openAIProvider) Stream(ctx context.Context, req ChatRequest, fn func(ch
 					if choice.FinishReason != "" {
 						finished = true
 					}
-					if choice.Delta.Content != "" || choice.Delta.Refusal != "" || len(choice.Delta.ToolCalls) > 0 {
+					if choice.Delta.Content != "" || choice.Delta.Refusal != "" || choice.Delta.ReasoningContent != nil || len(choice.Delta.ToolCalls) > 0 {
 						hasDelta = true
 					}
 				}
@@ -832,8 +872,15 @@ func (p *openAIProvider) Stream(ctx context.Context, req ChatRequest, fn func(ch
 						return nil, err
 					}
 				}
+				// F30: reasoning fragments accumulate for
+				// the same-turn echo; never emitted via fn
+				// (provider-private, not user-visible).
+				if choice.Delta.ReasoningContent != nil {
+					reasoningPresent = true
+					reasoning.WriteString(*choice.Delta.ReasoningContent)
+				}
 				if len(choice.Delta.ToolCalls) > 0 {
-					mergeStreamToolCalls(&toolCalls, choice.Delta.ToolCalls)
+					toolCalls.merge(choice.Delta.ToolCalls)
 				}
 				if choice.FinishReason != "" {
 					finishReason = choice.FinishReason
@@ -842,16 +889,9 @@ func (p *openAIProvider) Stream(ctx context.Context, req ChatRequest, fn func(ch
 		}
 		scanErr := scanner.Err()
 		resp.Body.Close()
-		// A merged call counts as usable only when it has a name:
-		// mergeStreamToolCalls pads the list when a delta index
-		// jumps, and a padded entry can never execute.
-		haveToolCalls := false
-		for _, tc := range toolCalls {
-			if strings.TrimSpace(tc.Function.Name) != "" {
-				haveToolCalls = true
-				break
-			}
-		}
+		// A merged call counts as usable only when it has a name;
+		// a nameless fragment can never execute.
+		haveToolCalls := toolCalls.hasNamed()
 		if scanErr != nil {
 			if isProgressTimeout(scanErr) && emitted == 0 && !haveToolCalls && attempt < p.attemptLimit()-1 {
 				// The stream went silent before delivering
@@ -872,25 +912,18 @@ func (p *openAIProvider) Stream(ctx context.Context, req ChatRequest, fn func(ch
 			}
 			return nil, fmt.Errorf("%s: reading stream: %w", p.Name(), scanErr)
 		}
-		// Filter the merged calls before deciding whether anything
-		// usable arrived: mergeStreamToolCalls pads the list when a
-		// delta index jumps, and a padded entry has no name and can
-		// never execute — it must not count as a tool call here, nor
-		// reach the agent as a nameless call.
+		// F31: only unambiguous calls with complete JSON arguments
+		// may execute, and a truncated stream (no finish_reason,
+		// no [DONE]) executes none of them.
 		// refusal604: merge streamed refusal fragments into the
 		// delivered content (finish applied after defaulting).
 		mergedContent, mergedFinish := applyRefusal604(content.String(), refusal.String(), finishReason)
 		msg := Message{Role: "assistant", Content: mergedContent}
-		for _, tc := range toolCalls {
-			if strings.TrimSpace(tc.Function.Name) == "" {
-				continue
-			}
-			msg.ToolCalls = append(msg.ToolCalls, ToolCall{
-				ID:        tc.ID,
-				Name:      tc.Function.Name,
-				Arguments: tc.Function.Arguments,
-			})
+		if reasoningPresent {
+			msg.ReasoningContent = reasoning.String()
+			msg.ReasoningContentPresent = true
 		}
+		msg.ToolCalls = toolCalls.finalize(finishReason != "" || sawDone)
 		if emitted == 0 && len(msg.ToolCalls) == 0 && !isLengthFinish610(finishReason) && !isFilteredFinish611(finishReason) {
 			// Nothing usable was streamed — including a valid SSE stream
 			// of role-only (empty) deltas, which previously returned nil
@@ -937,33 +970,6 @@ func (p *openAIProvider) Stream(ctx context.Context, req ChatRequest, fn func(ch
 	return nil, fmt.Errorf("%s: stream failed after %d attempts", p.Name(), p.attemptLimit())
 }
 
-// mergeStreamToolCalls merges one SSE delta's tool calls into the
-// accumulated list, keyed by the delta index. Arguments arrive as
-// fragments across deltas and are concatenated; the id and function
-// name arrive (whole) with the first delta for an index.
-func mergeStreamToolCalls(dst *[]openAIToolCall, deltas []openAIToolCall) {
-	for _, d := range deltas {
-		idx := d.Index
-		if idx < 0 {
-			idx = 0
-		}
-		if !validStreamIndex639(idx) {
-			continue // idxcap639: server-controlled index, no unbounded padding
-		}
-		for len(*dst) <= idx {
-			*dst = append(*dst, openAIToolCall{Type: "function"})
-		}
-		cur := &(*dst)[idx]
-		if d.ID != "" {
-			cur.ID = d.ID
-		}
-		if d.Function.Name != "" {
-			cur.Function.Name = d.Function.Name
-		}
-		cur.Function.Arguments += d.Function.Arguments
-	}
-}
-
 // streamFallback runs a plain Chat and emits its content as one chunk,
 // returning the full Chat response (including any tool calls it holds).
 func (p *openAIProvider) streamFallback(ctx context.Context, req ChatRequest, fn func(chunk string) error) (*ChatResponse, error) {
@@ -984,6 +990,13 @@ func joinContents(msgs []Message) string {
 	for _, m := range msgs {
 		b.WriteString(m.Content)
 		b.WriteString("\n")
+		// F30: echoed reasoning is prompt tokens on the wire;
+		// the estimator must count it or estimated turns
+		// understate the request that actually went out.
+		if m.ReasoningContent != "" {
+			b.WriteString(m.ReasoningContent)
+			b.WriteString("\n")
+		}
 	}
 	return b.String()
 }
