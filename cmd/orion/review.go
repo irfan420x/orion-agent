@@ -600,10 +600,10 @@ func renderProposal(engine *review.Engine, p review.Proposal) string {
 		p.Kind == review.KindMemory &&
 		(p.Op == review.ProposalOpUpdate || p.Op == review.ProposalOpDelete) &&
 		strings.TrimSpace(p.Preview) != "" {
-		if target, found, err := engine.Typed.Load(p.TargetSlug); err == nil && found {
+		if target, found, err := engine.Typed.LoadBySlug(p.TargetSlug); err == nil && found {
 			var keepPtr *memory.TypedMemory
 			if p.KeepSlug != "" {
-				if keep, kfound, kerr := engine.Typed.Load(p.KeepSlug); kerr == nil && kfound {
+				if keep, kfound, kerr := engine.Typed.LoadBySlug(p.KeepSlug); kerr == nil && kfound {
 					keepPtr = &keep
 				}
 			}
@@ -659,24 +659,24 @@ func renderProposal(engine *review.Engine, p review.Proposal) string {
 	if p.Status == review.StatusPending && engine != nil && engine.Typed != nil {
 		switch {
 		case p.Kind == review.KindMemory && (p.Op == review.ProposalOpUpdate || p.Op == review.ProposalOpDelete):
-			existing, found, err := engine.Typed.Load(p.TargetSlug)
+			existing, found, err := engine.Typed.LoadBySlug(p.TargetSlug)
 			switch {
 			case err != nil:
 				fmt.Fprintf(&b, "  WARNING: target memory %q exists but cannot be read (%v) — apply will refuse\n", targetLabel, err)
 			case !found:
 				fmt.Fprintf(&b, "  WARNING: target memory %q no longer exists — apply will refuse; reject this proposal\n", targetLabel)
-			case memory.Slugify(existing.Name) != p.TargetSlug:
+			case !memory.SlugMatchesMemoryName(p.TargetSlug, existing.Name):
 				fmt.Fprintf(&b, "  WARNING: file %q has a name/file mismatch in its frontmatter — apply will refuse\n", targetLabel)
 			case p.TargetHash != "" && review.TargetHash(existing) != p.TargetHash:
 				fmt.Fprintf(&b, "  WARNING: memory %q changed since this proposal was stored — apply will refuse; reject and re-propose\n", targetLabel)
 			}
 			if p.KeepSlug != "" {
 				keepLabel := memory.SafeSlugLabel("", p.KeepSlug)
-				keep, found, err := engine.Typed.Load(p.KeepSlug)
+				keep, found, err := engine.Typed.LoadBySlug(p.KeepSlug)
 				switch {
 				case err != nil || !found:
 					fmt.Fprintf(&b, "  WARNING: consolidation survivor %q no longer exists — apply will refuse\n", keepLabel)
-				case memory.Slugify(keep.Name) != p.KeepSlug:
+				case !memory.SlugMatchesMemoryName(p.KeepSlug, keep.Name):
 					fmt.Fprintf(&b, "  WARNING: consolidation survivor %q has a name/file mismatch — apply will refuse\n", keepLabel)
 				case p.KeepHash != "" && review.TargetHash(keep) != p.KeepHash:
 					fmt.Fprintf(&b, "  WARNING: consolidation survivor %q changed since this proposal was stored — apply will refuse; reject and re-propose\n", keepLabel)

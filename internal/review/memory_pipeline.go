@@ -226,9 +226,11 @@ func (e *Engine) ProposeCandidates(cands []memory.Candidate, sessionID string) (
 	if err != nil {
 		return finish(fmt.Errorf("review: list memories for resolution: %w", err))
 	}
-	bySlug := map[string]memory.TypedMemory{}
+	// Keyed by name identity, not slug: slug-colliding distinct
+	// memories must not overwrite each other in the lookup (F07).
+	byName := map[string]memory.TypedMemory{}
 	for _, m := range existing {
-		bySlug[memory.Slugify(m.Name)] = m
+		byName[memory.MemoryIdentityKey(m.Name)] = m
 	}
 
 	var accepted []memory.Candidate
@@ -278,12 +280,12 @@ func (e *Engine) ProposeCandidates(cands []memory.Candidate, sessionID string) (
 		// not rule/why/how — so the refusal category in the audit
 		// log is the record.
 		if r.Op == memory.OpUpdate {
-			if target, ok := bySlug[r.TargetSlug]; ok && target.Type == memory.TypeFeedback {
+			if target, ok := byName[memory.MemoryIdentityKey(r.TargetName)]; ok && target.Type == memory.TypeFeedback {
 				res.Refused = append(res.Refused, Refusal{Index: acceptedIdx[i], Category: "feedback-target"})
 				continue
 			}
 		}
-		p := proposalForResolution(r, sessionID, bySlug)
+		p := proposalForResolution(r, sessionID, byName)
 		if err := e.validateForStore(p); err != nil {
 			res.Refused = append(res.Refused, Refusal{Index: acceptedIdx[i], Category: "invalid"})
 			continue
@@ -307,7 +309,7 @@ func (e *Engine) ProposeCandidates(cands []memory.Candidate, sessionID string) (
 // and the current content being replaced/removed (redacted when
 // secret-bearing). Update/delete carry the TARGET's type and a
 // hash of its current content for the apply-time version check.
-func proposalForResolution(r memory.Resolution, sessionID string, bySlug map[string]memory.TypedMemory) Proposal {
+func proposalForResolution(r memory.Resolution, sessionID string, byName map[string]memory.TypedMemory) Proposal {
 	c := r.Candidate
 	conf := c.Confidence
 	if conf == 0 {
@@ -330,7 +332,7 @@ func proposalForResolution(r memory.Resolution, sessionID string, bySlug map[str
 	}
 	switch r.Op {
 	case memory.OpUpdate, memory.OpDelete:
-		target := bySlug[r.TargetSlug]
+		target := byName[memory.MemoryIdentityKey(r.TargetName)]
 		p.TargetSlug = r.TargetSlug
 		p.TargetHash = TargetHash(target)
 		p.Title = safeTitle(target.Name)
@@ -470,12 +472,12 @@ func (e *Engine) ProposeConsolidation(now time.Time, staleAfter time.Duration) (
 	if err != nil {
 		return finish(fmt.Errorf("review: list memories for consolidation: %w", err))
 	}
-	bySlug := map[string]memory.TypedMemory{}
+	byName := map[string]memory.TypedMemory{}
 	for _, m := range existing {
-		bySlug[memory.Slugify(m.Name)] = m
+		byName[memory.MemoryIdentityKey(m.Name)] = m
 	}
 	for idx, f := range memory.ConsolidationPlan(existing, now, staleAfter) {
-		drop := bySlug[f.DropSlug]
+		drop := byName[memory.MemoryIdentityKey(f.DropName)]
 		body := "Consolidation: " + f.Reason + "."
 		preview := "Dropped memory:\n" + memory.RedactedPreview(drop)
 		p := Proposal{
@@ -490,7 +492,7 @@ func (e *Engine) ProposeConsolidation(now time.Time, staleAfter time.Duration) (
 			Source:      ProposalSourceMemoryPipeline,
 		}
 		if f.KeepSlug != "" {
-			keep := bySlug[f.KeepSlug]
+			keep := byName[memory.MemoryIdentityKey(f.KeepName)]
 			p.KeepSlug = f.KeepSlug
 			p.KeepHash = TargetHash(keep)
 			body += "\nSurvivor kept: " + memory.SafeSlugLabel(keep.Name, f.KeepSlug) + "."

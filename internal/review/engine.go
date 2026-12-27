@@ -660,14 +660,14 @@ func proposalProvenanceNote(p Proposal) (string, memory.MemoryProvenance) {
 // memories are never rewritten by a memory update; deleting one
 // is allowed — forget must be able to remove guidance too.
 func (e *Engine) applyMemoryOp(p Proposal) (string, error) {
-	existing, found, err := e.Typed.Load(p.TargetSlug)
+	existing, found, err := e.Typed.LoadBySlug(p.TargetSlug)
 	if err != nil {
 		return "", fmt.Errorf("review: proposal %s targets memory %q, which exists but cannot be read; refusing to touch it: %w", p.ID, memory.SafeSlugLabel("", p.TargetSlug), err)
 	}
 	if !found {
 		return "", fmt.Errorf("review: proposal %s targets memory %q, which no longer exists; reject the proposal", p.ID, memory.SafeSlugLabel("", p.TargetSlug))
 	}
-	if memory.Slugify(existing.Name) != p.TargetSlug {
+	if !memory.SlugMatchesMemoryName(p.TargetSlug, existing.Name) {
 		return "", fmt.Errorf("review: proposal %s targets %q but that file's frontmatter names a memory with slug %q (name/file mismatch); refusing to touch a mismatched memory file — fix the file or reject the proposal",
 			p.ID, memory.SafeSlugLabel("", p.TargetSlug), memory.SafeSlugLabel(existing.Name, memory.Slugify(existing.Name)))
 	}
@@ -676,8 +676,8 @@ func (e *Engine) applyMemoryOp(p Proposal) (string, error) {
 	}
 	var keepPtr *memory.TypedMemory
 	if p.KeepSlug != "" {
-		keep, found, err := e.Typed.Load(p.KeepSlug)
-		if err != nil || !found || memory.Slugify(keep.Name) != p.KeepSlug ||
+		keep, found, err := e.Typed.LoadBySlug(p.KeepSlug)
+		if err != nil || !found || !memory.SlugMatchesMemoryName(p.KeepSlug, keep.Name) ||
 			(p.KeepHash != "" && TargetHash(keep) != p.KeepHash) {
 			return "", fmt.Errorf("review: consolidation survivor %q for proposal %s no longer exists unchanged; refusing to drop %q", memory.SafeSlugLabel("", p.KeepSlug), p.ID, memory.SafeSlugLabel(existing.Name, p.TargetSlug))
 		}

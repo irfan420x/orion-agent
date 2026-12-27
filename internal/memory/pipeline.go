@@ -692,7 +692,9 @@ var stopwords = map[string]bool{
 func contentTokens(text string) map[string]bool {
 	out := map[string]bool{}
 	for _, w := range strings.FieldsFunc(strings.ToLower(text), func(r rune) bool {
-		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
+		// Marks stay inside the token: splitting on Bengali vowel
+		// signs made কাল and কুল the same token set (F07).
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && !unicode.IsMark(r)
 	}) {
 		if w == "" || stopwords[w] {
 			continue
@@ -766,7 +768,9 @@ func tokenEqual(a, b map[string]bool) bool {
 func contentTokenSeq(text string) []string {
 	var out []string
 	for _, w := range strings.FieldsFunc(strings.ToLower(text), func(r rune) bool {
-		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
+		// Marks stay inside the token: splitting on Bengali vowel
+		// signs made কাল and কুল the same token set (F07).
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && !unicode.IsMark(r)
 	}) {
 		if w == "" || stopwords[w] {
 			continue
@@ -1199,13 +1203,16 @@ func ResolveCandidate(c Candidate, existing []TypedMemory) Resolution {
 		}
 	}
 	res.Similarity = bestSim
-	// A title addressing an existing slug names that fact slot
+	// A title naming an existing memory addresses that fact slot
 	// directly, even when the new wording shares few tokens.
+	// Identity is the name, never the slug (F07): a title that
+	// merely slug-collides with a different memory (কাল vs কুল
+	// under the old slug, "deploy-day" vs "Deploy Day") must not
+	// target it.
 	slugIdx := -1
 	if strings.TrimSpace(c.Title) != "" {
-		slug := Slugify(c.Title)
 		for i, m := range existing {
-			if Slugify(m.Name) == slug {
+			if SameMemoryName(c.Title, m.Name) {
 				slugIdx = i
 				break
 			}
@@ -1304,7 +1311,7 @@ func ResolveBatch(cands []Candidate, existing []TypedMemory) []Resolution {
 			batchAdded = append(batchAdded, true)
 		case OpUpdate:
 			for i := range working {
-				if batchAdded[i] && Slugify(working[i].Name) == res.TargetSlug {
+				if batchAdded[i] && SameMemoryName(working[i].Name, res.TargetName) {
 					working[i].Description = c.Statement
 					working[i].Body = c.Statement
 				}
@@ -1313,7 +1320,7 @@ func ResolveBatch(cands []Candidate, existing []TypedMemory) []Resolution {
 			kept := working[:0]
 			keptAdded := batchAdded[:0]
 			for i, m := range working {
-				if batchAdded[i] && Slugify(m.Name) == res.TargetSlug {
+				if batchAdded[i] && SameMemoryName(m.Name, res.TargetName) {
 					continue
 				}
 				kept = append(kept, m)
@@ -1328,16 +1335,19 @@ func ResolveBatch(cands []Candidate, existing []TypedMemory) []Resolution {
 // collapseBatch merges dependent resolutions on the same slug into
 // a single order-independent proposal (see ResolveBatch).
 func collapseBatch(out []Resolution) []Resolution {
-	pending := map[string]int{} // slug -> index of effective proposal
+	// Pending proposals are keyed by name identity, not slug:
+	// two distinct memories that slug-collide must not collapse
+	// into one proposal (F07).
+	pending := map[string]int{} // name identity -> index of effective proposal
 	slugOf := func(r Resolution) string {
-		if r.TargetSlug != "" {
-			return r.TargetSlug
+		if r.TargetName != "" {
+			return MemoryIdentityKey(r.TargetName)
 		}
 		title := strings.TrimSpace(r.Candidate.Title)
 		if title == "" {
 			title = DeriveTitle(r.Candidate.Statement)
 		}
-		return Slugify(title)
+		return MemoryIdentityKey(title)
 	}
 	supersede := func(i int, reason string) {
 		out[i].Op = OpNoop
@@ -1395,21 +1405,31 @@ func collapseBatch(out []Resolution) []Resolution {
 // --- Forget target resolution ---
 
 // FindForgetTargets resolves a forget query to candidate memories:
-// an exact slug/name match wins outright (all of them, if several
-// memories slug-collide — ambiguity is the owner's to resolve, not
-// first-wins); otherwise every memory whose name/description/body
-// contains all the query's content tokens as whole tokens ("tea"
-// does not match "steak"). An empty query matches nothing — forget
-// never defaults to all.
+// an exact name match wins outright; failing that, slug matches
+// are returned as an ambiguity set for the owner to resolve (all
+// of them, if several memories slug-collide — never first-wins,
+// and never a different memory silently substituted, F07);
+// otherwise every memory whose name/description/body contains all
+// the query's content tokens as whole tokens ("tea" does not
+// match "steak"). An empty query matches nothing — forget never
+// defaults to all.
 func FindForgetTargets(existing []TypedMemory, query string) []TypedMemory {
 	q := strings.TrimSpace(query)
 	if q == "" {
 		return nil
 	}
-	slug := Slugify(q)
 	var exact []TypedMemory
 	for _, m := range existing {
-		if Slugify(m.Name) == slug || strings.EqualFold(m.Name, q) {
+		if SameMemoryName(m.Name, q) {
+			exact = append(exact, m)
+		}
+	}
+	if len(exact) > 0 {
+		return exact
+	}
+	slug := Slugify(q)
+	for _, m := range existing {
+		if Slugify(m.Name) == slug {
 			exact = append(exact, m)
 		}
 	}
@@ -1493,7 +1513,7 @@ func survivorIs(a, b TypedMemory) bool { // is a the better survivor than b?
 	if !a.UpdatedAt.Equal(b.UpdatedAt) {
 		return a.UpdatedAt.After(b.UpdatedAt)
 	}
-	return Slugify(a.Name) < Slugify(b.Name)
+	return MemoryIdentityKey(a.Name) < MemoryIdentityKey(b.Name)
 }
 
 // ConsolidationPlan finds exact/near duplicates and stale memories
@@ -1615,7 +1635,7 @@ func ConsolidationPlan(existing []TypedMemory, now time.Time, staleAfter time.Du
 		if pairs[x].sim != pairs[y].sim {
 			return pairs[x].sim > pairs[y].sim
 		}
-		return Slugify(existing[pairs[x].drop].Name) < Slugify(existing[pairs[y].drop].Name)
+		return MemoryIdentityKey(existing[pairs[x].drop].Name) < MemoryIdentityKey(existing[pairs[y].drop].Name)
 	})
 	dropped := map[string]bool{}
 	kept := map[string]bool{}
@@ -1623,11 +1643,16 @@ func ConsolidationPlan(existing []TypedMemory, now time.Time, staleAfter time.Du
 	for _, p := range pairs {
 		keepSlug := Slugify(existing[p.keep].Name)
 		dropSlug := Slugify(existing[p.drop].Name)
-		if dropped[dropSlug] || dropped[keepSlug] || kept[dropSlug] {
+		// Dropped/kept bookkeeping is keyed by name identity:
+		// slug-colliding distinct memories must not block or
+		// shield each other (F07).
+		keepKey := MemoryIdentityKey(existing[p.keep].Name)
+		dropKey := MemoryIdentityKey(existing[p.drop].Name)
+		if dropped[dropKey] || dropped[keepKey] || kept[dropKey] {
 			continue
 		}
-		dropped[dropSlug] = true
-		kept[keepSlug] = true
+		dropped[dropKey] = true
+		kept[keepKey] = true
 		// Reason is embedded in the proposal body: a secret-shaped
 		// survivor name is redacted, never copied (fix round 2).
 		reason := fmt.Sprintf("%s of %q", p.kind, existing[p.keep].Name)
@@ -1643,7 +1668,7 @@ func ConsolidationPlan(existing []TypedMemory, now time.Time, staleAfter time.Du
 	}
 	for _, m := range existing {
 		slug := Slugify(m.Name)
-		if dropped[slug] || kept[slug] {
+		if dropped[MemoryIdentityKey(m.Name)] || kept[MemoryIdentityKey(m.Name)] {
 			continue
 		}
 		// User/feedback facts never age or drift out via prune:
@@ -1661,13 +1686,18 @@ func ConsolidationPlan(existing []TypedMemory, now time.Time, staleAfter time.Du
 		if !m.Stale {
 			reason = fmt.Sprintf("project memory untouched for over %s", staleAfter.Round(24*time.Hour))
 		}
-		dropped[slug] = true
+		dropped[MemoryIdentityKey(m.Name)] = true
 		findings = append(findings, ConsolidationFinding{
 			Kind: "stale", DropSlug: slug, DropName: m.Name,
 			DropType: m.Type, Reason: reason,
 		})
 	}
-	sort.Slice(findings, func(i, j int) bool { return findings[i].DropSlug < findings[j].DropSlug })
+	sort.Slice(findings, func(i, j int) bool {
+		if findings[i].DropSlug != findings[j].DropSlug {
+			return findings[i].DropSlug < findings[j].DropSlug
+		}
+		return MemoryIdentityKey(findings[i].DropName) < MemoryIdentityKey(findings[j].DropName)
+	})
 	return findings
 }
 

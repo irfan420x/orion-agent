@@ -55,7 +55,7 @@ func TestReviewListTypeLegacyPreviewAndSurvivorChanged(t *testing.T) {
 		t.Fatalf("consolidation res=%+v err=%v", res, err)
 	}
 	keepSlug := res.Proposals[0].KeepSlug
-	keep, found, err := typed.Load(keepSlug)
+	keep, found, err := typed.LoadBySlug(keepSlug)
 	if err != nil || !found {
 		t.Fatalf("load survivor: found=%v err=%v", found, err)
 	}

@@ -23,10 +23,12 @@
 //
 // Every created memory carries provenance, a precise source
 // reference, a source-based confidence prior, and a content hash.
-// Dedup is by slug + content hash (across sources and against
-// legacy files without a hash), so re-runs create nothing and a
-// slug collision between different contents keeps both facts
-// instead of silently dropping one. Secrets are redacted before
+// Dedup is by name identity + content hash (across sources and
+// against legacy files without a hash), so re-runs create nothing
+// and a slug collision between different names keeps both facts
+// instead of silently dropping one (F07: কাল/কুল are distinct
+// memories, and a legacy mark-stripped file already holding one
+// of them is recognised by its stored name, never duplicated). Secrets are redacted before
 // anything is written. Malformed entries (header-only sections,
 // unparseable existing files) are counted and skipped, never fatal
 // and never overwritten. DryRun reports exactly what would happen
@@ -85,7 +87,7 @@ type BackfillOptions struct {
 type BackfillReport struct {
 	Created   int
 	Skipped   int // empty, gate-filtered to nothing, or blocked by a malformed same-slug file
-	Duplicate int // already present (slug + content hash match)
+	Duplicate int // already present (name identity + content hash match)
 	Redacted  int // subset of Created: text had a secret redacted before write
 	Malformed int // malformed source entries / unparseable existing files encountered (repeats until fixed)
 	Names     []string
@@ -323,17 +325,18 @@ func datedHeader(line string) (string, bool) {
 
 // existingIndex is the dedup view of the memories directory.
 type existingIndex struct {
-	byHash         map[string]bool   // dedupKey(slug, content hash) already present
+	byHash         map[string]bool   // dedupKey(name identity, content hash) already present
+	byName         map[string]string // name identity -> file name holding it
 	byFile         map[string]string // parseable file name -> memory name
 	malformed      map[string]bool   // file names present but unparseable
 	malformedCount int
 }
 
-// dedupKey scopes a content hash by slug: dedup is slug + hash, so
-// distinct memories that happen to share a value (different slugs)
-// are both kept, while the same entry arriving from another source
-// under the same slug still dedups.
-func dedupKey(slug, hash string) string { return slug + "\x00" + hash }
+// dedupKey scopes a content hash by name identity: distinct
+// memories that happen to share a value (or merely a slug) are
+// both kept, while the same entry arriving from another source
+// under the same name still dedups.
+func dedupKey(identity, hash string) string { return identity + "\x00" + hash }
 
 // scanExistingLocked indexes current typed files by content hash.
 // Unparseable files are counted and remembered so backfill never
@@ -348,6 +351,7 @@ func (s *TypedStore) scanExistingLocked() (*existingIndex, error) {
 	}
 	idx := &existingIndex{
 		byHash:    map[string]bool{},
+		byName:    map[string]string{},
 		byFile:    map[string]string{},
 		malformed: map[string]bool{},
 	}
@@ -365,14 +369,17 @@ func (s *TypedStore) scanExistingLocked() (*existingIndex, error) {
 			continue
 		}
 		idx.byFile[e.Name()] = m.Name
-		slug := Slugify(m.Name)
+		identity := MemoryIdentityKey(m.Name)
+		if _, ok := idx.byName[identity]; !ok {
+			idx.byName[identity] = e.Name()
+		}
 		if m.ContentHash != "" {
-			idx.byHash[dedupKey(slug, m.ContentHash)] = true
+			idx.byHash[dedupKey(identity, m.ContentHash)] = true
 		}
 		// Legacy/hand-written files carry no hash: index the
 		// normalised body (provenance note stripped) so a
 		// re-backfill of the same content still dedups.
-		idx.byHash[dedupKey(slug, contentHash(stripBackfillNote(m.Body)))] = true
+		idx.byHash[dedupKey(identity, contentHash(stripBackfillNote(m.Body)))] = true
 	}
 	return idx, nil
 }
@@ -414,7 +421,17 @@ func (s *TypedStore) backfillOneLocked(c backfillCandidate, idx *existingIndex, 
 	}
 	hash := contentHash(body)
 	slug := Slugify(name)
-	if idx.byHash[dedupKey(slug, hash)] {
+	identity := MemoryIdentityKey(name)
+	if idx.byHash[dedupKey(identity, hash)] {
+		report.Duplicate++
+		return nil
+	}
+	if _, ok := idx.byName[identity]; ok {
+		// Same memory already stored — at its slug file, a
+		// legacy-slug file, or a collision alternate — possibly
+		// hand-edited since it was migrated: the existing file
+		// wins, never overwritten and never duplicated under a
+		// second file ID.
 		report.Duplicate++
 		return nil
 	}
@@ -426,27 +443,19 @@ func (s *TypedStore) backfillOneLocked(c backfillCandidate, idx *existingIndex, 
 		report.Skipped++
 		return nil
 	}
-	if existingName, ok := idx.byFile[fileName]; ok {
-		if strings.EqualFold(existingName, name) {
-			// Same memory, possibly hand-edited since it was
-			// migrated: the existing file wins, never overwritten
-			// and never duplicated under a second slug.
-			report.Duplicate++
-			return nil
-		}
+	if _, ok := idx.byFile[fileName]; ok {
 		// Slug collision between different memories: keep both
-		// instead of silently dropping one fact.
-		fileName = slug + "-" + hash[:8] + ".md"
+		// instead of silently dropping one fact. The alternate
+		// file ID is keyed by the name identity, so it is stable
+		// across content changes; Load/Delete find it by the
+		// stored name.
+		fileName = slug + "-" + contentHash(identity)[:8] + ".md"
 		if idx.malformed[fileName] {
 			report.Skipped++ // file counted as Malformed by the scan
 			return nil
 		}
-		if altName, ok := idx.byFile[fileName]; ok {
-			if strings.EqualFold(altName, name) {
-				report.Duplicate++
-			} else {
-				report.Skipped++
-			}
+		if _, ok := idx.byFile[fileName]; ok {
+			report.Skipped++
 			return nil
 		}
 	}
@@ -475,7 +484,8 @@ func (s *TypedStore) backfillOneLocked(c backfillCandidate, idx *existingIndex, 
 	}
 	// Record planned/created state so within-run duplicates and
 	// dry-run counts match a real run.
-	idx.byHash[dedupKey(slug, hash)] = true
+	idx.byHash[dedupKey(identity, hash)] = true
+	idx.byName[identity] = fileName
 	idx.byFile[fileName] = name
 	report.Created++
 	if redacted {
