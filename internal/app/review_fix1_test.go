@@ -178,13 +178,29 @@ func TestDeliverProposalFailedSendReleasesClaim(t *testing.T) {
 	}
 }
 
-// P2-7: ledger delivery must not block the user turn:
-// RecordMistake returns fast even when card delivery hangs.
+// P2-7 / F37: ledger delivery must not block the user turn.
+// The notifier is controlled: it signals entry, then blocks
+// until released. While it is blocked, the caller must already
+// have returned AND the proposal record must already exist in
+// the store — ledger-write timing is separate from notifier
+// timing (the earlier timeout-only shape could not tell a slow
+// ledger write from a blocked notifier).
+//
+// The waits below are deadlock guards, not speed assertions:
+// the notifier blocks until released, so a caller that returns
+// before release proves non-blocking at ANY duration, while a
+// caller coupled to the notifier never returns at all. The old
+// 2s bound conflated the two — under -race on a loaded host the
+// ledger's fsync'd persist alone exceeded it (5/5 failures with
+// delivery already async), which is the F37 timeout flake.
 func TestRecordMistakeDoesNotBlockOnDelivery(t *testing.T) {
+	const guard = 30 * time.Second
 	a, _, dir := reviewTestApp(t, true)
 	release := make(chan struct{})
+	entered := make(chan struct{}, 1)
 	delivered := make(chan struct{}, 1)
 	a.SetReviewNotifier(func(_ context.Context, _ review.Proposal) error {
+		entered <- struct{}{}
 		<-release
 		delivered <- struct{}{}
 		return nil
@@ -203,13 +219,34 @@ func TestRecordMistakeDoesNotBlockOnDelivery(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-	case <-time.After(2 * time.Second):
+	case <-time.After(guard):
 		t.Fatal("RecordMistake blocked on card delivery (user turn would hang)")
+	}
+	// Caller returned. Now prove the notifier really is the
+	// blocked party (entered, not yet delivered) and that the
+	// record was created independently of it: the pending
+	// proposal is already in the store while delivery hangs.
+	select {
+	case <-entered:
+	case <-time.After(guard):
+		t.Fatal("notifier never entered; blocked-notifier state not established")
+	}
+	select {
+	case <-delivered:
+		t.Fatal("delivery completed before release; notifier was not blocked")
+	default:
+	}
+	pending, err := a.mistakeRecorder.store.List(review.StatusPending)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pending) != 1 {
+		t.Fatalf("pending proposals while notifier blocked = %d, want 1 (record created before delivery)", len(pending))
 	}
 	close(release)
 	select {
 	case <-delivered:
-	case <-time.After(2 * time.Second):
+	case <-time.After(guard):
 		t.Fatal("async delivery never happened")
 	}
 	// Drain the async delivery goroutine before returning: the

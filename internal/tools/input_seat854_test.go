@@ -70,17 +70,17 @@ func seat854Env(t *testing.T, seat string) *fakeInputEnv {
 	env := newFakeInputEnv(t)
 	switch seat {
 	case "gnome":
-		t.Setenv("WAYLAND_DISPLAY", "wayland-1")
-		t.Setenv("XDG_CURRENT_DESKTOP", "GNOME")
-		t.Setenv("XDG_SESSION_TYPE", "wayland")
+		env.setSessionEnv(t, "WAYLAND_DISPLAY", "wayland-1")
+		env.setSessionEnv(t, "XDG_CURRENT_DESKTOP", "GNOME")
+		env.setSessionEnv(t, "XDG_SESSION_TYPE", "wayland")
 	case "kde":
-		t.Setenv("WAYLAND_DISPLAY", "wayland-1")
-		t.Setenv("XDG_CURRENT_DESKTOP", "KDE")
-		t.Setenv("XDG_SESSION_TYPE", "wayland")
+		env.setSessionEnv(t, "WAYLAND_DISPLAY", "wayland-1")
+		env.setSessionEnv(t, "XDG_CURRENT_DESKTOP", "KDE")
+		env.setSessionEnv(t, "XDG_SESSION_TYPE", "wayland")
 	case "x11":
-		t.Setenv("WAYLAND_DISPLAY", "")
-		t.Setenv("XDG_CURRENT_DESKTOP", "KDE")
-		t.Setenv("XDG_SESSION_TYPE", "x11")
+		env.setSessionEnv(t, "WAYLAND_DISPLAY", "")
+		env.setSessionEnv(t, "XDG_CURRENT_DESKTOP", "KDE")
+		env.setSessionEnv(t, "XDG_SESSION_TYPE", "x11")
 	default:
 		t.Fatalf("unknown seat %q", seat)
 	}

@@ -141,8 +141,10 @@ func (g *TelegramGateway) transcribeOnce(ctx context.Context, audio []byte, file
 		return "", false, fmt.Errorf("messaging: build transcription request: %w", err)
 	}
 	// Language: "bn" by default (auto-detection misread Bengali
-	// as Hindi in the 2026-12-11 smoke proof); "auto" (or empty
-	// in a hand-built config) omits the field entirely.
+	// as Hindi in the 2026-12-11 smoke proof); an explicit code
+	// ("bn", "en", ...) is sent as-is, while "auto" (or empty in
+	// a hand-built config) omits the field so the endpoint
+	// detects the spoken language itself.
 	if lang := strings.TrimSpace(g.sttCfg.Language); lang != "" && lang != "auto" {
 		if err := mw.WriteField("language", lang); err != nil {
 			return "", false, fmt.Errorf("messaging: build transcription request: %w", err)

@@ -20,8 +20,8 @@ import (
 func gnomeInputEnv(t *testing.T) *fakeInputEnv {
 	t.Helper()
 	env := newFakeInputEnv(t)
-	t.Setenv("WAYLAND_DISPLAY", "wayland-1")
-	t.Setenv("XDG_CURRENT_DESKTOP", "GNOME")
+	env.setSessionEnv(t, "WAYLAND_DISPLAY", "wayland-1")
+	env.setSessionEnv(t, "XDG_CURRENT_DESKTOP", "GNOME")
 	env.oracleErr = true // KWin can never answer here
 	return env
 }
@@ -136,8 +136,8 @@ func TestInputPlasmaSnapshotClickStaysCursorPath(t *testing.T) {
 	resetGroundSnapshots()
 	registerSignInSnapshot()
 	env := newFakeInputEnv(t)
-	t.Setenv("WAYLAND_DISPLAY", "wayland-1")
-	t.Setenv("XDG_CURRENT_DESKTOP", "KDE")
+	env.setSessionEnv(t, "WAYLAND_DISPLAY", "wayland-1")
+	env.setSessionEnv(t, "XDG_CURRENT_DESKTOP", "KDE")
 	env.kwinWindows = firefoxKWinWindow(0)
 	env.tree = treeWithButtonJSON(910, 378, 100, 50)
 	env.tool.runAtspiClick = func(ctx context.Context, req atspiClickRequest) (atspiClickResult, error) {

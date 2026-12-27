@@ -279,9 +279,45 @@ func classify(line string) (level, component, message string, ok bool) {
 // are stored structured; info lines are dropped here (the Tee keeps
 // them on the primary stream). Always reports full success so a
 // broken error log can never break logging itself.
+//
+// F38: a multiline record arrives as one buffer whose first line
+// carries the orion prefix and whose continuation lines carry
+// none. Lines are grouped from that first-line prefix: following
+// unprefixed lines belong to the same event (kept in its message,
+// subject to the same redaction and length cap in emit), and the
+// next prefixed line starts a separate event. An info group's
+// continuations are not reclassified on their own — a turn record
+// or info line with an error word in its detail stays unfiled.
+// Unprefixed lines with no preceding group keep the old per-line
+// classification.
 func (l *Log) Write(p []byte) (int, error) {
 	if l != nil {
-		for _, line := range strings.Split(string(p), "\n") {
+		type group struct {
+			level, component, message string
+			ok                        bool
+		}
+		var cur *group
+		flush := func() {
+			if cur != nil && cur.ok {
+				l.emit(cur.level, cur.component, cur.message)
+			}
+			cur = nil
+		}
+		lines := strings.Split(string(p), "\n")
+		for i, line := range lines {
+			if line == "" && i == len(lines)-1 {
+				continue // trailing newline of the final record
+			}
+			if lineRe.MatchString(line) {
+				flush()
+				level, comp, msg, ok := classify(line)
+				cur = &group{level: level, component: comp, message: msg, ok: ok}
+				continue
+			}
+			if cur != nil {
+				cur.message += "\n" + line
+				continue
+			}
 			if strings.TrimSpace(line) == "" {
 				continue
 			}
@@ -289,6 +325,7 @@ func (l *Log) Write(p []byte) (int, error) {
 				l.emit(level, comp, msg)
 			}
 		}
+		flush()
 	}
 	return len(p), nil
 }

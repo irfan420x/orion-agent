@@ -23,9 +23,9 @@ import (
 // XWayland :1 from newFakeInputEnv), clean xdotool titles.
 func setKWinRequiredEnv(t *testing.T, env *fakeInputEnv, desktop string) {
 	t.Helper()
-	t.Setenv("WAYLAND_DISPLAY", "wayland-1")
-	t.Setenv("XDG_CURRENT_DESKTOP", desktop)
-	t.Setenv("XDG_SESSION_TYPE", "wayland")
+	env.setSessionEnv(t, "WAYLAND_DISPLAY", "wayland-1")
+	env.setSessionEnv(t, "XDG_CURRENT_DESKTOP", desktop)
+	env.setSessionEnv(t, "XDG_SESSION_TYPE", "wayland")
 	env.xdotoolTitles = []string{"Firefox"}
 }
 
@@ -75,7 +75,7 @@ func TestInputTypeKWinDownUnknownDesktopRefuses(t *testing.T) {
 	} {
 		env := newFakeInputEnv(t)
 		setKWinRequiredEnv(t, env, tc.desktop)
-		t.Setenv("XDG_SESSION_TYPE", tc.session)
+		env.setSessionEnv(t, "XDG_SESSION_TYPE", tc.session)
 		env.oracleErr = true
 		err := env.callErr(t, `{"op": "type", "text": "secret"}`)
 		assertDeniedKWin(t, tc.desktop+"/"+tc.session, err)
@@ -135,7 +135,7 @@ func TestInputTypeKWinDownNoTreeXdotoolCleanRefuses(t *testing.T) {
 
 	env = newFakeInputEnv(t)
 	setKWinRequiredEnv(t, env, "KDE")
-	t.Setenv("DISPLAY", "")
+	env.setSessionEnv(t, "DISPLAY", "")
 	env.oracleErr = true
 	err = env.callErr(t, `{"op": "key", "key": "Return"}`)
 	assertDeniedKWin(t, "pure wayland, clean tree", err)
@@ -185,8 +185,8 @@ func TestInputTypeKWinDownNonPlasmaAndX11Preserved(t *testing.T) {
 		}
 	}
 	env := newFakeInputEnv(t) // DISPLAY=:1, WAYLAND_DISPLAY=""
-	t.Setenv("XDG_CURRENT_DESKTOP", "KDE")
-	t.Setenv("XDG_SESSION_TYPE", "x11")
+	env.setSessionEnv(t, "XDG_CURRENT_DESKTOP", "KDE")
+	env.setSessionEnv(t, "XDG_SESSION_TYPE", "x11")
 	env.oracleErr = true
 	env.xdotoolTitles = []string{"Firefox"}
 	res := env.call(t, `{"op": "key", "key": "Return"}`)

@@ -93,3 +93,29 @@ func TestSpeechToTextValidateErrors(t *testing.T) {
 		})
 	}
 }
+
+// F39: the language modes are verified separately — omitted
+// defaults to "bn" (2026-12-11 smoke proof: auto-detection
+// misread Bengali as Hindi), explicit "bn"/"en" are kept as
+// forced codes, and explicit "auto" is kept so the endpoint
+// detects the spoken language (Bengali or English) itself.
+func TestSpeechToTextLanguageModes(t *testing.T) {
+	cases := []struct{ name, field, want string }{
+		{"omitted defaults to bn", "", "bn"},
+		{"explicit bn", `,"language":"bn"`, "bn"},
+		{"explicit en", `,"language":"en"`, "en"},
+		{"explicit auto", `,"language":"auto"`, "auto"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			body := `{"default_provider":"ollama","data_dir":"__DIR__","speech_to_text":{"enabled":true,"api_key":"test-key-123"` + tc.field + `}}`
+			cfg, err := loadTTSConfig(t, body)
+			if err != nil {
+				t.Fatalf("Load: %v", err)
+			}
+			if got := cfg.SpeechToTextSettings().Language; got != tc.want {
+				t.Errorf("language = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}

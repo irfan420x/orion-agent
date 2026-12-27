@@ -61,6 +61,18 @@ func TestConfigShowPrintsSTTState(t *testing.T) {
 		}
 	})
 
+	t.Run("explicit en language is shown", func(t *testing.T) {
+		writeConfig(t, `"speech_to_text": {"enabled": true, "api_key": "test-secret-key-999", "language": "en"},`)
+		out, _, err := captureOutput(func() error { return cmdConfig([]string{"show"}) })
+		if err != nil {
+			t.Fatalf("config show: %v", err)
+		}
+		want := "speech_to_text: enabled model=whisper-large-v3 language=en api_key=****"
+		if !strings.Contains(out, want) {
+			t.Errorf("config show missing %q, output:\n%s", want, out)
+		}
+	})
+
 	t.Run("explicit off keeps settings visible", func(t *testing.T) {
 		writeConfig(t, `"speech_to_text": {"enabled": false, "api_key": "test-secret-key-999", "language": "auto"},`)
 		out, _, err := captureOutput(func() error { return cmdConfig([]string{"show"}) })

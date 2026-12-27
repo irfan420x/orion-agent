@@ -5,9 +5,10 @@ public at https://github.com/irfan420x/orion-agent. Test counts in
 the README are reference-environment-qualified and are not a
 CI-status claim; current CI state is the live CI badge in the
 README / GitHub Actions, and CI failures are recorded in
-`docs/test-flake-census.md`.
+`docs/test-flake-census.md`. 42 of the 43 packages carry tests;
+`internal/taskid` is the one package without test files.
 
-42 packages (`go list ./...`):
+43 packages (`go list ./...`):
 
 ```
 .              Root package (test-only, orion_test): repo-level

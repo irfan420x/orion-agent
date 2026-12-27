@@ -371,10 +371,16 @@ func TestReadmeCounts(t *testing.T) {
 			listed[trimmed] = true
 			total++
 		}
-		if strings.HasPrefix(line, "ok\t") || strings.HasPrefix(line, "ok  \t") {
+		// Package result lines are "ok  \t<pkg>\t<time>" and
+		// "?   \t<pkg>\t[no test files]" — go pads the marker
+		// column, so match the first field, not a fixed prefix
+		// (F40: the fixed "?  \t" prefix missed the real
+		// three-space form and hid the one no-test package,
+		// internal/taskid, from the published package total).
+		if fields := strings.Fields(line); len(fields) >= 2 && fields[0] == "ok" {
 			greenPackages++
 			totalPackages++
-		} else if strings.HasPrefix(line, "?\t") || strings.HasPrefix(line, "?  \t") {
+		} else if len(fields) >= 2 && fields[0] == "?" {
 			totalPackages++
 		}
 	}

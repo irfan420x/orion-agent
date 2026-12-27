@@ -224,8 +224,8 @@ func TestInputXdotoolOnlySensitiveRefusesAllOps(t *testing.T) {
 		resetGroundSnapshots()
 		registerFreshGrounding()
 		env := newFakeInputEnv(t)
-		t.Setenv("WAYLAND_DISPLAY", "wayland-1")
-		t.Setenv("XDG_CURRENT_DESKTOP", "GNOME")
+		env.setSessionEnv(t, "WAYLAND_DISPLAY", "wayland-1")
+		env.setSessionEnv(t, "XDG_CURRENT_DESKTOP", "GNOME")
 		env.xdotoolTitles = []string{"Firefox", "Bitwarden — Vault"}
 		err := env.callErr(t, args)
 		if !strings.Contains(err.Error(), op.want) {

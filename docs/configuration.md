@@ -89,8 +89,11 @@
   // "whisper-large-v3" (the default model) over the
   // OpenAI-compatible endpoint and run as turns marked as voice
   // transcripts. "language" defaults to "bn" (Whisper
-  // auto-detection misreads Bengali as Hindi); "auto" omits the
-  // language parameter. "base_url" may point at another
+  // auto-detection misreads Bengali as Hindi, so Bengali is
+  // forced unless you opt out); "auto" omits the language
+  // parameter and lets the endpoint detect the spoken language
+  // (Bengali, English, ...); an explicit code such as "bn" or
+  // "en" forces that language. "base_url" may point at another
   // OpenAI-compatible transcription endpoint (keyless local
   // services allowed). The api_key is masked in config show.
   //   "speech_to_text": {"enabled": true, "api_key": "...", "model": "whisper-large-v3", "language": "bn"},

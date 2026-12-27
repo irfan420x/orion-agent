@@ -901,8 +901,9 @@ func (c *Config) TextToSpeechSettings() TTSSettings {
 // "bn": the 2026-12-11 smoke proof showed Whisper's
 // auto-detection misreading Bengali as Hindi (a Devanagari
 // transcript), while "bn" produced Bengali script for the same
-// Bengali-English mix. "auto" omits the language parameter
-// (endpoint auto-detection) for non-Bengali speakers.
+// Bengali-English mix. "auto" omits the language parameter so
+// the endpoint detects the spoken language (Bengali, English,
+// ...); an explicit code such as "bn" or "en" forces it.
 type SpeechToTextConfig struct {
 	Enabled  bool   `json:"enabled,omitempty"`
 	APIKey   string `json:"api_key,omitempty"`

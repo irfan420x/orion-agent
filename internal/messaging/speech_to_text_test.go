@@ -470,3 +470,36 @@ func TestTranscriptionErrorExcerptScrubsExactKeyAndControlChars(t *testing.T) {
 		t.Errorf("STT requests = %d, want 1 (400 never retries)", stt.count())
 	}
 }
+
+// F39: each language mode reaches the endpoint separately —
+// explicit "bn" and "en" are sent as the language field, while
+// "auto" omits the field so the endpoint detects Bengali or
+// English itself. Fake endpoint only; no live microphone.
+func TestTranscribeLanguageFieldModes(t *testing.T) {
+	cases := []struct {
+		lang     string
+		wantLang string
+		hasLang  bool
+	}{
+		{"bn", "bn", true},
+		{"en", "en", true},
+		{"auto", "", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.lang, func(t *testing.T) {
+			stt := &fakeSTT{responses: []sttResponse{{200, `{"text":"ok"}`}}}
+			srv := httptest.NewServer(stt)
+			defer srv.Close()
+			settings := sttSettings(srv.URL + "/v1")
+			settings.Language = tc.lang
+			g := &TelegramGateway{sttCfg: settings}
+			if _, err := g.transcribe(context.Background(), []byte("fake-ogg"), "voice.ogg"); err != nil {
+				t.Fatalf("transcribe(%q): %v", tc.lang, err)
+			}
+			reqs := stt.snapshot()
+			if len(reqs) != 1 || reqs[0].hasLang != tc.hasLang || reqs[0].language != tc.wantLang {
+				t.Errorf("language %q: requests = %+v, want 1 with hasLang=%v language=%q", tc.lang, reqs, tc.hasLang, tc.wantLang)
+			}
+		})
+	}
+}

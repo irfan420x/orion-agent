@@ -150,14 +150,24 @@ func (a *mistakeLedgerAdapter) RecordMistake(kind, subject, rule, how, source st
 	})
 	if err == nil && res.Proposed && a.store != nil {
 		if hook := a.proposedHook(); hook != nil {
-			if p, gerr := a.store.Get(res.ProposalID); gerr == nil {
-				// Async (P2-7): delivery (a Telegram send) must
-				// not block the turn. The hook itself bounds
-				// its context; claim-before-send in
-				// deliverProposal keeps this exactly-once
-				// against the nightly sweep.
-				go hook(p)
-			}
+			// Async (P2-7/F37): delivery (a Telegram send) must
+			// not block the turn, and neither may the proposal
+			// fetch that precedes it — store.Get scans under
+			// the store mutex, so doing it on the caller path
+			// coupled ledger-write timing to notifier/store
+			// contention. The record is already persisted by
+			// ledger.Record above; fetch + hook run in the
+			// goroutine. A failed fetch leaves the proposal
+			// for the nightly sweep, as before. The hook
+			// bounds its context; claim-before-send in
+			// deliverProposal keeps this exactly-once against
+			// the sweep.
+			store, id := a.store, res.ProposalID
+			go func() {
+				if p, gerr := store.Get(id); gerr == nil {
+					hook(p)
+				}
+			}()
 		}
 	}
 	return err

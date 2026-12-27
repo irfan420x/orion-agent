@@ -5,8 +5,8 @@
 <p align="center">
   <img src="https://img.shields.io/badge/Go-1.27%2B-00ADD8?style=for-the-badge&logo=go&logoColor=white" alt="Go 1.27+">
   <img src="https://img.shields.io/badge/version-v0.2.0--rc25-8B5CF6?style=for-the-badge" alt="v0.2.0-rc25">
-  <img src="https://img.shields.io/badge/tests-5%2C906-22D3EE?style=for-the-badge" alt="5,906 tests">
-  <img src="https://img.shields.io/badge/packages-42%2F42-3B82F6?style=for-the-badge" alt="42/42 packages">
+  <img src="https://img.shields.io/badge/tests-5%2C913-22D3EE?style=for-the-badge" alt="5,913 tests">
+  <img src="https://img.shields.io/badge/packages-42%2F43-3B82F6?style=for-the-badge" alt="42/43 packages">
   <a href="https://github.com/irfan420x/orion-agent/actions/workflows/ci.yml"><img src="https://github.com/irfan420x/orion-agent/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status"></a>
   <img src="https://img.shields.io/badge/license-MIT-EC4899?style=for-the-badge" alt="MIT">
   <img src="https://img.shields.io/badge/platform-Linux-14172B?style=for-the-badge" alt="Linux">
@@ -109,7 +109,7 @@ execution") and [docs/security.md](docs/security.md).
 | | |
 |---|---|
 | **Language** | Go (single static binaries: `orion` + `oriond`) |
-| **Tests** | 5,906 total · 42/42 packages |
+| **Tests** | 5,913 total · 42/43 packages |
 | **Providers** | DeepSeek · OpenRouter · Anthropic · OpenAI · Ollama · any OpenAI-compatible |
 | **Channels** | Telegram · Discord · CLI · localhost control UI |
 | **Memory** | Typed, provenance-tracked, per-chat isolated (JSONL sessions) |
@@ -117,7 +117,7 @@ execution") and [docs/security.md](docs/security.md).
 
 > **Status: v0.2.0-rc25.** The Go core, agent loop, tools, memory, security,
 > Telegram gateway, CLI channel, subagents, skills, and CLI are fully built
-> and tested (5,906 tests total — 5,902 pass, 0 fail, 4 skip in the reference environment; 42/42 packages). The TypeScript desktop/web UI is v0.2 only
+> and tested (5,913 tests total — 5,909 pass, 0 fail, 4 skip in the reference environment; 42/43 packages). The TypeScript desktop/web UI is v0.2 only
 > (see [LANGUAGE_DECISION.md](LANGUAGE_DECISION.md)).
 
 ---
@@ -137,7 +137,9 @@ execution") and [docs/security.md](docs/security.md).
 
 ## Tests
 
-42/42 packages, 5,906 tests total (5,902 passing, 0 failing, 4 skipped in the reference environment).
+42/43 packages, 5,913 tests total (5,909 passing, 0 failing, 4 skipped in the reference environment).
+42 of the 43 packages carry tests; `internal/taskid` is the one package
+without test files. Total and passing counts are stated separately above.
 The reference environment is the CI shape: ubuntu-latest, Go taken
 from `go.mod`, `TMPDIR=/tmp`, `DISPLAY`/`WAYLAND_DISPLAY` unset. The
 pass/skip split varies by host (extra tests skip where optional

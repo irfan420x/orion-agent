@@ -15,6 +15,7 @@ import (
 	"image"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"testing"
@@ -39,6 +40,15 @@ type fakeInputEnv struct {
 	tool  *inputTool
 	clock time.Time
 	home  string
+
+	// sessionEnv is the mock session's own environment (F35):
+	// the only env the tool's getenv/childEnv seams read.
+	// Production defaults (desktopGetenv/desktopChildEnv) read
+	// the process env and recover missing vars from host socket
+	// evidence, which made these tests pass headless and fail
+	// on a Plasma/Wayland desktop. Tests move the fake desktop
+	// to another seat with setSessionEnv, never t.Setenv alone.
+	sessionEnv map[string]string
 
 	cursor          cursorPos
 	screen          inputScreen
@@ -171,11 +181,51 @@ func contentAndTitleTreeJSON() string {
 	"walked_nodes": 4}`
 }
 
+// sessionGetenv is the mock session's environment reader
+// (F35): fixture values only, never the process env and never
+// host socket discovery.
+func (e *fakeInputEnv) sessionGetenv(key string) string {
+	return e.sessionEnv[key]
+}
+
+// setSessionEnv moves the fake desktop to another seat (e.g.
+// WAYLAND_DISPLAY + XDG_CURRENT_DESKTOP for GNOME/KDE). It
+// updates the fixture reader and mirrors into the process env
+// for the few ground legs that still read os.Getenv directly,
+// so both views always agree.
+func (e *fakeInputEnv) setSessionEnv(t *testing.T, key, value string) {
+	t.Helper()
+	e.sessionEnv[key] = value
+	t.Setenv(key, value)
+}
+
+// sessionChildEnv is the mock child environment: the fixture
+// session vars (non-empty) plus HOME and a fixed PATH, sorted
+// for determinism. No host values ride along.
+func (e *fakeInputEnv) sessionChildEnv() []string {
+	keys := make([]string, 0, len(e.sessionEnv))
+	for k, v := range e.sessionEnv {
+		if v != "" {
+			keys = append(keys, k)
+		}
+	}
+	sort.Strings(keys)
+	out := make([]string, 0, len(keys)+1)
+	for _, k := range keys {
+		out = append(out, k+"="+e.sessionEnv[k])
+	}
+	return append(out, "PATH=/usr/bin:/bin")
+}
+
 func newFakeInputEnv(t *testing.T) *fakeInputEnv {
 	t.Helper()
+	// Hermetic session env (S3, F35): an X11 :1 desktop with no
+	// inherited desktop class, owned by the fixture reader
+	// below. The t.Setenv mirrors keep stray os.Getenv readers
+	// (ground legs) on the same seat; the seams never read the
+	// process env or host sockets.
 	t.Setenv("DISPLAY", ":1")
 	t.Setenv("WAYLAND_DISPLAY", "")
-	// Hermetic session env (S3): no inherited desktop class.
 	t.Setenv("XDG_SESSION_TYPE", "")
 	t.Setenv("XDG_CURRENT_DESKTOP", "")
 	home := t.TempDir()
@@ -187,7 +237,19 @@ func newFakeInputEnv(t *testing.T) *fakeInputEnv {
 		screen:          inputScreen{X: 0, Y: 0, W: 1920, H: 1080},
 		firstMoveFactor: 1.0,
 		socketExists:    true,
+		sessionEnv: map[string]string{
+			"DISPLAY":             ":1",
+			"WAYLAND_DISPLAY":     "",
+			"XDG_SESSION_TYPE":    "",
+			"XDG_CURRENT_DESKTOP": "",
+			"HOME":                home,
+		},
 	}
+	env.tool.getenv = env.sessionGetenv
+	env.tool.childEnv = env.sessionChildEnv
+	// The embedded screenshot tool classifies through its own
+	// getenv seam: same fixture, never the host.
+	env.tool.shot.getenv = env.sessionGetenv
 	env.socketPath = filepath.Join(home, ".ydotool_socket")
 	if err := os.WriteFile(env.socketPath, nil, 0600); err != nil {
 		t.Fatalf("fake socket write: %v", err)

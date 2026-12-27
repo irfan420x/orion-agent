@@ -180,7 +180,16 @@ func sessionGetenv549(base func(string) string) func(string) string {
 
 // childEnv549 appends discovered session vars missing from env,
 // so capture backends and helpers inherit the graphical session
-// the daemon env lacked. Existing entries are never overridden.
+// the daemon env lacked. Priority (F36): an explicit child entry
+// wins — present even when empty, it is a decision, not an
+// absence — and discovery fills only keys absent from env. The
+// parent process env is never consulted: env is the child's
+// explicit exec environment, so a key present in the parent but
+// absent here reaches the child only through this fill, and
+// gating the fill on os.Getenv made the result depend on
+// whether the daemon (or test runner) itself sat inside a
+// desktop session, silently dropping the var on exactly those
+// hosts.
 func childEnv549(env []string) []string {
 	sessionEnv549Mu.Lock()
 	cached := sessionEnv549Cached
@@ -195,7 +204,7 @@ func childEnv549(env []string) []string {
 	}
 	out := env
 	for key, value := range cached {
-		if !present[key] && os.Getenv(key) == "" {
+		if !present[key] {
 			out = append(out, key+"="+value)
 		}
 	}
