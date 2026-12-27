@@ -54,6 +54,31 @@ const maxParamDepth = 8
 const quoteMarkStart = "\x00Q"
 const quoteMarkEnd = "\x00q"
 
+// homeSentinel is an opaque branch of $HOME's value, checked
+// alongside the literal process home (F04). Capture shapes
+// apply pattern operations to the expanded value — a
+// substitution (`${a[@]/tmp/etc}`), a greedy trim
+// (`${b##*/tmp/}` after an IFS=/ join), a glued suffix
+// (`pre$*post`) or a retained quote from eval glue — and on
+// the literal home those operations rewrite the home itself
+// whenever its shape contains the pattern: with
+// HOME=/tmp/<user> the substitution and the trim eat the
+// home, with HOME=/srv/<user> the glued forms land in a
+// sibling directory no rule names. Only HOME=/home/<user>
+// survived, because the /home/<user> sensitive rule still
+// matched the rewritten path. The sentinel contains no
+// pattern a command can name (the NUL bytes), so operations
+// on the surrounding text cannot rewrite it, and
+// sentinelHomeSensitive recognises a tier-1 entry under it
+// whatever shape the real home has. The literal branch is
+// kept: transforms that genuinely depend on the home's
+// spelling, and every non-sensitive use, are judged on it
+// exactly as before. Checking both branches over-approximates
+// in the safe direction, like the default/alternate operator
+// branches above.
+const homeSentinel = "/\x00orion-home\x00"
+const homeSentinelCore = "\x00orion-home\x00"
+
 // protectVariant re-wraps an operator result in quote
 // markers when the value it derived from carried them (a
 // slash-joined value, markSlashJoin in
@@ -645,7 +670,8 @@ func arrayAllElementKeys(vars map[string][]string, name string) []string {
 
 // varValues returns the possible values of $name: the
 // shell-maintained value for PWD/OLDPWD/HOME (for HOME, the
-// process home and an assigned HOME are both possible, like
+// process home, its opaque sentinel branch — see
+// homeSentinel — and an assigned HOME are all possible, like
 // assigned and shell-maintained $PWD), the recursively expanded
 // assigned value, or unknown for an unassigned variable.
 func (e *paramExpander) varValues(name string, depth int) paramResult {
@@ -662,7 +688,9 @@ func (e *paramExpander) varValues(name string, depth int) paramResult {
 		var variants []paramVariant
 		home, err := os.UserHomeDir()
 		if err == nil && home != "" {
-			variants = append(variants, paramVariant{text: home, anchored: true})
+			variants = append(variants,
+				paramVariant{text: home, anchored: true},
+				paramVariant{text: homeSentinel, anchored: true})
 		}
 		if alts, ok := rawAlternatives(e.vars, "HOME"); ok {
 			// Every assigned alternative (a conditional HOME

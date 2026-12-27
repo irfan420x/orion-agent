@@ -955,12 +955,31 @@ func isDestructiveTarget(p string, ctx *checkCtx) bool {
 	return isDestructiveTargetMode(p, ctx, false)
 }
 
+// underActualHome reports whether p is the process home, the
+// opaque $HOME branch (homeSentinel), or under either —
+// whatever shape the real home has (F04: a home under /srv or
+// /var is inside a system tree, but a write under it through
+// a shell-maintained spelling is an ordinary home write,
+// exactly as under /home/<user>).
+func underActualHome(p string) bool {
+	if p == homeSentinel || strings.HasPrefix(p, homeSentinel+"/") {
+		return true
+	}
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return false
+	}
+	home = filepath.Clean(home)
+	return p == home || strings.HasPrefix(p, home+"/")
+}
+
 // isDestructiveTargetMode is isDestructiveTarget with a
 // cwd-anchored spelling ($PWD/$OLDPWD already substituted): the
 // /home tree alone does not make it destructive, exactly as for
 // the equivalent relative target (echo x > out.txt in the
 // workspace) — sensitive dirs and non-/home system trees still
-// count, via destructiveAbs.
+// count, via destructiveAbs. The actual home counts the same
+// way whatever shape it has (underActualHome, F04).
 func isDestructiveTargetMode(p string, ctx *checkCtx, cwdAnchored bool) bool {
 	switch p {
 	case "/dev/null", "/dev/stdout", "/dev/stderr", "/dev/stdin",
@@ -973,7 +992,7 @@ func isDestructiveTargetMode(p string, ctx *checkCtx, cwdAnchored bool) bool {
 	if ctx.full() && isBlockDevicePath(p) {
 		return true
 	}
-	if !ctx.full() && isSystemPath(p) && !(cwdAnchored && (p == "/home" || strings.HasPrefix(p, "/home/"))) &&
+	if !ctx.full() && isSystemPath(p) && !(cwdAnchored && (p == "/home" || strings.HasPrefix(p, "/home/") || underActualHome(p))) &&
 		p != "~" && !strings.HasPrefix(p, "~/") {
 		return true
 	}
@@ -994,7 +1013,7 @@ func isDestructiveTargetMode(p string, ctx *checkCtx, cwdAnchored bool) bool {
 		if ctx.full() && isBlockDevicePath(v) {
 			return true
 		}
-		if !ctx.full() && isSystemPath(v) && !(cwdAnchored && (v == "/home" || strings.HasPrefix(v, "/home/"))) &&
+		if !ctx.full() && isSystemPath(v) && !(cwdAnchored && (v == "/home" || strings.HasPrefix(v, "/home/") || underActualHome(v))) &&
 			v != "~" && !strings.HasPrefix(v, "~/") {
 			return true
 		}
@@ -1052,7 +1071,7 @@ func destructiveAbs(abs, cwd string, ctx *checkCtx) bool {
 	if isSensitiveAbs(abs, ctx) {
 		return true
 	}
-	if isSystemPath(abs) && abs != "/home" && !strings.HasPrefix(abs, "/home/") {
+	if isSystemPath(abs) && abs != "/home" && !strings.HasPrefix(abs, "/home/") && !underActualHome(abs) {
 		return true
 	}
 	expected := abs
@@ -4470,6 +4489,34 @@ func homePrefixedSensitive(s string) bool {
 	return matchSensitiveRel(rest)
 }
 
+// sentinelHomeSensitive reports whether s names a tier-1 entry
+// under the opaque $HOME branch (homeSentinel, F04). The
+// sentinel must anchor the path — at its start, with or
+// without the leading slash a trim may have eaten
+// (`${HOME#/}`) — so a sentinel merely embedded in a longer
+// path (`cat "$b/.orion/config.json"` with b="/tmp $HOME" or
+// an IFS=/ join) does not match, exactly as the literal home
+// embedded there is not the operand's home. A suffix glued
+// onto the home component (`pre$*post` joining to
+// $HOME+"post", a retained quote from eval glue) is part of
+// that component, mirroring how /home/<user>post still
+// matched the other-user rule; the entry after the next
+// slash is matched whole (matchSensitiveRel). The core
+// comparison folds case so ${HOME^^} cannot shout past it.
+func sentinelHomeSensitive(s string) bool {
+	rest := strings.TrimPrefix(s, "/")
+	if len(rest) < len(homeSentinelCore) ||
+		!strings.EqualFold(rest[:len(homeSentinelCore)], homeSentinelCore) {
+		return false
+	}
+	rest = rest[len(homeSentinelCore):]
+	i := strings.IndexByte(rest, '/')
+	if i < 0 {
+		return false // the home (or a glued sibling) itself
+	}
+	return matchSensitiveRel(rest[i+1:])
+}
+
 // expandReadPaths resolves s to every cleaned absolute path it
 // can name: tilde forms (~/..., ~user/..., ~+ = $PWD, ~- =
 // $OLDPWD), $HOME/$PWD/$OLDPWD and assigned variables in exact
@@ -4536,6 +4583,12 @@ func expandReadPaths(s string, vars map[string][]string, cwd, pwd, oldpwd string
 			var abs string
 			if filepath.IsAbs(t) {
 				abs = t
+			} else if len(t) >= len(homeSentinelCore) &&
+				strings.EqualFold(t[:len(homeSentinelCore)], homeSentinelCore) {
+				// The opaque $HOME branch with its leading
+				// slash trimmed away (`${HOME#/}`): still
+				// home-anchored, never cwd-relative (F04).
+				abs = "/" + t
 			} else {
 				if cwd == "" {
 					// Unknown working directory (popd /
@@ -4572,7 +4625,7 @@ func isSensitivePath(p string, vars map[string][]string, ctx *checkCtx) bool {
 	if p == "" {
 		return false
 	}
-	if homePrefixedSensitive(p) {
+	if homePrefixedSensitive(p) || sentinelHomeSensitive(p) {
 		return true
 	}
 	if ctx == nil {
@@ -4589,7 +4642,7 @@ func isSensitivePath(p string, vars map[string][]string, ctx *checkCtx) bool {
 		}
 	}
 	for _, v := range variants {
-		if homePrefixedSensitive(v) {
+		if homePrefixedSensitive(v) || sentinelHomeSensitive(v) {
 			return true
 		}
 		seen := map[string]bool{}
@@ -4658,6 +4711,13 @@ func isSensitiveAbs(abs string, ctx *checkCtx) bool {
 		}
 	}
 	for _, cand := range candidates {
+		// The opaque $HOME branch (F04): a tier-1 entry under
+		// the sentinel is sensitive whatever shape the real
+		// home has; pattern operations on the captured value
+		// cannot rewrite the sentinel away.
+		if sentinelHomeSensitive(cand) {
+			return true
+		}
 		// Own home through the shared rel matcher, against home
 		// and its symlink-resolved form, so a home reached
 		// through a symlink still matches and glob patterns are

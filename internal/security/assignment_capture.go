@@ -6086,7 +6086,16 @@ func wordFieldAlternatives(tok string, vars map[string][]string, ctx *checkCtx) 
 	}
 	if strings.Contains(tok, "$(") || strings.Contains(tok, "`") || strings.Contains(tok, "$[") {
 		alts := captureAlts(tok, vars, ctx)
-		lists := [][]string{alts}
+		// The alternatives are branches of one word, not a
+		// field sequence: recording them as one list made
+		// a quoted capture (`a=("`echo "/tmp $HOME"`")`)
+		// two elements once $HOME gained its opaque
+		// sentinel branch (F04), so a[1] named the second
+		// branch and the benign quoted form overblocked
+		// (round 13 neighbour). Each branch is a
+		// single-field reading; the split reading below
+		// adds the unquoted word-split sequences.
+		var lists [][]string
 		for _, alt := range alts {
 			lists = append(lists, []string{alt})
 		}
