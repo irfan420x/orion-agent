@@ -77,7 +77,9 @@ func TestF14DetachAckedBoundedLongRun(t *testing.T) {
 			t.Fatalf("claimDetachAck(77,%d) = false, want first claim true", i)
 		}
 		// The update is decided/confirmed: the watermark passes it.
-		_ = h.gw.advanceOffsetTo(i + 1)
+		if err := h.gw.advanceOffsetTo(i + 1); err != nil {
+			t.Fatalf("advanceOffsetTo(%d): %v", i+1, err)
+		}
 	}
 	if !h.gw.claimDetachAck(77, 3001) {
 		t.Fatal("claimDetachAck(77,3001) = false, want true")
@@ -94,8 +96,12 @@ func TestF14DetachAckedBoundedLongRun(t *testing.T) {
 	dir := t.TempDir()
 	h2 := newBusyHarnessOpts(t, WithInboxPersistence(dir))
 	job := turnJob{UpdateID: 9, ChatID: 77, Text: "dup", StartedAt: time.Now(), Step: 4, Tool: "shell_exec"}
-	h2.gw.recordTurnJob(job)
-	h2.gw.recordTurnJob(job)
+	if err := h2.gw.recordTurnJob(job); err != nil {
+		t.Fatalf("recordTurnJob first: %v", err)
+	}
+	if err := h2.gw.recordTurnJob(job); err != nil {
+		t.Fatalf("recordTurnJob replay: %v", err)
+	}
 	if jobs := loadTurnJobs(turnJobPath(dir, 77)); len(jobs) != 1 {
 		t.Fatalf("recordTurnJob twice left %d jobs, want 1 (replay must not double work)", len(jobs))
 	}

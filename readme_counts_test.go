@@ -483,10 +483,11 @@ func TestReadmeCounts(t *testing.T) {
 	// inventory): each must still exist in the listed set, and
 	// the docs' skip count must equal exactly this set.
 	knownSkips := []string{
-		"TestOllamaSmokeIfAvailable", // no ollama binary on this host
-		"TestLiveOllamaAgentE2E",     // opt-in live E2E (ORION_LIVE_OLLAMA_E2E=1)
-		"TestLiveOllamaMultiTurnE2E", // opt-in live E2E (ORION_LIVE_OLLAMA_E2E=1)
-		"TestFakeMCPServerProcess",   // helper entry point, skips unless ORION_TEST_FAKE_MCP_SERVER=1
+		"TestOllamaSmokeIfAvailable",   // no ollama binary on this host
+		"TestLiveOllamaAgentE2E",       // opt-in live E2E (ORION_LIVE_OLLAMA_E2E=1)
+		"TestLiveOllamaMultiTurnE2E",   // opt-in live E2E (ORION_LIVE_OLLAMA_E2E=1)
+		"TestFakeMCPServerProcess",     // helper entry point, skips unless ORION_TEST_FAKE_MCP_SERVER=1
+		"TestEvalHarness907CorpusFile", // opt-in corpus file (ORION_EVAL_CORPUS907), corpus lives on staging notes
 	}
 	for _, name := range knownSkips {
 		if !listed[name] {
