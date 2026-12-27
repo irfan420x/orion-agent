@@ -468,24 +468,40 @@ func shortUploadError(err error) string {
 	return s
 }
 
-// deliverMedia extracts MEDIA: tags from the agent's reply, uploads
-// each deliverable file, and returns (cleanedReply, report,
-// audioDelivered). cleanedReply is the reply with every MEDIA: line
-// removed. report is "" when there were no tags, otherwise one line
-// per file: "📎 Sent <name> (<size>)" or "⛔ Could not send <path>:
-// <reason>". audioDelivered reports whether an audio file was
-// ACTUALLY uploaded (M-J2 fix round 1, P2-2): the voice-reply
-// double-answer guard keys on this, never on tag presence — a
-// refused audio tag delivered nothing and must not suppress the
-// spoken reply. A failure to upload one file never blocks the
-// others or the text reply. When extraction is disabled (no
-// option, or Enabled=false) the reply is returned untouched and no
-// file is sent.
+// deliverMedia extracts MEDIA: tags from the agent's reply and
+// uploads each deliverable file; see deliverMediaTracked.
+func (g *TelegramGateway) deliverMedia(ctx context.Context, chatID int64, reply string) (string, string, bool) {
+	return g.deliverMediaTracked(ctx, chatID, reply, nil, "")
+}
+
+// deliverMediaTracked is deliverMedia with the F13 tracker: it
+// returns (cleanedReply, report, audioDelivered). cleanedReply is
+// the reply with every MEDIA: line removed. report is "" when
+// there were no tags, otherwise one line per file: "📎 Sent
+// <name> (<size>)", "⛔ Could not send <path>: <reason>", or —
+// when an upload's outcome is unknown (no reply: the file may
+// have arrived) — an explicit may-have-arrived line, never a
+// false "could not send". audioDelivered reports whether an
+// audio file was CONFIRMED uploaded (M-J2 fix round 1, P2-2):
+// the voice-reply double-answer guard keys on this, never on tag
+// presence — a refused or unconfirmed audio tag must not
+// suppress the spoken reply. A failure to upload one file never
+// blocks the others or the text reply. When extraction is
+// disabled (no option, or Enabled=false) the reply is returned
+// untouched and no file is sent.
+//
+// With a tracker, the media references and a sendable plan text
+// (cleaned reply + footer) are kept durably before the first
+// upload and each upload outcome is accounted before the next
+// file, so a crash or network drop mid-media recovers only the
+// unconfirmed files (unknown ones after a warning) and never
+// resends a confirmed file. footer is the already-formatted
+// stats footer ("" when none) for that plan text.
 //
 // Invariant: every extracted tag is either delivered or replaced by
 // a visible refusal/failure note. No MEDIA: line ever reaches the
 // chat.
-func (g *TelegramGateway) deliverMedia(ctx context.Context, chatID int64, reply string) (string, string, bool) {
+func (g *TelegramGateway) deliverMediaTracked(ctx context.Context, chatID int64, reply string, tracker *finalDelivery, footer string) (string, string, bool) {
 	if g == nil || !g.mediaCfg.Enabled {
 		return reply, "", false
 	}
@@ -493,12 +509,22 @@ func (g *TelegramGateway) deliverMedia(ctx context.Context, chatID int64, reply 
 	if len(reqs) == 0 && len(excess) == 0 {
 		return reply, "", false
 	}
-	audioDelivered := false
-	var lines []string
+	// First pass: dedupe and validate, collecting the uploadable
+	// references so the tracker can keep them before any upload.
 	// Dedupe by resolved path, first occurrence wins: the model
 	// sometimes repeats a tag, and double-sending the same file is
 	// pure noise. A refused tag dedupes on its cleaned absolute
 	// path (its resolved path is unknown).
+	type mediaEntry struct {
+		req      mediaRequest
+		resolved string
+		size     int64
+		reason   string
+		method   string
+		refIdx   int
+	}
+	var entries []mediaEntry
+	var refs []turnJobMedia
 	seen := make(map[string]bool)
 	for _, req := range reqs {
 		key := req.path
@@ -513,20 +539,48 @@ func (g *TelegramGateway) deliverMedia(ctx context.Context, chatID int64, reply 
 			continue
 		}
 		seen[key] = true
-		if reason != "" {
-			lines = append(lines, "⛔ Could not send "+req.path+": "+reason)
-			g.logf("telegram media: refused %s: %s", req.path, reason)
+		e := mediaEntry{req: req, resolved: resolved, size: size, reason: reason, refIdx: -1}
+		if reason == "" {
+			e.method = routeMedia(filepath.Ext(resolved))
+			e.refIdx = len(refs)
+			refs = append(refs, turnJobMedia{Path: resolved, Method: e.method, State: mediaStatePending})
+		}
+		entries = append(entries, e)
+	}
+	if tracker != nil && len(refs) > 0 {
+		planText := cleaned
+		if footer != "" {
+			if planText != "" {
+				planText += "\n\n"
+			}
+			planText += footer
+		}
+		tracker.storeMediaPlan(planText, refs)
+	}
+	audioDelivered := false
+	var lines []string
+	for _, e := range entries {
+		if e.reason != "" {
+			lines = append(lines, "⛔ Could not send "+e.req.path+": "+e.reason)
+			g.logf("telegram media: refused %s: %s", e.req.path, e.reason)
 			continue
 		}
-		method := routeMedia(filepath.Ext(resolved))
-		if err := g.uploadMedia(ctx, chatID, method, resolved); err != nil {
-			lines = append(lines, "⛔ Could not send "+filepath.Base(resolved)+": "+shortUploadError(err))
-			g.logf("telegram media: failed to send %s via %s: %v", filepath.Base(resolved), method, err)
+		if err := g.uploadMedia(ctx, chatID, e.method, e.resolved); err != nil {
+			if classifyDeliveryError(err) == deliveryUnknown {
+				tracker.mediaOutcome(e.refIdx, mediaStateUnknown)
+				lines = append(lines, "⚠️ Sending "+filepath.Base(e.resolved)+" may have succeeded — the connection dropped before Telegram confirmed it; it may already have arrived.")
+				g.logf("telegram media: send %s via %s unknown (may have arrived): %v", filepath.Base(e.resolved), e.method, err)
+				continue
+			}
+			tracker.mediaOutcome(e.refIdx, mediaStateFailed)
+			lines = append(lines, "⛔ Could not send "+filepath.Base(e.resolved)+": "+shortUploadError(err))
+			g.logf("telegram media: failed to send %s via %s: %v", filepath.Base(e.resolved), e.method, err)
 			continue
 		}
-		lines = append(lines, "📎 Sent "+filepath.Base(resolved)+" ("+formatMediaSize(size)+")")
-		g.logf("telegram media: sent %s via %s (%d bytes)", filepath.Base(resolved), method, size)
-		if method == "sendAudio" || method == "sendVoice" {
+		tracker.mediaOutcome(e.refIdx, mediaStateSent)
+		lines = append(lines, "📎 Sent "+filepath.Base(e.resolved)+" ("+formatMediaSize(e.size)+")")
+		g.logf("telegram media: sent %s via %s (%d bytes)", filepath.Base(e.resolved), e.method, e.size)
+		if e.method == "sendAudio" || e.method == "sendVoice" {
 			audioDelivered = true
 		}
 	}

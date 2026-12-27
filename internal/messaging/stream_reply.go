@@ -267,90 +267,146 @@ func (s *replyStreamer) stopLocked() {
 	}
 }
 
-// finish delivers finalText as the streamed message's final state:
-// chunk 1 as an edit, any further splitMessage chunks as new
-// messages — the same chunks, in the same order, as the
-// whole-message SendMessage path. It returns false when nothing
-// was streamed (or streaming broke, or the final edit failed), in
-// which case the caller sends finalText whole as a new message;
-// the partial message, if any, stays above it. A follow-up chunk
-// failure after chunk 1 landed still returns true: re-sending the
-// whole reply would duplicate chunk 1.
+// finish delivers finalText as the streamed message's final state;
+// see finishTracked. It returns false when the caller must send
+// finalText whole as a new message.
 func (s *replyStreamer) finish(finalText string) bool {
+	handled, _ := s.finishTracked(finalText, nil)
+	return handled
+}
+
+// finishTracked is finish with the F13 delivery outcome: chunk 1
+// as an edit, any further splitMessage chunks as new messages —
+// the same chunks, in the same order, as the whole-message
+// SendMessage path — each confirmed part accounted via
+// onConfirmed. It returns handled=false when nothing was
+// streamed, streaming broke, or the final edit definitely failed
+// (server replied, not accepted): the caller sends finalText
+// whole as a new message and the partial message, if any, stays
+// above it. An edit with an unknown outcome (no reply: it may
+// have landed) is handled=true with an unknown result — resending
+// whole could duplicate it, so recovery warns first instead. A
+// follow-up chunk failure after chunk 1 landed is handled with a
+// partial/unknown result: re-sending the whole reply would
+// duplicate chunk 1.
+func (s *replyStreamer) finishTracked(finalText string, onConfirmed func(sent int) error) (bool, deliveryResult) {
 	if s.owner863 != nil && s.owner863.isFinalised() {
 		s.stopOnly863()
-		return false
+		return false, deliveryResult{}
 	}
 	s.mu.Lock()
 	s.stopLocked()
 	msgID, broken, shown := s.msgID, s.broken, s.shown
 	s.mu.Unlock()
 	if msgID == 0 || broken || finalText == "" {
-		return false
+		return false, deliveryResult{}
 	}
 	chunks := splitMessage(finalText)
+	total := len(chunks)
 	if chunks[0] != shown {
 		if err := s.g.EditMessageTextPlain(s.ctx, s.chatID, msgID, chunks[0]); err != nil {
-			return false
+			if classifyDeliveryError(err) == deliveryUnknown {
+				return true, deliveryResult{Outcome: deliveryUnknown, SentParts: 0, TotalParts: total, Err: err}
+			}
+			return false, deliveryResult{}
+		}
+	}
+	sent := 1
+	if onConfirmed != nil {
+		if err := onConfirmed(sent); err != nil {
+			return true, deliveryResult{Outcome: deliveryUnknown, SentParts: 0, TotalParts: total, Err: err}
 		}
 	}
 	for _, chunk := range chunks[1:] {
 		if err := s.g.sendMessageOnce(s.ctx, s.chatID, chunk); err != nil {
-			s.g.logf("telegram stream: follow-up chunk send to chat %d failed: %v", s.chatID, err)
-			break
+			outcome := classifyDeliveryError(err)
+			if outcome == deliveryFailed {
+				outcome = deliveryPartial
+			}
+			s.g.logf("telegram stream: follow-up chunk send to chat %d %s: %v", s.chatID, outcome, err)
+			return true, deliveryResult{Outcome: outcome, SentParts: sent, TotalParts: total, Err: err}
 		}
+		if onConfirmed != nil {
+			if err := onConfirmed(sent + 1); err != nil {
+				return true, deliveryResult{Outcome: deliveryUnknown, SentParts: sent, TotalParts: total, Err: err}
+			}
+		}
+		sent++
 	}
-	return true
+	return true, deliveryResult{Outcome: deliveryDelivered, SentParts: sent, TotalParts: total}
 }
 
-// finishError finalises a failed turn. When text already streamed
-// (shown or merely buffered), the final state is the partial text
-// plus the error note — never a dangling half message — delivered
-// by edit when the streamed message exists, or as one whole
-// message when it does not. With no partial text it returns false
-// and the caller sends the plain apology, exactly as before
-// streaming existed.
+// finishError finalises a failed turn; see finishErrorTracked.
+// It returns false when the caller sends the plain apology.
 func (s *replyStreamer) finishError(note string) bool {
+	handled, _ := s.finishErrorTracked(note, nil)
+	return handled
+}
+
+// finishErrorTracked is finishError with the F13 tracker: when
+// text already streamed (shown or merely buffered), the final
+// state is the partial text plus the error note — never a
+// dangling half message — kept durably before sending and
+// delivered by edit when the streamed message exists, or as one
+// whole message when it does not. With no partial text it
+// returns handled=false and the caller sends the plain apology,
+// exactly as before streaming existed.
+func (s *replyStreamer) finishErrorTracked(note string, tracker *finalDelivery) (bool, deliveryResult) {
 	partial := s.partialText()
 	if strings.TrimSpace(partial) == "" {
 		s.mu.Lock()
 		s.stopLocked()
 		s.mu.Unlock()
-		return false
+		return false, deliveryResult{}
 	}
 	text := partial + "\n\n⚠️ " + note
-	if s.finish(text) {
-		return true
+	tracker.storeFinal(text)
+	if handled, res := s.finishTracked(text, tracker.partConfirmed); handled {
+		tracker.finish(res)
+		return true, res
 	}
 	// Not streamed (below the first-flush gate) or the final edit
-	// failed: one whole message carrying partial + note.
-	s.g.sendFinalReply(s.ctx, s.chatID, "error reply", text)
-	return true
+	// definitely failed: one whole message carrying partial + note.
+	res := s.g.sendFinalReplyParts(s.ctx, s.chatID, "error reply", text, tracker.partConfirmed)
+	tracker.finish(res)
+	return true, res
 }
 
-// finishStopped finalises a turn whose reply was suppressed (owner
-// cancel / interrupt): if partial text is already visible, mark it
-// stopped instead of leaving it dangling; if nothing was shown,
-// send nothing, exactly as before streaming existed.
+// finishStopped finalises a turn whose reply was suppressed;
+// see finishStoppedTracked.
 func (s *replyStreamer) finishStopped() {
+	s.finishStoppedTracked(nil)
+}
+
+// finishStoppedTracked is finishStopped with the F13 tracker:
+// if partial text is already visible, mark it stopped instead of
+// leaving it dangling, keeping the stopped note durably until
+// its delivery is confirmed; if nothing was shown, send nothing,
+// exactly as before streaming existed.
+func (s *replyStreamer) finishStoppedTracked(tracker *finalDelivery) deliveryResult {
 	if s.owner863 != nil && s.owner863.isFinalised() {
 		s.stopOnly863()
-		return
+		return deliveryResult{}
 	}
 	if !s.started() {
 		s.mu.Lock()
 		s.stopLocked()
 		s.mu.Unlock()
-		return
+		return deliveryResult{}
 	}
 	partial := s.partialText()
 	text := "⏹ (stopped)"
 	if strings.TrimSpace(partial) != "" {
 		text = partial + "\n\n" + text
 	}
-	if !s.finish(text) {
-		s.g.sendFinalReply(s.ctx, s.chatID, "stopped reply", text)
+	tracker.storeFinal(text)
+	if handled, res := s.finishTracked(text, tracker.partConfirmed); handled {
+		tracker.finish(res)
+		return res
 	}
+	res := s.g.sendFinalReplyParts(s.ctx, s.chatID, "stopped reply", text, tracker.partConfirmed)
+	tracker.finish(res)
+	return res
 }
 
 // stopOnly863 ends streaming without touching the message: the

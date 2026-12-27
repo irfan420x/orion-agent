@@ -174,35 +174,70 @@ func (o *turnMessage863) editPlain(_ int64, text string) error {
 }
 
 // finalPlain delivers the first final as the owner message's
-// final state: chunk 1 replaces all progress text in place,
-// further splitMessage chunks go as new messages (the long-final
-// allowance). It returns false when there is no owner message,
-// the owner was already finalised by an earlier final, or the
-// final edit failed — the caller then sends the final fresh,
-// exactly the pre-owner degradation. The first call finalises
-// the owner even on failure, so a later leftover final can never
-// edit stale progress above an already-sent fresh final.
+// final state; see finalPlainTracked. It returns false when the
+// caller must send the final fresh.
 func (o *turnMessage863) finalPlain(text string) bool {
+	handled, _ := o.finalPlainTracked(text, nil)
+	return handled
+}
+
+// finalPlainTracked is finalPlain with the F13 delivery outcome:
+// chunk 1 replaces all progress text in place, further
+// splitMessage chunks go as new messages (the long-final
+// allowance), each confirmed part accounted via onConfirmed
+// before the next is sent. It returns handled=false when there
+// is no owner message, the owner was already finalised by an
+// earlier final, or the final edit definitely failed (the
+// server replied and did not accept it) — the caller then sends
+// the final fresh, exactly the pre-owner degradation. An edit
+// whose outcome is unknown (no reply: it may have landed) is
+// handled=true with an unknown result: a fresh whole-message
+// resend could duplicate the answer, so the kept record's
+// recovery warns before resending instead. The first call
+// finalises the owner even on failure, so a later leftover
+// final can never edit stale progress above an already-sent
+// fresh final.
+func (o *turnMessage863) finalPlainTracked(text string, onConfirmed func(sent int) error) (bool, deliveryResult) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	if o.finalised || text == "" {
 		// An empty final delivers nothing; it must not burn the
 		// owner message (Vega turnmsg863 probe residual).
-		return false
+		return false, deliveryResult{}
 	}
 	o.finalised = true
 	if o.msgID == 0 {
-		return false
+		return false, deliveryResult{}
 	}
 	chunks := splitMessage(text)
+	total := len(chunks)
 	if err := o.g.EditMessageTextPlain(o.ctx, o.chatID, o.msgID, chunks[0]); err != nil {
-		return false
+		if classifyDeliveryError(err) == deliveryUnknown {
+			return true, deliveryResult{Outcome: deliveryUnknown, SentParts: 0, TotalParts: total, Err: err}
+		}
+		return false, deliveryResult{}
+	}
+	sent := 1
+	if onConfirmed != nil {
+		if err := onConfirmed(sent); err != nil {
+			return true, deliveryResult{Outcome: deliveryUnknown, SentParts: 0, TotalParts: total, Err: err}
+		}
 	}
 	for _, chunk := range chunks[1:] {
 		if err := o.g.sendMessageOnce(o.ctx, o.chatID, chunk); err != nil {
-			o.g.logf("telegram turnmsg863: follow-up chunk send to chat %d failed: %v", o.chatID, err)
-			break
+			outcome := classifyDeliveryError(err)
+			if outcome == deliveryFailed {
+				outcome = deliveryPartial
+			}
+			o.g.logf("telegram turnmsg863: follow-up chunk send to chat %d %s: %v", o.chatID, outcome, err)
+			return true, deliveryResult{Outcome: outcome, SentParts: sent, TotalParts: total, Err: err}
 		}
+		if onConfirmed != nil {
+			if err := onConfirmed(sent + 1); err != nil {
+				return true, deliveryResult{Outcome: deliveryUnknown, SentParts: sent, TotalParts: total, Err: err}
+			}
+		}
+		sent++
 	}
-	return true
+	return true, deliveryResult{Outcome: deliveryDelivered, SentParts: sent, TotalParts: total}
 }

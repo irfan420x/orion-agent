@@ -105,14 +105,18 @@ func TestDrainTimeoutEqualAcrossEntrypoints(t *testing.T) {
 	oriond := filepath.Join(root, "cmd", "oriond", "main.go")
 	orion := filepath.Join(root, "cmd", "orion", "main.go")
 
-	// cmd/oriond has two shutdown paths (/restart + SIGTERM), each
-	// with its own deadline and remaining-budget closure.
+	// cmd/oriond has ONE shutdown sequence (F16 daemonShutdown)
+	// shared by all three exits — poll exit, /restart and SIGTERM —
+	// so drainTimeout is wired once as its timeout, Drain and
+	// WaitTurns share its remaining-budget closure, and each of the
+	// three branches must call shutdown.run (dropping a branch back
+	// to a bare return fails the exact count).
 	dOriond := drainTimeoutFromFile(t, oriond, []drainWiringPin{
-		{"Add(drainTimeout)", 2},
-		{".Drain(restartRemaining())", 1},
-		{".WaitTurns(restartRemaining())", 1},
-		{".Drain(shutdownRemaining())", 1},
-		{".WaitTurns(shutdownRemaining())", 1},
+		{"drainTimeout,", 1},
+		{"pollJoinBound,", 1},
+		{"shutdown.run(", 3},
+		{"s.drain(remaining())", 1},
+		{"s.waitTurns(remaining())", 1},
 	})
 	dOrion := drainTimeoutFromFile(t, orion, []drainWiringPin{
 		{"Add(drainTimeout)", 1},

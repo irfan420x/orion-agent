@@ -73,6 +73,77 @@ const (
 // value; if it changes here, change it in cmd/orion/main.go too.
 const drainTimeout = 30 * time.Second
 
+// pollJoinBound bounds joining the poll loop during shutdown (F16).
+// PollStream's contract is a prompt return on ctx cancel; 10s is the
+// bound the re-exec path already used, now shared by every shutdown
+// path so a stuck poll loop cannot hang exit.
+const pollJoinBound = 10 * time.Second
+
+// daemonShutdown is the ONE shutdown sequence for poll exit, signal
+// and restart (F16). Before it, each branch tore down differently:
+// poll exit returned without draining, restart drained while the poll
+// loop could still dispatch new turns (and the supervised exit-42
+// branch never joined it), and `!Drain(...) || !WaitTurns(...)`
+// short-circuited WaitTurns whenever Drain timed out.
+//
+// Order: cancel first (stops new work — poll, turn contexts, cron and
+// discord all derive from ctx), join the poll loop under a bound
+// (unless it already exited), then Drain and WaitTurns under one
+// shared drainTimeout deadline, WaitTurns always running so handle
+// tails (offset/inbox/turn-job persistence) join even when Drain
+// times out. Persistence of the remainder happens after run returns:
+// the deferred store.Save/app Close on exit paths, or the explicit
+// flush before re-exec (defers do not run across exec).
+type daemonShutdown struct {
+	cancel          context.CancelFunc
+	pollErr         <-chan error
+	drain           func(time.Duration) bool
+	waitTurns       func(time.Duration) bool
+	timeout         time.Duration
+	pollJoinTimeout time.Duration
+}
+
+// run executes the shutdown sequence and reports whether every
+// in-flight turn wound down within the bound. pollExited says the
+// poll loop already returned (its result was consumed by the caller),
+// so joining it again would block on an empty channel.
+func (s daemonShutdown) run(pollExited bool) bool {
+	s.cancel()
+	if !pollExited {
+		select {
+		case <-s.pollErr:
+		case <-time.After(s.pollJoinTimeout):
+			fmt.Fprintf(os.Stderr, "oriond: warning: poll loop did not stop within %s; shutting down anyway\n", s.pollJoinTimeout)
+		}
+	}
+	deadline := time.Now().Add(s.timeout)
+	remaining := func() time.Duration {
+		if d := time.Until(deadline); d > 0 {
+			return d
+		}
+		return 0
+	}
+	drained := s.drain(remaining())
+	waited := s.waitTurns(remaining())
+	return drained && waited
+}
+
+// prepareRestart decides the restart mechanism and, for re-exec,
+// preflights the binary — all BEFORE any teardown (F16). A non-nil
+// error means preparation failed and the caller must keep the daemon
+// running untouched: no cancel, no drain, polling continues. The
+// supervised exit-42 action needs no preflight, so a deleted binary
+// cannot block a restart the supervisor would complete.
+func prepareRestart(supervised bool, getenv func(string) string, exe string, preflight func(string) error) (selfheal.RestartAction, string, error) {
+	action, reason := selfheal.DecideRestart(supervised, getenv, exe)
+	if action == selfheal.ActionReexec {
+		if err := preflight(exe); err != nil {
+			return action, reason, err
+		}
+	}
+	return action, reason, nil
+}
+
 func usage() {
 	fmt.Printf(`oriond — Orion daemon (v%s)
 
@@ -1018,43 +1089,62 @@ func run(args []string) int {
 
 	pollErr := make(chan error, 1)
 	go func() { pollErr <- gw.PollStream(ctx, turnFn) }()
-	// Loop, not a single select: a restart whose re-exec
-	// preflight fails keeps the daemon running (below) and
-	// returns here to keep polling.
+	// F16: one shutdown sequence for poll exit, signal and restart.
+	shutdown := daemonShutdown{
+		cancel:          cancel,
+		pollErr:         pollErr,
+		drain:           a.Drain,
+		waitTurns:       gw.WaitTurns,
+		timeout:         drainTimeout,
+		pollJoinTimeout: pollJoinBound,
+	}
+	// Loop, not a single select: a restart whose preparation
+	// fails keeps the daemon running (below) and returns here
+	// to keep polling.
 	for {
 		select {
 		case err := <-pollErr:
-			if err != nil {
-				fmt.Fprintf(os.Stderr, "oriond: %v\n", err)
-				fmt.Fprintf(os.Stderr, "oriond: telegram poll health: %s\n", gw.PollHealth())
-				return 1
-			}
+			// Capture before shutdown cancels ctx itself:
 			// PollStream also returns nil when ctx is cancelled,
-			// and that can win this select over ctx.Done: a
+			// and that can win this select over ctx.Done — a
 			// signal shutdown that lands here is still a clean
 			// stop and must mark clean restart (r243). A
 			// spontaneous clean poll exit (ctx live) does NOT
 			// mark — rapid restarts after it keep counting.
-			if ctx.Err() != nil {
+			signalled := ctx.Err() != nil
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "oriond: %v\n", err)
+				fmt.Fprintf(os.Stderr, "oriond: telegram poll health: %s\n", gw.PollHealth())
+			}
+			// F16: poll exiting first must not skip Drain and
+			// WaitTurns — in-flight turns still have to wind
+			// down and persist their tails before the deferred
+			// store save / app Close run.
+			if !shutdown.run(true) {
+				fmt.Fprintf(os.Stderr, "oriond: poll exit: some turns had not wound down after %s; exiting anyway (their replies are lost)\n", drainTimeout)
+			}
+			if err != nil {
+				return 1
+			}
+			if signalled {
 				markCleanShutdown(a.Config.DataDir)
 			}
 			return 0
 		case <-restartCh:
-			// M-G3 fix round 1 (P2-4): decide + preflight BEFORE any
-			// teardown. If the binary was deleted since start, exec
-			// would fail after cancel/close and strand an
-			// unsupervised daemon; instead keep running, tell the
-			// owner, and keep polling.
-			action, reason := selfheal.DecideRestart(supervised, os.Getenv, mustExecutable())
-			if action == selfheal.ActionReexec {
-				if perr := preflightExecutable(mustExecutable()); perr != nil {
-					fmt.Fprintf(os.Stderr, "oriond: WARNING: restart preflight failed (%v); NOT restarting — daemon keeps running. Restore the binary at %s, then /restart again.\n", perr, mustExecutable())
-					cleanRestart.Store(false)
-					if ownerID != 0 {
-						notifyOwner(ctx, gw, ownerID, fmt.Sprintf("⚠️ Orion restart aborted: the daemon binary cannot be re-exec'd (%v). I am still running on the old image; restore the binary and send /restart again.", perr))
-					}
-					continue
+			// M-G3 fix round 1 (P2-4) + F16: restart preparation
+			// (decide + preflight) runs BEFORE any teardown. If
+			// the binary was deleted since start, exec would fail
+			// after cancel/close and strand an unsupervised
+			// daemon; instead keep running, tell the owner, and
+			// keep polling — nothing is cancelled or drained.
+			action, reason, perr := prepareRestart(supervised, os.Getenv, mustExecutable(), preflightExecutable)
+			if perr != nil {
+				fmt.Fprintf(os.Stderr, "oriond: WARNING: restart preflight failed (%v); NOT restarting — daemon keeps running. Restore the binary at %s, then /restart again.\n", perr, mustExecutable())
+				cleanRestart.Store(false)
+				if ownerID != 0 {
+					notifyOwner(ctx, gw, ownerID, fmt.Sprintf("⚠️ Orion restart aborted: the daemon binary cannot be re-exec'd (%v). I am still running on the old image; restore the binary and send /restart again.", perr))
 				}
+				continue
 			}
 			// Operator /restart does not count toward the crash-loop
 			// streak (stall restart does not set cleanRestart).
@@ -1063,23 +1153,18 @@ func run(args []string) int {
 					fmt.Fprintf(os.Stderr, "oriond: warning: mark clean restart: %v\n", err)
 				}
 			}
-			// F-A17-17: honest language — the turn contexts are already
-			// cancelled (their contexts derive from ctx), so Drain only
-			// waits for the cancelled turns to wind down and finish
-			// writing state; it does not let them finish replying.
-			fmt.Fprintf(os.Stderr, "oriond: restart requested; waiting up to %s for cancelled in-flight turns to wind down...\n", drainTimeout)
-			// WaitTurns joins the handle tails after Drain
+			// F16: preparation succeeded, so stop new work first —
+			// shutdown cancels ctx and joins the poll loop before
+			// draining, instead of draining while new turns could
+			// still be dispatched. F-A17-17 honest language: Drain
+			// only waits for the cancelled turns to wind down and
+			// finish writing state; it does not let them finish
+			// replying. WaitTurns then joins the handle tails
 			// (offset/inbox/turn-job persistence) under the same
 			// deadline, so no writer races exit/re-exec
 			// (pollerlock855).
-			restartDeadline := time.Now().Add(drainTimeout)
-			restartRemaining := func() time.Duration {
-				if d := time.Until(restartDeadline); d > 0 {
-					return d
-				}
-				return 0
-			}
-			if !a.Drain(restartRemaining()) || !gw.WaitTurns(restartRemaining()) {
+			fmt.Fprintf(os.Stderr, "oriond: restart requested; waiting up to %s for cancelled in-flight turns to wind down...\n", drainTimeout)
+			if !shutdown.run(false) {
 				fmt.Fprintf(os.Stderr, "oriond: restart: some turns had not wound down after %s; exiting anyway (their replies are lost)\n", drainTimeout)
 			}
 			// F-A17-2 (conformed by M-B2b): /restart exits 42
@@ -1113,22 +1198,16 @@ func run(args []string) int {
 			// without error classification, so it duplicates the
 			// existing failures without fixing the classification.
 			// M-G3: with no supervisor, exit 42 strands the daemon
-			// (2026-12-12 12:06). Re-exec in place instead: cancel
-			// polling and wait for the poll loop to stop (no
-			// getUpdates in flight overlaps the new image), flush
-			// sessions/app state (defers do not run across exec),
-			// then exec with the instance flock inherited — held
-			// continuously, so exactly one poller throughout. The
-			// /restart update was already confirmed+persisted before
-			// the restart signal, so it cannot replay.
+			// (2026-12-12 12:06). Re-exec in place instead. Polling
+			// is already cancelled and joined by shutdown above
+			// (no getUpdates in flight overlaps the new image);
+			// flush sessions/app state (defers do not run across
+			// exec), then exec with the instance flock inherited —
+			// held continuously, so exactly one poller throughout.
+			// The /restart update was already confirmed+persisted
+			// before the restart signal, so it cannot replay.
 			if action == selfheal.ActionReexec {
 				fmt.Fprintf(os.Stderr, "oriond: restart via re-exec (%s)\n", reason)
-				cancel()
-				select {
-				case <-pollErr:
-				case <-time.After(10 * time.Second):
-					fmt.Fprintln(os.Stderr, "oriond: warning: poll loop did not stop within 10s; re-execing anyway (exec kills the old image atomically)")
-				}
 				if err := store.Save(); err != nil {
 					fmt.Fprintf(os.Stderr, "oriond: save sessions before re-exec: %v\n", err)
 				}
@@ -1177,17 +1256,13 @@ func run(args []string) int {
 			default:
 			}
 			fmt.Fprintf(os.Stderr, "oriond: shutting down on %s...\n", sigName)
-			// F-A17-17: same bound as /restart (drainTimeout), and honest
-			// language — Drain only waits for the cancelled turns to
-			// wind down; their replies are already lost.
-			shutdownDeadline := time.Now().Add(drainTimeout)
-			shutdownRemaining := func() time.Duration {
-				if d := time.Until(shutdownDeadline); d > 0 {
-					return d
-				}
-				return 0
-			}
-			if !a.Drain(shutdownRemaining()) || !gw.WaitTurns(shutdownRemaining()) {
+			// F16: same shutdown sequence as poll exit and
+			// restart — ctx is already cancelled by the signal,
+			// shutdown joins the poll loop, then Drain+WaitTurns
+			// under the drainTimeout bound (F-A17-17: Drain only
+			// waits for cancelled turns to wind down; their
+			// replies are already lost).
+			if !shutdown.run(false) {
 				fmt.Fprintf(os.Stderr, "oriond: shutdown: some turns had not wound down after %s; exiting anyway (their replies are lost)\n", drainTimeout)
 			}
 			// r243: a clean signal shutdown (deploy/operator

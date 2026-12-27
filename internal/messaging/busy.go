@@ -198,6 +198,18 @@ func (s *busyState) noteEvent(ev core.ProgressEvent) {
 	}
 }
 
+// snapshot returns the running turn's latest step and tool — the
+// F14 checkpoint seed recorded with the durable turn job when the
+// turn detaches, so a restart reports where it actually was.
+func (s *busyState) snapshot() (step int, tool string) {
+	if s == nil {
+		return 0, ""
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.step, s.tool
+}
+
 // detail renders the parenthesised live detail for the ack, e.g.
 // " (1m 5s in, step 3, running shell_exec)". Elapsed is always
 // present; step and tool are omitted when unknown.

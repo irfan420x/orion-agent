@@ -241,8 +241,10 @@ type TelegramGateway struct {
 	// the same chat when it finishes (see detach.go).
 	detachAfter time.Duration
 	// detachAcked dedupes the detach ack per (chat, update) so a
-	// redelivered update can never ack twice.
-	detachAcked sync.Map
+	// redelivered update can never ack twice. Bounded (F14):
+	// confirmed keys are evicted, hard cap as backstop — see
+	// detachAckSet in detach.go.
+	detachAcked detachAckSet
 	// turnJobsRecovered guards S9-5 recovery to once per process.
 	turnJobsRecovered atomic.Bool
 	// turnMu guards turnCount/turnIdle: the in-flight turn-work
@@ -543,19 +545,30 @@ func (g *TelegramGateway) logf(format string, args ...any) {
 }
 
 // sendFinalReply sends a user-visible final reply (the turn's
-// answer, an apology, or an honest cannot-process note) and logs
-// any failure with the chat id and the transport error — never the
-// message content. These sends used to discard the error (_ =),
-// so a lost final reply left no trace anywhere (P0 #10). There is
-// deliberately no retry here: SendMessage has no idempotency key
-// and splits long text into chunks, so a blind re-send could
-// duplicate chunks that already landed; rate-limit handling
-// belongs in the send path itself. A failed send still never
+// answer, an apology, or an honest cannot-process note) and
+// returns its delivery outcome (F13: delivered / partial /
+// failed / unknown with sent-parts accounting), logging any
+// unconfirmed outcome with the chat id — never the message
+// content. There is deliberately no retry here: SendMessage has
+// no idempotency key and splits long text into chunks, so a
+// blind re-send could duplicate chunks that already landed;
+// rate-limit handling belongs in the send path itself, and an
+// unconfirmed final is kept durably by the caller's
+// finalDelivery tracker for recovery. A failed send still never
 // fails the turn or polling.
-func (g *TelegramGateway) sendFinalReply(ctx context.Context, chatID int64, what, text string) {
-	if err := g.SendMessage(ctx, chatID, text); err != nil {
-		g.logf("telegram poll: %s to chat %d failed: %v", what, chatID, err)
+func (g *TelegramGateway) sendFinalReply(ctx context.Context, chatID int64, what, text string) deliveryResult {
+	return g.sendFinalReplyParts(ctx, chatID, what, text, nil)
+}
+
+// sendFinalReplyParts is sendFinalReply with a sent-parts
+// accounting hook, run after each confirmed chunk.
+func (g *TelegramGateway) sendFinalReplyParts(ctx context.Context, chatID int64, what, text string, onConfirmed func(sent int) error) deliveryResult {
+	res := g.sendTextParts(ctx, chatID, text, 0, onConfirmed)
+	if !res.confirmed() {
+		g.logf("telegram poll: %s to chat %d %s (%d/%d parts confirmed): %v",
+			what, chatID, res.Outcome, res.SentParts, res.TotalParts, res.Err)
 	}
+	return res
 }
 
 // logReceivedUpdate records one update GetUpdates returned: its id,

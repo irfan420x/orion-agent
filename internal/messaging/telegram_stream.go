@@ -10,7 +10,6 @@ import (
 	"net/url"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/irfan/orion/internal/core"
@@ -629,6 +628,13 @@ func (g *TelegramGateway) PollStream(ctx context.Context, handler TurnFunc) erro
 		defer handlers.Done()
 		defer markDecided(upd.UpdateID)
 		defer func() { <-sem }()
+		// F15: wait for the dispatch FIFO ticket before the lock,
+		// like handleLocation — the lock alone races against the
+		// turns before/after this media in receive order.
+		if stamp, ok := g.dispatchStampFor(upd.UpdateID); ok {
+			g.ticketQueueFor(upd.Message.Chat.ID).wait(stamp.ticket)
+			defer g.ticketQueueFor(upd.Message.Chat.ID).release(stamp.ticket)
+		}
 		lock := chatLock(upd.Message.Chat.ID)
 		lock.Lock()
 		defer lock.Unlock()
@@ -675,7 +681,14 @@ func (g *TelegramGateway) PollStream(ctx context.Context, handler TurnFunc) erro
 	// pending ask_user_question: replyChainTryAnswer reads the
 	// message text, which is empty for a photo, so it returns
 	// false and the photo runs as a normal turn.
-	handleTurnBody := func(upd Update, text string, images []model.ImageContent, voiceOrigin bool, onStarted func(), onResult func(string), onEscape1343 func()) {
+	handleTurnBody := func(upd Update, text string, images []model.ImageContent, voiceOrigin bool, onStarted func(), tracker *finalDelivery, onEscape1343 func()) {
+		// F13: the final-delivery tracker keeps the sendable final
+		// (text, media refs, sent-parts accounting) durable until
+		// delivery is confirmed. The detach wrapper passes one
+		// bound to its gate; a foreground turn gets its own here.
+		if tracker == nil {
+			tracker = newFinalDelivery(g, upd.Message.Chat.ID, upd.UpdateID, text, nil)
+		}
 		// panicStream is the running turn's reply streamer, set
 		// once the turn starts (below): a handler panic after text
 		// already streamed must finalise that message with the
@@ -703,17 +716,26 @@ func (g *TelegramGateway) PollStream(ctx context.Context, handler TurnFunc) erro
 					msg = RedactDisplayText(msg)
 				}
 				// Best effort: a failed apology must not kill polling.
+				// F13: the apology is a final too — kept durably
+				// until confirmed, like any other final.
 				if panicOwner != nil && panicOwner.claimed() && panicStream != nil {
 					text := msg
 					if partial := panicStream.partialText(); partial != "" {
 						text = partial + "\n\n⚠️ " + msg
 					}
 					panicStream.stopOnly863()
-					if !panicOwner.finalPlain(text) {
-						g.sendFinalReply(ctx, upd.Message.Chat.ID, "panic apology", text)
+					tracker.storeFinal(text)
+					if handled, res := panicOwner.finalPlainTracked(text, tracker.partConfirmed); handled {
+						tracker.finish(res)
+					} else {
+						tracker.finish(g.sendFinalReplyParts(ctx, upd.Message.Chat.ID, "panic apology", text, tracker.partConfirmed))
 					}
-				} else if panicStream == nil || !panicStream.finishError(msg) {
-					g.sendFinalReply(ctx, upd.Message.Chat.ID, "panic apology", msg)
+				} else if panicStream == nil {
+					tracker.storeFinal(msg)
+					tracker.finish(g.sendFinalReplyParts(ctx, upd.Message.Chat.ID, "panic apology", msg, tracker.partConfirmed))
+				} else if handled, _ := panicStream.finishErrorTracked(msg, tracker); !handled {
+					tracker.storeFinal(msg)
+					tracker.finish(g.sendFinalReplyParts(ctx, upd.Message.Chat.ID, "panic apology", msg, tracker.partConfirmed))
 				}
 			}
 		}()
@@ -887,6 +909,19 @@ func (g *TelegramGateway) PollStream(ctx context.Context, handler TurnFunc) erro
 		// just before the handler runs (below). emit reads it
 		// for the ack detail; it is nil until registration.
 		var busySt *busyState
+		// F14: durable step/tool checkpoint for this turn. It
+		// only lands once the turn detaches and its job record
+		// exists (seeded from busySt at detach); before that the
+		// coalescer just tracks the latest state at bounded
+		// write rate. Stopped with the turn — no timer or late
+		// write outlives it.
+		var checkpoint *turnJobCheckpoint
+		if g.inboxDir != "" && upd.UpdateID != 0 {
+			checkpoint = newTurnJobCheckpoint(turnJobCheckpointInterval, func(step int, tool string) bool {
+				return g.checkpointTurnJob(chatID, upd.UpdateID, step, tool)
+			})
+			defer checkpoint.stop()
+		}
 		// Terminal card sync is async (card-UX fix round 1):
 		// emit and the child sink only fold events into the
 		// syncer (brief mutex, non-blocking wake); a dedicated
@@ -920,6 +955,10 @@ func (g *TelegramGateway) PollStream(ctx context.Context, handler TurnFunc) erro
 			if busySt != nil {
 				busySt.noteEvent(ev)
 			}
+			// F14: same events feed the durable checkpoint
+			// (coalesced to a bounded write rate; child
+			// events ignored inside).
+			checkpoint.noteEvent(ev)
 			// Tool-call and compaction events fold into the
 			// card. A compaction event alone creates the card:
 			// a turn that auto-compacts (or warns) with no tool
@@ -1126,14 +1165,24 @@ func (g *TelegramGateway) PollStream(ctx context.Context, handler TurnFunc) erro
 		// replaces the owner progress message in place (only
 		// the response remains); later leftover finals and
 		// no-owner/failed-edit finals go fresh in order.
-		deliverFinal863 := func(stream *replyStreamer, text, label string) {
+		// deliverFinal863 lands one final with F13 accounting:
+		// the sendable text is stored durably before the first
+		// send attempt, confirmed parts are accounted before
+		// the next part, and the record is kept until the
+		// delivery outcome is confirmed. It returns the
+		// delivered/partial/failed/unknown result.
+		deliverFinal863 := func(stream *replyStreamer, text, label string, tracker *finalDelivery) deliveryResult {
 			stream.stopOnly863()
-			if turnOwner.finalPlain(text) {
-				return
+			tracker.storeFinal(text)
+			if handled, res := turnOwner.finalPlainTracked(text, tracker.partConfirmed); handled {
+				tracker.finish(res)
+				return res
 			}
-			g.sendFinalReply(ctx, chatID, label, text)
+			res := g.sendFinalReplyParts(ctx, chatID, label, text, tracker.partConfirmed)
+			tracker.finish(res)
+			return res
 		}
-		sendTurnResult := func(reply string, stats *core.TurnStats, herr error, stream *replyStreamer) bool {
+		sendTurnResult := func(reply string, stats *core.TurnStats, herr error, stream *replyStreamer, tracker *finalDelivery) bool {
 			if herr != nil {
 				// Max-steps wrap-up (card-UX fix): deliver the
 				// partial findings as the last fresh message
@@ -1152,7 +1201,7 @@ func (g *TelegramGateway) PollStream(ctx context.Context, handler TurnFunc) erro
 					if stats != nil {
 						text += "\n\n" + FormatFooter(stats)
 					}
-					deliverFinal863(stream, text, "token-ceiling partial findings")
+					deliverFinal863(stream, text, "token-ceiling partial findings", tracker)
 					return false
 				}
 				var provErr *core.ProviderStepError
@@ -1163,7 +1212,7 @@ func (g *TelegramGateway) PollStream(ctx context.Context, handler TurnFunc) erro
 						if stats != nil {
 							text += "\n\n" + FormatFooter(stats)
 						}
-						deliverFinal863(stream, text, "provider-error partial findings")
+						deliverFinal863(stream, text, "provider-error partial findings", tracker)
 						return false
 					}
 				}
@@ -1175,7 +1224,7 @@ func (g *TelegramGateway) PollStream(ctx context.Context, handler TurnFunc) erro
 						if stats != nil {
 							text += "\n\n" + FormatFooter(stats)
 						}
-						deliverFinal863(stream, text, "max-steps partial findings")
+						deliverFinal863(stream, text, "max-steps partial findings", tracker)
 						return false
 					}
 				}
@@ -1188,7 +1237,7 @@ func (g *TelegramGateway) PollStream(ctx context.Context, handler TurnFunc) erro
 				if partial := stream.partialText(); partial != "" {
 					text = partial + "\n\n⚠️ " + msg
 				}
-				deliverFinal863(stream, text, "error reply")
+				deliverFinal863(stream, text, "error reply", tracker)
 				return false
 			}
 			if reply == "" {
@@ -1207,15 +1256,19 @@ func (g *TelegramGateway) PollStream(ctx context.Context, handler TurnFunc) erro
 					if partial != "" {
 						text = partial + "\n\n" + text
 					}
-					deliverFinal863(stream, text, "stopped reply")
+					deliverFinal863(stream, text, "stopped reply", tracker)
 					return false
 				}
-				stream.finishStopped()
+				stream.finishStoppedTracked(tracker)
 				return false
 			}
-			reply, report, audioDelivered := g.deliverMedia(ctx, chatID, reply)
+			footer := ""
 			if stats != nil {
-				reply += "\n\n" + FormatFooter(stats)
+				footer = FormatFooter(stats)
+			}
+			reply, report, audioDelivered := g.deliverMediaTracked(ctx, chatID, reply, tracker, footer)
+			if footer != "" {
+				reply += "\n\n" + footer
 			}
 			if report != "" {
 				reply += "\n\n" + report
@@ -1224,7 +1277,7 @@ func (g *TelegramGateway) PollStream(ctx context.Context, handler TurnFunc) erro
 			// progress message — only the response remains.
 			// No owner message (short/fast turn) or a later
 			// leftover final goes fresh whole, as before.
-			deliverFinal863(stream, reply, "final reply")
+			deliverFinal863(stream, reply, "final reply", tracker)
 			return audioDelivered
 		}
 
@@ -1258,10 +1311,12 @@ func (g *TelegramGateway) PollStream(ctx context.Context, handler TurnFunc) erro
 		// send the MAIN reply, then the leftover replies in
 		// order — newest last, nothing after the last final.
 		type leftoverResult struct {
-			reply  string
-			stats  *core.TurnStats
-			err    error
-			stream *replyStreamer
+			reply    string
+			stats    *core.TurnStats
+			err      error
+			stream   *replyStreamer
+			text     string
+			updateID int64
 		}
 		var leftoverResults []leftoverResult
 		for {
@@ -1318,7 +1373,7 @@ func (g *TelegramGateway) PollStream(ctx context.Context, handler TurnFunc) erro
 				}()
 				curStream = mainStream
 				panicStream = mainStream
-				leftoverResults = append(leftoverResults, leftoverResult{lreply, lstats, lerr, lfStream})
+				leftoverResults = append(leftoverResults, leftoverResult{reply: lreply, stats: lstats, err: lerr, stream: lfStream, text: lf.Text, updateID: lf.UpdateID})
 			}
 		}
 		// Close the child sink before the card's final edit and
@@ -1328,10 +1383,7 @@ func (g *TelegramGateway) PollStream(ctx context.Context, handler TurnFunc) erro
 		closeSink()
 		stopTyping()
 		forceFresh = len(leftoverResults) > 0
-		if onResult != nil {
-			onResult(reply)
-		}
-		audioDelivered := sendTurnResult(reply, stats, herr, mainStream)
+		audioDelivered := sendTurnResult(reply, stats, herr, mainStream, tracker)
 		// Voice-origin turn (M-J2): with /voice on for this chat
 		// and a synthesizer wired, the reply is also spoken
 		// after its text. sendVoiceReply re-checks every gate
@@ -1344,7 +1396,10 @@ func (g *TelegramGateway) PollStream(ctx context.Context, handler TurnFunc) erro
 			g.sendVoiceReply(turnCtx, chatID, reply, audioDelivered)
 		}
 		for _, lr := range leftoverResults {
-			sendTurnResult(lr.reply, lr.stats, lr.err, lr.stream)
+			// Each leftover final is kept until confirmed under
+			// its own update id, like the main final.
+			sendTurnResult(lr.reply, lr.stats, lr.err, lr.stream,
+				newFinalDelivery(g, chatID, lr.updateID, lr.text, nil))
 		}
 	}
 
@@ -1381,22 +1436,30 @@ func (g *TelegramGateway) PollStream(ctx context.Context, handler TurnFunc) erro
 		done := make(chan struct{})
 		escaped := make(chan struct{})
 		chatID := upd.Message.Chat.ID
-		var detached atomic.Bool
+		// F12: one coordinated transition for the detach timer
+		// vs worker completion (see detachTransition) — no
+		// unlocked flag either side can race past.
+		gate := &detachTransition{}
+		// F13: the tracker stores the sendable final through the
+		// gate, so it can never interleave with the timer's
+		// persist, and the cleanup leg below keeps the record
+		// when delivery is not confirmed.
+		tracker := newFinalDelivery(g, chatID, upd.UpdateID, text, gate)
 		turnDone := g.trackTurn()
 		go func() {
 			defer turnDone()
 			defer close(done)
 			var once, escapeOnce sync.Once
-			handleTurnBody(upd, text, images, voiceOrigin, func() { once.Do(func() { close(started) }) }, func(reply string) {
-				if detached.Load() {
-					g.updateTurnJob(chatID, upd.UpdateID, func(j *turnJob) bool {
-						j.Done, j.Result = true, reply
-						return true
-					})
-				}
-			}, func() { escapeOnce.Do(func() { close(escaped) }) })
-			if detached.Load() {
-				g.updateTurnJob(chatID, upd.UpdateID, func(*turnJob) bool { return false })
+			handleTurnBody(upd, text, images, voiceOrigin, func() { once.Do(func() { close(started) }) }, tracker, func() { escapeOnce.Do(func() { close(escaped) }) })
+			if tracker.keepRecord() {
+				// Final delivery partial/failed/unknown: the
+				// record (sendable text, media refs, sent-parts
+				// accounting) stays for recovery after restart.
+				gate.workerKeepDelivery()
+			} else if err := gate.workerCleanup(func() error {
+				return g.updateTurnJob(chatID, upd.UpdateID, func(*turnJob) bool { return false })
+			}); err != nil {
+				g.logf("telegram poll: turnjob cleanup chat %d update %d failed: %v", chatID, upd.UpdateID, err)
 			}
 		}()
 		select {
@@ -1417,9 +1480,40 @@ func (g *TelegramGateway) PollStream(ctx context.Context, handler TurnFunc) erro
 		select {
 		case <-done:
 		case <-time.After(g.detachAfter):
-			detached.Store(true)
-			// S9-5: durable record BEFORE the ack/confirm.
-			g.recordTurnJob(turnJob{UpdateID: upd.UpdateID, ChatID: chatID, Text: text, StartedAt: time.Now()})
+			// F14: seed the durable record with the turn's
+			// current step/tool (the per-chat lock means the
+			// registered busy state is this turn), so a restart
+			// before the next progress event still reports where
+			// the turn actually was, not step 0. Snapshot before
+			// the gate so no busy lock nests inside it.
+			seedStep, seedTool := 0, ""
+			if st, live := g.busyFor(chatID); live {
+				seedStep, seedTool = st.snapshot()
+				seedTool = boundCheckpointTool(seedTool)
+			}
+			// F12/S9-5: persist (file+dir synced) BEFORE the
+			// detached mark, the ack, and the handler return
+			// that advances the offset — one transition, so a
+			// worker finishing just before/after the timer
+			// cannot leave a fake interrupted job.
+			detached, err := gate.tryDetach(func() error {
+				return g.recordTurnJob(turnJob{UpdateID: upd.UpdateID, ChatID: chatID, Text: text, StartedAt: time.Now(), Step: seedStep, Tool: seedTool})
+			})
+			if err != nil {
+				// Write failure: no ack, no offset advance —
+				// stay foreground until the worker finishes
+				// and delivers normally.
+				g.logf("telegram poll: turnjob record chat %d update %d failed, staying foreground: %v", chatID, upd.UpdateID, err)
+				<-done
+				return
+			}
+			if !detached {
+				// Worker finished just before the timer won
+				// the select: no record, no ack; wait out its
+				// delivery like a synchronous turn.
+				<-done
+				return
+			}
 			if g.claimDetachAck(chatID, upd.UpdateID) {
 				if err := g.SendMessage(ctx, chatID, detachAckText(text)); err != nil {
 					g.logf("telegram poll: detach ack to chat %d failed: %v", chatID, err)
@@ -1527,12 +1621,26 @@ func (g *TelegramGateway) PollStream(ctx context.Context, handler TurnFunc) erro
 		defer markDecided(upd.UpdateID)
 		defer func() { <-sem }()
 		chatID := upd.Message.Chat.ID
-		if !g.visionSupported(chatID) {
+		// replyHonest sends an honest reply in dispatch order
+		// (F15, mirroring handleDocument): the photo was stamped
+		// at dispatch, so consuming the stamp and waiting for its
+		// FIFO ticket orders the reply behind earlier same-chat
+		// updates and ahead of later ones; the ticket is released
+		// after the send. On the vision-turn path the stamp is
+		// left for handleTurn to consume.
+		replyHonest := func(label, msg string) {
+			if stamp, ok := g.dispatchStampFor(upd.UpdateID); ok {
+				g.ticketQueueFor(chatID).wait(stamp.ticket)
+				defer g.ticketQueueFor(chatID).release(stamp.ticket)
+			}
 			lock := chatLock(chatID)
 			lock.Lock()
 			defer lock.Unlock()
+			g.sendFinalReply(ctx, chatID, label, msg)
+		}
+		if !g.visionSupported(chatID) {
 			g.logf("telegram poll: photo from chat %d answered with cannot-see reply (model has no vision support)", chatID)
-			g.sendFinalReply(ctx, chatID, "cannot-see reply", CannotSeeImagesMessage)
+			replyHonest("cannot-see reply", CannotSeeImagesMessage)
 			return
 		}
 		// Telegram sends the largest size last.
@@ -1545,10 +1653,7 @@ func (g *TelegramGateway) PollStream(ctx context.Context, handler TurnFunc) erro
 				msg = PhotoTooLargeMessage
 			}
 			g.logf("telegram poll: photo from chat %d could not be downloaded: %v", chatID, err)
-			lock := chatLock(chatID)
-			lock.Lock()
-			defer lock.Unlock()
-			g.sendFinalReply(ctx, chatID, "photo reply", msg)
+			replyHonest("photo reply", msg)
 			return
 		}
 		mime := model.SniffImageMIME(data)
@@ -1557,10 +1662,7 @@ func (g *TelegramGateway) PollStream(ctx context.Context, handler TurnFunc) erro
 			// the formats a vision model accepts: say so
 			// honestly instead of sending unusable bytes.
 			g.logf("telegram poll: photo from chat %d has an unrecognised image format, not sent to the model", chatID)
-			lock := chatLock(chatID)
-			lock.Lock()
-			defer lock.Unlock()
-			g.sendFinalReply(ctx, chatID, "photo reply", PhotoDownloadFailedMessage)
+			replyHonest("photo reply", PhotoDownloadFailedMessage)
 			return
 		}
 		text := strings.TrimSpace(upd.Message.Caption)
@@ -1599,7 +1701,15 @@ func (g *TelegramGateway) PollStream(ctx context.Context, handler TurnFunc) erro
 			fileID, mimeType = upd.Message.Audio.FileID, upd.Message.Audio.MimeType
 			duration, fileSize = upd.Message.Audio.Duration, upd.Message.Audio.FileSize
 		}
+		// replyHonest sends in dispatch order (F15, mirroring
+		// handleDocument/handlePhoto): consume the dispatch stamp,
+		// wait for the FIFO ticket, release after the send. On the
+		// transcript-turn path the stamp is left for handleTurn.
 		replyHonest := func(msg string) {
+			if stamp, ok := g.dispatchStampFor(upd.UpdateID); ok {
+				g.ticketQueueFor(chatID).wait(stamp.ticket)
+				defer g.ticketQueueFor(chatID).release(stamp.ticket)
+			}
 			lock := chatLock(chatID)
 			lock.Lock()
 			defer lock.Unlock()
@@ -2150,6 +2260,14 @@ func (g *TelegramGateway) PollStream(ctx context.Context, handler TurnFunc) erro
 					return false
 				}
 				handlers.Add(1)
+				// F15: stamp like a text dispatch (busy snapshot +
+				// FIFO ticket, after the debounce flush above and
+				// the semaphore slot): the photo turn/reply queues
+				// in receive order, so a following text cannot
+				// overtake it while the download runs and a
+				// preceding location is stored before its turn
+				// injects the origin.
+				g.stampDispatch(upd.UpdateID, upd.Message.Chat.ID)
 				go handlePhoto(upd)
 				progress++
 				return true
@@ -2174,6 +2292,15 @@ func (g *TelegramGateway) PollStream(ctx context.Context, handler TurnFunc) erro
 					return false
 				}
 				handlers.Add(1)
+				// F15: stamp every media kind like a text dispatch
+				// (busy snapshot + FIFO ticket, after the debounce
+				// flush above and the semaphore slot, as location
+				// ciflake1352 and document P2-1 already did): the
+				// store+ack / transcript turn / honest reply queues
+				// in receive order against same-chat text and
+				// photo, and a following text cannot overtake a
+				// voice note while it transcribes.
+				g.stampDispatch(upd.UpdateID, upd.Message.Chat.ID)
 				// Voice/audio with speech_to_text enabled
 				// (owner order 2026-12-11) transcribes into a
 				// turn; a document (owner order 2026-12-14)
@@ -2185,27 +2312,19 @@ func (g *TelegramGateway) PollStream(ctx context.Context, handler TurnFunc) erro
 				if mediaKind == "location" || mediaKind == "venue" {
 					// A shared location is consent, not content:
 					// stored per (chat, sender) with expiry and acked, never
-					// a turn (telegram_location.go). Stamp like a
-					// text dispatch (ciflake1352, after the
-					// debounce flush above and the semaphore
-					// slot, like the document branch): the FIFO
-					// ticket orders the store+ack ahead of the
-					// following text turn, whose origin
-					// injection must see the share.
-					g.stampDispatch(upd.UpdateID, upd.Message.Chat.ID)
+					// a turn (telegram_location.go). The FIFO
+					// ticket (stamped above, ciflake1352) orders
+					// the store+ack ahead of the following text
+					// turn, whose origin injection must see the
+					// share.
 					go handleLocation(upd)
 				} else if (mediaKind == "voice" || mediaKind == "audio") && g.speechToTextEnabled() {
 					go handleVoice(upd, mediaKind)
 				} else if mediaKind == "document" {
-					// Stamp like a text dispatch (fix round 1
-					// P2-1): busy snapshot + FIFO ticket, taken
-					// after the debounce flush above stamped any
-					// pending text ahead of this document and
-					// after the semaphore slot is held, so the
+					// Stamped above (fix round 1 P2-1): the
 					// document turn (or its honest reply) can
 					// neither overtake the flushed text nor ack
 					// against a newer turn's busy state.
-					g.stampDispatch(upd.UpdateID, upd.Message.Chat.ID)
 					go handleDocument(upd)
 				} else {
 					go handleMedia(upd, mediaKind)

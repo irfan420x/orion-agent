@@ -2,7 +2,6 @@ package messaging
 
 import (
 	"context"
-	"fmt"
 	"strings"
 )
 
@@ -215,15 +214,9 @@ func splitMessage(text string) []string {
 // SendMessage sends text to chatID. Text longer than 4096 characters is
 // split into multiple messages, in order. An empty text is a no-op
 // returning nil. The first failing chunk aborts the send and its error
-// is returned wrapped with the chunk index.
+// is returned wrapped with the chunk index. Callers that need the
+// delivered/partial/failed/unknown outcome and sent-parts
+// accounting (final answers, F13) use sendTextParts directly.
 func (g *TelegramGateway) SendMessage(ctx context.Context, chatID int64, text string) error {
-	if text == "" {
-		return nil
-	}
-	for i, chunk := range splitMessage(text) {
-		if err := g.sendMessageOnce(ctx, chatID, chunk); err != nil {
-			return fmt.Errorf("messaging: telegram sendMessage chunk %d: %w", i, err)
-		}
-	}
-	return nil
+	return g.sendTextParts(ctx, chatID, text, 0, nil).Err
 }
