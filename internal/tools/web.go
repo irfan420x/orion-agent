@@ -919,7 +919,7 @@ func (t *webFetchTool) Name() string { return "web_fetch" }
 func (t *webFetchTool) RiskClass() permissions.Class { return permissions.ClassNetwork }
 
 func (t *webFetchTool) Description() string {
-	return "Fetch a URL over HTTP(S) and return the extracted text (HTML → clean text, JSON → compact summary; up to 32KB fetched by default, extracted text capped at ~8K chars). Long pages are shown head+tail with exact counts and a fetch_id you can page with (fetch_id + offset). No JavaScript execution: JS-rendered pages need a browser. Never use web_fetch to answer questions about the current/active browser tab or open page (its title, text or state): a re-fetch has no login state, JavaScript or tab state and is not the tab — read it with browser action=snapshot (existing session) or extract instead; fetching the known active tab's URL is refused with that routing. Binary content (PDF, images, archives, ...) is rejected with its kind named."
+	return "Fetch URL HTTP(S), extracted text (HTML→clean, JSON→compact; 32KB default, ~8K chars cap). Long pages head+tail+counts, page fetch_id+offset. No JavaScript (JS pages: browser). Never answer active browser tab/open page (title/text/state) via web_fetch: re-fetch lacks login/JS/tab state, not the tab — browser action=snapshot (existing session)/extract; known active-tab URL fetch refused with that routing. Binary (PDF/images/archives) rejected, kind named."
 }
 
 func (t *webFetchTool) Definition() model.ToolDefinition {
@@ -932,17 +932,17 @@ func (t *webFetchTool) Definition() model.ToolDefinition {
 				"url": map[string]any{"type": "string", "description": "HTTP or HTTPS URL to fetch."},
 				"max_bytes": map[string]any{
 					"type":        "integer",
-					"description": "Maximum response bytes to fetch (default 32768, max 10485760). Returned text is capped at ~max_bytes/4 chars; raising it returns more.",
+					"description": "Max response bytes (default 32768, max 10485760); text capped ~max_bytes/4 chars.",
 					"minimum":     1,
 					"maximum":     10485760,
 				},
 				"fetch_id": map[string]any{
 					"type":        "string",
-					"description": "Id from a truncated fetch's [TRUNCATED] footer, to page its stored text. Mutually exclusive with url.",
+					"description": "Id from truncated fetch [TRUNCATED] footer; pages stored text. Exclusive with url.",
 				},
 				"offset": map[string]any{
 					"type":        "integer",
-					"description": "Character offset into a stored fetch (with fetch_id); the previous reply names the next offset, 0 is the start.",
+					"description": "Char offset into stored fetch (with fetch_id); previous reply names next, 0=start.",
 					"minimum":     0,
 				},
 			},

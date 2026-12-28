@@ -96,7 +96,7 @@ func TestF20ClarifyCityOneCall(t *testing.T) {
 		t.Errorf("tools executed search=%v fetch=%v, want none", search.executedArgs(), fetch.executedArgs())
 	}
 	f20AssertNoWeatherSteer(t, firstReq)
-	if len(firstReq.Messages) == 0 || !strings.Contains(firstReq.Messages[0].Content, "ask which place instead of assuming one") {
+	if len(firstReq.Messages) == 0 || !strings.Contains(firstReq.Messages[0].Content, "place-dependent with none named/no approved location: ask, don't assume") {
 		t.Error("system prompt must tell the provider to ask for a missing place instead of assuming one")
 	}
 }

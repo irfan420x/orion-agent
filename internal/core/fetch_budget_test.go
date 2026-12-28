@@ -97,10 +97,10 @@ func TestSystemPromptAnswerFromSearchGuidance(t *testing.T) {
 	a := newTestAgent(t, testConfig(5), &fakeProvider{}, tools.NewRegistry(), newFakeStore())
 	p := a.SystemPrompt()
 	for _, want := range []string{
-		"snippets often already answer",
-		"answer directly without fetching",
-		"only when the snippets are insufficient or contradict",
-		"one good fetch over several speculative ones",
+		"web_search snippets often answer directly",
+		"then don't fetch",
+		"Fetch only if insufficient/contradictory",
+		"one good fetch, stop once answerable",
 	} {
 		if !strings.Contains(p, want) {
 			t.Errorf("SystemPrompt missing answer-from-search guidance %q", want)

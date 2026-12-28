@@ -380,13 +380,13 @@ func TestSystemPromptTryFirstAndHumanized(t *testing.T) {
 		"Never predict a tool will fail without trying it",
 		"ask for clarification only when",
 		"never paste raw tool output",
-		"one line saying why it matters",
-		"search first and use fresh results",
-		"in full access a file can be sent from anywhere on the laptop",
-		"never from tier-1 credential paths",
-		"save it in ~/Downloads by default",
-		"if the user names a specific folder or file name",
-		"Never mkdir a download directory",
+		"headline + why-it-matters line",
+		"search first, fresh results only",
+		"Full access: anywhere except",
+		"never tier-1 credential paths",
+		"default ~/Downloads",
+		"or named folder/name",
+		"Never mkdir download dirs",
 	} {
 		if !strings.Contains(p, want) {
 			t.Errorf("SystemPrompt missing try-first/humanized guidance %q", want)

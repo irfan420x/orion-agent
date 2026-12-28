@@ -288,41 +288,41 @@ func (t *toolSearchTool) RiskClass() permissions.Class { return permissions.Clas
 // Tools with no entry (late-registered MCP tools) fall back to a
 // purpose derived from their description at catalog time.
 var deferredCatalogPurpose = map[string]string{
-	"ask_user_question": "ask the user a question and wait for the answer",
-	"glob":              "find files by glob pattern",
-	"grep":              "search file contents by regex or literal pattern",
-	"process_list":      "list running processes",
-	"cron_cancel":       "cancel a scheduled cron job by id",
-	"cron_enable":       "re-enable a disabled cron job by id",
-	"cron_list":         "list this chat's scheduled cron jobs",
-	"cron_once":         "schedule a one-shot prompt at a future time",
-	"cron_schedule":     "schedule a recurring prompt on a cron expression",
-	"enter_plan_mode":   "present a plan and wait for user approval",
-	"exit_plan_mode":    "abandon the pending plan, unblocking destructive tools",
-	"ground":            "map screen elements with numbers for precise clicking",
-	"image_generate":    "generate an image from a text prompt (needs image provider config)",
-	"input":             "move, click, scroll, drag, type, or press keys on the desktop",
-	"launch":            "open an app, file or URL on the desktop with fallbacks",
-	"screenshot":        "take a desktop screenshot the model can see",
-	"self_setup":        "check missing machine capabilities and propose owner-run setup",
-	"subagent_list":     "list subagent tasks and their status",
-	"subagent_result":   "fetch a subagent task's result by id",
-	"subagent_spawn":    "delegate independent work to a background subagent",
-	"subagent_stop":     "cancel a running subagent task by id",
-	"task_create":       "create a durable planning task for this session",
-	"text_to_speech":    "convert text to spoken Bengali audio WAV (needs text_to_speech enabled)",
-	"browser":           "DOM-first browser extract + Firefox navigate/snapshot/click/type/scroll (BiDi)",
-	"code_exec":         "run a python/javascript snippet in the sandbox, return output",
-	"task_get":          "fetch one planning task by id",
-	"task_list":         "list this session's planning tasks",
-	"task_update":       "update a planning task's fields or status",
-	"todo_write":        "set or read the session plan checklist",
-	"place_search":      "search a named place near a location",
-	"place_nearby":      "nearest mosque/ATM/food around a location",
-	"geocode":           "address/place name to coordinates",
-	"reverse_geocode":   "coordinates to nearest address",
-	"route":             "directions and travel time between places",
-	"weather":           "structured weather forecast for a place and date range",
+	"ask_user_question": "ask user, await answer",
+	"glob":              "files by glob",
+	"grep":              "search contents regex/literal",
+	"process_list":      "processes list",
+	"cron_cancel":       "cancel cron by id",
+	"cron_enable":       "re-enable cron by id",
+	"cron_list":         "list chat cron jobs",
+	"cron_once":         "one-shot scheduled prompt",
+	"cron_schedule":     "recurring cron prompt",
+	"enter_plan_mode":   "plan, await approval",
+	"exit_plan_mode":    "exit plan, unblock destructive",
+	"ground":            "number screen elements, click",
+	"image_generate":    "image from prompt (provider config)",
+	"input":             "desktop move/click/scroll/type/keys",
+	"launch":            "open app/file/URL",
+	"screenshot":        "screenshot desktop",
+	"self_setup":        "missing capabilities, owner setup",
+	"subagent_list":     "subagent tasks/status",
+	"subagent_result":   "subagent result by id",
+	"subagent_spawn":    "background subagent delegate",
+	"subagent_stop":     "cancel subagent by id",
+	"task_create":       "create planning task",
+	"text_to_speech":    "Bengali audio WAV (if enabled)",
+	"browser":           "browser extract/Firefox navigate/click/type",
+	"code_exec":         "python/javascript sandbox snippet",
+	"task_get":          "planning task by id",
+	"task_list":         "planning tasks list",
+	"task_update":       "update planning task",
+	"todo_write":        "session checklist set/read",
+	"place_search":      "named place near location",
+	"place_nearby":      "nearest mosque/ATM/food",
+	"geocode":           "place to coordinates",
+	"reverse_geocode":   "coordinates to address",
+	"route":             "directions/travel time",
+	"weather":           "forecast place+date range",
 }
 
 // catalogPurpose returns the one-line purpose for a deferred tool:
@@ -367,7 +367,7 @@ func (t *toolSearchTool) Description() string {
 		}
 		entries = append(entries, tool.Name()+": "+catalogPurpose(tool))
 	}
-	const intro = "Reveal a hidden tool: search by its exact name or purpose from this catalog, then call the revealed tool on your next step."
+	const intro = "Reveal a hidden tool by exact name or purpose from this catalog; call it next step."
 	if len(entries) == 0 {
 		return intro
 	}
@@ -383,7 +383,7 @@ func (t *toolSearchTool) Definition() model.ToolDefinition {
 			"properties": map[string]any{
 				"query": map[string]any{
 					"type":        "string",
-					"description": "Exact hidden-tool name from the catalog, or a purpose phrase.",
+					"description": "Exact name or purpose.",
 				},
 			},
 			"required": []string{"query"},
