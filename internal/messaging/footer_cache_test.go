@@ -19,7 +19,7 @@ func TestFormatFooterWithCacheHit(t *testing.T) {
 		CacheHitTokens: 10527, CacheReported: true,
 		Steps: 1, Duration: 2400 * time.Millisecond,
 	}
-	want := "— 10,534 tokens (prompt 10,530, 10,527 cached)"
+	want := "— 10,534 tokens (10,527 cached)"
 	if got := FormatFooter(turn); got != want {
 		t.Fatalf("FormatFooter = %q, want %q", got, want)
 	}
@@ -51,7 +51,7 @@ func TestFormatFooterWithReportedZeroCacheHit(t *testing.T) {
 		CacheHitTokens: 0, CacheReported: true,
 		Steps: 1, Duration: 2400 * time.Millisecond,
 	}
-	want := "— 10,534 tokens (prompt 10,530, 0 cached)"
+	want := "— 10,534 tokens (0 cached)"
 	if got := FormatFooter(turn); got != want {
 		t.Fatalf("FormatFooter = %q, want %q", got, want)
 	}

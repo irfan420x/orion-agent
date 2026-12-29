@@ -64,12 +64,12 @@ type streamFake struct {
 	// notModified makes editMessageText fail with Telegram's
 	// "message is not modified" error.
 	notModified bool
-	// failHTMLSends makes every HTML sendMessage (the terminal
-	// card) fail with HTTP 400; htmlSendAttempts counts them
-	// (card creation-failure cap test).
+	// failHTMLSends makes every terminal-card HTML sendMessage
+	// fail with HTTP 400; htmlSendAttempts counts card sends
+	// only (final replies are HTML too and must still land).
 	failHTMLSends    bool
 	htmlSendAttempts int
-	// blockFirstHTMLSend, when non-nil, blocks the first HTML
+	// blockFirstHTMLSend, when non-nil, blocks the first card
 	// sendMessage until the channel is closed; htmlSendStarted
 	// is signalled (non-blocking) when that send begins
 	// (async card-sync stall test).
@@ -102,7 +102,7 @@ func (f *streamFake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			fmt.Fprintf(w, `{"ok":false,"description":"bad json"}`)
 			return
 		}
-		if msg.ParseMode == "HTML" {
+		if isCardSend(msg) {
 			f.mu.Lock()
 			f.htmlSendAttempts++
 			attempt := f.htmlSendAttempts
@@ -445,7 +445,7 @@ func TestPollStreamCardEndToEnd(t *testing.T) {
 	waitFor(t, "final reply", func() bool {
 		sent, edits, _ := fake.snapshot()
 		for _, m := range visible863(sent, edits) {
-			if m.ParseMode == "" && strings.HasPrefix(m.Text, "done: 396") {
+			if m.ParseMode == "HTML" && strings.HasPrefix(m.Text, "done: 396") {
 				return true
 			}
 		}
@@ -462,7 +462,7 @@ func TestPollStreamCardEndToEnd(t *testing.T) {
 	// The card was created via sendMessage with parse_mode HTML.
 	var cardSends []streamSent
 	for _, m := range sent {
-		if m.ParseMode == "HTML" {
+		if isCardSend(m) {
 			cardSends = append(cardSends, m)
 		}
 	}
@@ -557,10 +557,10 @@ func TestPollStreamNoToolCallsSendsNoCard(t *testing.T) {
 		return false
 	})
 	sent, edits, _ := fake.snapshot()
-	for _, m := range sent {
-		if m.ParseMode == "HTML" {
-			t.Fatalf("card message sent for a turn with no tool calls: %+v", m)
-		}
+	// The final reply itself is HTML now (markdown rendering);
+	// a card would be an extra HTML message with card markers.
+	if len(sent) != 1 || sent[0].ParseMode != "HTML" || sent[0].Text != "just text" {
+		t.Fatalf("sent = %+v, want exactly one HTML final, no card", sent)
 	}
 	if len(edits) != 0 {
 		t.Fatalf("edits = %d, want 0 for a turn with no tool calls", len(edits))
@@ -603,7 +603,7 @@ func TestPollStreamEditFailureFallsBackToFreshCard(t *testing.T) {
 	waitFor(t, "reply after edit failure", func() bool {
 		sent, edits, _ := fake.snapshot()
 		for _, m := range visible863(sent, edits) {
-			if m.ParseMode == "" && strings.HasPrefix(m.Text, "done: 396") {
+			if m.ParseMode == "HTML" && strings.HasPrefix(m.Text, "done: 396") {
 				return true
 			}
 		}
@@ -612,7 +612,7 @@ func TestPollStreamEditFailureFallsBackToFreshCard(t *testing.T) {
 	sent, edits, _ := fake.snapshot()
 	var cardSends []streamSent
 	for _, m := range sent {
-		if m.ParseMode == "HTML" {
+		if isCardSend(m) {
 			cardSends = append(cardSends, m)
 		}
 	}

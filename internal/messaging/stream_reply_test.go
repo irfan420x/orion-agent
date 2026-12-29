@@ -39,6 +39,46 @@ func plainSends(sent []streamSent) []streamSent {
 	return out
 }
 
+// htmlSends/htmlEdits are the FINAL reply path since markdown
+// rendering: finals carry parse_mode HTML, progressive streamed
+// sends/edits stay plain. Card sends/edits are also HTML; tests
+// that must exclude cards assert on text, not mode alone.
+func htmlSends(sent []streamSent) []streamSent {
+	var out []streamSent
+	for _, m := range sent {
+		if m.ParseMode == "HTML" {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+func htmlEdits(edits []streamEdit) []streamEdit {
+	var out []streamEdit
+	for _, e := range edits {
+		if e.ParseMode == "HTML" {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+// isCardSend distinguishes terminal-card HTML sends from final
+// reply HTML sends (finals are HTML since markdown rendering).
+func isCardSend(m streamSent) bool {
+	return m.ParseMode == "HTML" && strings.Contains(m.Text, cardHeader)
+}
+
+// isCannotSeeHTML pins the cannot-see final at full strength:
+// HTML mode, exact converted text, code tag present, no literal
+// backticks left.
+func isCannotSeeHTML(m streamSent) bool {
+	return m.ParseMode == "HTML" &&
+		m.Text == MarkdownToTelegramHTML(CannotSeeImagesMessage) &&
+		strings.Contains(m.Text, "<code>deepseek-flash</code>") &&
+		!strings.Contains(m.Text, "`")
+}
+
 func plainEdits(edits []streamEdit) []streamEdit {
 	var out []streamEdit
 	for _, e := range edits {
@@ -53,8 +93,9 @@ func plainEdits(edits []streamEdit) []streamEdit {
 // long reply appears as one message that is edited as text arrives
 // (send + >=2 intermediate edits), and the final edit is the complete
 // reply plus the usage footer, byte-identical to the whole-message
-// path. All reply sends/edits are plain text (no parse_mode), so
-// partial markup in model text can never fail an edit.
+// path. Progressive sends/edits are plain text (no parse_mode),
+// so partial markup can never fail an edit; the final edit is
+// HTML (markdown rendering).
 func TestPollStreamReplyStreamsProgressively(t *testing.T) {
 	fake := &streamFake{updates: streamUpdate()}
 	srv := httptest.NewServer(fake)
@@ -80,8 +121,8 @@ func TestPollStreamReplyStreamsProgressively(t *testing.T) {
 	wantFinal := part1 + part2 + part3 + "\n\n— 1,240 tokens"
 	waitFor(t, "final streamed edit with footer", func() bool {
 		_, edits, _ := fake.snapshot()
-		pe := plainEdits(edits)
-		return len(pe) > 0 && pe[len(pe)-1].Text == wantFinal
+		he := htmlEdits(edits)
+		return len(he) > 0 && he[len(he)-1].Text == wantFinal
 	})
 
 	sent, edits, _ := fake.snapshot()
@@ -93,12 +134,16 @@ func TestPollStreamReplyStreamsProgressively(t *testing.T) {
 		t.Fatalf("first send = %q, want first chunk %q", plain[0].Text, part1)
 	}
 	pe := plainEdits(edits)
-	// >=2 intermediate edits + the final footer edit, all on the
-	// streamed message, growing monotonically.
-	if len(pe) < 3 {
-		t.Fatalf("plain edits = %d (%+v), want >=2 intermediate + final", len(pe), pe)
+	// >=2 intermediate plain edits, then exactly one HTML final
+	// edit, all on the streamed message.
+	if len(pe) < 2 {
+		t.Fatalf("plain edits = %d (%+v), want >=2 intermediate", len(pe), pe)
 	}
-	for _, e := range pe {
+	he := htmlEdits(edits)
+	if len(he) != 1 {
+		t.Fatalf("html final edits = %d (%+v), want exactly 1", len(he), he)
+	}
+	for _, e := range append(append([]streamEdit{}, pe...), he...) {
 		if e.MessageID != plain[0].MsgID {
 			t.Fatalf("edit on message %d, want streamed message %d", e.MessageID, plain[0].MsgID)
 		}
@@ -106,8 +151,8 @@ func TestPollStreamReplyStreamsProgressively(t *testing.T) {
 	if pe[0].Text != part1+part2 {
 		t.Fatalf("first edit = %q, want %q", pe[0].Text, part1+part2)
 	}
-	if pe[len(pe)-1].Text != wantFinal {
-		t.Fatalf("final edit = %q, want %q", pe[len(pe)-1].Text, wantFinal)
+	if he[0].Text != wantFinal {
+		t.Fatalf("final edit = %q, want %q", he[0].Text, wantFinal)
 	}
 }
 
@@ -131,17 +176,20 @@ func TestPollStreamShortReplySingleMessage(t *testing.T) {
 
 	waitFor(t, "whole reply", func() bool {
 		sent, _, _ := fake.snapshot()
-		return len(plainSends(sent)) == 1
+		return len(htmlSends(sent)) == 1
 	})
 	// Settle: no edit may follow.
 	time.Sleep(300 * time.Millisecond)
 	sent, edits, _ := fake.snapshot()
-	plain := plainSends(sent)
-	if len(plain) != 1 || plain[0].Text != "ok done\n\n— 10 tokens" {
-		t.Fatalf("plain sends = %+v, want one whole reply with footer", plain)
+	final := htmlSends(sent)
+	if len(final) != 1 || final[0].Text != "ok done\n\n— 10 tokens" {
+		t.Fatalf("html final sends = %+v, want one whole reply with footer", final)
 	}
-	if pe := plainEdits(edits); len(pe) != 0 {
-		t.Fatalf("plain edits = %+v, want none for a short reply", pe)
+	if plain := plainSends(sent); len(plain) != 0 {
+		t.Fatalf("plain sends = %+v, want none (final is HTML)", plain)
+	}
+	if len(edits) != 0 {
+		t.Fatalf("edits = %+v, want none for a short reply", edits)
 	}
 }
 
@@ -165,15 +213,18 @@ func TestPollStreamMidStreamErrorKeepsPartial(t *testing.T) {
 
 	waitFor(t, "partial + error edit", func() bool {
 		_, edits, _ := fake.snapshot()
-		pe := plainEdits(edits)
-		return len(pe) > 0 && strings.Contains(pe[len(pe)-1].Text, "Sorry, I hit an error: provider exploded")
+		he := htmlEdits(edits)
+		return len(he) > 0 && strings.Contains(he[len(he)-1].Text, "Sorry, I hit an error: provider exploded")
 	})
 	sent, edits, _ := fake.snapshot()
 	if plain := plainSends(sent); len(plain) != 1 {
 		t.Fatalf("plain sends = %+v, want only the streamed message", plain)
 	}
-	pe := plainEdits(edits)
-	final := pe[len(pe)-1].Text
+	if hs := htmlSends(sent); len(hs) != 0 {
+		t.Fatalf("html sends = %+v, want no second apology message", hs)
+	}
+	he := htmlEdits(edits)
+	final := he[len(he)-1].Text
 	if !strings.HasPrefix(final, partial) {
 		t.Fatalf("final edit = %q, want partial text %q first", final, partial)
 	}
@@ -195,14 +246,17 @@ func TestPollStreamErrorBeforeTextWholeApology(t *testing.T) {
 
 	waitFor(t, "apology", func() bool {
 		sent, _, _ := fake.snapshot()
-		return len(plainSends(sent)) == 1
+		return len(htmlSends(sent)) == 1
 	})
 	sent, edits, _ := fake.snapshot()
-	if got := plainSends(sent)[0].Text; got != "Sorry, I hit an error: budget refused" {
+	if got := htmlSends(sent)[0].Text; got != "Sorry, I hit an error: budget refused" {
 		t.Fatalf("apology = %q", got)
 	}
-	if pe := plainEdits(edits); len(pe) != 0 {
-		t.Fatalf("plain edits = %+v, want none", pe)
+	if plain := plainSends(sent); len(plain) != 0 {
+		t.Fatalf("plain sends = %+v, want none (apology final is HTML)", plain)
+	}
+	if len(edits) != 0 {
+		t.Fatalf("edits = %+v, want none", edits)
 	}
 }
 
@@ -231,24 +285,25 @@ func TestPollStreamLongReplySplitsLikeWholePath(t *testing.T) {
 	wantChunks := splitMessage(want)
 	waitFor(t, "long reply chunks", func() bool {
 		sent, edits, _ := fake.snapshot()
-		// streamed send + (chunks-1) follow-up sends, final edit landed
-		return len(plainSends(sent)) == len(wantChunks) && len(plainEdits(edits)) >= 1
+		// streamed plain send + (chunks-1) HTML follow-up sends,
+		// HTML final edit landed
+		return len(plainSends(sent)) == 1 && len(htmlSends(sent)) == len(wantChunks)-1 && len(htmlEdits(edits)) >= 1
 	})
 	sent, edits, _ := fake.snapshot()
-	plain := plainSends(sent)
-	pe := plainEdits(edits)
-	// Intermediate display never exceeds the Telegram limit.
-	for _, e := range pe {
+	followUps := htmlSends(sent)
+	he := htmlEdits(edits)
+	// No edit ever exceeds the Telegram limit.
+	for _, e := range edits {
 		if len([]rune(e.Text)) > MaxMessageLength {
 			t.Fatalf("edit of %d runes exceeds %d", len([]rune(e.Text)), MaxMessageLength)
 		}
 	}
-	if pe[len(pe)-1].Text != wantChunks[0] {
+	if he[len(he)-1].Text != wantChunks[0] {
 		t.Fatalf("final edit is not chunk 1 of the whole-path split")
 	}
 	var joined strings.Builder
-	joined.WriteString(pe[len(pe)-1].Text)
-	for _, m := range plain[1:] {
+	joined.WriteString(he[len(he)-1].Text)
+	for _, m := range followUps {
 		joined.WriteString(m.Text)
 	}
 	if joined.String() != want {

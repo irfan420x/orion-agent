@@ -63,9 +63,13 @@ func TestCardFix2NoCardStreamedLeftoverVisualOrder(t *testing.T) {
 	})
 	sent, edits, _ := fake.snapshot()
 	for _, m := range sent {
-		if m.ParseMode == "HTML" {
+		if isCardSend(m) {
 			t.Fatalf("card created in a no-tool turn: %+v", sent)
 		}
+	}
+	// Finals are HTML: leftover final is the one HTML send.
+	if hs := htmlSends(sent); len(hs) != 1 || hs[0].Text != "LEFTOVER FINAL" {
+		t.Fatalf("html final sends = %+v, want exactly LEFTOVER FINAL", hs)
 	}
 	// turnmsg863: the leftover's streamed message is the owner;
 	// MAIN FINAL replaces it in place (position 0) and LEFTOVER

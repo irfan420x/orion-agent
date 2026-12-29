@@ -120,10 +120,29 @@ func (g *TelegramGateway) claimDetachAck(chatID, updateID int64) bool {
 	if g == nil {
 		return false
 	}
-	if updateID == 0 {
-		return true
+	if updateID != 0 && !g.detachAcked.claim(detachAckKey{chatID: chatID, updateID: updateID}, g.Offset()) {
+		return false
 	}
-	return g.detachAcked.claim(detachAckKey{chatID: chatID, updateID: updateID}, g.Offset())
+	// Once per chat session: later detached turns send no notice
+	// (the final still arrives; /status /stop /steer keep working).
+	g.bgNoticeMu.Lock()
+	defer g.bgNoticeMu.Unlock()
+	if g.bgNoticeSeen == nil {
+		g.bgNoticeSeen = map[int64]bool{}
+	}
+	if g.bgNoticeSeen[chatID] {
+		return false
+	}
+	g.bgNoticeSeen[chatID] = true
+	return true
+}
+
+// releaseDetachAckNotice un-marks a chat whose notice send failed,
+// so the next detached turn retries the one notice.
+func (g *TelegramGateway) releaseDetachAckNotice(chatID int64) {
+	g.bgNoticeMu.Lock()
+	defer g.bgNoticeMu.Unlock()
+	delete(g.bgNoticeSeen, chatID)
 }
 
 // F12: detachTransition is the ONE coordinated state transition

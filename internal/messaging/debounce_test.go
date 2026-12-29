@@ -225,7 +225,7 @@ func TestPollStreamDebounceTextThenPhotoNeitherDropped(t *testing.T) {
 	waitFor(t, "photo cannot-see reply", func() bool {
 		sent, _, _ := fake.snapshot()
 		for _, m := range sent {
-			if m.Text == CannotSeeImagesMessage {
+			if isCannotSeeHTML(m) {
 				return true
 			}
 		}

@@ -21,6 +21,7 @@ import (
 // the error, so the exit code stays honest. Any other error
 // renders "" and is reported by the caller exactly as before.
 func renderCLITurn(reply string, stats *core.TurnStats, err error) string {
+	reply = messaging.StripMarkdown(reply)
 	footer := messaging.FormatFooter(stats)
 	if err == nil {
 		if footer == "" {

@@ -110,7 +110,7 @@ func TestPhotoWithVisionRunsTurnWithImage(t *testing.T) {
 	// No cannot-see reply was sent.
 	sent, _, _ := fake.snapshot()
 	for _, m := range sent {
-		if m.Text == CannotSeeImagesMessage {
+		if isCannotSeeHTML(m) {
 			t.Errorf("vision-capable chat got the cannot-see reply")
 		}
 	}
@@ -160,7 +160,7 @@ func TestPhotoNonVisionGetsBengaliFallbackWithSuggestion(t *testing.T) {
 	waitFor(t, "Bengali cannot-see reply", func() bool {
 		sent, _, _ := fake.snapshot()
 		for _, m := range sent {
-			if m.Text == CannotSeeImagesMessage {
+			if isCannotSeeHTML(m) {
 				return true
 			}
 		}

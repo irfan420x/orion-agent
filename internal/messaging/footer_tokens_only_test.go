@@ -27,7 +27,7 @@ func TestFormatFooterTokensAndCacheOnly(t *testing.T) {
 		MemoriesUsed: 3,
 	}
 	got := FormatFooter(stats)
-	want := "— 10,534 tokens (prompt 10,530, 10,527 cached)"
+	want := "— 10,534 tokens (10,527 cached)"
 	if got != want {
 		t.Fatalf("FormatFooter = %q, want %q", got, want)
 	}

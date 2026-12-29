@@ -399,7 +399,7 @@ func TestPhotoMessageGetsCannotSeeReply(t *testing.T) {
 	waitFor(t, "cannot-see reply", func() bool {
 		sent, _, _ := fake.snapshot()
 		for _, m := range sent {
-			if m.ChatID == 77 && m.Text == CannotSeeImagesMessage {
+			if m.ChatID == 77 && isCannotSeeHTML(m) {
 				return true
 			}
 		}
@@ -459,7 +459,7 @@ func TestPhotoWithTextStillCannotSee(t *testing.T) {
 	waitFor(t, "cannot-see reply", func() bool {
 		sent, _, _ := fake.snapshot()
 		for _, m := range sent {
-			if m.Text == CannotSeeImagesMessage {
+			if isCannotSeeHTML(m) {
 				return true
 			}
 		}
@@ -486,7 +486,7 @@ func TestVisionErrorTranslatedToCannotSee(t *testing.T) {
 	waitFor(t, "translated reply", func() bool {
 		sent, _, _ := fake.snapshot()
 		for _, m := range sent {
-			if m.Text == CannotSeeImagesMessage {
+			if isCannotSeeHTML(m) {
 				return true
 			}
 		}

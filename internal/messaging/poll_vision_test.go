@@ -81,7 +81,7 @@ func TestPollVisionPhotoNeverRunsCaptionOnlyTurn(t *testing.T) {
 	// Fail closed, not silent: the user must get the honest reply.
 	foundCannotSee := false
 	for _, m := range sent {
-		if m.Text == CannotSeeImagesMessage {
+		if isCannotSeeHTML(m) {
 			foundCannotSee = true
 		}
 	}
@@ -125,7 +125,7 @@ func TestPollNonVisionPhotoStaysCannotSee(t *testing.T) {
 	waitFor(t, "non-vision cannot-see reply", func() bool {
 		sent, _, _ := fake.snapshot()
 		for _, m := range sent {
-			if m.Text == CannotSeeImagesMessage {
+			if isCannotSeeHTML(m) {
 				return true
 			}
 		}

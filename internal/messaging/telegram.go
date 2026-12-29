@@ -245,6 +245,11 @@ type TelegramGateway struct {
 	// confirmed keys are evicted, hard cap as backstop — see
 	// detachAckSet in detach.go.
 	detachAcked detachAckSet
+	// bgNoticeSeen: chats that already got the background
+	// notice this session (Irfan 2026-12-29: once at session
+	// start, not every message).
+	bgNoticeMu   sync.Mutex
+	bgNoticeSeen map[int64]bool
 	// turnJobsRecovered guards S9-5 recovery to once per process.
 	turnJobsRecovered atomic.Bool
 	// turnMu guards turnCount/turnIdle: the in-flight turn-work
@@ -563,7 +568,7 @@ func (g *TelegramGateway) sendFinalReply(ctx context.Context, chatID int64, what
 // sendFinalReplyParts is sendFinalReply with a sent-parts
 // accounting hook, run after each confirmed chunk.
 func (g *TelegramGateway) sendFinalReplyParts(ctx context.Context, chatID int64, what, text string, onConfirmed func(sent int) error) deliveryResult {
-	res := g.sendTextParts(ctx, chatID, text, 0, onConfirmed)
+	res := g.sendTextPartsMode(ctx, chatID, text, 0, onConfirmed, true)
 	if !res.confirmed() {
 		g.logf("telegram poll: %s to chat %d %s (%d/%d parts confirmed): %v",
 			what, chatID, res.Outcome, res.SentParts, res.TotalParts, res.Err)

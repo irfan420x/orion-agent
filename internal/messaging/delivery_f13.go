@@ -112,6 +112,12 @@ func classifyDeliveryError(err error) deliveryOutcome {
 // server but not in the durable accounting, so a restart may
 // resend it and must say so.
 func (g *TelegramGateway) sendTextParts(ctx context.Context, chatID int64, text string, start int, onConfirmed func(sent int) error) deliveryResult {
+	return g.sendTextPartsMode(ctx, chatID, text, start, onConfirmed, false)
+}
+
+// sendTextPartsMode with html=true renders each chunk's markdown
+// as Telegram HTML (plain fallback inside SendMessageHTML).
+func (g *TelegramGateway) sendTextPartsMode(ctx context.Context, chatID int64, text string, start int, onConfirmed func(sent int) error, html bool) deliveryResult {
 	chunks := splitMessage(text)
 	if text == "" {
 		chunks = nil
@@ -125,7 +131,13 @@ func (g *TelegramGateway) sendTextParts(ctx context.Context, chatID int64, text 
 		return deliveryResult{Outcome: deliveryDelivered, SentParts: total, TotalParts: total}
 	}
 	for i := sent; i < total; i++ {
-		if err := g.sendMessageOnce(ctx, chatID, chunks[i]); err != nil {
+		var err error
+		if html {
+			_, err = g.SendMessageHTML(ctx, chatID, MarkdownToTelegramHTML(chunks[i]))
+		} else {
+			err = g.sendMessageOnce(ctx, chatID, chunks[i])
+		}
+		if err != nil {
 			outcome := classifyDeliveryError(err)
 			if outcome == deliveryFailed && sent > 0 {
 				outcome = deliveryPartial

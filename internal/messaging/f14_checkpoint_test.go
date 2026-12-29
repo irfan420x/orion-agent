@@ -73,23 +73,23 @@ func TestF14CheckpointStepToolSurvivesRestart(t *testing.T) {
 func TestF14DetachAckedBoundedLongRun(t *testing.T) {
 	h := newBusyHarnessOpts(t)
 	for i := int64(1); i <= 3000; i++ {
-		if !h.gw.claimDetachAck(77, i) {
-			t.Fatalf("claimDetachAck(77,%d) = false, want first claim true", i)
+		if !h.gw.claimDetachAck(i, i) {
+			t.Fatalf("claimDetachAck(%d,%d) = false, want first claim true", i, i)
 		}
 		// The update is decided/confirmed: the watermark passes it.
 		if err := h.gw.advanceOffsetTo(i + 1); err != nil {
 			t.Fatalf("advanceOffsetTo(%d): %v", i+1, err)
 		}
 	}
-	if !h.gw.claimDetachAck(77, 3001) {
-		t.Fatal("claimDetachAck(77,3001) = false, want true")
+	if !h.gw.claimDetachAck(3001, 3001) {
+		t.Fatal("claimDetachAck(3001,3001) = false, want true")
 	}
 	count := h.gw.detachAcked.count()
 	if count > maxDetachAckedKeys {
 		t.Fatalf("detachAcked holds %d keys after 3001 confirmed updates, want bounded (<=1024)", count)
 	}
 	// Replay of the same (still unconfirmed) update: no second ack.
-	if h.gw.claimDetachAck(77, 3001) {
+	if h.gw.claimDetachAck(3001, 3001) {
 		t.Fatal("replay of update 3001 claimed a second detach ack")
 	}
 	// Recording the same detached job twice keeps one record.

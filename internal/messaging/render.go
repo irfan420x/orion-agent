@@ -39,7 +39,7 @@ type TurnFunc func(ctx context.Context, chatID int64, text string, images []mode
 // FormatFooter renders the one-line runtime footer appended to a
 // final reply: tokens + cache hit are user-facing, e.g.
 // "— 1,240 tokens" or, when the provider reported a cache hit,
-// "— 10,534 tokens (prompt 10,530, 10,527 cached)"; a custom
+// "— 10,534 tokens (10,527 cached)"; a custom
 // aggregator turn also names its routed serving model(s)
 // (hcnauto515/523 below). Pre-turn estimate, steps, duration,
 // sandbox and redaction are deliberately NOT shown here — they
@@ -67,7 +67,7 @@ func FormatFooter(stats *core.TurnStats) string {
 		tokens += fmt.Sprintf(" (incl. %s subagent)", formatThousands(stats.SubagentTokens))
 	}
 	if stats.CacheReported {
-		tokens += fmt.Sprintf(" (prompt %s, %s cached)", formatThousands(stats.PromptTokens), formatThousands(stats.CacheHitTokens))
+		tokens += fmt.Sprintf(" (%s cached)", formatThousands(stats.CacheHitTokens))
 	}
 	// hcnauto515/523: a custom aggregator turn names the routed
 	// model (provider/model, consistent with the /model card) —

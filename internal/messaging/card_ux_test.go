@@ -166,7 +166,7 @@ func TestCardUXEditFailureFallbackCapped(t *testing.T) {
 	sent, _, _ := fake.snapshot()
 	cards := 0
 	for _, m := range sent {
-		if m.ParseMode == "HTML" {
+		if isCardSend(m) {
 			cards++
 		}
 	}

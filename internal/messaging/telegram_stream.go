@@ -1535,6 +1535,7 @@ func (g *TelegramGateway) PollStream(ctx context.Context, handler TurnFunc) erro
 			}
 			if g.claimDetachAck(chatID, upd.UpdateID) {
 				if err := g.SendMessage(ctx, chatID, detachAckText(text)); err != nil {
+					g.releaseDetachAckNotice(chatID)
 					g.logf("telegram poll: detach ack to chat %d failed: %v", chatID, err)
 				}
 			}
