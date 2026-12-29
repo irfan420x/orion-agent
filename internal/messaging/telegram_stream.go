@@ -18,6 +18,15 @@ import (
 	"github.com/irfan/orion/internal/subagent"
 )
 
+// claimRaceTestHook, when non-nil, runs at the top of every
+// markInFlight claim attempt, before the claim lock is taken.
+// It is a test seam only (nil in production): the claim-race
+// regression test uses it to hold a re-fetch's claim attempt
+// open while the first handler completes and decides the
+// update — the exact interleaving that used to let the same
+// update run twice.
+var claimRaceTestHook func(id int64)
+
 // PollStream loops on GetUpdates until ctx is cancelled, delivering
 // each incoming message with non-empty text to handler and sending the
 // handler's reply back to the same chat, with a live Orion Core-style
@@ -535,12 +544,22 @@ func (g *TelegramGateway) PollStream(ctx context.Context, handler TurnFunc) erro
 	}
 	// markInFlight claims update id for a handler that is about
 	// to be spawned; it returns false when a handler for id is
-	// already running (a re-fetch of an in-flight update), in
-	// which case the caller must NOT dispatch it again.
+	// already running (a re-fetch of an in-flight update) or id
+	// is already decided, in which case the caller must NOT
+	// dispatch it again. The decided check lives here, under the
+	// same lock acquisition as the claim — not only in the
+	// caller's earlier isDecided check — because the first
+	// handler can complete between that check and this claim:
+	// markDecided sets decided[id] and deletes inFlight[id], so
+	// an inFlight-only claim would succeed and run the update a
+	// second time (claim TOCTOU, fork audit 80caf146).
 	markInFlight := func(id int64) bool {
+		if claimRaceTestHook != nil {
+			claimRaceTestHook(id)
+		}
 		confirmMu.Lock()
 		defer confirmMu.Unlock()
-		if inFlight[id] {
+		if decided[id] || inFlight[id] {
 			return false
 		}
 		inFlight[id] = true
