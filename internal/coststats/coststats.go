@@ -335,7 +335,23 @@ func Aggregate(turns []failstats.TurnRecord) Report {
 		switch {
 		case t.HasCacheReported && t.CacheReported:
 			pa.stat.CacheReportedTurns++
-			pa.reportedPrompt += t.Prompt
+			// F5: covered denominator when tagged; legacy
+			// reported turns keep the full-prompt denominator.
+			if t.HasCacheCovered {
+				covered := t.CacheCovered
+				if covered > t.Prompt {
+					covered = t.Prompt
+				}
+				if covered < 0 {
+					covered = 0
+				}
+				pa.reportedPrompt += covered
+				if cached > covered {
+					cached = covered
+				}
+			} else {
+				pa.reportedPrompt += t.Prompt
+			}
 			pa.reportedCached += cached
 		case t.HasCacheReported:
 			pa.stat.CacheUnknownTurns++

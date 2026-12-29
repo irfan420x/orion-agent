@@ -128,17 +128,18 @@ func (a *App) HandleStream(ctx context.Context, input string, emit func(core.Pro
 				servingModel = modelName
 			}
 			stats = &core.TurnStats{
-				Provider:         servingProvider,
-				Model:            servingModel,
-				Tokens:           ev.Usage.TotalTokens,
-				PromptTokens:     ev.Usage.PromptTokens,
-				CompletionTokens: ev.Usage.CompletionTokens,
-				SubagentTokens:   ev.SubagentTokens,
-				SideTokens:       ev.SideTokens,
-				CacheHitTokens:   ev.Usage.CacheHit(),
-				CacheReported:    ev.Usage.CacheReported,
-				Steps:            ev.Step,
-				Duration:         ev.Duration,
+				Provider:                 servingProvider,
+				Model:                    servingModel,
+				Tokens:                   ev.Usage.TotalTokens,
+				PromptTokens:             ev.Usage.PromptTokens,
+				CompletionTokens:         ev.Usage.CompletionTokens,
+				SubagentTokens:           ev.SubagentTokens,
+				SideTokens:               ev.SideTokens,
+				CacheHitTokens:           ev.Usage.CacheHit(),
+				CacheReported:            ev.Usage.CacheReported,
+				CacheCoveredPromptTokens: ev.Usage.CoveredPrompt(),
+				Steps:                    ev.Step,
+				Duration:                 ev.Duration,
 				// MemoriesUsed comes from the TurnFinished event
 				// (the agent counts typed memories injected this
 				// turn); the footer renders it when non-zero.

@@ -893,6 +893,8 @@ func estimateUsage(req ChatRequest, msg Message, reported Usage) Usage {
 	// verbatim for cost remainder pricing.
 	reported = floorTotal612(reported)
 	if reported.CacheReported {
+		// F5: this call's whole prompt is covered by its split.
+		reported.CacheCoveredPromptTokens = reported.PromptTokens
 		if reported.PromptCacheHitTokens > reported.PromptTokens {
 			reported.PromptCacheHitTokens = reported.PromptTokens
 		}

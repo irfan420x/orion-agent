@@ -848,38 +848,39 @@ func (a *App) runChatTurnWithImages(ctx context.Context, chatID int64, input str
 				servingModel = modelName
 			}
 			stats = &core.TurnStats{
-				Provider:           servingProvider,
-				Model:              servingModel,
-				Tokens:             ev.Usage.TotalTokens,
-				PromptTokens:       ev.Usage.PromptTokens,
-				CompletionTokens:   ev.Usage.CompletionTokens,
-				SubagentTokens:     ev.SubagentTokens,
-				SideTokens:         ev.SideTokens,
-				CacheHitTokens:     ev.Usage.CacheHit(),
-				CacheReported:      ev.Usage.CacheReported,
-				Steps:              ev.Step,
-				Duration:           ev.Duration,
-				MemoriesUsed:       ev.MemoriesUsed,
-				ToolCalls:          ev.ToolCalls,
-				GateDeniedCalls:    ev.GateDeniedCalls,
-				ToolErrors:         ev.ToolErrors,
-				FallbackHops:       ev.FallbackHops,
-				ProviderUsage:      ev.ProviderUsage,
-				ServingUsage:       ev.ServingUsage,
-				ServingModels:      ev.ServingModels,
-				UsageSource:        ev.UsageSource,
-				EstimatedTokens:    ev.EstimatedTokens,
-				UsageDelta:         ev.UsageDelta,
-				EstPromptTokens:    ev.EstPromptTokens,
-				SoftStepBudget:     ev.SoftStepBudget,
-				HistoryTokens:      ev.HistoryTokens,
-				RecallItems:        ev.RecallItems,
-				RevealedTools:      ev.RevealedTools,
-				ToolResultBytes:    ev.ToolResultBytes,
-				ToolResultMaxBytes: ev.ToolResultMaxBytes,
-				ToolCapHits:        ev.ToolCapHits,
-				ToolBytesSaved:     ev.ToolBytesSaved,
-				FirstCall:          ev.FirstCall,
+				Provider:                 servingProvider,
+				Model:                    servingModel,
+				Tokens:                   ev.Usage.TotalTokens,
+				PromptTokens:             ev.Usage.PromptTokens,
+				CompletionTokens:         ev.Usage.CompletionTokens,
+				SubagentTokens:           ev.SubagentTokens,
+				SideTokens:               ev.SideTokens,
+				CacheHitTokens:           ev.Usage.CacheHit(),
+				CacheReported:            ev.Usage.CacheReported,
+				CacheCoveredPromptTokens: ev.Usage.CoveredPrompt(),
+				Steps:                    ev.Step,
+				Duration:                 ev.Duration,
+				MemoriesUsed:             ev.MemoriesUsed,
+				ToolCalls:                ev.ToolCalls,
+				GateDeniedCalls:          ev.GateDeniedCalls,
+				ToolErrors:               ev.ToolErrors,
+				FallbackHops:             ev.FallbackHops,
+				ProviderUsage:            ev.ProviderUsage,
+				ServingUsage:             ev.ServingUsage,
+				ServingModels:            ev.ServingModels,
+				UsageSource:              ev.UsageSource,
+				EstimatedTokens:          ev.EstimatedTokens,
+				UsageDelta:               ev.UsageDelta,
+				EstPromptTokens:          ev.EstPromptTokens,
+				SoftStepBudget:           ev.SoftStepBudget,
+				HistoryTokens:            ev.HistoryTokens,
+				RecallItems:              ev.RecallItems,
+				RevealedTools:            ev.RevealedTools,
+				ToolResultBytes:          ev.ToolResultBytes,
+				ToolResultMaxBytes:       ev.ToolResultMaxBytes,
+				ToolCapHits:              ev.ToolCapHits,
+				ToolBytesSaved:           ev.ToolBytesSaved,
+				FirstCall:                ev.FirstCall,
 			}
 		}
 		if emit != nil {
@@ -1113,7 +1114,7 @@ func (a *App) logTurnUsage(chatID int64, stats *core.TurnStats, turnErr error) {
 	// never present-but-zero. fc_model is provider-reported only;
 	// empty renders unreported, never the configured name.
 	// Whitespace collapses to '_' so the line stays one kv line.
-	fcTags := ""
+	fcTags := fmt.Sprintf(" cache_covered=%d", stats.CacheCoveredPromptTokens)
 	if stats.FirstCall.Present {
 		fcCacheReported := 0
 		if stats.FirstCall.CacheReported {
@@ -1127,7 +1128,7 @@ func (a *App) logTurnUsage(chatID int64, stats *core.TurnStats, turnErr error) {
 		if fcProvider == "" {
 			fcProvider = "unreported"
 		}
-		fcTags = fmt.Sprintf(" fc_prompt=%d fc_cached=%d fc_cache_reported=%d fc_hist_tok=%d fc_provider=%s fc_model=%s",
+		fcTags += fmt.Sprintf(" fc_prompt=%d fc_cached=%d fc_cache_reported=%d fc_hist_tok=%d fc_provider=%s fc_model=%s",
 			stats.FirstCall.PromptTokens, stats.FirstCall.CacheHitTokens, fcCacheReported,
 			stats.FirstCall.HistoryTokens, fcProvider, fcModel)
 	}

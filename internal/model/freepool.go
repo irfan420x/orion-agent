@@ -890,7 +890,86 @@ func (p *freePoolProvider) statLocked(id string) *freePoolModelStat {
 	return st
 }
 
-func (p *freePoolProvider) recordSuccess(id string, toolTurn bool, toolCalls int, dur time.Duration) {
+// validPoolCalls reports whether every call names a tool offered
+// in this request and carries schema-valid arguments (JSON object,
+// required fields present, declared property types matched). F4:
+// anything less earns no tool credit — an invalid-args or no-call
+// tool turn must not raise the model's tool score.
+func validPoolCalls(tools []ToolDefinition, calls []ToolCall) bool {
+	if len(calls) == 0 {
+		return false
+	}
+	byName := make(map[string]ToolDefinition, len(tools))
+	for _, td := range tools {
+		byName[td.Name] = td
+	}
+	for _, c := range calls {
+		td, ok := byName[c.Name]
+		if !ok {
+			return false
+		}
+		var args map[string]any
+		if err := json.Unmarshal([]byte(c.Arguments), &args); err != nil || args == nil {
+			return false
+		}
+		if req, ok := td.Parameters["required"].([]any); ok {
+			for _, r := range req {
+				name, ok := r.(string)
+				if !ok {
+					continue
+				}
+				if _, present := args[name]; !present {
+					return false
+				}
+			}
+		}
+		if props, ok := td.Parameters["properties"].(map[string]any); ok {
+			for name, spec := range props {
+				v, present := args[name]
+				if !present {
+					continue
+				}
+				specMap, ok := spec.(map[string]any)
+				if !ok {
+					continue
+				}
+				typ, _ := specMap["type"].(string)
+				if typ != "" && !poolArgTypeOK(typ, v) {
+					return false
+				}
+			}
+		}
+	}
+	return true
+}
+
+func poolArgTypeOK(typ string, v any) bool {
+	switch typ {
+	case "string":
+		_, ok := v.(string)
+		return ok
+	case "boolean":
+		_, ok := v.(bool)
+		return ok
+	case "number":
+		_, ok := v.(float64)
+		return ok
+	case "integer":
+		f, ok := v.(float64)
+		return ok && f == float64(int64(f))
+	case "object":
+		_, ok := v.(map[string]any)
+		return ok
+	case "array":
+		_, ok := v.([]any)
+		return ok
+	case "null":
+		return v == nil
+	}
+	return true // unknown schema type: not this check's call
+}
+
+func (p *freePoolProvider) recordSuccess(id string, toolTurn bool, toolValid bool, dur time.Duration) {
 	p.state.mu.Lock()
 	defer p.state.mu.Unlock()
 	st := p.statLocked(id)
@@ -900,9 +979,11 @@ func (p *freePoolProvider) recordSuccess(id string, toolTurn bool, toolCalls int
 	st.CooldownUntil = time.Time{}
 	if toolTurn {
 		st.ToolAttempts++
-		st.ToolSuccesses++
+		if toolValid {
+			st.ToolSuccesses++
+		}
 	}
-	if toolCalls > 0 {
+	if toolValid {
 		st.ToolCallResponses++
 	}
 	ms := float64(dur.Milliseconds())
@@ -1004,7 +1085,7 @@ func (p *freePoolProvider) Chat(ctx context.Context, req ChatRequest) (*ChatResp
 		resp, err := p.subProvider(m.ID, client).Chat(ctx, req)
 		dur := p.now().Sub(start)
 		if err == nil {
-			p.recordSuccess(m.ID, toolTurn, len(resp.Message.ToolCalls), dur)
+			p.recordSuccess(m.ID, toolTurn, validPoolCalls(req.Tools, resp.Message.ToolCalls), dur)
 			if resp.ServingModel == "" {
 				resp.ServingModel = m.ID
 			}
@@ -1061,7 +1142,7 @@ func (p *freePoolProvider) Stream(ctx context.Context, req ChatRequest, fn func(
 		resp, err := p.subProvider(m.ID, client).Stream(ctx, req, wrapped)
 		dur := p.now().Sub(start)
 		if err == nil {
-			p.recordSuccess(m.ID, toolTurn, len(resp.Message.ToolCalls), dur)
+			p.recordSuccess(m.ID, toolTurn, validPoolCalls(req.Tools, resp.Message.ToolCalls), dur)
 			if resp.ServingModel == "" {
 				resp.ServingModel = m.ID
 			}

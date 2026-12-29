@@ -150,6 +150,11 @@ type Usage struct {
 	PromptCacheHitTokens  int  `json:"prompt_cache_hit_tokens,omitempty"`
 	PromptCacheMissTokens int  `json:"prompt_cache_miss_tokens,omitempty"`
 	CacheReported         bool `json:"cache_reported,omitempty"`
+	// CacheCoveredPromptTokens is the part of PromptTokens from
+	// calls that reported a cache split — the honest denominator
+	// for a cache-hit rate. Prompt from unreported calls is
+	// unknown coverage, never a measured miss (F5).
+	CacheCoveredPromptTokens int `json:"cache_covered_prompt_tokens,omitempty"`
 	// Source says where the counts came from (M-F10):
 	// UsageSourceProvider when the provider reported them (the
 	// numbers budgets charge), UsageSourceEstimated when it
@@ -201,9 +206,23 @@ func (u *Usage) Add(o Usage) {
 	u.PromptCacheMissTokens += o.PromptCacheMissTokens
 	if o.CacheReported {
 		u.CacheReported = true
+		u.CacheCoveredPromptTokens += o.CoveredPrompt()
 	}
 	u.EstimatedTokens += o.EstimatedTokens
 	u.Source = CombineUsageSource(u.Source, o.Source)
+}
+
+// CoveredPrompt returns the prompt tokens covered by a reported
+// cache split, clamped into [0, PromptTokens]. Zero means the
+// rate is unknown — never a measured 0% hit (F5).
+func (u Usage) CoveredPrompt() int {
+	if !u.CacheReported || u.CacheCoveredPromptTokens < 0 {
+		return 0
+	}
+	if u.CacheCoveredPromptTokens > u.PromptTokens {
+		return u.PromptTokens
+	}
+	return u.CacheCoveredPromptTokens
 }
 
 // CacheHit returns the cache-hit prompt tokens, clamped into

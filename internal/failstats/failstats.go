@@ -109,6 +109,8 @@ type TurnRecord struct {
 	HasSubagent      bool
 	CacheReported    bool
 	HasCacheReported bool
+	CacheCovered     int
+	HasCacheCovered  bool
 	// Turn-log instrumentation (token-cut sizing): history-window
 	// fill at turn start (hist_tok, CountTokens estimate of the
 	// repaired recent window actually sent), recall items
@@ -290,6 +292,10 @@ func ParseTurnLine(line string) (TurnRecord, bool) {
 	if _, ok := kv["cap_hits"]; ok {
 		rec.HasToolCapHits = true
 		rec.ToolCapHits = num("cap_hits")
+	}
+	if _, ok := kv["cache_covered"]; ok {
+		rec.HasCacheCovered = true
+		rec.CacheCovered = num("cache_covered")
 	}
 	if raw, ok := kv["cache_reported"]; ok {
 		rec.HasCacheReported = true

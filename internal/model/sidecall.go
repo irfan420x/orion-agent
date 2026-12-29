@@ -157,14 +157,15 @@ func addUsageSaturating(a, b Usage) Usage {
 		return x + y
 	}
 	out := Usage{
-		PromptTokens:          add(a.PromptTokens, b.PromptTokens),
-		CompletionTokens:      add(a.CompletionTokens, b.CompletionTokens),
-		TotalTokens:           add(a.TotalTokens, b.TotalTokens),
-		PromptCacheHitTokens:  add(a.PromptCacheHitTokens, b.PromptCacheHitTokens),
-		PromptCacheMissTokens: add(a.PromptCacheMissTokens, b.PromptCacheMissTokens),
-		EstimatedTokens:       add(a.EstimatedTokens, b.EstimatedTokens),
-		CacheReported:         a.CacheReported || b.CacheReported,
-		Source:                CombineUsageSource(a.Source, b.Source),
+		PromptTokens:             add(a.PromptTokens, b.PromptTokens),
+		CompletionTokens:         add(a.CompletionTokens, b.CompletionTokens),
+		TotalTokens:              add(a.TotalTokens, b.TotalTokens),
+		PromptCacheHitTokens:     add(a.PromptCacheHitTokens, b.PromptCacheHitTokens),
+		PromptCacheMissTokens:    add(a.PromptCacheMissTokens, b.PromptCacheMissTokens),
+		EstimatedTokens:          add(a.EstimatedTokens, b.EstimatedTokens),
+		CacheReported:            a.CacheReported || b.CacheReported,
+		CacheCoveredPromptTokens: add(a.CoveredPrompt(), b.CoveredPrompt()),
+		Source:                   CombineUsageSource(a.Source, b.Source),
 	}
 	return out
 }

@@ -283,8 +283,12 @@ type TurnStats struct {
 	// hiding the saving inside the total.
 	CacheHitTokens int
 	CacheReported  bool
-	Steps          int // last step number
-	Duration       time.Duration
+	// CacheCoveredPromptTokens is the covered denominator behind
+	// CacheHitTokens (F5): prompt from calls that reported a
+	// split. Zero with CacheReported true means unknown rate.
+	CacheCoveredPromptTokens int
+	Steps                    int // last step number
+	Duration                 time.Duration
 	// MemoriesUsed counts the typed memories injected this turn
 	// (recall v2). Populated from the TurnFinished event's
 	// MemoriesUsed by the caller that builds the TurnStats

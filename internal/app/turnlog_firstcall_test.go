@@ -29,7 +29,7 @@ func TestTurnUsageLogCarriesFirstCallTags(t *testing.T) {
 	}
 	a.logTurnUsage(7, stats, nil)
 	line := logBuf.String()
-	want := "bytes_saved=0 fc_prompt=1000 fc_cached=400 fc_cache_reported=1" +
+	want := "bytes_saved=0 cache_covered=0 fc_prompt=1000 fc_cached=400 fc_cache_reported=1" +
 		" fc_hist_tok=120 fc_provider=or-free fc_model=vendor/model-x"
 	if !strings.Contains(line, want) {
 		t.Errorf("log missing %q; log:\n%s", want, line)
