@@ -127,6 +127,14 @@ func userErrorMessage(err error) string {
 	if isVisionError(err) {
 		return CannotSeeImagesMessage
 	}
+	// Internal guard/tool dumps (fail loop, external-result
+	// wrapper) never reach the user raw: short humanized line.
+	es := err.Error()
+	if strings.Contains(es, "stopped a fail loop") ||
+		strings.Contains(es, "[begin external") ||
+		strings.Contains(es, "invalid_args") {
+		return "দুঃখিত, কাজটা শেষ করতে পারলাম না — অন্যভাবে বললে আবার চেষ্টা করবো।"
+	}
 	return RedactDisplayText(fmt.Sprintf("Sorry, I hit an error: %v", err))
 }
 

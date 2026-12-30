@@ -87,8 +87,8 @@ func (t *weatherTool) Definition() model.ToolDefinition {
 				"place":       map[string]any{"type": "string", "description": "Place name/address the user named, e.g. \"Cumilla, Bangladesh\". Exactly one of place or lat+lon."},
 				"lat":         map[string]any{"type": "number", "description": "Latitude -90..90, with lon, instead of place."},
 				"lon":         map[string]any{"type": "number", "description": "Longitude -180..180, with lat, instead of place."},
-				"start_date":  map[string]any{"type": "string", "description": "First forecast date YYYY-MM-DD in the place timezone. Required for daily/hourly."},
-				"end_date":    map[string]any{"type": "string", "description": "Last forecast date YYYY-MM-DD, inclusive. Required for daily/hourly; a week is all 7 days."},
+				"start_date":  map[string]any{"type": "string", "description": "First forecast date YYYY-MM-DD in the place timezone. Optional: omitted defaults to today..tomorrow."},
+				"end_date":    map[string]any{"type": "string", "description": "Last forecast date YYYY-MM-DD, inclusive. Optional with start_date; a week is all 7 days."},
 				"granularity": map[string]any{"type": "string", "enum": []string{"current", "daily", "hourly"}, "description": "Default daily. Part-of-day asks use hourly."},
 				"start_hour":  map[string]any{"type": "integer", "description": "Hourly only: first local hour 0..23 of the part-of-day window (evening e.g. 18)."},
 				"end_hour":    map[string]any{"type": "integer", "description": "Hourly only: last local hour 0..23, inclusive (evening e.g. 21)."},
@@ -127,6 +127,10 @@ func weatherNoNumbers(format string, args ...any) error {
 // deterministically (schema/bounds only, no language parsing) and
 // returns the normalised request. It runs before any network call.
 func validateWeatherArgs(a *weatherArgs) (start, end time.Time, err error) {
+	return validateWeatherArgsAt(a, time.Now())
+}
+
+func validateWeatherArgsAt(a *weatherArgs, now time.Time) (start, end time.Time, err error) {
 	a.Granularity = strings.ToLower(strings.TrimSpace(a.Granularity))
 	if a.Granularity == "" {
 		a.Granularity = "daily"
@@ -199,8 +203,24 @@ func validateWeatherArgs(a *weatherArgs) (start, end time.Time, err error) {
 		}
 		return start, end, nil
 	}
-	if a.StartDate == "" || a.EndDate == "" {
-		return start, end, weatherInvalid("start_date and end_date (YYYY-MM-DD) are required for %s weather; state the full range asked for", a.Granularity)
+	if a.StartDate == "" && a.EndDate == "" {
+		// Omitted range defaults to today..tomorrow in the place
+		// timezone (server local when "auto"): a follow-up like
+		// "tomorrow there?" must not fail-loop on missing dates.
+		// The result states the range explicitly.
+		loc := time.Local
+		if a.Timezone != "auto" {
+			if l, lerr := time.LoadLocation(a.Timezone); lerr == nil {
+				loc = l
+			}
+		}
+		today := now.In(loc)
+		a.StartDate = today.Format("2006-01-02")
+		a.EndDate = today.AddDate(0, 0, 1).Format("2006-01-02")
+	} else if a.StartDate == "" {
+		a.StartDate = a.EndDate
+	} else if a.EndDate == "" {
+		a.EndDate = a.StartDate
 	}
 	start, err = time.Parse("2006-01-02", a.StartDate)
 	if err != nil {
