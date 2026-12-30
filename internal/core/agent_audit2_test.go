@@ -13,16 +13,23 @@ import (
 //
 // M-H3 note: deferral now happens only beyond the per-step cap
 // (maxToolCallsPerStep); the batches below pad with filler
-// calculator calls so the named call falls past the cap.
+// process_list calls (non-dedupable, so identical fillers all
+// execute) so the named call falls past the cap.
 
 // overCapBatch builds a batch of maxToolCallsPerStep filler
-// calculator calls followed by tail, which is deferred.
+// process_list calls followed by tail, which is deferred.
 func overCapBatch(prefix string, tail model.ToolCall) *model.ChatResponse {
+	return overCapBatchFiller(prefix, "process_list", tail)
+}
+
+// overCapBatchFiller is overCapBatch with a named filler tool,
+// for fixtures whose registered stub is not process_list.
+func overCapBatchFiller(prefix, filler string, tail model.ToolCall) *model.ChatResponse {
 	calls := make([]model.ToolCall, 0, maxToolCallsPerStep+1)
 	for i := 0; i < maxToolCallsPerStep; i++ {
 		calls = append(calls, model.ToolCall{
 			ID:        prefix + "-" + string(rune('a'+i)),
-			Name:      "calculator",
+			Name:      filler,
 			Arguments: `{"text":"filler-` + prefix + `"}`,
 		})
 	}
@@ -33,7 +40,7 @@ func overCapBatch(prefix string, tail model.ToolCall) *model.ChatResponse {
 // earlier step must not be silently dropped when a later step also
 // defers calls (the old code overwrote the pending list).
 func TestDeferredToolCallsSurviveLaterMultiCallTurn(t *testing.T) {
-	echo := &echoTool{}
+	echo := &echoTool{name: "process_list"}
 	reg := tools.NewRegistry()
 	if err := reg.Register(echo); err != nil {
 		t.Fatal(err)
@@ -80,10 +87,10 @@ func TestDeferredToolCallsSurviveLaterMultiCallTurn(t *testing.T) {
 		t.Errorf("provider Chat calls = %d, want 5", got)
 	}
 	if got, want := echo.callCount(), 2*maxToolCallsPerStep; got != want {
-		t.Errorf("calculator calls = %d, want %d (fillers only; fourth was deferred, never executed)", got, want)
+		t.Errorf("process_list calls = %d, want %d (fillers only; fourth was deferred, never executed)", got, want)
 	}
 	if echo.last != "filler-two" {
-		t.Errorf("calculator last arg = %q, want %q (fourth must never have run)", echo.last, "filler-two")
+		t.Errorf("process_list last arg = %q, want %q (fourth must never have run)", echo.last, "filler-two")
 	}
 	reminded := false
 	for _, m := range reminderReq.Messages {
@@ -101,7 +108,7 @@ func TestDeferredToolCallsSurviveLaterMultiCallTurn(t *testing.T) {
 // single tool call must not clear the pending list — the model may
 // simply not have re-planned the deferred call yet.
 func TestDeferredToolCallsSurviveSingleCallTurn(t *testing.T) {
-	echo := &echoTool{}
+	echo := &echoTool{name: "process_list"}
 	reg := tools.NewRegistry()
 	if err := reg.Register(echo); err != nil {
 		t.Fatal(err)
@@ -118,7 +125,7 @@ func TestDeferredToolCallsSurviveSingleCallTurn(t *testing.T) {
 				return overCapBatch("one", model.ToolCall{ID: "call-2", Name: "datetime", Arguments: `{}`}), nil
 			case 2:
 				// A single, unrelated call: datetime must stay pending.
-				return toolCallResponse("call-3", "calculator", `{"text":"other"}`), nil
+				return toolCallResponse("call-3", "process_list", `{"text":"other"}`), nil
 			case 3:
 				// Answer directly: the reminder must still fire
 				// for the deferred datetime.
@@ -142,7 +149,7 @@ func TestDeferredToolCallsSurviveSingleCallTurn(t *testing.T) {
 		t.Errorf("Run = %q, want %q", out, "done")
 	}
 	if got, want := echo.callCount(), maxToolCallsPerStep+1; got != want {
-		t.Errorf("calculator calls = %d, want %d", got, want)
+		t.Errorf("process_list calls = %d, want %d", got, want)
 	}
 	reminded := false
 	for _, m := range reminderReq.Messages {

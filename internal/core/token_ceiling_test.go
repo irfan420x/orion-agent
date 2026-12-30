@@ -45,16 +45,19 @@ func TestDerivedHistoryBudgetCappedAt65536(t *testing.T) {
 	}
 }
 
-// ceilingTool counts executions; always succeeds.
+// ceilingTool counts executions; always succeeds. Registered as
+// datetime: a core (always-offered) non-dedupable tool, so
+// identical repeats execute — these tests measure ceiling/step
+// accounting per execution and that tools stay offered.
 type ceilingTool struct{ calls atomic.Int32 }
 
-func (*ceilingTool) Name() string        { return "calculator" }
+func (*ceilingTool) Name() string        { return "datetime" }
 func (*ceilingTool) Description() string { return "ceiling stub" }
 func (*ceilingTool) RiskClass() permissions.Class {
 	return permissions.ClassSafe
 }
 func (*ceilingTool) Definition() model.ToolDefinition {
-	return model.ToolDefinition{Name: "calculator", Description: "ceiling stub", Parameters: map[string]any{"type": "object"}}
+	return model.ToolDefinition{Name: "datetime", Description: "ceiling stub", Parameters: map[string]any{"type": "object"}}
 }
 func (c *ceilingTool) Execute(_ context.Context, _ json.RawMessage) (string, error) {
 	c.calls.Add(1)
@@ -62,7 +65,7 @@ func (c *ceilingTool) Execute(_ context.Context, _ json.RawMessage) (string, err
 }
 
 func usageToolResponse(id string, tokens int) *model.ChatResponse {
-	r := toolCallResponse(id, "calculator", `{"n":1}`)
+	r := toolCallResponse(id, "datetime", `{"n":1}`)
 	r.Usage = model.Usage{PromptTokens: tokens, TotalTokens: tokens}
 	return r
 }

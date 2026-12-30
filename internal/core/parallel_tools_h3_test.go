@@ -207,13 +207,13 @@ type concurrencyTool struct {
 	max atomic.Int32
 }
 
-func (t *concurrencyTool) Name() string        { return "calculator" }
+func (t *concurrencyTool) Name() string        { return "process_list" }
 func (t *concurrencyTool) Description() string { return "conc" }
 func (t *concurrencyTool) RiskClass() permissions.Class {
 	return permissions.ClassSafe
 }
 func (t *concurrencyTool) Definition() model.ToolDefinition {
-	return model.ToolDefinition{Name: "calculator", Description: "conc", Parameters: map[string]any{"type": "object"}}
+	return model.ToolDefinition{Name: "process_list", Description: "conc", Parameters: map[string]any{"type": "object"}}
 }
 func (t *concurrencyTool) Execute(_ context.Context, _ json.RawMessage) (string, error) {
 	n := t.cur.Add(1)
@@ -236,7 +236,7 @@ func TestParallelBatchBoundedConcurrency(t *testing.T) {
 	}
 	var calls []model.ToolCall
 	for i := 0; i < 8; i++ {
-		calls = append(calls, model.ToolCall{ID: fmt.Sprintf("c%d", i), Name: "calculator", Arguments: `{}`})
+		calls = append(calls, model.ToolCall{ID: fmt.Sprintf("c%d", i), Name: "process_list", Arguments: `{}`})
 	}
 	prov := scriptedBatchProvider(batchResponse(calls...))
 	a := newTestAgent(t, testConfig(5), prov, reg, newFakeStore())
@@ -449,7 +449,8 @@ func TestParallelBatchOverflowDefersExcess(t *testing.T) {
 // occurrence indices in call order, and a re-delivered turn replays
 // both without re-executing.
 func TestParallelBatchJournalReplay(t *testing.T) {
-	echo := &echoTool{}
+	// process_list: identical repeats execute (non-dedupable).
+	echo := &echoTool{name: "process_list"}
 	reg := tools.NewRegistry()
 	if err := reg.Register(echo); err != nil {
 		t.Fatal(err)
@@ -460,8 +461,8 @@ func TestParallelBatchJournalReplay(t *testing.T) {
 	}
 	batch := func() *model.ChatResponse {
 		return batchResponse(
-			model.ToolCall{ID: "c1", Name: "calculator", Arguments: `{"text":"same"}`},
-			model.ToolCall{ID: "c2", Name: "calculator", Arguments: `{"text":"same"}`},
+			model.ToolCall{ID: "c1", Name: "process_list", Arguments: `{"text":"same"}`},
+			model.ToolCall{ID: "c2", Name: "process_list", Arguments: `{"text":"same"}`},
 		)
 	}
 	for run := 1; run <= 2; run++ {
@@ -473,7 +474,7 @@ func TestParallelBatchJournalReplay(t *testing.T) {
 		}
 	}
 	if got := echo.callCount(); got != 2 {
-		t.Errorf("calculator executions = %d, want 2 (second delivery replayed both)", got)
+		t.Errorf("process_list executions = %d, want 2 (second delivery replayed both)", got)
 	}
 	if got := len(journal.Records(777)); got != 2 {
 		t.Errorf("journal records = %d, want 2 (occurrences 0 and 1)", got)

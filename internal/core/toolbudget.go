@@ -589,9 +589,10 @@ func failKey(toolName, arguments string) string {
 // proof, file_list x5 to the 68,801-token ceiling with no
 // launch). The set mirrors the capped bulk producers in
 // tools/caps.go minus shell_exec/code_exec/browser (side effects
-// or live state) and process_list/datetime/calculator (polling
-// and cheap compute legitimately repeat). Fail-closed: a tool
-// not listed here is never deduped.
+// or live state) and process_list/datetime (live state / polling:
+// datetime's answer changes with the clock, so an identical
+// repeat can carry new information and a stub would serve stale
+// time). Fail-closed: a tool not listed here is never deduped.
 //
 // r606 searchdedup606 adds tool_search: the registry search is
 // stateless and the reveal is monotonic (a revealed tool stays
@@ -613,6 +614,13 @@ var dedupableTools = map[string]bool{
 	"tool_search": true,
 	"web_search":  true,
 	"web_fetch":   true,
+	// Calculator is deterministic: identical expression always
+	// the same answer, and it changes no state, so its success
+	// arms this set instead of clearing it (a calculator step
+	// must not resurrect a deduped tool_search — r606 evasion).
+	// Exempting it let calculator 2+3 repeat x4, each repeat a
+	// full prompt resend to the ceiling (live 2026-12-29).
+	"calculator": true,
 }
 
 func dedupableTool(name string) bool {

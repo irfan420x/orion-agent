@@ -144,7 +144,7 @@ func TestFailLoopGuardIntraWaveIdenticalFailures(t *testing.T) {
 	var calls []model.ToolCall
 	for i := 1; i <= 8; i++ {
 		calls = append(calls, model.ToolCall{
-			ID: fmt.Sprintf("c%d", i), Name: "calculator", Arguments: `{"fail":true,"x":1}`,
+			ID: fmt.Sprintf("c%d", i), Name: "process_list", Arguments: `{"fail":true,"x":1}`,
 		})
 	}
 	a, mem, _ := budgetTestAgent(t, scriptedBatchProvider(batchResponse(calls...)), tool)
@@ -183,7 +183,7 @@ func TestFailLoopGuardIntraWaveIdenticalSuccessesExecute(t *testing.T) {
 	var calls []model.ToolCall
 	for i := 1; i <= 4; i++ {
 		calls = append(calls, model.ToolCall{
-			ID: fmt.Sprintf("c%d", i), Name: "calculator", Arguments: `{"fail":false,"x":1}`,
+			ID: fmt.Sprintf("c%d", i), Name: "process_list", Arguments: `{"fail":false,"x":1}`,
 		})
 	}
 	a, mem, _ := budgetTestAgent(t, scriptedBatchProvider(batchResponse(calls...)), tool)
@@ -210,12 +210,12 @@ func TestFailLoopGuardSiblingsAfterTripRefused(t *testing.T) {
 	prov := &fakeProvider{chatFn: func(call int, _ model.ChatRequest) (*model.ChatResponse, error) {
 		switch call {
 		case 1, 2:
-			return toolCallResponse(fmt.Sprintf("c%d", call), "calculator", `{"fail":true,"x":1}`), nil
+			return toolCallResponse(fmt.Sprintf("c%d", call), "process_list", `{"fail":true,"x":1}`), nil
 		case 3:
 			return batchResponse(
-				model.ToolCall{ID: "before", Name: "calculator", Arguments: `{"fail":false,"x":2}`},
-				model.ToolCall{ID: "repeat", Name: "calculator", Arguments: `{"fail":true,"x":1}`},
-				model.ToolCall{ID: "after", Name: "calculator", Arguments: `{"fail":false,"x":3}`},
+				model.ToolCall{ID: "before", Name: "process_list", Arguments: `{"fail":false,"x":2}`},
+				model.ToolCall{ID: "repeat", Name: "process_list", Arguments: `{"fail":true,"x":1}`},
+				model.ToolCall{ID: "after", Name: "process_list", Arguments: `{"fail":false,"x":3}`},
 			), nil
 		}
 		return textResponse("should not reach"), nil

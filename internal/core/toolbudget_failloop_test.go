@@ -26,17 +26,17 @@ import (
 
 // bigResultTool returns a caller-sized run of one marker byte, so
 // a test can tell exactly which result was admitted and how much
-// of it survived. Registered as "calculator" (safe class,
+// of it survived. Registered as "datetime" (safe class, non-dedupable, no per-tool result cap:
 // parallel-safe, no per-tool registry cap below the global one).
 type bigResultTool struct{ calls atomic.Int32 }
 
-func (*bigResultTool) Name() string        { return "calculator" }
+func (*bigResultTool) Name() string        { return "datetime" }
 func (*bigResultTool) Description() string { return "big result stub" }
 func (*bigResultTool) RiskClass() permissions.Class {
 	return permissions.ClassSafe
 }
 func (*bigResultTool) Definition() model.ToolDefinition {
-	return model.ToolDefinition{Name: "calculator", Description: "big result stub", Parameters: map[string]any{"type": "object"}}
+	return model.ToolDefinition{Name: "datetime", Description: "big result stub", Parameters: map[string]any{"type": "object"}}
 }
 func (b *bigResultTool) Execute(_ context.Context, args json.RawMessage) (string, error) {
 	b.calls.Add(1)
@@ -55,21 +55,30 @@ func (b *bigResultTool) Execute(_ context.Context, args json.RawMessage) (string
 
 // flakyTool fails or succeeds per its arguments and counts
 // executions, so a test can prove the guard refused a call
-// instead of executing it.
+// instead of executing it. Registered as process_list
+// (non-dedupable): fail-loop fixtures need identical successes
+// to execute, which calculator no longer does.
 type flakyTool struct {
+	// name overrides the registered name (default process_list).
+	name  string
 	calls atomic.Int32
 	// script, when set, decides failure per execution number
 	// (1-based); past its end the args decide.
 	script []bool
 }
 
-func (*flakyTool) Name() string        { return "calculator" }
+func (f *flakyTool) Name() string {
+	if f.name != "" {
+		return f.name
+	}
+	return "process_list"
+}
 func (*flakyTool) Description() string { return "flaky stub" }
 func (*flakyTool) RiskClass() permissions.Class {
 	return permissions.ClassSafe
 }
-func (*flakyTool) Definition() model.ToolDefinition {
-	return model.ToolDefinition{Name: "calculator", Description: "flaky stub", Parameters: map[string]any{"type": "object"}}
+func (f *flakyTool) Definition() model.ToolDefinition {
+	return model.ToolDefinition{Name: f.Name(), Description: "flaky stub", Parameters: map[string]any{"type": "object"}}
 }
 func (f *flakyTool) Execute(_ context.Context, args json.RawMessage) (string, error) {
 	n := int(f.calls.Add(1))
@@ -117,10 +126,10 @@ func toolMessageBytes(mem *fakeStore) (total int, texts []string) {
 func TestToolBudgetStepAggregateCapsParallelResults(t *testing.T) {
 	tool := &bigResultTool{}
 	batch := batchResponse(
-		model.ToolCall{ID: "c1", Name: "calculator", Arguments: `{"n":32768,"m":"a"}`},
-		model.ToolCall{ID: "c2", Name: "calculator", Arguments: `{"n":32768,"m":"b"}`},
-		model.ToolCall{ID: "c3", Name: "calculator", Arguments: `{"n":32768,"m":"c"}`},
-		model.ToolCall{ID: "c4", Name: "calculator", Arguments: `{"n":32768,"m":"d"}`},
+		model.ToolCall{ID: "c1", Name: "datetime", Arguments: `{"n":32768,"m":"a"}`},
+		model.ToolCall{ID: "c2", Name: "datetime", Arguments: `{"n":32768,"m":"b"}`},
+		model.ToolCall{ID: "c3", Name: "datetime", Arguments: `{"n":32768,"m":"c"}`},
+		model.ToolCall{ID: "c4", Name: "datetime", Arguments: `{"n":32768,"m":"d"}`},
 	)
 	prov := scriptedBatchProvider(batch)
 	a, mem, dataDir := budgetTestAgent(t, prov, tool)
@@ -203,7 +212,7 @@ func TestToolBudgetTurnAggregateBoundsPromptGrowth(t *testing.T) {
 	tool := &bigResultTool{}
 	prov := &fakeProvider{chatFn: func(call int, _ model.ChatRequest) (*model.ChatResponse, error) {
 		if call <= 6 {
-			return toolCallResponse(fmt.Sprintf("c%d", call), "calculator",
+			return toolCallResponse(fmt.Sprintf("c%d", call), "datetime",
 				fmt.Sprintf(`{"n":61440,"m":%q}`, string(rune('a'+call)))), nil
 		}
 		return textResponse("done"), nil
@@ -233,7 +242,7 @@ func TestToolBudgetTurnAggregateBoundsPromptGrowth(t *testing.T) {
 func TestToolBudgetUnderBudgetUntouched(t *testing.T) {
 	tool := &bigResultTool{}
 	prov := scriptedBatchProvider(batchResponse(
-		model.ToolCall{ID: "c1", Name: "calculator", Arguments: `{"n":100,"m":"z"}`},
+		model.ToolCall{ID: "c1", Name: "datetime", Arguments: `{"n":100,"m":"z"}`},
 	))
 	a, mem, dataDir := budgetTestAgent(t, prov, tool)
 	var finished *ProgressEvent
@@ -262,9 +271,9 @@ func TestToolBudgetUnderBudgetUntouched(t *testing.T) {
 func TestToolBudgetPersistFailureStillBounds(t *testing.T) {
 	tool := &bigResultTool{}
 	prov := scriptedBatchProvider(batchResponse(
-		model.ToolCall{ID: "c1", Name: "calculator", Arguments: `{"n":32768,"m":"a"}`},
-		model.ToolCall{ID: "c2", Name: "calculator", Arguments: `{"n":32768,"m":"b"}`},
-		model.ToolCall{ID: "c3", Name: "calculator", Arguments: `{"n":32768,"m":"c"}`},
+		model.ToolCall{ID: "c1", Name: "datetime", Arguments: `{"n":32768,"m":"a"}`},
+		model.ToolCall{ID: "c2", Name: "datetime", Arguments: `{"n":32768,"m":"b"}`},
+		model.ToolCall{ID: "c3", Name: "datetime", Arguments: `{"n":32768,"m":"c"}`},
 	))
 	a, mem, dataDir := budgetTestAgent(t, prov, tool)
 	// Block persistence: tool-results exists as a regular file.
@@ -293,7 +302,7 @@ func TestToolBudgetPersistFailureStillBounds(t *testing.T) {
 func TestFailLoopGuardStopsIdenticalFailures(t *testing.T) {
 	tool := &flakyTool{}
 	prov := &fakeProvider{chatFn: func(call int, _ model.ChatRequest) (*model.ChatResponse, error) {
-		return toolCallResponse(fmt.Sprintf("c%d", call), "calculator", `{"fail":true,"x":1}`), nil
+		return toolCallResponse(fmt.Sprintf("c%d", call), "process_list", `{"fail":true,"x":1}`), nil
 	}}
 	a, mem, _ := budgetTestAgent(t, prov, tool)
 	var finished *ProgressEvent
@@ -310,8 +319,8 @@ func TestFailLoopGuardStopsIdenticalFailures(t *testing.T) {
 	if !errors.As(err, &loopErr) {
 		t.Fatalf("error = %v (%T), want *FailLoopError", err, err)
 	}
-	if loopErr.Tool != "calculator" {
-		t.Errorf("FailLoopError.Tool = %q, want calculator", loopErr.Tool)
+	if loopErr.Tool != "process_list" {
+		t.Errorf("FailLoopError.Tool = %q, want process_list", loopErr.Tool)
 	}
 	if !strings.Contains(err.Error(), "boom exploded") {
 		t.Errorf("error does not carry the last failure: %v", err)
@@ -339,11 +348,11 @@ func TestFailLoopGuardAllowsDifferentArgs(t *testing.T) {
 	prov := &fakeProvider{chatFn: func(call int, _ model.ChatRequest) (*model.ChatResponse, error) {
 		switch call {
 		case 1:
-			return toolCallResponse("c1", "calculator", `{"fail":true,"x":1}`), nil
+			return toolCallResponse("c1", "process_list", `{"fail":true,"x":1}`), nil
 		case 2:
-			return toolCallResponse("c2", "calculator", `{"fail":true,"x":2}`), nil
+			return toolCallResponse("c2", "process_list", `{"fail":true,"x":2}`), nil
 		case 3:
-			return toolCallResponse("c3", "calculator", `{"fail":false,"x":3}`), nil
+			return toolCallResponse("c3", "process_list", `{"fail":false,"x":3}`), nil
 		}
 		return textResponse("recovered"), nil
 	}}
@@ -367,9 +376,9 @@ func TestFailLoopGuardCanonicalArgs(t *testing.T) {
 	prov := &fakeProvider{chatFn: func(call int, _ model.ChatRequest) (*model.ChatResponse, error) {
 		switch call {
 		case 1:
-			return toolCallResponse("c1", "calculator", `{"fail":true,"x":1}`), nil
+			return toolCallResponse("c1", "process_list", `{"fail":true,"x":1}`), nil
 		case 2:
-			return toolCallResponse("c2", "calculator", `{"x":1,"fail":true}`), nil
+			return toolCallResponse("c2", "process_list", `{"x":1,"fail":true}`), nil
 		}
 		return textResponse("should not reach"), nil
 	}}
@@ -377,11 +386,11 @@ func TestFailLoopGuardCanonicalArgs(t *testing.T) {
 	prov.chatFn = func(call int, _ model.ChatRequest) (*model.ChatResponse, error) {
 		switch call {
 		case 1:
-			return toolCallResponse("c1", "calculator", `{"fail":true,"x":1}`), nil
+			return toolCallResponse("c1", "process_list", `{"fail":true,"x":1}`), nil
 		case 2:
-			return toolCallResponse("c2", "calculator", `{"x":1,"fail":true}`), nil
+			return toolCallResponse("c2", "process_list", `{"x":1,"fail":true}`), nil
 		case 3:
-			return toolCallResponse("c3", "calculator", `{"fail":true,"x":1}`), nil
+			return toolCallResponse("c3", "process_list", `{"fail":true,"x":1}`), nil
 		}
 		return textResponse("done"), nil
 	}
@@ -401,7 +410,7 @@ func TestFailLoopGuardSuccessResets(t *testing.T) {
 	tool := &flakyTool{script: []bool{true, false, true}}
 	prov := &fakeProvider{chatFn: func(call int, _ model.ChatRequest) (*model.ChatResponse, error) {
 		if call <= 3 {
-			return toolCallResponse(fmt.Sprintf("c%d", call), "calculator", `{"x":1}`), nil
+			return toolCallResponse(fmt.Sprintf("c%d", call), "process_list", `{"x":1}`), nil
 		}
 		return textResponse("recovered"), nil
 	}}

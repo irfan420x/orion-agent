@@ -51,13 +51,16 @@ func TestSearchDedup606DifferentKeywordExecutes(t *testing.T) {
 
 func TestSearchDedup606StateChangeClearsStub(t *testing.T) {
 	search := &dedupStubTool{name: "tool_search", size: 200}
-	calc := &dedupStubTool{name: "calculator", size: 10}
+	// process_list: a non-dedupable success is the state change
+	// that clears the stub (calculator no longer qualifies: it
+	// is dedupable and changes no state).
+	proc := &dedupStubTool{name: "process_list", size: 10}
 	calls := []model.ToolCall{
 		{ID: "a", Name: "tool_search", Arguments: `{"query":"screenshot"}`},
-		{ID: "b", Name: "calculator", Arguments: `{"expression":"1+1"}`},
+		{ID: "b", Name: "process_list", Arguments: `{}`},
 		{ID: "c", Name: "tool_search", Arguments: `{"query":"screenshot"}`},
 	}
-	a, _ := dedupAgent(t, stepProvider(calls...), search, calc)
+	a, _ := dedupAgent(t, stepProvider(calls...), search, proc)
 	out, err := a.Run(context.Background(), "compute then screenshot")
 	if err != nil || out != "done" {
 		t.Fatalf("Run = %q, %v; want done, nil", out, err)

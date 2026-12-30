@@ -113,17 +113,17 @@ func TestDedupClearedByMutatingSuccess(t *testing.T) {
 }
 
 func TestDedupNonBulkRepeatUnaffected(t *testing.T) {
-	calc := &dedupStubTool{name: "calculator", size: 10}
+	calc := &dedupStubTool{name: "process_list", size: 10}
 	a, _ := dedupAgent(t, stepProvider(
-		model.ToolCall{ID: "1", Name: "calculator", Arguments: `{"expr":"1+1"}`},
-		model.ToolCall{ID: "2", Name: "calculator", Arguments: `{"expr":"1+1"}`},
-		model.ToolCall{ID: "3", Name: "calculator", Arguments: `{"expr":"1+1"}`},
+		model.ToolCall{ID: "1", Name: "process_list", Arguments: `{"expr":"1+1"}`},
+		model.ToolCall{ID: "2", Name: "process_list", Arguments: `{"expr":"1+1"}`},
+		model.ToolCall{ID: "3", Name: "process_list", Arguments: `{"expr":"1+1"}`},
 	), calc)
 	if _, err := a.Run(context.Background(), "calc"); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
 	if got := calc.calls.Load(); got != 3 {
-		t.Fatalf("calculator executed %d times, want 3 (not deduped)", got)
+		t.Fatalf("process_list executed %d times, want 3 (not deduped, live state)", got)
 	}
 }
 

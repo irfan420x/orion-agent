@@ -81,9 +81,11 @@ import (
 )
 
 // repeatSuccessExempt1182 are tools whose identical repeat is
-// legitimate polling/cheap compute, or that already carry a
-// dedicated loop guard / activation semantics: calculator,
-// datetime and process_list (the round-221 polling carve-out),
+// legitimate polling/live-state, or that already carry a
+// dedicated loop guard / activation semantics: datetime and
+// process_list (the round-221 polling carve-out; calculator is
+// dedupable since the ceiling-partial fix, so the eligible
+// check below already excludes it),
 // subagent/task/cron list+get polling, screenshot/ground
 // (r290), browser/input (r310/r400), skill/tool_search
 // (agent-loop activation/reveal state, and tool_search is
@@ -141,8 +143,8 @@ var repeatSemanticFields1226 = map[string][]string{
 // dedupSemanticFields1246 are the schema-known fields of the
 // round-221 dedupable tools (arg structs filePathArgs/
 // fileReadArgs/globArgs/grepArgs/tool_search query/
-// webSearchArgs/webFetchArgs). Every field changes what the
-// call returns, so all are semantic; field-name case variants
+// webSearchArgs/webFetchArgs/calculatorArgs). Every field
+// changes what the call returns, so all are semantic; field-name case variants
 // and unknown fields are not (r1246: checkDedup keyed on the
 // case-sensitive canonical arguments, so {"Path":"/x"} or a
 // junk field re-executed the identical read past the stub —
@@ -157,6 +159,7 @@ var dedupSemanticFields1246 = map[string][]string{
 	"tool_search": {"query"},
 	"web_search":  {"query", "count"},
 	"web_fetch":   {"url", "max_bytes", "fetch_id", "offset"},
+	"calculator":  {"expression"},
 }
 
 // dedupKey1246 is the round-221 dedup identity: the semantic
@@ -167,10 +170,32 @@ func dedupKey1246(toolName, arguments string) string {
 	if !ok {
 		return failKey(toolName, arguments)
 	}
+	if folded == "calculator" && !hasTopLevelFieldFold(arguments, "expression") {
+		// No expression: not a valid calculator call (it fails
+		// invalid_args and never arms dedup), and keying it on
+		// the empty semantic set would collapse distinct
+		// malformed calls into one identity. Plain failKey.
+		return failKey(toolName, arguments)
+	}
 	if key, ok := semanticCallKey1246(folded, arguments, fields); ok {
 		return key
 	}
 	return failKey(toolName, arguments)
+}
+
+// hasTopLevelFieldFold reports whether arguments is a JSON
+// object carrying field (any case) at the top level.
+func hasTopLevelFieldFold(arguments, field string) bool {
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(arguments), &obj); err != nil {
+		return false
+	}
+	for k := range obj {
+		if strings.EqualFold(k, field) {
+			return true
+		}
+	}
+	return false
 }
 
 // waveKey1246 is the intra-wave identical-call identity

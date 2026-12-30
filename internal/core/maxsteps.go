@@ -78,8 +78,17 @@ func partialSummary(msgs []model.Message) string {
 				toolCounts[tc.Name]++
 			}
 		case "tool":
-			if text := strings.TrimSpace(scrubSentinel1345(m.Content)); text != "" {
-				toolResults = append(toolResults, text)
+			if text := strings.TrimSpace(stripExternalWrapper(scrubSentinel1345(m.Content))); text != "" {
+				dup := false
+				for _, prev := range toolResults {
+					if prev == text {
+						dup = true
+						break
+					}
+				}
+				if !dup {
+					toolResults = append(toolResults, text)
+				}
 			}
 		}
 	}
@@ -148,4 +157,20 @@ func capRunes(s string, n int) string {
 		return ""
 	}
 	return string(r[:n-1]) + "…"
+}
+
+// stripExternalWrapper removes the untrusted-data begin/end
+// wrapper lines from a tool result before user delivery: the
+// wrapper is model-facing protocol, never user content (live
+// ceiling partial dumped it verbatim, 2026-12-29).
+func stripExternalWrapper(s string) string {
+	var keep []string
+	for _, line := range strings.Split(s, "\n") {
+		t := strings.TrimSpace(line)
+		if strings.HasPrefix(t, "[begin external tool result") || t == "[end external tool result]" {
+			continue
+		}
+		keep = append(keep, line)
+	}
+	return strings.Join(keep, "\n")
 }

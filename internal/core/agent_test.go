@@ -228,12 +228,22 @@ func (s *fakeStore) allMessages() []model.Message {
 
 // echoTool echoes the "text" argument back, recording each call.
 type echoTool struct {
+	// name overrides the registered tool name (default
+	// "calculator"); repeat-execution fixtures use the
+	// non-dedupable "process_list" since calculator repeats
+	// dedupe (ceiling-partial fix).
+	name  string
 	mu    sync.Mutex
 	calls int
 	last  string
 }
 
-func (t *echoTool) Name() string        { return "calculator" }
+func (t *echoTool) Name() string {
+	if t.name != "" {
+		return t.name
+	}
+	return "calculator"
+}
 func (t *echoTool) Description() string { return "Echoes the text argument back." }
 
 // RiskClass declares the tool Safe: Register requires every tool
@@ -242,7 +252,7 @@ func (t *echoTool) Description() string { return "Echoes the text argument back.
 func (t *echoTool) RiskClass() permissions.Class { return permissions.ClassSafe }
 func (t *echoTool) Definition() model.ToolDefinition {
 	return model.ToolDefinition{
-		Name:        "calculator",
+		Name:        t.Name(),
 		Description: t.Description(),
 		Parameters:  map[string]any{"type": "object"},
 	}

@@ -61,13 +61,13 @@ func TestBudgetHardStopBeforeCeiling384(t *testing.T) {
 
 type bigResultTool384 struct{ calls atomic.Int32 }
 
-func (*bigResultTool384) Name() string        { return "calculator" }
+func (*bigResultTool384) Name() string        { return "datetime" }
 func (*bigResultTool384) Description() string { return "big result stub" }
 func (*bigResultTool384) RiskClass() permissions.Class {
 	return permissions.ClassSafe
 }
 func (*bigResultTool384) Definition() model.ToolDefinition {
-	return model.ToolDefinition{Name: "calculator", Description: "big result stub", Parameters: map[string]any{"type": "object"}}
+	return model.ToolDefinition{Name: "datetime", Description: "big result stub", Parameters: map[string]any{"type": "object"}}
 }
 func (b *bigResultTool384) Execute(_ context.Context, _ json.RawMessage) (string, error) {
 	b.calls.Add(1)
@@ -83,7 +83,7 @@ func (b *bigResultTool384) Execute(_ context.Context, _ json.RawMessage) (string
 func TestBudgetHardStopCountsAppendedResult384(t *testing.T) {
 	tool := &bigResultTool384{}
 	prov := &fakeProvider{chatFn: func(call int, req model.ChatRequest) (*model.ChatResponse, error) {
-		r := toolCallResponse(fmt.Sprintf("big-%d", call), "calculator", `{"n":1}`)
+		r := toolCallResponse(fmt.Sprintf("big-%d", call), "datetime", `{"n":1}`)
 		r.Usage = model.Usage{PromptTokens: 2000, TotalTokens: 55000}
 		return r, nil
 	}}

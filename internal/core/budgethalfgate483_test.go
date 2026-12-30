@@ -42,7 +42,7 @@ func TestBudgetHardStopHalfGateEscape483(t *testing.T) {
 			tool := &bigResultTool384{}
 			prov := &fakeProvider{chatFn: func(call int, req model.ChatRequest) (*model.ChatResponse, error) {
 				if call == 1 {
-					r := toolCallResponse(fmt.Sprintf("big-%d", call), "calculator", `{"n":1}`)
+					r := toolCallResponse(fmt.Sprintf("big-%d", call), "datetime", `{"n":1}`)
 					r.Usage = model.Usage{PromptTokens: tc.lastPrompt, TotalTokens: tc.used}
 					return r, nil
 				}

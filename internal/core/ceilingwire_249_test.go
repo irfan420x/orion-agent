@@ -31,7 +31,7 @@ func TestCeilingProjectionDeferredPending249(t *testing.T) {
 		switch call {
 		case 1:
 			// 8 fillers execute, tail deferred. 30k used.
-			r := overCapBatch("w249", model.ToolCall{ID: "tail-249", Name: "calculator", Arguments: `{"n":99}`})
+			r := overCapBatchFiller("w249", "datetime", model.ToolCall{ID: "tail-249", Name: "calculator", Arguments: `{"n":99}`})
 			r.Usage = model.Usage{PromptTokens: 30000, TotalTokens: 30000}
 			return r, nil
 		case 2:
