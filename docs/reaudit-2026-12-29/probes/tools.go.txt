@@ -1,0 +1,25 @@
+package tools
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	"github.com/irfan/orion/internal/model"
+)
+
+func TestAuditIndependentRoutes(t *testing.T) {
+	resetAuxVisionCooldownsForTest()
+	defer resetAuxVisionCooldownsForTest()
+	r := AuxVisionDeps{Provider: "custom", Model: "vision", Describe: func(context.Context, []byte, string, string) (string, model.Usage, error) {
+		return "", model.Usage{}, errors.New("HTTP 401")
+	}}
+	describeWithAux(context.Background(), r, nil, "", "")
+	r.Describe = func(context.Context, []byte, string, string) (string, model.Usage, error) {
+		return "ok", model.Usage{}, nil
+	}
+	got, _, _, e := describeWithAux(context.Background(), r, nil, "", "")
+	if got != "ok" || e != nil {
+		t.Fatalf("fresh route blocked: %q, %v", got, e)
+	}
+}

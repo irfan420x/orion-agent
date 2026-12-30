@@ -1,0 +1,28 @@
+package session
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/irfan/orion/internal/model"
+)
+
+func TestAuditTranscriptRoundTrip(t *testing.T) {
+	tr, e := Open(t.TempDir(), NewID())
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer tr.Close()
+	if e = tr.AppendMessage(model.Message{Role: "user", Content: strings.Repeat("a", 16<<20)}); e != nil {
+		if !strings.Contains(e.Error(), "over") {
+			t.Fatal(e)
+		}
+		if err := tr.AppendMessage(model.Message{Role: "user", Content: "small"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m, e := tr.Messages()
+	if e != nil || len(m) != 1 {
+		t.Fatalf("append succeeded, count=%d, read=%d, corrupt=%d, err=%v", tr.Count(), len(m), tr.CorruptLines(), e)
+	}
+}

@@ -1,0 +1,11 @@
+package core
+
+import "testing"
+
+func TestAuditJournalNumbers(t *testing.T) {
+	a := CanonicalToolArguments(`{"id":9007199254740992}`)
+	b := CanonicalToolArguments(`{"id":9007199254740993}`)
+	if a == b {
+		t.Errorf("two different integers have the same journal key %s", a)
+	}
+}

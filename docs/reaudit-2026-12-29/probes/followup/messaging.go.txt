@@ -1,0 +1,24 @@
+package messaging
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestAuditCorruptJobUpdate(t *testing.T) {
+	g := &TelegramGateway{inboxDir: t.TempDir()}
+	path := turnJobPath(g.inboxDir, 42)
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	const partial = `[{"update_id":1,"chat_id":42,"result":"pending"}`
+	if err := os.WriteFile(path, []byte(partial), 0600); err != nil {
+		t.Fatal(err)
+	}
+	g.updateTurnJob(42, 2, func(*turnJob) bool { return false })
+	b, err := os.ReadFile(path)
+	if err != nil || string(b) != partial {
+		t.Fatalf("unrelated update lost damaged file: %q, err=%v", b, err)
+	}
+}

@@ -56,6 +56,7 @@ const (
 
 // Skill is a single parsed skill definition.
 type Skill struct {
+	groups string
 	// Name is the skill name: the first "# " heading, or the file name
 	// without its .md extension when the file has no such heading.
 	Name string
@@ -291,7 +292,7 @@ func (r *Registry) Search(query string) []Skill {
 	defer r.mu.RUnlock()
 	out := []Skill{}
 	for _, s := range r.skills {
-		if q == "" ||
+		if q == "" || strings.Contains(s.groups, q) ||
 			strings.Contains(strings.ToLower(s.Name), q) ||
 			strings.Contains(strings.ToLower(s.Description), q) {
 			out = append(out, s.clone())
@@ -416,7 +417,12 @@ func (r *Registry) LoadDir(dir string) (int, error) {
 		loaded++
 	}
 
-	if !sawMD {
+	n, packErr := r.loadPack(dir, known)
+	loaded += n
+	if packErr != nil {
+		errs = append(errs, packErr)
+	}
+	if !sawMD && n == 0 && packErr == nil {
 		return 0, fmt.Errorf("skills: no .md files found in %q", dir)
 	}
 	if len(errs) > 0 {

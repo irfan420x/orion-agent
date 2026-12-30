@@ -1,0 +1,53 @@
+package messaging
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/irfan/orion/internal/core"
+	"github.com/irfan/orion/internal/model"
+)
+
+func TestAuditDiscordFairness(t *testing.T) {
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(204) }))
+	defer s.Close()
+	g, e := NewDiscordGateway(DiscordConfig{Token: "fixture", AllowedUserIDs: []string{"55"}}, WithDiscordRESTBaseURL(s.URL))
+	if e != nil {
+		t.Fatal(e)
+	}
+	started, release := make(chan string, 12), make(chan struct{})
+	fn := func(_ context.Context, _ int64, text string, _ []model.ImageContent, _ func(core.ProgressEvent)) (string, *core.TurnStats, error) {
+		started <- text
+		<-release
+		return "", nil, nil
+	}
+	defer func() { close(release); g.turnsWG.Wait() }()
+	for i := 0; i < discordMaxConcurrentTurns+1; i++ {
+		m := discordMessage{ChannelID: "77", ID: fmt.Sprint(i + 1), Content: "A"}
+		m.Author.ID = "55"
+		if i == discordMaxConcurrentTurns {
+			m.ChannelID = "78"
+			m.Content = "B"
+		}
+		g.maybeHandle(context.Background(), fn, m)
+		if i == 0 {
+			select {
+			case <-started:
+			case <-time.After(3 * time.Second):
+				t.Fatal("no handler started")
+			}
+		}
+	}
+	select {
+	case s := <-started:
+		if s != "B" {
+			t.Fatal("unexpected second handler")
+		}
+	case <-time.After(400 * time.Millisecond):
+		t.Errorf("one active turn and seven same-session waiters occupy all slots, other session stalled")
+	}
+}

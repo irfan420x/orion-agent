@@ -1,0 +1,70 @@
+package memory
+
+import (
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/irfan/orion/internal/model"
+)
+
+func TestAuditMemoryReopen(t *testing.T) {
+	dir := t.TempDir()
+	s, e := NewFileStore(dir)
+	if e != nil {
+		t.Fatal(e)
+	}
+	msg := model.Message{Role: "user", Content: strings.Repeat("a", 2<<20)}
+	for i := 0; i < 8; i++ {
+		if e = s.AddMessage(msg); e != nil {
+			t.Skipf("write refused at message %d: %v", i+1, e)
+		}
+	}
+	info, e := os.Stat(s.filePath)
+	if e != nil {
+		t.Fatal(e)
+	}
+	t.Logf("8 accepted writes, %d bytes on disk", info.Size())
+	if e = s.AddMessage(model.Message{Role: "assistant", Content: "ok"}); e != nil {
+		t.Errorf("next message: %v", e)
+	}
+	if _, e = NewFileStore(dir); e != nil {
+		t.Errorf("reopen: %v", e)
+	}
+}
+
+func TestAuditTypedReopen(t *testing.T) {
+	s, e := NewTypedStore(t.TempDir())
+	if e != nil {
+		t.Fatal(e)
+	}
+	m := TypedMemory{Name: "notes", Description: "notes", Type: TypeUser, Body: strings.Repeat("x", 1<<20)}
+	if e = s.Save(m); e != nil {
+		if !strings.Contains(e.Error(), "over") {
+			t.Fatal(e)
+		}
+		m.Body = "small"
+		if err := s.Save(m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, ok, e := s.Load(m.Name); e != nil || !ok {
+		t.Fatalf("accepted but cannot load: %v", e)
+	}
+}
+
+func TestAuditBengaliMemory(t *testing.T) {
+	s, e := NewTypedStore(t.TempDir())
+	if e != nil {
+		t.Fatal(e)
+	}
+	for _, n := range []string{"কাল", "কুল"} {
+		if e = s.Save(TypedMemory{Name: n, Description: "word", Type: TypeUser, Body: "word " + n}); e != nil {
+			t.Fatal(e)
+		}
+	}
+	a, ok, e := s.Load("কাল")
+	if !ok || e != nil || a.Name != "কাল" {
+		t.Fatalf("lookup কাল returned %q, slug %q / %q, err %v", a.Name, Slugify("কাল"), Slugify("কুল"), e)
+	}
+}

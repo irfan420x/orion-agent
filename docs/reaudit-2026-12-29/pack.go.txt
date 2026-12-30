@@ -1,0 +1,32 @@
+package core
+
+import (
+	"github.com/irfan/orion/internal/model"
+	"github.com/irfan/orion/internal/skills"
+	"os"
+	"strings"
+	"testing"
+)
+
+func TestRealCatalog(t *testing.T) {
+	r := skills.NewRegistry()
+	n, e := r.LoadDir(os.Getenv("ORION_FIXTURE"))
+	if n != 67 || e != nil {
+		t.Fatal(n, e)
+	}
+	a := &Agent{}
+	a.SetSkills(r)
+	text := a.skillSection()
+	t.Logf("real pack, tokens=%d, bytes=%d", model.CountTokens(text), len(text))
+	if model.CountTokens(text) > 150 || !strings.Contains(text, "android, device") {
+		t.Fatal(text)
+	}
+	for _, s := range r.List() {
+		if strings.Contains(text, s.Name) || strings.Contains(text, s.Description) {
+			t.Fatal(s.Name)
+		}
+	}
+	if n, e := r.Reload(os.Getenv("ORION_FIXTURE")); n != 67 || e != nil {
+		t.Fatal(n, e)
+	}
+}

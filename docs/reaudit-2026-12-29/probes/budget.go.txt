@@ -1,0 +1,22 @@
+package budget
+
+import (
+	"path/filepath"
+	"testing"
+)
+
+func TestAuditBudgetPreflight(t *testing.T) {
+	a, b := New(100), New(100)
+	p := filepath.Join(t.TempDir(), "budget.json")
+	for _, x := range []*Budget{a, b} {
+		if _, e := x.SetFile(p); e != nil {
+			t.Fatal(e)
+		}
+	}
+	if e := a.Record(77, 100); e != nil {
+		t.Fatal(e)
+	}
+	if e := b.Check(77, 1); e == nil {
+		t.Fatalf("fresh spend is 100/100, preflight allowed another token, stale usage=%d", b.Usage(77))
+	}
+}

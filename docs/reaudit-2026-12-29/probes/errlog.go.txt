@@ -1,0 +1,20 @@
+package errlog
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestAuditMultiline(t *testing.T) {
+	dir := t.TempDir()
+	l, e := Open(dir, Options{DedupeWindow: -1})
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer l.Close()
+	l.Write([]byte("orion: 2026/12/23 07:00:00 tool \"browser\" failed: line1\nline2\nline3\nline4\n"))
+	entries := readEntries(t, dir)
+	if len(entries) != 1 || !strings.Contains(entries[0].Message, "line4") {
+		t.Fatalf("incomplete entry: %+v", entries)
+	}
+}

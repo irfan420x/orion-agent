@@ -1,0 +1,16 @@
+package model
+
+import (
+	"testing"
+)
+
+func TestAuditRepeatedToolID(t *testing.T) {
+	var acc streamToolCallAccF31
+	for _, p := range []struct{ id, name, args string }{{"a", "one", "{}"}, {"b", "two", `{"q":`}, {"b", "", `1}`}} {
+		acc.merge([]openAIToolCall{{ID: p.id, Function: openAIToolCallFunction{Name: p.name, Arguments: p.args}}})
+	}
+	calls := acc.calls
+	if len(calls) != 2 || calls[1].args != `{"q":1}` {
+		t.Fatalf("expected two complete calls, got %+v", calls)
+	}
+}

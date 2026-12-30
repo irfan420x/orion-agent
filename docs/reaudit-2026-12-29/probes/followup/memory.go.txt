@@ -1,0 +1,35 @@
+package memory
+
+import (
+	"strings"
+	"testing"
+)
+
+func saveFixtureWord(t *testing.T, name string) *TypedStore {
+	t.Helper()
+	s, err := NewTypedStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.Save(TypedMemory{Name: name, Description: "word", Type: TypeUser, Body: "word"}); err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+func TestAuditDeleteMissingWord(t *testing.T) {
+	s := saveFixtureWord(t, "কাল")
+	if err := s.Delete("কুল"); err != nil {
+		t.Fatal(err)
+	}
+	m, ok, err := s.Load("কাল")
+	if err != nil || !ok || m.Name != "কাল" {
+		t.Fatalf("delete of absent name lost existing entry: found=%v err=%v", ok, err)
+	}
+}
+func TestAuditLongName(t *testing.T) {
+	name := strings.Repeat("ক", 100)
+	s := saveFixtureWord(t, name)
+	if m, ok, err := s.Load(name); err != nil || !ok || m.Name != name {
+		t.Fatalf("found=%v err=%v", ok, err)
+	}
+}

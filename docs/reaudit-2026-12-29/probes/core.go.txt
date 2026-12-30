@@ -1,0 +1,40 @@
+package core
+
+import (
+	"context"
+	"testing"
+
+	"github.com/irfan/orion/internal/model"
+	"github.com/irfan/orion/internal/tools"
+)
+
+func TestAuditReasoningRoundTrip(t *testing.T) {
+	reg := tools.NewRegistry()
+	if err := reg.Register(&echoTool{}); err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	p := &fakeProvider{chatFn: func(n int, r model.ChatRequest) (*model.ChatResponse, error) {
+		if n == 1 {
+			res := toolCallResponse("c", "calculator", `{"text":"hi"}`)
+			res.Message.ReasoningContent = "fixture"
+			return res, nil
+		}
+		for _, m := range r.Messages {
+			if m.Role == "assistant" && len(m.ToolCalls) > 0 {
+				found = true
+				if m.ReasoningContent != "fixture" {
+					t.Errorf("second request lost field: got %q", m.ReasoningContent)
+				}
+			}
+		}
+		return textResponse("ok"), nil
+	}}
+	a := newTestAgent(t, testConfig(5), p, reg, newFakeStore())
+	if _, e := a.Run(context.Background(), "say hi via echo"); e != nil {
+		t.Fatal(e)
+	}
+	if !found {
+		t.Fatal("missing tool call on second step")
+	}
+}

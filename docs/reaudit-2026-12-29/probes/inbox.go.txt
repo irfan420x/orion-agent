@@ -1,0 +1,25 @@
+package inbox
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestAuditInboxRoundTrip(t *testing.T) {
+	s := NewAt(t.TempDir())
+	for i := 1; i <= 4; i++ {
+		if _, e := s.Append(Item{UpdateID: int64(i), Text: strings.Repeat("x", 2<<20)}); e != nil {
+			if i != 4 || !strings.Contains(e.Error(), "over") {
+				t.Fatal(e)
+			}
+			rows, err := s.Load()
+			if err != nil || len(rows) != 3 {
+				t.Fatalf("after refusal: %d rows, %v", len(rows), err)
+			}
+			return
+		}
+	}
+	if _, e := s.Load(); e != nil {
+		t.Fatalf("4 accepted appends then load: %v", e)
+	}
+}

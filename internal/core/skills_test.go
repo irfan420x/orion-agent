@@ -132,6 +132,7 @@ func toolResultContents(req model.ChatRequest) string {
 }
 
 func TestSkillDiscoveryListsNamesNotBodies(t *testing.T) {
+	t.Run("large catalog", checkSkillDiscovery)
 	agent, _, _, prov, _ := skillTestAgent(t)
 	var firstReq model.ChatRequest
 	prov.chatFn = func(call int, req model.ChatRequest) (*model.ChatResponse, error) {

@@ -1,0 +1,267 @@
+{
+  "ab-test-analyst": {
+    "description": "Assess fixed-horizon experiments with a binary outcome, a sample ratio check, a Newcombe confidence interval and a predeclared practical threshold.",
+    "groups": "analytics",
+    "digest": "a324c98271cad693b32e8002b9f6c534efe12c1565d7e345e35767f02e7c3ecb"
+  },
+  "accessibility-engineer": {
+    "description": "Implement accessible web forms, navigation and dialogs. Use for label association, keyboard flow, ARIA relationships, alternative text and screen reader testing.",
+    "groups": "web video",
+    "digest": "4097f93a95d5be4500d97617d4294ab59347cfb15863527d2fc10cadefe538b1"
+  },
+  "agent-recovery-engineer": {
+    "description": "Diagnose lost acknowledgements, repeated side effects and uncertain task resumes in AI agents. Use for durable execution, restart tests, retry policy and idempotent receivers.",
+    "groups": "agents",
+    "digest": "d945a81f6fcf1179e8161034ecb2e28da0f16e5b0a4cd44950fabd8e262f4b8e"
+  },
+  "agent-tool-engineer": {
+    "description": "Debug function calling, missing tool results, duplicated calls or malformed arguments in OpenAI-compatible chat agents using offline transcripts.",
+    "groups": "agents",
+    "digest": "a75753fd7d16afe4a3e5d13ddd2971ba5938351349117b49ba0e8a3ca2075eaa"
+  },
+  "ai-evaluation-engineer": {
+    "description": "Evaluate assistant changes with paired cases and regressions. Use for comparing prompts, skill versions and model outputs with fixed rubrics.",
+    "groups": "agents",
+    "digest": "f4dbb0850ebe24a3e358a0ee5fef3b094e15eb29ba5ebcf2e970dd832e5eb0e4"
+  },
+  "android-3d-game-developer": {
+    "description": "Design, implement, profile and package original realistic 3D Android games. Use for Unity URP, Godot 4 or Unreal Engine 5 gameplay, touch controls, PBR art, animation, physics, GPU optimization, APK builds and device testing.",
+    "groups": "android",
+    "digest": "5c1c28c07a654f70dd8c67c4392a998832fad49bf36da90ac616c091e0d222b2"
+  },
+  "android-compose-developer": {
+    "description": "Build native Kotlin and Jetpack Compose screens. Use for state management, Android lifecycle restoration, accessibility and navigation.",
+    "groups": "android",
+    "digest": "17e1629df45a6f655f7b3ee30b3f06395bf44bd78a21f86c7d63c8a24fd14451"
+  },
+  "android-frame-engineer": {
+    "description": "Analyze Android UI jank from saved dumpsys gfxinfo framestats. Use for missed display deadlines, frame bursts and comparisons across refresh rates.",
+    "groups": "android",
+    "digest": "ca010b7523c2183693cc3301700a16aec4f2976f51290c321ac7c28bdf9e7dee"
+  },
+  "android-localization-engineer": {
+    "description": "Localize Android XML resources and Compose screens. Use for translated format arguments, plural rules, missing strings, fallback and RTL layouts.",
+    "groups": "android",
+    "digest": "72ff488516e4090b6394b934bf73f7eff43c73badd37b088dce0ecbac2d8f068"
+  },
+  "android-root-guide": {
+    "description": "Guide OnePlus 11 and other Android owners through ADB and Fastboot on Windows, Linux or macOS, bootloader unlock and relock, Magisk, KernelSU LKM, APatch, OTA updates, unrooting and bootloop recovery.",
+    "groups": "device",
+    "digest": "0afbec318990cfb248992ed24bcd48df709f068f2564a846425aafde840f3428"
+  },
+  "android-startup-engineer": {
+    "description": "Investigate Android cold, warm or hot startup regressions from AndroidX Macrobenchmark JSON and correlate results with Perfetto traces.",
+    "groups": "android",
+    "digest": "6540b133b0cb0dade945784c6890e7f35505b9148ca5a7c8533580f17bc65e66"
+  },
+  "api-contract-engineer": {
+    "description": "Review OpenAPI changes and implement compatible HTTP APIs. Use for evolving JSON contracts, schema diffs, status codes and consumer migrations.",
+    "groups": "backend",
+    "digest": "0b3d7eccfec0e36106b0d50a616c6e96c82d1198c0674950fee5b3c23c5d1282"
+  },
+  "browser-interaction-engineer": {
+    "description": "Debug unstable Playwright actions in local forms, rerendered buttons, iframes and duplicate accessible names in headed or headless Chromium.",
+    "groups": "agents web",
+    "digest": "f08494c2c6dfb401927c9af343ad6c9643c0a71ad580f4dd6a59bc0f45014ef1"
+  },
+  "canary-release-engineer": {
+    "description": "Evaluate canary deployments against control traffic using absolute error limits, relative changes, sample requirements and consecutive windows.",
+    "groups": "operations",
+    "digest": "3f229ad1a2cc2164c2c898bc86778a6a6b71240edd6056b179ab0e030ad4a83c"
+  },
+  "ci-pipeline-engineer": {
+    "description": "Design build and test pipelines, explain slow jobs and model runner contention. Use for CI dependency graphs, caching decisions, test sharding and release gates.",
+    "groups": "delivery",
+    "digest": "974d6d993081ccd36e86dfd7f96ff394df0dee4b64955318f3bda0cf0f44d5c0"
+  },
+  "cli-tool-developer": {
+    "description": "Build streaming command-line utilities in Python. Use for JSONL processors, stable exit codes, pipes and automation.",
+    "groups": "delivery",
+    "digest": "76205f44b6874a7267828d97f9de0691587ff2d4594c1f37d03a5314363893b5"
+  },
+  "cohort-retention-analyst": {
+    "description": "Build UTC day retention matrices, handle incomplete cohorts and estimate weighted return rates from deduplicated activity logs.",
+    "groups": "analytics",
+    "digest": "7db27cbc924204144564c1cf1b5f60a1aaf688d4a7aed99bc7eff4e62ac83486"
+  },
+  "conversion-funnel-engineer": {
+    "description": "Measure ordered user conversion, diagnose stage losses and completion latency, and handle reversed, retried and incomplete paths within a fixed elapsed window.",
+    "groups": "analytics",
+    "digest": "eda9c8042572c142daa153c5311efd45fb946ac0e5f7f939383974f5d4791a06"
+  },
+  "data-pipeline-engineer": {
+    "description": "Build typed CSV ingestion and reconciliation pipelines. Use for import validation, duplicate records, rejected rows and schema changes.",
+    "groups": "backend",
+    "digest": "dabfa757843f560944e28db714274cd0d60597ea3ccdd2a92ba17855067ab522"
+  },
+  "dependency-review-engineer": {
+    "description": "Review npm lockfile changes, transitive package drift, duplicated versions and new install hooks. Use during a Node.js upgrade or dependency pull request.",
+    "groups": "delivery",
+    "digest": "5ca7c0d10f3bed738899438330624ccda54ee4abd46c9c47c54c1d44fabb7a94"
+  },
+  "design-system-engineer": {
+    "description": "Generate shared CSS and Compose theme tokens. Use for design system implementation, palette aliases, dark mode and contrast checks.",
+    "groups": "web video",
+    "digest": "07b0c7251c6148b96513f2f1af81879a72b95931bcd8e9f8a33e07a673431bf9"
+  },
+  "event-log-auditor": {
+    "description": "Validate tracking exports before analysis, reconcile retries and cutoffs, detect missing event types, ingestion gaps, timestamp ties and conflicting identities.",
+    "groups": "analytics",
+    "digest": "b3aa7c693f414d1af408aa6adea496123efa00e3f46bb14196c720a3c7d0bdee"
+  },
+  "excel-formula-auditor": {
+    "description": "Audit Excel workbooks for overwritten formulas, copy-down drift, broken references, missing caches, errors and control-total failures.",
+    "groups": "office",
+    "digest": "838335300d1e267147576ed59b8785f95a567633577902ff7bea416d5b4ce972"
+  },
+  "excel-model-studio": {
+    "description": "Create or revise Excel forecasts, driver models, scenario comparisons, sensitivity tables and management dashboards with traceable assumptions.",
+    "groups": "office",
+    "digest": "ad7441c2d177546b05b4610aed1166e30814661c28c07554e5b34be6d33d0821"
+  },
+  "excel-reconciliation-engineer": {
+    "description": "Compare bank, invoice, payment or inventory ledgers and deliver an Excel exception register with duplicate handling and control totals.",
+    "groups": "office",
+    "digest": "fe99071fcb53237f97c7bfc852db6b3f858045d098e2f4d37d9c4402be200b31"
+  },
+  "frontend-performance-engineer": {
+    "description": "Reduce frontend asset transfer and investigate browser regressions using local HAR and sanitized journey metrics. Use for bundle budgets, page weight and cache comparisons.",
+    "groups": "web",
+    "digest": "590bc4327f49ee5ce5df9455631f289aa5b2c23d6187a19e975de3a02c48b906"
+  },
+  "gltf-performance-engineer": {
+    "description": "Inspect glTF 2.0 or GLB scene costs for web viewers and mobile games. Use for repeated mesh instances, primitive budgets and geometry regressions.",
+    "groups": "android",
+    "digest": "2cd78e29d8935721d032e77d51fe6dda377ba8dac8d60364b9fcbdd20726bac6"
+  },
+  "job-queue-engineer": {
+    "description": "Implement reliable background workers and retry policies. Use for duplicate deliveries, leases, backoff, poison jobs and stale acknowledgements.",
+    "groups": "backend",
+    "digest": "ffb70c14a55edfda8846471bdd6b5222b6711277a43d27e3bd56723c78f6fdba"
+  },
+  "llm-cache-engineer": {
+    "description": "Investigate low cache reuse on OpenRouter, including free routes, using completed response usage and sanitized routing metadata.",
+    "groups": "agents",
+    "digest": "044c3e342edd51e67447c348330e760debafbaa70026f53cc87d9f6f8f5eb768"
+  },
+  "mcp-server-developer": {
+    "description": "Implement MCP tools and diagnose JSON-RPC initialization, discovery and tool-call failures. Use for local stdio adapters, protocol fixtures and host interoperability.",
+    "groups": "agents",
+    "digest": "e0fc12cd0a824801a59565766d849fe8786e279c8d5add8a1175f37a73324367"
+  },
+  "observability-engineer": {
+    "description": "Instrument services and analyze local request traces. Use to isolate uncovered latency, overlapping child spans and missing parent relationships.",
+    "groups": "operations",
+    "digest": "e127864903034f06ced341fa335fde1916f0346be195f087f3cec8d9a04c90df"
+  },
+  "offline-sync-engineer": {
+    "description": "Build local-first sync flows with durable edits, three-way merge, tombstones and recoverable conflicts. Use when reconnecting loses work or concurrent changes overwrite records.",
+    "groups": "backend",
+    "digest": "28646471a041b8c5cc13afd230ed4a1f029b2ec27713bf7f4108ecbf1efc2a54"
+  },
+  "offline-web-engineer": {
+    "description": "Implement service worker caching for public static assets, verify offline reloads and control version changes. Use for offline web readers, guides and PWA reliability.",
+    "groups": "web",
+    "digest": "f813c7b615e802f6747cfd0af43248ab957d35c1a32ea43c5bc49398264ccd5f"
+  },
+  "postgres-query-engineer": {
+    "description": "Optimize PostgreSQL reads using local EXPLAIN JSON plans, row estimates, loops and temporary I/O. Use for slow joins, sorting, pagination or index design.",
+    "groups": "backend",
+    "digest": "f7d49fbb26788d1de49b0247c60c98aecd7e7d215c9c0ec1356447bc649e3ff3"
+  },
+  "power-query-engineer": {
+    "description": "Prepare repeatable Excel or Power BI CSV imports with Power Query M, local schema checks, column alignment, provenance and composite keys.",
+    "groups": "office",
+    "digest": "0c2c7b9a375f1da8d1b0833cea8fd8636457ed089c5063195d742bb27b57b3e3"
+  },
+  "powerpoint-layout-auditor": {
+    "description": "Inspect PowerPoint slides for collisions, out-of-bounds elements, small type, missing notes and missing chart descriptions before delivery.",
+    "groups": "office",
+    "digest": "40ab1fca93333fab6203a05e9de29bbadb1e01831212bb256165cb50c63b3d1d"
+  },
+  "powerpoint-story-studio": {
+    "description": "Build editable PowerPoint decision decks with evidence, native charts, tables, speaker notes and action owners. Use for monthly reviews and executive briefings.",
+    "groups": "office",
+    "digest": "7dd16fc843b79c82fca977a426a93e9acb974f6ffa617f701ac151abf2ef1526"
+  },
+  "python-architecture-engineer": {
+    "description": "Map Python dependencies and plan refactors. Use for import cycles, module boundaries, change impact and safe migrations.",
+    "groups": "delivery",
+    "digest": "ffa502b9f68fd9f29b309fbf166c157381c9522eaf9f16f478a6f894c30d36af"
+  },
+  "recurring-revenue-analyst": {
+    "description": "Reconcile two subscription snapshots in cents, explain MRR expansion, churn and reactivation, and compute gross and net retention.",
+    "groups": "analytics",
+    "digest": "7a08e3b0465d935cb86d1c302f6ea1b3f8297d5c399b4230a86126286a3fbacc"
+  },
+  "release-engineer": {
+    "description": "Build reproducible ZIP releases from reviewed files. Use for packaging, manifest comparisons, deployment checks and rollback planning.",
+    "groups": "delivery",
+    "digest": "e69439590a53328427a7f1947b17ef8ce8f27d249c237057b139ac7b05a62e29"
+  },
+  "reliability-engineer": {
+    "description": "Investigate latency, error budgets and incidents. Use for SLO design, production telemetry analysis and recovery validation.",
+    "groups": "operations",
+    "digest": "34ac7f012d9d8276358bfd1fcac8b658b4516e6e79966b9db0970513d5927d1c"
+  },
+  "retrieval-evaluation-engineer": {
+    "description": "Evaluate RAG retrieval with a local BM25 baseline, supplied semantic rankings, reciprocal rank fusion and graded relevance. Use for diagnosing retrieval regressions by query group.",
+    "groups": "agents",
+    "digest": "4e17f51bf001ab0d56a50445369fd75cf7c8878704cb78ddd7507aafca7ff9cb"
+  },
+  "rooted-android-driver-engineer": {
+    "description": "Build and debug rooted Android device integrations, KernelSU Next and KernelSU action modules, native helpers, Linux platform drivers, sysfs interfaces, Android GKI and vendor kernel builds. Use for already rooted phones, especially OnePlus 11, driver porting, module ZIP packaging, ABI checks and rollback.",
+    "groups": "device",
+    "digest": "30d63ae647cb8acdef537d9d7ce7e033b1faa2bd0ec09ed87181d46a26120560"
+  },
+  "senior-web-developer": {
+    "description": "Use for designing, building, debugging, reviewing or shipping websites and full-stack web apps. Covers responsive UI, accessibility, frontend state, APIs, authentication, SQL, migrations, testing, SEO and performance. Works with existing stacks and new projects.",
+    "groups": "web",
+    "digest": "5175d548fcda81c704f07683730cb765bd0ddea481b7498e1ef61bfb8ae280f8"
+  },
+  "sqlite-migration-engineer": {
+    "description": "Rehearse SQLite migrations with rollback checks. Use for schema changes, data preservation, constraints and backward compatibility.",
+    "groups": "backend",
+    "digest": "6bde107f60b06c46b6dc0555055dca46adaf9501980f1ddf959e541705467634"
+  },
+  "streaming-tool-engineer": {
+    "description": "Repair Chat Completions stream adapters using captured server-sent events. Use for fragmented JSON arguments, multiple choices, lost finish markers or duplicate call IDs.",
+    "groups": "agents",
+    "digest": "79f3cd34c14145809afb9eb07b8e2bb4034fa799e15622518854a4d0ceafd065"
+  },
+  "subtitle-timing-engineer": {
+    "description": "Realign plain SRT subtitles using measured time anchors. Use for offset, nonuniform subtitle drift, overlaps, readability checks and WebVTT delivery.",
+    "groups": "video",
+    "digest": "25b5b15e02c5061e03fe1d3da04eba509c587577487c5966ecd4321a4febb1c1"
+  },
+  "test-automation-engineer": {
+    "description": "Design regression suites with pairwise or three-way test matrices. Use for constrained device coverage, flaky tests and test automation.",
+    "groups": "delivery",
+    "digest": "d0274657375b37e9582edcf5a867f908f2a204e056dd9a8581311db69f58cb3d"
+  },
+  "threshold-studio": {
+    "description": "Design, build and verify immersive walk-in websites, scroll-driven film sequences, 360-degree panorama tours and spatial storytelling for venues, architecture, shops and exhibitions. Use for guided flythroughs, interactive hotspots, branching visitor journeys or cinematic landing pages.",
+    "groups": "web",
+    "digest": "1215ae6054f058a19e83db51e5e90437416e76019339ef75ed21550e6ce17129"
+  },
+  "video-production-studio": {
+    "description": "Direct, generate, animate, edit and verify original video. Use for text-to-video, image or footage edits, product spots, social reels, explainers, trailers, motion titles, captions, sound mixing, shot continuity and FFmpeg delivery.",
+    "groups": "video",
+    "digest": "75c005e7f94b374c53504a39691967e6f77b404986d70dadf9b288f9ea30af89"
+  },
+  "web-android-reverse-engineering": {
+    "description": "Reconstruct behavior and architecture from authorized web and Android artifacts. Use for JavaScript bundle and source map analysis, HAR timing, APK and DEX inspection, R8 crash retracing, release comparisons, hybrid WebView debugging, regression analysis and interoperability documentation.",
+    "groups": "device",
+    "digest": "245030a665258323357939b2bd0875031930469bb101e149339d1c1ca8dee9df"
+  },
+  "word-report-studio": {
+    "description": "Produce editable Microsoft Word memos and business reports with native headings, repeating table headers, totals, owners and pagination.",
+    "groups": "office",
+    "digest": "afd6c4290bd0a385b5a3df8caa6087c37ada05953592d40ad099ff47375731ae"
+  },
+  "word-template-engineer": {
+    "description": "Fill existing Word DOCX templates across styled text runs, tables, headers and footers. Use for letters, repeated forms and local document assembly.",
+    "groups": "office",
+    "digest": "9084e6718a2f3c592e08efaf047c7b37b1de932a2c23be1398c8c30e5d689cf7"
+  }
+}

@@ -1,0 +1,51 @@
+package backup
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestAuditManifestCollision(t *testing.T) {
+	src, dst := t.TempDir(), t.TempDir()
+	if e := os.WriteFile(filepath.Join(src, "manifest.json"), []byte("user file"), 0600); e != nil {
+		t.Fatal(e)
+	}
+	snap, e := Snapshot(src, t.TempDir())
+	if e != nil {
+		t.Skipf("snapshot refused: %v", e)
+	}
+	if e = Restore(snap, dst); e != nil {
+		t.Fatalf("reported success then restore failed: %v", e)
+	}
+	if data, e := os.ReadFile(filepath.Join(dst, "manifest.json")); e != nil || string(data) != "user file" {
+		t.Fatal("lost user file")
+	}
+}
+
+func TestAuditRestorePartial(t *testing.T) {
+	src, dst := t.TempDir(), t.TempDir()
+	for _, name := range []string{"a", "b"} {
+		if e := os.WriteFile(filepath.Join(src, name), []byte("new"), 0600); e != nil {
+			t.Fatal(e)
+		}
+	}
+	if e := os.WriteFile(filepath.Join(dst, "a"), []byte("old"), 0600); e != nil {
+		t.Fatal(e)
+	}
+	if e := os.Mkdir(filepath.Join(dst, "b"), 0700); e != nil {
+		t.Fatal(e)
+	}
+	snap, e := Snapshot(src, t.TempDir())
+	if e != nil {
+		t.Fatal(e)
+	}
+	e = Restore(snap, dst)
+	got, readErr := os.ReadFile(filepath.Join(dst, "a"))
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	if e != nil && string(got) == "new" {
+		t.Fatalf("restore failed after replacing a: %v", e)
+	}
+}

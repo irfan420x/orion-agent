@@ -1,0 +1,14 @@
+package core
+
+import (
+	"testing"
+)
+
+func TestAuditShellStatus(t *testing.T) {
+	if !isBenignShellProbeFailure("shell_exec", `{"command":"grep -q missing file.txt"}`, new(1)) {
+		t.Error("real shell format unrecognised")
+	}
+	if isBenignShellProbeFailure("shell_exec", `{"command":"grep x"}`, new(127)) {
+		t.Error("127 matched 1")
+	}
+}

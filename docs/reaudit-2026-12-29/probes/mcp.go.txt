@@ -1,0 +1,31 @@
+package mcp
+
+import (
+	"context"
+	"errors"
+	"io"
+	"testing"
+	"time"
+)
+
+func TestAuditBlockedMCP(t *testing.T) {
+	r, w := io.Pipe()
+	defer r.Close()
+	defer w.Close()
+	c := NewClient("fixture", ServerConfig{}, t.TempDir())
+	c.stdin = w
+	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Millisecond)
+	defer cancel()
+	result := make(chan error, 1)
+	go func() { result <- c.Call(ctx, "tools/list", nil, nil) }()
+	select {
+	case e := <-result:
+		if !errors.Is(e, context.DeadlineExceeded) {
+			t.Fatalf("expected deadline, got %v", e)
+		}
+	case <-time.After(400 * time.Millisecond):
+		r.Close()
+		e := <-result
+		t.Fatalf("still blocked 400ms with 40ms deadline, only returned after pipe closed: %v", e)
+	}
+}

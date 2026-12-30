@@ -1,0 +1,40 @@
+package subagent
+
+import (
+	"context"
+	"testing"
+	"time"
+)
+
+func TestAuditCapacity(t *testing.T) {
+	release := make(chan struct{})
+	starts := make(chan string, 2)
+	m := NewManagerWithExecutor(1, func(_ context.Context, brief string) (string, Usage, error) {
+		starts <- brief
+		<-release
+		return "", Usage{}, nil
+	})
+	defer m.Shutdown()
+	defer close(release)
+	id, e := m.Spawn("first", time.Minute)
+	if e != nil {
+		t.Fatal(e)
+	}
+	<-starts
+	m.Cancel(id)
+	ctx, stop := context.WithTimeout(context.Background(), 2*time.Second)
+	defer stop()
+	m.Wait(ctx, id)
+	deadline := time.Now().Add(250 * time.Millisecond)
+	for time.Now().Before(deadline) {
+		if _, e = m.Spawn("second", time.Minute); e == nil {
+			select {
+			case <-starts:
+				t.Fatal("second executor started with first still blocked, capacity=1")
+			case <-ctx.Done():
+				return
+			}
+		}
+		time.Sleep(time.Millisecond)
+	}
+}

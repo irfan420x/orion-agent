@@ -1,0 +1,144 @@
+package messaging
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/irfan/orion/internal/core"
+	"github.com/irfan/orion/internal/model"
+)
+
+type auditDelivery struct{ offline, failed atomic.Bool }
+
+func (r *auditDelivery) RoundTrip(req *http.Request) (*http.Response, error) {
+	if r.offline.Load() && (strings.HasSuffix(req.URL.Path, "/sendMessage") || strings.HasSuffix(req.URL.Path, "/editMessageText")) {
+		r.failed.Store(true)
+		return nil, fmt.Errorf("offline fixture")
+	}
+	return http.DefaultTransport.RoundTrip(req)
+}
+
+func TestAuditDetachedDelivery(t *testing.T) {
+	dir := t.TempDir()
+	client := &auditDelivery{}
+	h := newBusyHarnessOpts(t, WithHTTPClient(&http.Client{Transport: client}), WithInboxPersistence(dir), WithDetachAfter(40*time.Millisecond))
+	h.setMode(BusyModeQueue)
+	ch := make(chan struct{})
+	h.setHandler(func(ctx context.Context, _ int64, _ string, _ []model.ImageContent, _ func(core.ProgressEvent)) (string, *core.TurnStats, error) {
+		select {
+		case <-ch:
+		case <-ctx.Done():
+			return "", nil, ctx.Err()
+		}
+		return "fixture-result", nil, nil
+	})
+	h.fake.enqueue(busyMsg(1, "long-running task"))
+	h.waitSent("background")
+	h.waitOffset(2)
+	p := turnJobPath(dir, 77)
+	if len(loadTurnJobs(p)) != 1 {
+		t.Fatal("initial job missing")
+	}
+	client.offline.Store(true)
+	close(ch)
+	if !h.gw.WaitTurns(5*time.Second) || !client.failed.Load() {
+		t.Fatal("fixture did not observe failed delivery")
+	}
+	if len(loadTurnJobs(p)) == 0 {
+		t.Fatalf("delivery failed after offset %d, no job for recovery", h.gw.Offset())
+	}
+}
+
+func TestAuditDetachWithoutStorage(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "chats"), []byte("fixture"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	h := newBusyHarnessOpts(t, WithInboxPersistence(dir), WithDetachAfter(40*time.Millisecond))
+	h.setMode(BusyModeQueue)
+	done := make(chan struct{})
+	started := make(chan struct{})
+	h.setHandler(func(ctx context.Context, _ int64, _ string, _ []model.ImageContent, _ func(core.ProgressEvent)) (string, *core.TurnStats, error) {
+		close(started)
+		select {
+		case <-done:
+		case <-ctx.Done():
+		}
+		return "ok", nil, nil
+	})
+	h.fake.enqueue(busyMsg(1, "long-running task"))
+	defer func() { close(done); h.gw.WaitTurns(5 * time.Second) }()
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("no turn started")
+	}
+	until := time.Now().Add(time.Second)
+	for h.gw.Offset() < 2 && time.Now().Before(until) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if h.gw.Offset() >= 2 && len(loadTurnJobs(turnJobPath(dir, 77))) == 0 {
+		t.Errorf("advanced to offset %d with no job saved", h.gw.Offset())
+	}
+}
+
+func TestAuditJobRoundTrip(t *testing.T) {
+	d := t.TempDir()
+	text, err := DocumentTurnText("math.txt", "text/plain", []byte(strings.Repeat("x<y\n", 1<<19)), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := turnJobPath(d, 77)
+	err = saveTurnJobs(p, []turnJob{{ChatID: 77, UpdateID: 1, Text: text}, {ChatID: 77, UpdateID: 2, Text: text}})
+	if err != nil {
+		t.Skipf("save refused: %v", err)
+	}
+	info, err := os.Stat(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(loadTurnJobs(p)) != 2 {
+		t.Errorf("%d written bytes, reload lost jobs", info.Size())
+	}
+}
+
+func TestAuditLiveCheckpoint(t *testing.T) {
+	d := t.TempDir()
+	h := newBusyHarnessOpts(t, WithInboxPersistence(d), WithDetachAfter(40*time.Millisecond))
+	h.setMode(BusyModeQueue)
+	release := make(chan struct{})
+	emitted := make(chan struct{})
+	h.setHandler(func(ctx context.Context, _ int64, _ string, _ []model.ImageContent, emit func(core.ProgressEvent)) (string, *core.TurnStats, error) {
+		select {
+		case <-release:
+		case <-ctx.Done():
+			return "", nil, ctx.Err()
+		}
+		emit(core.ProgressEvent{Kind: core.EventStepStarted, Step: 4})
+		close(emitted)
+		<-ctx.Done()
+		return "", nil, ctx.Err()
+	})
+	h.fake.enqueue(busyMsg(1, "long-running task"))
+	h.waitSent("background")
+	close(release)
+	select {
+	case <-emitted:
+	case <-time.After(time.Second * 4):
+		t.Fatal("no event")
+	}
+	j := loadTurnJobs(turnJobPath(d, 77))
+	if len(j) != 1 {
+		t.Fatal("missing job")
+	}
+	if j[0].Step != 4 {
+		t.Errorf("event 4 emitted, disk step=%d", j[0].Step)
+	}
+}

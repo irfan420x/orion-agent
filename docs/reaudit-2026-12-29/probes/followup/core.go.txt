@@ -1,0 +1,93 @@
+package core
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	"github.com/irfan/orion/internal/model"
+	"github.com/irfan/orion/internal/tools"
+)
+
+// A scripted response lets us observe agent-side changes without network access.
+func scriptedAuditReply(t *testing.T, input, reply string) {
+	t.Helper()
+	reg := tools.NewRegistry()
+	if err := reg.Register(stubNamedTool420{"screenshot"}); err != nil {
+		t.Fatal(err)
+	}
+	browser := &browserStubTool289{}
+	if err := reg.Register(browser); err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	p := &fakeProvider{chatFn: func(n int, r model.ChatRequest) (*model.ChatResponse, error) {
+		calls++
+		for _, m := range r.Messages {
+			if m.Role == "system" && strings.Contains(m.Content, "Make your first tool call the screenshot tool itself") {
+				t.Error("capture instructions sent to provider")
+			}
+			if m.Role == "system" && strings.Contains(m.Content, "Account -> Subscription -> Cancel/Change") {
+				t.Error("unrelated account mutation instructions sent to provider")
+			}
+		}
+		return textResponse(reply), nil
+	}}
+	a := newTestAgent(t, testConfig(5), p, reg, newFakeStore())
+	got, err := a.Run(context.Background(), input)
+	if err != nil || got != reply || calls != 1 || browser.calls.Load() != 0 {
+		t.Errorf("calls=%d browser=%d reply=%q want=%q err=%v", calls, browser.calls.Load(), got, reply, err)
+	}
+}
+func TestAuditClarifyCity(t *testing.T) {
+	scriptedAuditReply(t, "What is the weather today?", "Which city should I check?")
+}
+func TestAuditTranslateWeather(t *testing.T) {
+	scriptedAuditReply(t, "আজকের আবহাওয়া বাক্যটা ইংরেজিতে অনুবাদ করো", "Today's weather")
+}
+func TestAuditTranslateAccount(t *testing.T) {
+	scriptedAuditReply(t, "Translate 'cancel my subscription' into Bengali", "আমার সাবস্ক্রিপশন বাতিল করো")
+}
+func TestAuditAccountCode(t *testing.T) {
+	scriptedAuditReply(t, "Write a unit test for the cancel subscription button", "Here is a test.")
+}
+func TestAuditPlainReply(t *testing.T) {
+	scriptedAuditReply(t, "Translate 'red' into Bengali", "লাল")
+}
+
+func TestAuditNoScreenshot(t *testing.T) {
+	scriptedAuditReply(t, "Do not take a screenshot. Define the word screenshot.", "An image of the screen.")
+}
+
+func TestAuditVerifyPlusTranslation(t *testing.T) {
+	tool := &verifyStub655{}
+	const answer = "VERIFY PASS. Blue means নীল."
+	provider := &fakeProvider{chatFn: func(n int, r model.ChatRequest) (*model.ChatResponse, error) {
+		if n == 1 {
+			return step432("c1", `{"action":"verify","expect_origin":"https://www.spotify.com","text":"Free"}`, 8000), nil
+		}
+		return textResponse(answer), nil
+	}}
+	a, _, _ := budgetTestAgent(t, provider, tool)
+	a.RestoreRevealedTools([]string{"browser"})
+	got, err := a.Run(context.Background(), "Verify that the account page shows Free. Then translate the word blue into Bengali.")
+	if err != nil || !strings.Contains(got, "নীল") || !strings.Contains(got, "VERIFY PASS") {
+		t.Errorf("incomplete response: %q err=%v", got, err)
+	}
+}
+
+func TestAuditMediaSnapshot(t *testing.T) {
+	tool := &chainSynthStub409{}
+	provider := &fakeProvider{chatFn: func(n int, r model.ChatRequest) (*model.ChatResponse, error) {
+		if n == 1 {
+			return step432("c1", `{"action":"snapshot"}`, 8000), nil
+		}
+		return textResponse("Observed."), nil
+	}}
+	a, _, _ := budgetTestAgent(t, provider, tool)
+	a.RestoreRevealedTools([]string{"browser"})
+	_, err := a.Run(context.Background(), "play a Bengali song on youtube")
+	if err != nil || !strings.Contains(tool.lastArgs(), `"snapshot"`) {
+		t.Errorf("provider wanted snapshot, browser stub received %s err=%v", tool.lastArgs(), err)
+	}
+}
