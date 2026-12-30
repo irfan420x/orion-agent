@@ -950,26 +950,30 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 	if block := a.takeHandoffDigest(); block != "" {
 		messages = append(messages, model.Message{Role: "system", Content: block})
 	}
-	// F23 part 1: browser steer/pre-reveal removed below, but
-	// chain-force arming + deterministic chain synthesis stay
-	// for part 2 (origin/budget-adjacent; see summary remaining
-	// list). Gate/consent/origin/budget validation unchanged.
-	turnState.cf.armed = chainForceIntent404(input)
-	turnState.cf.secretTurn439 = chainSecretRefuse423(input, "", "")
-	// r459 detfinal459: deterministic simple-flow Title final
-	// (r456) only on inputs with no type/click/search intent;
-	// armed-but-empty / unarmed-paraphrase chain turns must
-	// not read as open-only (detfinal459.go).
+	// Keep the optional Live adapter isolated. Other turns use the
+	// upstream discovery path without the retired first-action steers.
+	_, liveInstalled := a.tools.Get("mcp__live__status")
+	browsing := browserIntent(input, liveInstalled)
+	ctx = context.WithValue(ctx, browserTurnKey{}, browsing)
+	liveRoute := browsing.live
 	detfinalSimpleOK459 := !chainIntent459(input)
-	// F23: media, window, browser/account, download/open,
-	// app, dark/brightness, network, computer-use, direct,
-	// weather (F20) and screenshot (F18) turns are NOT
-	// phrase-matched here: no pre-reveal, no imposed
-	// first-action steer, no deterministic chain arming.
-	// The provider reads BN/EN/Banglish, negation, quotation
-	// and multi-task requests itself and discovers deferred
-	// tools through tool_search; gate/consent/origin/budget
-	// checks at execution are unchanged.
+	if liveRoute {
+		ctx = lockLiveRoute(ctx)
+		instructions := liveInstructions
+		if browsing.mode != "" {
+			instructions += " Required mode: " + browsing.mode + ". Stop on missing or different mode."
+		}
+		if !liveInstalled {
+			instructions += " Orion Live is unavailable. Report this to the user."
+		}
+		messages = append(messages, model.Message{Role: "system", Content: instructions})
+	} else {
+		if browsing.extractOnly {
+			messages = append(messages, model.Message{Role: "system", Content: "Only browser.extract is available for this headless request. Report interactive actions as unavailable."})
+		}
+		turnState.cf.armed = chainForceIntent404(input)
+		turnState.cf.secretTurn439 = chainSecretRefuse423(input, "", "")
+	}
 	userMsg := model.Message{Role: "user", Content: input, Images: images}
 	messages = append(messages, userMsg)
 	// recordMessage stores in memory AND appends to the wired
@@ -1430,7 +1434,15 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 				}
 			}
 		}
-		toolDefs, stableTools := a.toolDefinitionsWithStable()
+		var toolDefs []model.ToolDefinition
+		var stableTools int
+		if liveRoute {
+			toolDefs = a.liveDefinitions()
+			stableTools = len(toolDefs)
+		} else {
+			toolDefs, stableTools = a.toolDefinitionsWithStable()
+			toolDefs, stableTools = browsing.filter(toolDefs, stableTools)
+		}
 		if directPending1341 {
 			// greet1341: the direct step offers no tools at
 			// all — the provider answers, or escapes via
@@ -1450,7 +1462,7 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 			// also sheds the catalogue cost.
 			toolDefs, stableTools = nil, 0
 		}
-		if chainContinuationStep && !forceFinalStep {
+		if !liveRoute && chainContinuationStep && !forceFinalStep {
 			// r404: the continuation step is browser-or-answer —
 			// only the browser definition rides this prompt, so
 			// the model cannot detour and the catalogue cost is
@@ -1458,7 +1470,7 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 			toolDefs = onlyBrowserToolDefs404(toolDefs)
 			stableTools = 0
 		}
-		if (flowActive || simpleBrowserFlow) && !forceFinalStep && !chainContinuationStep {
+		if !liveRoute && (flowActive || simpleBrowserFlow) && !forceFinalStep && !chainContinuationStep {
 			// r420: the step after an interactive/simple browser
 			// batch is answer-or-browser — the full core catalogue
 			// (<=4,168 wire tok) is dead weight there. Narrow to
@@ -1969,6 +1981,18 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 		// Synthesise stable IDs here, centrally, so every provider
 		// is covered even if it forgets to set one.
 		toolCalls := append([]model.ToolCall(nil), resp.Message.ToolCalls...)
+		if !liveRoute && !browsing.blockLive {
+			for _, tc := range toolCalls {
+				if isLiveAction(tc.Name) {
+					if _, ok := a.tools.Get(tc.Name); ok {
+						liveRoute = true
+						ctx = lockLiveRoute(ctx)
+						turnState.cf.armed = false
+						break
+					}
+				}
+			}
+		}
 		for i := range toolCalls {
 			if strings.TrimSpace(toolCalls[i].ID) == "" {
 				toolCalls[i].ID = fmt.Sprintf("call-%d-%d", step+1, i+1)

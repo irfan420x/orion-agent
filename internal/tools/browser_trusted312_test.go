@@ -26,8 +26,8 @@ func TestBrowserTrusted312ClickUsesPerformActions(t *testing.T) {
 	if !strings.Contains(out, "trusted input") || !strings.Contains(out, "Origin: https://example.com") {
 		t.Fatalf("out = %q, want trusted-input label + landing Origin", out)
 	}
-	if n := strings.Count(f.joined(), "input.performActions"); n != 1 {
-		t.Fatalf("performActions calls = %d, want exactly 1 (calls=%q)", n, f.joined())
+	if n := strings.Count(f.joined(), "input.performActions"); n != 2 {
+		t.Fatalf("performActions calls = %d, want exactly 2 (calls=%q)", n, f.joined())
 	}
 	params := f.allParams()
 	for _, want := range []string{`"pointerMove"`, `"pointerDown"`, `"pointerUp"`, `"pointerType":"mouse"`, "120.5", "240"} {

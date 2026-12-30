@@ -24,8 +24,10 @@ import (
 const testSnapshotJSON = `{"title":"Dash","url":"https://example.com/dash?token=SECRETQUERY","text":"Welcome back","elements":[{"tag":"button","role":"button","text":"Save changes","selector":"#save"},{"tag":"input","type":"password","label":"Password","selector":"#pw"},{"tag":"a","text":"Docs","selector":"a.docs","href":"https://example.com/docs?key=SECRETQUERY"}]}`
 
 type fakeSessionServer struct {
-	srv *httptest.Server
-	mu  sync.Mutex
+	refusePress bool
+	allowKeys   *int
+	srv         *httptest.Server
+	mu          sync.Mutex
 	// methods + raw params in arrival order
 	calls         []string
 	params        []string
@@ -273,6 +275,21 @@ func (f *fakeSessionServer) serveWS(w http.ResponseWriter, r *http.Request) {
 }
 
 func (f *fakeSessionServer) evalValue(params json.RawMessage) string {
+	if strings.Contains(string(params), "orion-pre-press") {
+		if f.refusePress {
+			return "changed"
+		}
+		return "ready"
+	}
+	if strings.Contains(string(params), "orion-pre-key") {
+		if f.allowKeys != nil {
+			if *f.allowKeys <= 0 {
+				return "changed"
+			}
+			*f.allowKeys--
+		}
+		return "ready"
+	}
 	if strings.Contains(string(params), "orion-location") {
 		if f.locationURL != "" {
 			return f.locationURL

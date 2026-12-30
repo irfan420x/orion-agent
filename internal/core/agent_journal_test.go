@@ -441,10 +441,12 @@ func TestJournalExcludesSubagentTools(t *testing.T) {
 // update id. A prior snapshot or verify receipt is not live evidence.
 // The mutating click is a negative control: do not execute it again.
 func TestJournalRefreshesBrowserObservations(t *testing.T) {
+	t.Run("live", checkLiveRedelivery)
 	for _, tc := range []struct {
 		action, args string
 		fresh        bool
 	}{
+		{"extract", `{"action":"extract","url":"https://example.com"}`, true},
 		{"snapshot", `{"action":"snapshot"}`, true},
 		{"verify", `{"action":"verify","text":"Current plan","expect_origin":"https://example.com"}`, true},
 		{"click", `{"action":"click","text":"Continue","expect_origin":"https://example.com"}`, false},
@@ -528,6 +530,7 @@ func TestBrowserMutationJournalSurvivesCrashBeforeResult(t *testing.T) {
 		makeAgent(t, j, crashed).executeToolResult(ctx, call)
 		t.Fatal("child did not exit during effect")
 	}
+	t.Run("live", checkLiveCrash)
 	t.Run("interrupted mutation is not dispatched again", func(t *testing.T) {
 		dir := t.TempDir()
 		child := exec.Command(os.Args[0], "-test.run=^TestBrowserMutationJournalSurvivesCrashBeforeResult$")
@@ -681,4 +684,128 @@ func TestBrowserMutationJournalSurvivesCrashBeforeResult(t *testing.T) {
 		}
 	})
 
+}
+
+// Recreate both the agent and the on-disk index. A new look produces
+// a different ref even when it points to the same operation.
+func checkLiveRedelivery(t *testing.T) {
+	dir := t.TempDir()
+	ctx := WithUpdateID(context.Background(), 713)
+	reg := tools.NewRegistry()
+	stubs := map[string]*recordingTool{}
+	for _, op := range liveActions {
+		name := "mcp__live__" + op
+		stubs[op] = &recordingTool{name: name}
+		if err := reg.Register(stubs[op]); err != nil {
+			t.Fatal(err)
+		}
+		observe := op == "look" || op == "status" || op == "wait_text" || op == "tabs"
+		if journalExcludedCall(name, nil) != observe || browserMutationNeedsIntent(name, nil) == observe {
+			t.Fatalf("unsafe classification of %s", name)
+		}
+	}
+	reopen := func() *Agent {
+		j, err := NewToolJournal(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return journalTestAgent(t, &journalProvider{}, reg, j)
+	}
+	execute := func(a *Agent, op, args string) tools.ToolResult {
+		t.Helper()
+		r, _ := a.executeToolResult(ctx, model.ToolCall{ID: op, Name: stubs[op].name, Arguments: args})
+		return r
+	}
+	one := reopen()
+	for _, op := range []string{"status", "look", "tabs", "wait_text"} {
+		if r := execute(one, op, "{}"); r.Failed {
+			t.Fatal(r)
+		}
+	}
+	if r := execute(one, "type", `{"ref":"e101","name":"City","text":"Dhaka"}`); r.Failed {
+		t.Fatal(r)
+	}
+	if r := execute(one, "click", `{"ref":"e201","name":"Save","expect_text":"Saved"}`); r.Failed {
+		t.Fatal(r)
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, "713.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "Dhaka") || strings.Contains(string(raw), "mcp__live__look") ||
+		strings.Count(string(raw), `"pending":true`) != 2 {
+		t.Fatal("unexpected persisted Live data")
+	}
+	two := reopen()
+	for _, op := range []string{"status", "look", "tabs", "wait_text"} {
+		if r := execute(two, op, "{}"); r.Failed || stubs[op].callCount() != 2 {
+			t.Fatalf("stale %s: %+v", op, r)
+		}
+	}
+	for op, args := range map[string]string{
+		"type":  `{"ref":"e102","name":"City","text":"Dhaka","keyboard":true}`,
+		"click": `{"ref":"e202","name":"Save"}`,
+	} {
+		r := execute(two, op, args)
+		if r.Failed || !strings.Contains(r.Text, "Historical Live receipt") || stubs[op].callCount() != 1 {
+			t.Fatalf("redelivery %s: %+v", op, r)
+		}
+	}
+	if r := execute(two, "type", `{"ref":"e103","name":"City","text":"Sylhet"}`); r.Failed || stubs["type"].callCount() != 2 {
+		t.Fatalf("distinct write suppressed: %+v", r)
+	}
+}
+
+func checkLiveCrash(t *testing.T) {
+	ctx := WithUpdateID(context.Background(), 714)
+	dir := os.Getenv("ORION_TEST_LIVE_CRASH_DIR")
+	if dir != "" {
+		j, err := NewToolJournal(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		reg := tools.NewRegistry()
+		crash := &crashBrowserJournalTool{recordingTool: recordingTool{name: "mcp__live__click"}, effectPath: filepath.Join(dir, "effect")}
+		if err := reg.Register(crash); err != nil {
+			t.Fatal(err)
+		}
+		a := journalTestAgent(t, &journalProvider{}, reg, j)
+		a.executeToolResult(ctx, model.ToolCall{Name: crash.name, Arguments: `{"ref":"e111","name":"Next"}`})
+		t.Fatal("missing crash")
+	}
+	dir = t.TempDir()
+	child := exec.Command(os.Args[0], "-test.run=^TestBrowserMutationJournalSurvivesCrashBeforeResult$/^live$")
+	child.Env = append(os.Environ(), "ORION_TEST_LIVE_CRASH_DIR="+dir)
+	out, err := child.CombinedOutput()
+	if exit, ok := err.(*exec.ExitError); !ok || exit.ExitCode() != 77 {
+		t.Fatalf("child: %v %s", err, out)
+	}
+	if b, err := os.ReadFile(filepath.Join(dir, "effect")); err != nil || string(b) != "effect occurred" {
+		t.Fatal("missing effect")
+	}
+	j, err := NewToolJournal(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg := tools.NewRegistry()
+	a := journalTestAgent(t, &journalProvider{}, reg, j)
+	for _, tc := range []model.ToolCall{
+		{Name: "mcp__live__click", Arguments: `{"ref":"e222","name":"Next"}`},
+		{Name: "mcp__live__type", Arguments: `{"ref":"e333","name":"City","text":"Dhaka"}`},
+		{Name: "browser", Arguments: `{"action":"click","text":"Next","expect_origin":"https://example.com"}`},
+		{Name: "mcp__live__look", Arguments: "{}"},
+	} {
+		stub := &recordingTool{name: tc.Name}
+		if err := reg.Register(stub); err != nil {
+			t.Fatal(err)
+		}
+		r, _ := a.executeToolResult(ctx, tc)
+		if liveObservation(tc.Name) {
+			if r.Failed || stub.callCount() != 1 {
+				t.Fatalf("observation blocked: %+v", r)
+			}
+		} else if !r.Failed || !strings.Contains(r.Text, "unknown") || stub.callCount() != 0 {
+			t.Fatalf("unsafe %s retry: %+v", tc.Name, r)
+		}
+	}
 }

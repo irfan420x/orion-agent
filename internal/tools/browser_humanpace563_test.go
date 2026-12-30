@@ -83,8 +83,8 @@ func TestHumanPace563ClickDispatchCarriesPacing(t *testing.T) {
 	if !strings.Contains(out, "trusted input") {
 		t.Fatalf("out = %q, want trusted-input label", out)
 	}
-	if n := strings.Count(f.joined(), "input.performActions"); n != 1 {
-		t.Fatalf("performActions calls = %d, want exactly 1 (calls=%q)", n, f.joined())
+	if n := strings.Count(f.joined(), "input.performActions"); n != 2 {
+		t.Fatalf("performActions calls = %d, want exactly 2 (calls=%q)", n, f.joined())
 	}
 	params := f.allParams()
 	for _, want := range []string{`"pointerMove"`, `"pause"`, `"duration"`, `"pointerDown"`, `"pointerUp"`} {

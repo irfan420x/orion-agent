@@ -1710,8 +1710,7 @@ const browserFindScript = browserPageGuardScript + submitVal383Def + `
     const nodes = found.nodes.filter(vis);
     const labelOf = el => (editableOf(el) ? "" : norm(el.innerText || el.textContent)) || norm((el.getAttribute && el.getAttribute("aria-label")) || caption383(el) || (el.getAttribute && (el.getAttribute("placeholder") || el.getAttribute("name"))));
     const want = norm(text);
-    let hits = nodes.filter(el => labelOf(el) === want);
-    if (hits.length === 0) hits = nodes.filter(el => labelOf(el).includes(want));
+    const hits = nodes.filter(el => labelOf(el) === want);
     if (hits.length === 0)
       return {error: found.overflow
         ? "page too large to search safely by text; use a selector from snapshot"

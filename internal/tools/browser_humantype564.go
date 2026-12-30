@@ -131,18 +131,29 @@ func humanKeyActions564(value string, pause func(afterSpace bool) int, hold func
 	return actions
 }
 
-// performKeyType564 dispatches the paced key sequence on the
-// chosen context via ONE BiDi input.performActions call.
+// Dispatch one complete key at a time. Recheck the original element in
+// the isolated realm before sending any more text after page callbacks.
 func (c *bidiConn) performKeyType564(ctx context.Context, value string) error {
-	_, err := c.client.call(ctx, "input.performActions", map[string]any{
-		"context": c.contextID,
-		"actions": []map[string]any{{
-			"type":    "key",
-			"id":      "orion-keyboard",
-			"actions": humanKeyActions564(value, nextHumanKeyPause564, nextHumanKeyHold564),
-		}},
-	})
-	return err
+	sequence := humanKeyActions564(value, nextHumanKeyPause564, nextHumanKeyHold564)
+	for len(sequence) > 0 {
+		ok, err := c.evaluate(ctx, "/*orion-pre-key*/ globalThis.orionCheckFocus?.() ? 'ready' : 'changed'")
+		if err != nil || ok != "ready" {
+			return fmt.Errorf("field focus lost or check unavailable, remaining input withheld")
+		}
+		n := 1
+		for n < len(sequence) && sequence[n]["type"] != "keyDown" {
+			n++
+		}
+		_, err = c.client.call(ctx, "input.performActions", map[string]any{
+			"context": c.contextID, "actions": []map[string]any{{
+				"type": "key", "id": "orion-keyboard", "actions": sequence[:n],
+			}}})
+		if err != nil {
+			return err
+		}
+		sequence = sequence[n:]
+	}
+	return nil
 }
 
 // browserType564 runs one session type: trusted paced keys
@@ -251,6 +262,9 @@ func browserTypeAct564(act int, value string) string {
     return JSON.stringify(describe564);
   }
   if (document.activeElement !== el564) return JSON.stringify(describe564);
+  const url564 = location.href;
+  globalThis.orionCheckFocus = () => location.href === url564 &&
+    document.activeElement === el564 && el564.isConnected && !validate() && !gate306(el564);
   return JSON.stringify(Object.assign(describe564, {trustedProbe564: true}));`
 	case typeActReadback564:
 		return `  /*humantype564-readback*/ const el = found.el, value = ` + jsLiteral(value) + `;

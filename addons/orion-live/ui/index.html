@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Orion Live</title><link rel="stylesheet" href="/style.css"><script defer src="/app.js"></script></head>
+<body><main>
+<header><div class="brand"><svg width="38" height="38" viewBox="0 0 42 42" fill="none" aria-hidden="true">
+<circle cx="21" cy="21" r="11" stroke="currentColor" stroke-width="3"/>
+<ellipse cx="21" cy="21" rx="20" ry="7" transform="rotate(-38 21 21)" stroke="currentColor" stroke-width="2"/>
+<circle cx="34" cy="10" r="3" fill="currentColor"/></svg>Orion <span>Live</span></div>
+<div class="actions"><button id="play" hidden>Play demo</button><small id="badge">Connecting</small><button id="control" disabled>Allow Orion</button></div></header>
+<section class="shell">
+<div id="tabs" aria-label="Browser tabs"></div>
+<div class="address"><svg class="mark" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" aria-hidden="true"><circle cx="10" cy="10" r="8"/><ellipse cx="10" cy="10" rx="3.5" ry="8"/><path d="M2 10h16"/></svg><input id="address" aria-label="HTTPS address" autocomplete="off" spellcheck="false" placeholder="Enter an approved HTTPS address">
+<button id="go">Open</button><button id="close" title="Close current tab" aria-label="Close current tab">×</button></div>
+<div id="viewport"><div id="empty">Waiting for a tab</div><img id="screen" tabindex="0" draggable="false" alt="Live Chromium viewport" hidden></div>
+<footer><strong id="activity" role="status">Connecting…</strong><span id="mode"></span></footer>
+</section>
+<div class="helper"><p id="notice" role="alert"></p><p id="hint"></p><p id="blocked"></p></div>
+</main></body></html>

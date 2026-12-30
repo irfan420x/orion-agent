@@ -189,6 +189,17 @@ func (a *Agent) prepareToolCall(ctx context.Context, tc model.ToolCall) *prepare
 	// gate, hooks, journal, dispatch, and every echo from here.
 	tc.Name = permissions.NormalizeToolName(tc.Name)
 	p.tc = tc
+	browsing, _ := ctx.Value(browserTurnKey{}).(browserTurn)
+	if browsing.blocked(tc.Name) {
+		p.done, p.failed = true, true
+		p.result = tools.ToolResult{Text: "This browser is excluded for this request. Do not retry.", Failed: true}
+		return p
+	}
+	if ctx.Value(liveRouteKey{}) == true && !isLiveAction(tc.Name) {
+		p.done, p.failed = true, true
+		p.result = tools.ToolResult{Text: "This task is bound to Orion Live. Use the offered Live actions or report that the session is unavailable."}
+		return p
+	}
 	// sanitiseReason routes a registry-bypassing error exit's
 	// untrusted text (hook output, gate denial reason, skill/plan
 	// stored-state text, the argument echo) through the same
@@ -222,7 +233,18 @@ func (a *Agent) prepareToolCall(ctx context.Context, tc model.ToolCall) *prepare
 		p.done = true
 		return p
 	}
+	constrained, err := browsing.constrain(tc.Name, args)
+	if err != nil {
+		p.done, p.failed = true, true
+		p.result = tools.ToolResult{Text: err.Error(), Failed: true}
+		return p
+	}
+	args = constrained
 	p.args = args
+	if browsing.mode != "" && isLiveAction(tc.Name) {
+		tc.Arguments = string(args)
+		p.tc = tc
+	}
 	// F17 single validation seam (proposal17.go): identity,
 	// schema, browser origin and skill restriction are decided
 	// BEFORE the permission gate, so approval is only asked for
@@ -354,7 +376,11 @@ func (a *Agent) prepareToolCall(ctx context.Context, tc model.ToolCall) *prepare
 					task = TaskIdentity{UpdateID: uid}
 				}
 				p.journalTask = task
-				p.journalArg = CanonicalToolArguments(string(args))
+				if isLiveAction(tc.Name) {
+					p.journalArg = liveJournalArguments(args)
+				} else {
+					p.journalArg = CanonicalToolArguments(string(args))
+				}
 				p.journalOcc = a.nextJournalOccurrence(tc.Name, p.journalArg)
 				if result, failed, ok := j.LookupTask(task, tc.Name, p.journalArg, p.journalOcc); ok {
 					a.logf("tool %q: replaying recorded result for update %d (occurrence %d); not re-executed", tc.Name, uid, p.journalOcc)
@@ -633,7 +659,7 @@ func journalExcludedTool(name string) bool {
 // read-only actions; leave mutating actions in the journal to suppress
 // identical repeated effects.
 func journalExcludedCall(name string, args json.RawMessage) bool {
-	if journalExcludedTool(name) {
+	if journalExcludedTool(name) || liveObservation(name) {
 		return true
 	}
 	if permissions.NormalizeToolName(name) != "browser" {
@@ -643,13 +669,16 @@ func journalExcludedCall(name string, args json.RawMessage) bool {
 	if err != nil {
 		return false
 	}
-	return a.Action == "snapshot" || a.Action == "verify"
+	return a.Action == "snapshot" || a.Action == "verify" || a.Action == "extract"
 }
 
 // Browser actions that may change the session or external state use a
 // durable dispatch intent. Public extraction and current observations
 // retain their existing behavior; invalid args cannot dispatch.
 func browserMutationNeedsIntent(name string, args json.RawMessage) bool {
+	if isLiveAction(name) {
+		return !liveObservation(name)
+	}
 	if permissions.NormalizeToolName(name) != "browser" {
 		return false
 	}

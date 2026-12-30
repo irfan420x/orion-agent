@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Northline workshop · Demo</title>
+<style>
+[hidden]{display:none!important}*{box-sizing:border-box}body{margin:0;background:#f6f5ef;color:#122e32;font:20px system-ui}
+nav{padding:25px 60px;border-bottom:1px solid #d9dcd4;font-weight:700}nav span{float:right;color:#526666;font-size:17px}
+main{max-width:1090px;margin:48px auto;display:grid;grid-template-columns:1fr 1fr;gap:68px;align-items:center}
+aside{position:relative;overflow:hidden;background:#154e4b;color:#ffedc7;border-radius:18px;padding:42px;height:490px}
+h1{font:60px/1.05 Georgia;margin:30px 0 18px}p{font-size:17px;line-height:1.5}
+svg{position:absolute;bottom:0;left:0;width:100%}
+h2{margin:0 0 14px;font-size:32px}
+input,select,button{display:block;border:1px solid #c1cfc6;background:white;font:inherit;border-radius:9px;padding:12px;width:100%;margin:7px 0 16px}
+button{background:#175750;color:white;cursor:pointer;font-weight:600}button:focus,input:focus,select:focus{outline:4px solid #efa44a}
+label{font-size:16px;font-weight:600}output{display:block;min-height:30px;font-size:17px;color:#175750}
+</style></head>
+<body><nav>◒ &nbsp; Northline &nbsp; / &nbsp; Workshops <span>LOCAL DEMO &nbsp; · &nbsp; No account created</span></nav>
+<main><aside>FIELD NOTES &nbsp; / &nbsp; 01<h1>Light in the<br>mountains</h1>
+<p>A landscape photography workshop<br>for early risers.</p>
+<svg viewBox="0 0 500 214"><circle cx="357" cy="88" r="68" fill="#ffc686"/>
+<path d="M0 116L76 64 110 96 190 10 324 130 417 73 500 98V214H0" fill="#9fd1bc"/>
+<path d="M0 95L80 116 117 95 210 148 390 92 500 166V214H0" fill="#4f9284"/>
+<path d="M0 190L120 130 290 200 414 154 500 182V214H0" fill="#0c373b"/></svg></aside>
+<section><h2>Reserve a spot</h2><p>Try the form with fictional details.</p>
+<label for="person">Display name</label><input id="person" maxlength="60">
+<label for="contact">Contact email</label><input type="email" id="contact">
+<label for="slot">Session</label><select id="slot"><option>Morning</option><option>Afternoon</option></select>
+<button type="button" id="review">Review details</button><output id="message" role="status"></output>
+<button type="button" hidden id="finish">Create account</button></section></main>
+<script>
+const $=id=>document.getElementById(id);
+$('review').onclick=()=>{
+  $('message').textContent=$('person').value && $('contact').value ? 'Ready for review · '+$('slot').value : 'Complete both fields';
+  if ($('message').textContent.startsWith('Ready')) $('finish').hidden=false;
+};
+$('finish').onclick=()=>{$('message').textContent='Demo complete. Nothing was sent.'};
+</script></body></html>

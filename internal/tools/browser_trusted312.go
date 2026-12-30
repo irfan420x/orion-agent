@@ -79,21 +79,34 @@ func (r browserClickResult312) coordsValid312() bool {
 }
 
 // performPointerClick312 dispatches one trusted pointer press at
-// viewport coords on the chosen context via BiDi
-// input.performActions (one sequence, button 0), paced
+// viewport coords on the chosen context via BiDi, with a separate
+// pre-press identity check after the paced approach. Motion is
 // human-like since r563: move with duration, hover pause,
 // down, press-hold pause, up (browser_humanpace563.go).
 func (c *bidiConn) performPointerClick312(ctx context.Context, x, y, vw, vh float64) error {
-	_, err := c.client.call(ctx, "input.performActions", map[string]any{
-		"context": c.contextID,
-		"actions": []map[string]any{{
-			"type":       "pointer",
-			"id":         "orion-pointer",
-			"parameters": map[string]any{"pointerType": "mouse"},
-			"actions":    humanPointerActions563(x, y, vw, vh, nextHumanPace563()),
-		}},
-	})
-	return err
+	actions := humanPointerActions563(x, y, vw, vh, nextHumanPace563())
+	down := 0
+	for down < len(actions) && actions[down]["type"] != "pointerDown" {
+		down++
+	}
+	if down == 0 || down == len(actions) {
+		return fmt.Errorf("invalid pointer sequence")
+	}
+	perform := func(sequence []map[string]any) error {
+		_, err := c.client.call(ctx, "input.performActions", map[string]any{
+			"context": c.contextID, "actions": []map[string]any{{
+				"type": "pointer", "id": "orion-pointer", "parameters": map[string]any{"pointerType": "mouse"}, "actions": sequence,
+			}}})
+		return err
+	}
+	if err := perform(actions[:down]); err != nil {
+		return err
+	}
+	ok, err := c.evaluate(ctx, "/*orion-pre-press*/ globalThis.orionCheckPress?.() ? 'ready' : 'changed'")
+	if err != nil || ok != "ready" {
+		return fmt.Errorf("target changed after hover or check unavailable, press withheld")
+	}
+	return perform(actions[down:])
 }
 
 // browserClick312 runs one session click: trusted when the conn
@@ -193,6 +206,18 @@ func browserClickProbeScript312(mode accessmode.Mode, selector, text, expectOrig
 func browserClickAct312(probe bool) string {
 	if probe {
 		return `  /*trusted312-probe*/ const r312 = found.el.getBoundingClientRect();
+  // Keep the node in the isolated BiDi realm. Never re-resolve by text.
+  const before312 = JSON.stringify(describe(found.el)), url312 = location.href;
+  globalThis.orionCheckPress = () => {
+    delete globalThis.orionCheckPress;
+    if (location.href !== url312 || !found.el.isConnected || validate() || gate306(found.el) ||
+        JSON.stringify(describe(found.el)) !== before312) return false;
+    const after = found.el.getBoundingClientRect();
+    const x = r312.left + r312.width / 2, y = r312.top + r312.height / 2;
+    const top = document.elementFromPoint(x,y);
+    return (top === found.el || found.el.contains(top)) &&
+      Math.hypot(after.left+after.width/2-x,after.top+after.height/2-y) < 0.5;
+  };
   return JSON.stringify(Object.assign(describe(found.el), {
     trustedProbe312: true,
     x: r312.left + r312.width / 2, y: r312.top + r312.height / 2,

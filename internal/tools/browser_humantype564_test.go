@@ -25,8 +25,8 @@ func TestBrowserHumanType564UsesPerformActions(t *testing.T) {
 	if !strings.Contains(out, "trusted input") {
 		t.Fatalf("out = %q, want trusted-input label", out)
 	}
-	if n := strings.Count(f.joined(), "input.performActions"); n != 1 {
-		t.Fatalf("performActions calls = %d, want exactly 1 (calls=%q)", n, f.joined())
+	if n := strings.Count(f.joined(), "input.performActions"); n != 11 {
+		t.Fatalf("performActions calls = %d, want exactly 11 (calls=%q)", n, f.joined())
 	}
 	params := f.allParams()
 	for _, want := range []string{`"keyDown"`, `"keyUp"`, `"pause"`, `"value":"h"`, `"value":" "`, "humantype564-probe"} {

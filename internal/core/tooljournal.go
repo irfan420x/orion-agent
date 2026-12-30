@@ -391,19 +391,26 @@ func (j *ToolJournal) LookupTask(id TaskIdentity, tool, canonicalArgs string, oc
 	return j.lookupTaskLocked(id, tool, canonicalArgs, occurrence)
 }
 
-const unknownBrowserEffect = "Browser effect outcome unknown after interruption. Do not repeat or continue mutating this browser task. Observe the current page with snapshot/verify, report uncertainty and wait for a new owner-authorized task."
+const unknownBrowserEffect = "Browser effect outcome unknown after interruption. Do not repeat or continue mutating this browser task. Observe the current page with look or snapshot/verify, report uncertainty and wait for a new owner-authorized task."
 
 func journalRecordMatchesTask(id TaskIdentity, rec toolJournalRecord) bool {
 	return !id.Valid() || rec.Surface == "" || id.SameTask(TaskIdentity{Surface: rec.Surface, ChatID: rec.ChatID, UpdateID: rec.UpdateID})
 }
 
 func (j *ToolJournal) lookupTaskLocked(id TaskIdentity, tool, canonicalArgs string, occurrence int) (string, bool, bool) {
+	// Also ignore observations persisted by previous adapter versions.
+	if liveObservation(tool) {
+		return "", false, false
+	}
 	rec, ok := j.lookupRecordLocked(id, tool, canonicalArgs, occurrence)
 	if !ok {
 		return "", false, false
 	}
 	if rec.Pending {
 		return unknownBrowserEffect, true, true
+	}
+	if isLiveAction(tool) {
+		return "Historical Live receipt. Nothing dispatched now. Verify the current tab and target with a fresh look before continuing.\n" + rec.Result, rec.Failed, true
 	}
 	return rec.Result, rec.Failed, true
 }
@@ -458,7 +465,7 @@ func journalRedactResult1350(tool, canonicalArgs, result string) string {
 		return result
 	}
 	isBrowser := permissions.NormalizeToolName(tool) == "browser"
-	typedContent := false
+	typedContent := permissions.NormalizeToolName(tool) == "mcp__live__type"
 	if isBrowser {
 		if m, ok := parsed.(map[string]any); ok {
 			switch m["action"] {
@@ -600,7 +607,9 @@ func (j *ToolJournal) BeginBrowserEffect(id TaskIdentity, tool, canonicalArgs st
 	// unsafe, even when a retry changes arguments or occurrence. Read-
 	// only observations remain available for reconciliation.
 	for _, rec := range j.byUpdate[id.UpdateID] {
-		if !rec.Pending || rec.ToolName != tool || !journalRecordMatchesTask(id, rec) {
+		// Native browser and all Live actions share one task barrier.
+		// Switching from click to type must not bypass a pending write.
+		if !rec.Pending || !journalRecordMatchesTask(id, rec) {
 			continue
 		}
 		r, ok := j.lookupRecordLocked(id, rec.ToolName, rec.Arguments, rec.Occurrence)
@@ -648,6 +657,9 @@ func (j *ToolJournal) Record(updateID int64, tool, canonicalArgs, result string,
 // replay. An invalid identity records unstamped, exactly as the
 // legacy Record always did.
 func (j *ToolJournal) RecordTask(id TaskIdentity, tool, canonicalArgs, result string, occurrence int, failed bool) error {
+	if liveObservation(tool) {
+		return nil
+	}
 	updateID := id.UpdateID
 	// union1350: hashed arguments + redacted result (see
 	// journalArgsHash1350 / journalRedactResult1350).

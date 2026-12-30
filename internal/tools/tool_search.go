@@ -156,7 +156,17 @@ func (r *Registry) SearchDeferred(query string, limit int) []Tool {
 			}
 		}
 	}
+	// Translate common Bengali action words before lexical ranking.
+	// Exact tool-name lookup above remains authoritative.
+	aliases := map[string]string{"ক্লিক": "click", "টাইপ": "type", "লিখুন": "type", "লেখো": "type", "ব্রাউজিং": "browser live", "ব্রাউজার": "browser live", "লাইভ": "live", "স্ক্রল": "scroll", "ট্যাব": "tabs", "খুলো": "open", "খুলুন": "open", "দেখো": "look", "অপেক্ষা": "wait", "নিয়ন্ত্রণ": "handoff"}
 	words := searchWords(query)
+	var translated []string
+	for _, word := range words {
+		if alias := aliases[word]; alias != "" {
+			translated = append(translated, strings.Fields(alias)...)
+		}
+	}
+	words = append(words, translated...)
 	if len(words) == 0 {
 		return nil
 	}

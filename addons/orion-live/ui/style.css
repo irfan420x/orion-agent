@@ -1,0 +1,19 @@
+[hidden]{display:none!important}*{box-sizing:border-box}body{margin:0;background:#0e1219;color:#edf4fb;font:15px/1.45 system-ui,sans-serif}
+main{width:min(1400px,95%,calc((100vh - 252px)*1.778));min-width:min(95%,680px);margin:0 auto}
+header,.brand,.actions,.address,footer,#tabs{display:flex;align-items:center;gap:12px}
+header,footer{justify-content:space-between}header{height:78px}.brand{font-size:23px;font-weight:680;letter-spacing:-.6px;gap:6px}
+.brand svg,.brand span,.mark{color:#72dfc4}.brand svg{margin-right:6px}small{color:#adc1d6;font-weight:550;font-size:13px}
+small:before{display:inline-block;content:"";width:8px;height:8px;border-radius:50%;background:#72dfc4;margin-right:8px}
+button,input{font:inherit;color:inherit;border:none;border-radius:8px}button{background:#2a3646;padding:7px 15px;cursor:pointer;font-weight:590}
+button:hover{background:#3c4e62}button:disabled{opacity:.47;cursor:default}#control{background:#75e0c2;color:#103130;padding:10px 18px}
+#control.take{background:#ffd498;color:#402714}button:focus-visible,input:focus-visible,#screen:focus-visible{outline:2px solid #9aabff;outline-offset:-2px}
+.shell{border:1px solid #344153;border-radius:16px;overflow:hidden;background:#171f2a;box-shadow:0 15px 45px #0003}
+#tabs{padding:9px 12px 0;overflow:auto;gap:6px;background:#131b25}#tabs button{font-size:13px;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;max-width:245px;flex-shrink:0;border-radius:8px 8px 0 0;background:transparent;color:#a3b1c2}
+#tabs button[aria-pressed=true]{background:#253142;color:#eaf5ff}.address{padding:9px 12px;background:#253142;gap:8px}.address input{width:100%;min-width:0;padding:7px 13px;background:#111924;font-size:14px;color:#d3e3ed}
+.address button{padding:5px 11px;background:#354457}#close{font-size:18px;padding:2px 10px}
+#viewport{aspect-ratio:16/9;display:grid;place-items:center;background:#202a37;position:relative}
+#screen{width:100%;height:100%;object-fit:contain;position:absolute;inset:0}
+#screen.manual{cursor:crosshair;touch-action:manipulation}#empty{color:#9caec4}
+footer{padding:11px 16px;font-size:13px;min-height:40px}footer strong{font-weight:550;color:#a4eed8}footer span{color:#a5b4c7}
+.helper{font-size:13px;color:#a4b6cc}.helper p{margin:10px 0;overflow-wrap:anywhere}#notice,#blocked{color:#ffd498}
+@media(max-width:650px){.actions{gap:5px;flex-wrap:wrap;justify-content:flex-end}.brand{font-size:18px}.brand svg{width:28px}#control{padding:8px;font-size:13px}header{height:72px}small{font-size:11px}footer{font-size:11px}}
