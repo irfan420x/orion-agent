@@ -1,3 +1,5 @@
+//go:build !windows
+
 package main
 
 // `orion room` (M-E7, P2-19): multi-agent rooms, CLI-only in this

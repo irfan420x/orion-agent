@@ -46,10 +46,11 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/irfan/orion/internal/filelock"
 )
 
 // MemoryType is one of the four typed-memory types.
@@ -1190,7 +1191,7 @@ func unquote(v string) string {
 // NOFOLLOW non-blocking fd (statecap28 r277); a symlink/FIFO
 // plant is refused, never followed.
 func chmodPlainDirNoFollow(dir string, perm os.FileMode) error {
-	d, err := os.OpenFile(dir, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	d, err := filelock.OpenFile(dir, os.O_RDONLY|filelock.NoFollow|filelock.Nonblock, 0)
 	if err != nil {
 		return err
 	}

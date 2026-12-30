@@ -27,7 +27,8 @@ import (
 	"regexp"
 	"sort"
 	"strings"
-	"syscall"
+
+	"github.com/irfan/orion/internal/filelock"
 )
 
 // maxDriftFilesScanned bounds the tree grep for symbol/flag checks.
@@ -273,7 +274,7 @@ func grepTree(root string, want []codeReference) map[codeReference]bool {
 		// whole target. O_NONBLOCK + regular-only + cap+1
 		// refuse into the existing skip leg; symlink-to-
 		// regular within cap is still followed, as before.
-		f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+		f, err := filelock.OpenFile(path, os.O_RDONLY|filelock.Nonblock, 0)
 		if err != nil {
 			return nil
 		}

@@ -1,3 +1,5 @@
+//go:build !windows
+
 package main
 
 // M-G3 self-healing daemon wiring: proxy-env discovery, supervisor

@@ -46,8 +46,9 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
+
+	"github.com/irfan/orion/internal/filelock"
 )
 
 //go:embed portal_screenshot.py
@@ -189,7 +190,7 @@ func (t *screenshotTool) copyPortalCapture(uri, rawPath string) error {
 	// Stat-then-plain-Open re-resolved the name and blocked
 	// forever on a FIFO swap; size now describes the held fd.
 	// Symlink-to-regular (portal-named) preserved.
-	in, err := os.OpenFile(src, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	in, err := filelock.OpenFile(src, os.O_RDONLY|filelock.Nonblock, 0)
 	if err != nil {
 		return fmt.Errorf("portal Screenshot file unreadable: %w", err)
 	}

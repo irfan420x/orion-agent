@@ -14,7 +14,6 @@ import (
 	"regexp"
 	"sort"
 	"strings"
-	"syscall"
 	"time"
 	"unicode"
 
@@ -22,6 +21,7 @@ import (
 	"github.com/irfan/orion/internal/controlui"
 	"github.com/irfan/orion/internal/debug"
 	"github.com/irfan/orion/internal/egress"
+	"github.com/irfan/orion/internal/filelock"
 	"github.com/irfan/orion/internal/sandbox"
 )
 
@@ -2232,7 +2232,7 @@ func tightenConfigPerms(path string) {
 	// statecap29 r278: fd-bound regular-only chmod — Stat+path
 	// Chmod chmodded a FIFO plant and raced a name swap.
 	// Symlink-to-regular (dotfiles config) still tightened.
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	f, err := filelock.OpenFile(path, os.O_RDONLY|filelock.Nonblock, 0)
 	if err != nil {
 		return
 	}
@@ -2362,7 +2362,7 @@ const maxConfigFileBytes = 4 << 20
 // statecap3/6/7 policy; local helper until internal/statefile
 // promotes). Missing/corrupt semantics are the callers', unchanged.
 func readConfigFileBounded(path string) ([]byte, error) {
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	f, err := filelock.OpenFile(path, os.O_RDONLY|filelock.Nonblock, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -2756,7 +2756,7 @@ func (c *Config) Save(path string) error {
 func syncConfigDir(dir string) error {
 	// statecap26: O_NONBLOCK+IsDir — plain os.Open blocks forever
 	// on a FIFO at the dir path (planted or swap-raced).
-	d, err := os.OpenFile(dir, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	d, err := filelock.OpenFile(dir, os.O_RDONLY|filelock.Nonblock, 0)
 	if err != nil {
 		return err
 	}

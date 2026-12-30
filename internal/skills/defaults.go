@@ -50,6 +50,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/irfan/orion/internal/filelock"
 )
 
 //go:embed defaults/*.md
@@ -187,11 +189,11 @@ var errSkillStateRefused = errors.New("skills: state file refused")
 // legs refuse them (their Lstat pre-checks already did, matching
 // parseFile policy), closing the check/read race.
 func readSkillStateBounded(path string, capBytes int64, followSymlink bool) ([]byte, error) {
-	flags := os.O_RDONLY | syscall.O_NONBLOCK
+	flags := os.O_RDONLY | filelock.Nonblock
 	if !followSymlink {
-		flags |= syscall.O_NOFOLLOW
+		flags |= filelock.NoFollow
 	}
-	f, err := os.OpenFile(path, flags, 0)
+	f, err := filelock.OpenFile(path, flags, 0)
 	if err != nil {
 		if errors.Is(err, syscall.ELOOP) {
 			return nil, fmt.Errorf("%w: state file %q is not a regular file; refusing to load", errSkillStateRefused, path)

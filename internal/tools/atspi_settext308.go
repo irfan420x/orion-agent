@@ -21,6 +21,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/irfan/orion/internal/launchargs"
 )
 
 //go:embed atspi_settext308.py
@@ -66,7 +68,7 @@ func (t *inputTool) defaultRunAtspiSetText(ctx context.Context, req atspiSetText
 	}
 	cmd := exec.Command(pyPath, helperPath)
 	cmd.Env = env
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	launchargs.Group(cmd)
 	cmd.Stdin = bytes.NewReader(payload)
 	stdout := &cappedWriter{buf: &bytes.Buffer{}, limit: 16 * 1024}
 	stderr := &cappedWriter{buf: &bytes.Buffer{}, limit: 16 * 1024}
@@ -90,7 +92,7 @@ func (t *inputTool) defaultRunAtspiSetText(ctx context.Context, req atspiSetText
 	}
 	killGroup := func() {
 		if cmd.Process != nil {
-			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+			_ = launchargs.Signal(-cmd.Process.Pid, syscall.SIGKILL)
 		}
 	}
 	done := make(chan error, 1)

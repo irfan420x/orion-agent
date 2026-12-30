@@ -1,3 +1,5 @@
+//go:build !windows
+
 // Command oriond is Orion's daemon: it wires the app and serves the
 // Telegram gateway until interrupted. CLI mode lives in cmd/orion.
 package main

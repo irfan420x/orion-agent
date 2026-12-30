@@ -34,6 +34,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/irfan/orion/internal/accessmode"
+	"github.com/irfan/orion/internal/filelock"
 	"github.com/irfan/orion/internal/model"
 	"github.com/irfan/orion/internal/permissions"
 )
@@ -184,7 +185,7 @@ func readFileBoundedMode(ctx context.Context, path, confined string, mode access
 		// Directories and special files are unaffected: only
 		// regular files can be a hard link to outside content.
 		if info.Mode().IsRegular() && !mode.Full() {
-			if st, ok := info.Sys().(*syscall.Stat_t); ok && st.Nlink > 1 {
+			if count, err := filelock.LinkCount(f, info); err != nil || count > 1 {
 				ch <- result{nil, nil, errHardlinkRefused}
 				return
 			}
@@ -213,7 +214,7 @@ func readFileBoundedMode(ctx context.Context, path, confined string, mode access
 // clear error instead of followed: the check (confinePath) and the
 // open must never be separable by a swap in between.
 func openNoFollow(path string) (*os.File, error) {
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	f, err := filelock.OpenFile(path, os.O_RDONLY|filelock.NoFollow, 0)
 	if err != nil {
 		if errors.Is(err, syscall.ELOOP) {
 			return nil, fmt.Errorf("path %q is a symlink; symlinked files are refused", path)
@@ -261,12 +262,7 @@ func verifyFdPath(f *os.File, confined string) error {
 // (same device and inode). It returns false when the platform does
 // not expose device/inode data, so callers fail closed.
 func sameFile(a, b os.FileInfo) bool {
-	sa, okA := a.Sys().(*syscall.Stat_t)
-	sb, okB := b.Sys().(*syscall.Stat_t)
-	if !okA || !okB {
-		return false
-	}
-	return sa.Dev == sb.Dev && sa.Ino == sb.Ino
+	return os.SameFile(a, b)
 }
 
 // checkWriteTarget refuses a write target that is an existing
@@ -507,11 +503,8 @@ func captureWriteTarget(orig string) (writeTargetState, error) {
 		return writeTargetState{}, err
 	}
 	st := writeTargetState{exists: true, size: info.Size(), mod: info.ModTime(), mode: info.Mode()}
-	if sys, ok := info.Sys().(*syscall.Stat_t); ok {
-		st.dev = uint64(sys.Dev)
-		st.ino = uint64(sys.Ino)
-	}
-	return st, nil
+	st.dev, st.ino, err = filelock.FileID(orig, info)
+	return st, err
 }
 
 // guard returns the pre-rename check for file_write: the target
@@ -1465,11 +1458,11 @@ func (t *fileListTool) Execute(ctx context.Context, args json.RawMessage) (strin
 	// a symlinked directory swapped in after confinePath is
 	// refused instead of listed, and the fd-path check below
 	// catches a parent swapped since the check.
-	openFlags := os.O_RDONLY | syscall.O_NOFOLLOW
+	openFlags := os.O_RDONLY | filelock.NoFollow
 	if t.mode.Full() {
 		openFlags = os.O_RDONLY
 	}
-	f, err := os.OpenFile(orig, openFlags, 0)
+	f, err := filelock.OpenFile(orig, openFlags, 0)
 	if err != nil {
 		if errors.Is(err, syscall.ELOOP) {
 			return "", &ToolError{Tool: t.Name(), Kind: "invalid_args", Err: fmt.Errorf("path %q is a symlink; symlinked directories are refused", path)}

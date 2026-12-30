@@ -1,3 +1,5 @@
+//go:build !windows
+
 // orion sessions — list, resume, and start CLI/global sessions.
 //
 // Sessions are the per-session JSONL transcripts (audit P0 #4):

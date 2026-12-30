@@ -1,3 +1,5 @@
+//go:build !windows
+
 package main
 
 // Proactive watchers (M-J3) daemon glue: audit logging and the

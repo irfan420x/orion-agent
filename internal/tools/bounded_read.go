@@ -14,13 +14,14 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"syscall"
+
+	"github.com/irfan/orion/internal/filelock"
 )
 
 // openRegularFile opens path read-only without blocking and
 // refuses anything that is not a regular file.
 func openRegularFile(path string) (*os.File, error) {
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	f, err := filelock.OpenFile(path, os.O_RDONLY|filelock.Nonblock, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -58,7 +59,7 @@ func readRegularFileBounded(path string, cap int64) ([]byte, error) {
 // non-blocking fd (statecap28 r277); a symlink/FIFO plant is
 // refused, never followed.
 func chmodRegularNoFollow(path string, perm os.FileMode) error {
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	f, err := filelock.OpenFile(path, os.O_RDONLY|filelock.NoFollow|filelock.Nonblock, 0)
 	if err != nil {
 		return err
 	}
@@ -74,7 +75,7 @@ func chmodRegularNoFollow(path string, perm os.FileMode) error {
 // chmodPlainDirNoFollow chmods a plain directory via a
 // NOFOLLOW non-blocking fd (statecap28 r277).
 func chmodPlainDirNoFollow(dir string, perm os.FileMode) error {
-	d, err := os.OpenFile(dir, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	d, err := filelock.OpenFile(dir, os.O_RDONLY|filelock.NoFollow|filelock.Nonblock, 0)
 	if err != nil {
 		return err
 	}

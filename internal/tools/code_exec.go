@@ -85,6 +85,7 @@ import (
 	"time"
 
 	"github.com/irfan/orion/internal/accessmode"
+	"github.com/irfan/orion/internal/launchargs"
 	"github.com/irfan/orion/internal/model"
 	"github.com/irfan/orion/internal/permissions"
 	"github.com/irfan/orion/internal/sandbox"
@@ -272,7 +273,7 @@ func (t *codeExecTool) execute(ctx context.Context, args json.RawMessage) (strin
 	cmd := exec.CommandContext(timeoutCtx, "/bin/sh", "-c", command)
 	cmd.Env = shellEnv1216(scrubEnvMode(t.mode)) // codeexec1218: ~/.local/bin on PATH, as shell_exec (path1216)
 	cmd.Stdin = strings.NewReader(a.Stdin)
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	launchargs.Group(cmd)
 
 	// Fail closed in default: no sandbox, no run. There is no
 	// fallback branch — AllowUnsandboxedFallback is forced
@@ -307,7 +308,7 @@ func (t *codeExecTool) execute(ctx context.Context, args json.RawMessage) (strin
 
 	cmd.Cancel = func() error {
 		if cmd.Process != nil {
-			return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+			return launchargs.Signal(-cmd.Process.Pid, syscall.SIGKILL)
 		}
 		return nil
 	}

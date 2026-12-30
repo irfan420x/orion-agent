@@ -1,3 +1,5 @@
+//go:build !windows
+
 package main
 
 // CLI location consent adapter (owner order 2026-12-15). A

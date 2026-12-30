@@ -1,3 +1,5 @@
+//go:build !windows
+
 package filelock
 
 // statecap22 r271: a symlinked or FIFO .lock must be refused,

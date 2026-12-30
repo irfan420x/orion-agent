@@ -66,6 +66,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/irfan/orion/internal/filelock"
 	"github.com/irfan/orion/internal/model"
 	"github.com/irfan/orion/internal/permissions"
 )
@@ -544,7 +545,7 @@ func (s *PlanningStore) lockState(ctx context.Context, dir, file string) (func()
 	}
 	lockPath := filepath.Join(dir, file+".lock")
 	// statecap22 r271: O_NOFOLLOW + regular-only (see filelock).
-	f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0o600)
+	f, err := filelock.OpenFile(lockPath, os.O_CREATE|os.O_RDWR|filelock.NoFollow, 0o600)
 	if err != nil {
 		return nil, fmt.Errorf("open planning lock %q: %w", lockPath, err)
 	}
@@ -554,7 +555,7 @@ func (s *PlanningStore) lockState(ctx context.Context, dir, file string) (func()
 	}
 	deadline := time.Now().Add(10 * time.Second)
 	for {
-		if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err == nil {
+		if err := filelock.LockHandle(f, false); err == nil {
 			return func() { _ = f.Close() }, nil
 		} else if !errors.Is(err, syscall.EWOULDBLOCK) {
 			_ = f.Close()

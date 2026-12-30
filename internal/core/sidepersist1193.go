@@ -8,8 +8,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"time"
+
+	"github.com/irfan/orion/internal/filelock"
 )
 
 // r1193: persist the 1183/1187 side breaker across processes.
@@ -78,7 +79,7 @@ func (a *Agent) loadSideBreaker1193() sideBreakerState1193 {
 	// an arbitrarily large file whole. O_NONBLOCK open,
 	// regular file only, cap+1 read, over-cap refused into
 	// the fail-open leg; symlink-to-regular still followed.
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	f, err := filelock.OpenFile(path, os.O_RDONLY|filelock.Nonblock, 0)
 	if err != nil {
 		return state
 	}

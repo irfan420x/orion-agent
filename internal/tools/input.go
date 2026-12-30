@@ -180,6 +180,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/irfan/orion/internal/accessmode"
+	"github.com/irfan/orion/internal/launchargs"
 	"github.com/irfan/orion/internal/model"
 	"github.com/irfan/orion/internal/permissions"
 )
@@ -1231,10 +1232,10 @@ func (t *inputTool) checkDaemon() error {
 // (r332, child-exits-first orphan). Kill scope is the child's
 // own new group only; no argv/env change.
 func armInputGroupKill(cmd *exec.Cmd) {
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	launchargs.Group(cmd)
 	cmd.Cancel = func() error {
 		if cmd.Process != nil {
-			return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+			return launchargs.Signal(-cmd.Process.Pid, syscall.SIGKILL)
 		}
 		return nil
 	}
@@ -1252,7 +1253,7 @@ func armInputGroupKill(cmd *exec.Cmd) {
 func runInputChild(cmd *exec.Cmd) error {
 	err := cmd.Run()
 	if cmd.Process != nil {
-		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		_ = launchargs.Signal(-cmd.Process.Pid, syscall.SIGKILL)
 	}
 	return err
 }

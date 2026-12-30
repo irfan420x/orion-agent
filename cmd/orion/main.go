@@ -1,3 +1,5 @@
+//go:build !windows
+
 // Command orion is Orion's CLI: run, chat, config, status, tools,
 // memory, skills, subagent, telegram, version.
 package main

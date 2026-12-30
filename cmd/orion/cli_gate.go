@@ -1,3 +1,5 @@
+//go:build !windows
+
 package main
 
 // CLI approval gate wiring (audit F-03, F-26): `orion run`,

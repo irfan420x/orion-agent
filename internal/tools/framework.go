@@ -258,6 +258,9 @@ func DefaultRegistryWithDeps(deps ToolDeps) (*Registry, error) {
 	}
 	r := NewRegistry()
 	for _, e := range registeredFactories() {
+		if !supportedTool(e.name) {
+			continue
+		}
 		t, err := e.factory(deps)
 		if err != nil {
 			return nil, fmt.Errorf("tools: factory %q: %w", e.name, err)

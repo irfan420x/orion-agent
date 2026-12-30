@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"github.com/irfan/orion/internal/accessmode"
+	"github.com/irfan/orion/internal/launchargs"
 	"github.com/irfan/orion/internal/model"
 	"github.com/irfan/orion/internal/permissions"
 	"github.com/irfan/orion/internal/sandbox"
@@ -1271,7 +1272,7 @@ func (t *shellExecTool) execute(ctx context.Context, args json.RawMessage) (stri
 	// whole tree (e.g. `sleep` spawned by sh), not just the shell.
 	// Without this, cmd.Run can block until a grandchild holding the
 	// stdout pipe exits, even after the shell itself is dead.
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	launchargs.Group(cmd)
 	// Sandbox mode (KA default on when bwrap is available,
 	// explicit sandbox.enabled wins; see internal/config):
 	// confine the command to the namespace
@@ -1373,7 +1374,7 @@ func (t *shellExecTool) execute(ctx context.Context, args json.RawMessage) (stri
 	}
 	cmd.Cancel = func() error {
 		if cmd.Process != nil {
-			return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+			return launchargs.Signal(-cmd.Process.Pid, syscall.SIGKILL)
 		}
 		return nil
 	}

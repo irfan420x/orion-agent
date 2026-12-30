@@ -1,3 +1,5 @@
+//go:build !windows
+
 // Audit-log HMAC key management.
 //
 // The v2 audit chain (see audit.go) is HMAC-SHA256 under a single

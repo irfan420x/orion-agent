@@ -192,6 +192,9 @@ func (r *Registry) Register(t Tool) error {
 	if strings.TrimSpace(t.Name()) == "" {
 		return fmt.Errorf("tools: cannot register tool with empty name")
 	}
+	if !supportedTool(t.Name()) {
+		return fmt.Errorf("tools: %q unavailable in the Windows preview", t.Name())
+	}
 	rc, ok := t.(RiskClasser)
 	if !ok {
 		return fmt.Errorf("tools: tool %q does not implement RiskClasser: declare its risk class explicitly", t.Name())

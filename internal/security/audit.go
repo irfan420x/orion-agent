@@ -1,3 +1,5 @@
+//go:build !windows
+
 // Package security — append-only, hash-chained audit log.
 //
 // Every entry is one JSON line in the log file. Each entry's Hash

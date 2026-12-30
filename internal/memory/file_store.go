@@ -33,7 +33,6 @@ import (
 	"sort"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/irfan/orion/internal/filelock"
@@ -784,7 +783,7 @@ func (s *FileStore) recoverOversizeState() (map[string]Fact, []model.Message, er
 // fsynced) inside the data dir. Callers hold s.mu, the path mu
 // and the flock. The original is only read.
 func (s *FileStore) copyOversizeRecoveryLocked() (string, error) {
-	src, err := os.OpenFile(s.filePath, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	src, err := filelock.OpenFile(s.filePath, os.O_RDONLY|filelock.Nonblock, 0)
 	if err != nil {
 		return "", fmt.Errorf("memory: open oversize %q for recovery copy: %w", s.filePath, err)
 	}
@@ -922,7 +921,7 @@ func (s *FileStore) writeStateLocked(factMap map[string]Fact, messages []model.M
 func syncDir(dir string) error {
 	// statecap26: O_NONBLOCK+IsDir — plain os.Open blocks forever
 	// on a FIFO at the dir path (planted or swap-raced).
-	d, err := os.OpenFile(dir, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	d, err := filelock.OpenFile(dir, os.O_RDONLY|filelock.Nonblock, 0)
 	if err != nil {
 		return err
 	}
@@ -940,7 +939,7 @@ func syncDir(dir string) error {
 // the final component is refused, never followed, and the inode
 // checked is the inode chmodded. Symlinked ancestors still work.
 func chmodDirNoFollow(dir string, perm os.FileMode) error {
-	d, err := os.OpenFile(dir, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	d, err := filelock.OpenFile(dir, os.O_RDONLY|filelock.NoFollow|filelock.Nonblock, 0)
 	if err != nil {
 		return err
 	}

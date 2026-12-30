@@ -26,9 +26,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 
 	"github.com/irfan/orion/internal/accessmode"
+	"github.com/irfan/orion/internal/filelock"
 	"github.com/irfan/orion/internal/launchargs"
 	"github.com/irfan/orion/internal/permissions"
 	"github.com/irfan/orion/internal/sandbox"
@@ -235,7 +235,7 @@ func (r scriptResolver) bindFile(label, hostPath, kind string, unscanned bool) (
 	// statecap30 r279: canon is EvalSymlinks-resolved, so
 	// NOFOLLOW+NONBLOCK — a swap-to-FIFO after resolution
 	// blocked plain os.Open before the regular check below.
-	f, err := os.OpenFile(canon, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	f, err := filelock.OpenFile(canon, os.O_RDONLY|filelock.NoFollow|filelock.Nonblock, 0)
 	if err != nil {
 		return permissions.BoundScript{}, refusal("identity-unresolved", "script identity unresolvable: %s file cannot be read; cannot approve blind", label)
 	}

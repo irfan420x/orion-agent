@@ -42,8 +42,9 @@ import (
 	"sort"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
+
+	"github.com/irfan/orion/internal/filelock"
 )
 
 // PendingCard is one persisted approval or question card.
@@ -157,7 +158,7 @@ func (s *PendingCardStore) keyPath() string {
 // any chmod/read/truncate; the caller's create leg then removes
 // the plant via its Lstat on recursion.
 func openPendingCardKey(kp string) (*os.File, error) {
-	f, err := os.OpenFile(kp, os.O_RDWR|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	f, err := filelock.OpenFile(kp, os.O_RDWR|filelock.NoFollow|filelock.Nonblock, 0)
 	return checkPendingCardKeyFile(f, err, kp)
 }
 
@@ -165,7 +166,7 @@ func openPendingCardKey(kp string) (*os.File, error) {
 // cannot be swapped for a symlink between the Lstat check and the
 // open.
 func openPendingCardKeyRoot(root *os.Root, name string) (*os.File, error) {
-	f, err := root.OpenFile(name, os.O_RDWR|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	f, err := filelock.OpenRootFile(root, name, os.O_RDWR|filelock.NoFollow|filelock.Nonblock, 0)
 	return checkPendingCardKeyFile(f, err, name)
 }
 
@@ -272,7 +273,7 @@ func (s *PendingCardStore) loadOrCreateKey() []byte {
 		root = r
 		defer root.Close()
 	}
-	f, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600)
+	f, err := filelock.OpenRootFile(root, name, os.O_WRONLY|os.O_CREATE|os.O_EXCL|filelock.NoFollow, 0o600)
 	if err != nil {
 		if os.IsExist(err) {
 			return s.loadOrCreateKey() // lost the creation race: read the winner's key
@@ -316,7 +317,7 @@ func (s *PendingCardStore) load() {
 	// O_NONBLOCK + post-open regular check (statecap18 r266)
 	// close the Lstat->Open race: a FIFO swapped in after the
 	// Lstat must refuse, not block the open.
-	f, err := os.OpenFile(s.path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	f, err := filelock.OpenFile(s.path, os.O_RDONLY|filelock.NoFollow|filelock.Nonblock, 0)
 	if err != nil {
 		return
 	}
@@ -534,7 +535,7 @@ func (s *PendingCardStore) saveLocked() error {
 	// statecap26: O_NONBLOCK+IsDir — plain os.Open blocks forever
 	// on a FIFO at the dir path (planted or swap-raced); best-effort
 	// leg unchanged (skip sync, as on open error).
-	if d, err := os.OpenFile(dir, os.O_RDONLY|syscall.O_NONBLOCK, 0); err == nil {
+	if d, err := filelock.OpenFile(dir, os.O_RDONLY|filelock.Nonblock, 0); err == nil {
 		if info, serr := d.Stat(); serr == nil && info.IsDir() {
 			_ = d.Sync()
 		}

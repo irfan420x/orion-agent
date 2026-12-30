@@ -24,6 +24,63 @@ func loadFreePoolConfig(t *testing.T, body string) (*Config, error) {
 }
 
 func TestFreePoolConfigParsesAndValidates(t *testing.T) {
+	t.Run("agent session", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "config.json")
+		t.Run("local model", func(t *testing.T) {
+			t.Setenv("ORION_PROVIDER", "ollama")
+			t.Setenv("ORION_MODEL", "local:custom")
+			t.Setenv("ORION_FREE_POOL", "0")
+			cfg, err := LoadForAgent(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			active, err := cfg.ActiveProvider()
+			if err != nil || active.Model != "local:custom" {
+				t.Fatal("lost Ollama selection")
+			}
+		})
+		t.Setenv("ORION_PROVIDER", "openrouter")
+		t.Setenv("ORION_API_KEY", "offline-test-key")
+		t.Setenv("ORION_MODEL", "")
+		t.Setenv("ORION_FREE_POOL", "1")
+		cfg, err := LoadForAgent(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		active, err := cfg.ActiveProvider()
+		if err != nil || active.FreePool == nil || !active.FreePool.Enabled {
+			t.Fatal("free pool not enabled")
+		}
+		plain, err := Load(path)
+		if err != nil || plain.Providers["openrouter"].FreePool != nil {
+			t.Fatal("session override reached config editor")
+		}
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatal("wrote session settings")
+		}
+		for _, body := range []string{
+			`{"providers":{"openrouter":{"base_url":"https://example.invalid/api"}}}`,
+			`{"fallback_providers":["ollama"]}`,
+		} {
+			if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := LoadForAgent(path); err == nil {
+				t.Fatal("accepted incompatible config")
+			}
+		}
+		if err := os.WriteFile(path, []byte("{}"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		for k, value := range map[string]string{"ORION_PROVIDER": "ollama", "ORION_MODEL": "paid", "ORION_FREE_POOL": "maybe", "ORION_API_KEY": ""} {
+			t.Run(k, func(t *testing.T) {
+				t.Setenv(k, value)
+				if _, err := LoadForAgent(path); err == nil {
+					t.Fatal("expected rejection")
+				}
+			})
+		}
+	})
 	cfg, err := loadFreePoolConfig(t, `"default_provider":"openrouter","providers":{"openrouter":{"api_key":"test-fake-key","model":"meta/muse-ember-1.1:free","free_pool":{"enabled":true,"max_attempts":3,"refresh_seconds":300,"cooldown_seconds":120,"require_tools":false}}}`)
 	if err != nil {
 		t.Fatalf("Load: %v", err)

@@ -1,3 +1,5 @@
+//go:build !windows
+
 package security
 
 // Read-only audit verification (M-G5 trust receipts) and the

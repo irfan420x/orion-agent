@@ -14,7 +14,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/irfan/orion/internal/filelock"
@@ -222,7 +221,7 @@ func (s *RuleStore) readDiskRules() (map[ruleKey]Action, error) {
 	// close the Lstat->Open race: a FIFO swapped in after the
 	// Lstat must refuse into the error leg, not block the open
 	// under mu+flock.
-	f, err := os.OpenFile(s.path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	f, err := filelock.OpenFile(s.path, os.O_RDONLY|filelock.NoFollow|filelock.Nonblock, 0)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return rules, nil
@@ -281,7 +280,7 @@ var permissionsSyncDir = syncRulesDir
 func syncRulesDir(dir string) error {
 	// statecap26: O_NONBLOCK+IsDir — plain os.Open blocks forever
 	// on a FIFO at the dir path (planted or swap-raced).
-	d, err := os.OpenFile(dir, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	d, err := filelock.OpenFile(dir, os.O_RDONLY|filelock.Nonblock, 0)
 	if err != nil {
 		return err
 	}

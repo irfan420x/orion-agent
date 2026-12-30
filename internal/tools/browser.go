@@ -88,6 +88,7 @@ import (
 
 	"github.com/irfan/orion/internal/accessmode"
 	"github.com/irfan/orion/internal/browserargs"
+	"github.com/irfan/orion/internal/launchargs"
 	"github.com/irfan/orion/internal/model"
 	"github.com/irfan/orion/internal/permissions"
 )
@@ -452,7 +453,7 @@ func launchBrowser(ctx context.Context, binary, profileDir string, noSandbox boo
 	stderr := &cappedBuffer{cap: 8192}
 	cmd.Stderr = stderr
 	cmd.Stdout = nil
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	launchargs.Group(cmd)
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -505,7 +506,7 @@ func launchBrowser(ctx context.Context, binary, profileDir string, noSandbox boo
 		case werr := <-waitDone:
 			// Leader exited before the port opened; kill any
 			// group stragglers and report the real cause now.
-			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+			_ = launchargs.Signal(-cmd.Process.Pid, syscall.SIGKILL)
 			tail := browserLaunchStderr354(stderr.String()) // r354: shaped, never raw (restored r356)
 			if tail != "" {
 				return nil, fmt.Errorf("browser %q exited before opening its DevTools port (%v): %s", binary, werr, tail)
@@ -525,14 +526,14 @@ func reapBrowser(cmd *exec.Cmd, done chan error) error {
 		return nil
 	}
 	pid := cmd.Process.Pid
-	_ = syscall.Kill(-pid, syscall.SIGTERM)
+	_ = launchargs.Signal(-pid, syscall.SIGTERM)
 	select {
 	case err := <-done:
 		// Group may still hold stragglers after the leader exits.
-		_ = syscall.Kill(-pid, syscall.SIGKILL)
+		_ = launchargs.Signal(-pid, syscall.SIGKILL)
 		return err
 	case <-time.After(3 * time.Second):
-		_ = syscall.Kill(-pid, syscall.SIGKILL)
+		_ = launchargs.Signal(-pid, syscall.SIGKILL)
 		return <-done
 	}
 }

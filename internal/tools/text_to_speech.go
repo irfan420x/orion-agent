@@ -63,6 +63,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/irfan/orion/internal/launchargs"
 	"github.com/irfan/orion/internal/model"
 	"github.com/irfan/orion/internal/permissions"
 )
@@ -465,12 +466,12 @@ func (t *textToSpeechTool) synthesize(ctx context.Context, text, voice, outDir s
 	// snaporphan r327 residual). The contract is a finished
 	// WAV on exit; no descendant may legitimately survive,
 	// so the group is killed unconditionally after Run.
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	launchargs.Group(cmd)
 	cmd.Cancel = func() error {
 		if cmd.Process == nil {
 			return nil
 		}
-		return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		return launchargs.Signal(-cmd.Process.Pid, syscall.SIGKILL)
 	}
 	cmd.WaitDelay = 2 * time.Second
 	runErr := cmd.Run()
@@ -478,7 +479,7 @@ func (t *textToSpeechTool) synthesize(ctx context.Context, text, voice, outDir s
 	// when empty). Error semantics unchanged: ErrWaitDelay is
 	// still returned for a pipe-holding grandchild, as r327 kept.
 	if cmd.Process != nil {
-		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		_ = launchargs.Signal(-cmd.Process.Pid, syscall.SIGKILL)
 	}
 	if err := runErr; err != nil {
 		if runCtx.Err() == context.DeadlineExceeded && ctx.Err() == nil {

@@ -19,7 +19,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"syscall"
+
+	"github.com/irfan/orion/internal/filelock"
 )
 
 // Bounds (design + Atlas review conditions).
@@ -162,7 +163,7 @@ func EnsurePresets(dataDir string) ([]string, error) {
 		// roles dir (and block on a FIFO). Exclusive create is
 		// the documented never-overwrite semantics exactly; a
 		// plant is refused, never unlinked.
-		f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0o600)
+		f, err := filelock.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL|filelock.NoFollow|filelock.Nonblock, 0o600)
 		if err == nil {
 			_, err = f.Write([]byte(Presets[name]))
 			if cerr := f.Close(); err == nil {
@@ -259,7 +260,7 @@ const (
 // Symlink-to-regular preserved (follow variant, statecap3/6/7
 // policy; local helper until internal/statefile promotes).
 func readRoleFileBounded(path string, capBytes int64) ([]byte, error) {
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	f, err := filelock.OpenFile(path, os.O_RDONLY|filelock.Nonblock, 0)
 	if err != nil {
 		return nil, err
 	}

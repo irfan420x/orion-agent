@@ -132,7 +132,7 @@ func AcquireTimeout(ctx context.Context, dataFile string, timeout time.Duration)
 	// lock identity), a FIFO/device plant made exclusion depend
 	// on a replaceable non-regular inode. Refuse into the
 	// existing open-error leg; never unlink/repair the plant.
-	f, err := os.OpenFile(abs, os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0o600)
+	f, err := OpenFile(abs, os.O_CREATE|os.O_RDWR|NoFollow, 0o600)
 	if err != nil {
 		unclaim()
 		return nil, fmt.Errorf("filelock: open lock file %q: %w", abs, err)
@@ -144,7 +144,7 @@ func AcquireTimeout(ctx context.Context, dataFile string, timeout time.Duration)
 	}
 	deadline := time.Now().Add(timeout)
 	for {
-		err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		err := LockHandle(f, false)
 		if err == nil {
 			return &Lock{f: f, path: abs}, nil
 		}

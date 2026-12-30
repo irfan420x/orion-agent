@@ -125,6 +125,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/irfan/orion/internal/launchargs"
 	"image"
 	"image/color"
 	"image/draw"
@@ -2446,7 +2447,7 @@ func runHelperProcess(ctx context.Context, name string, args []string, timeout t
 	// (sessionenv549.go). env is that plus the groundpath1234
 	// ~/.local/bin PATH guarantee above.
 	cmd.Env = env
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	launchargs.Group(cmd)
 	// Stdout capped too (r321b): it was a bare bytes.Buffer, so
 	// a spewing helper buffered unbounded in the daemon for the
 	// full timeout. cappedWriter discards past the cap; the
@@ -2473,7 +2474,7 @@ func runHelperProcess(ctx context.Context, name string, args []string, timeout t
 	killGroup := func() {
 		if cmd.Process != nil {
 			// Negative pid = the whole process group.
-			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+			_ = launchargs.Signal(-cmd.Process.Pid, syscall.SIGKILL)
 		}
 	}
 	done := make(chan error, 1)

@@ -1,3 +1,5 @@
+//go:build !windows
+
 // S3c (multitask harness): idle handoff auto-turn.
 //
 // S3b records a finished, unfetched child result as a handoff and the

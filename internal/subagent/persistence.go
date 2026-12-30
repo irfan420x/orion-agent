@@ -204,7 +204,7 @@ var (
 func syncSubagentDir(dir string) error {
 	// statecap26: O_NONBLOCK+IsDir — plain os.Open blocks forever
 	// on a FIFO at the dir path (planted or swap-raced).
-	d, err := os.OpenFile(dir, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	d, err := filelock.OpenFile(dir, os.O_RDONLY|filelock.Nonblock, 0)
 	if err != nil {
 		return err
 	}
@@ -331,14 +331,14 @@ func (m *Manager) createOwnerLock() {
 			continue
 		}
 		path := filepath.Join(m.storeDir, ownerLockPrefix+id+ownerLockSuffix)
-		f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_RDWR|syscall.O_NOFOLLOW, 0o600)
+		f, err := filelock.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_RDWR|filelock.NoFollow, 0o600)
 		if err != nil {
 			continue
 		}
 		if subagentOwnerLockWindowHook != nil {
 			subagentOwnerLockWindowHook(path)
 		}
-		if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		if err := filelock.LockHandle(f, false); err != nil {
 			_ = f.Close()
 			continue
 		}
@@ -435,7 +435,7 @@ func (m *Manager) scanOwnerLocks() {
 func (m *Manager) reclaimOwner(owner, path string) {
 	// O_NOFOLLOW, never O_CREATE: a symlink candidate is not
 	// followed, and a missing file is not recreated.
-	f, err := os.OpenFile(path, os.O_RDWR|syscall.O_NOFOLLOW, 0)
+	f, err := filelock.OpenFile(path, os.O_RDWR|filelock.NoFollow, 0)
 	if err != nil {
 		if !os.IsNotExist(err) {
 			log.Printf("subagent: opening owner lock %s: %v (left for next construction)", path, err)
@@ -450,7 +450,7 @@ func (m *Manager) reclaimOwner(owner, path string) {
 	}
 	// Death proof, NB only: acquired = owner dead, would-block =
 	// owner alive. Reclaim never blocks or waits.
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+	if err := filelock.LockHandle(f, false); err != nil {
 		if !errors.Is(err, syscall.EWOULDBLOCK) {
 			log.Printf("subagent: flocking owner lock %s: %v (left for next construction)", path, err)
 		}
@@ -679,7 +679,7 @@ const maxSubagentStateBytes = 32 << 20
 // Symlink-to-regular preserved (follow variant, statecap3/6/7
 // policy; local helper until internal/statefile promotes).
 func readSubagentStateBounded(path string, capBytes int64) ([]byte, error) {
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	f, err := filelock.OpenFile(path, os.O_RDONLY|filelock.Nonblock, 0)
 	if err != nil {
 		return nil, err
 	}

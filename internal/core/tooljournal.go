@@ -15,9 +15,9 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
+	"github.com/irfan/orion/internal/filelock"
 	"github.com/irfan/orion/internal/permissions"
 	"github.com/irfan/orion/internal/security"
 )
@@ -158,7 +158,7 @@ const (
 // imported replay records from elsewhere. O_NONBLOCK makes the
 // FIFO open return so the fstat refusal can fire.
 func readJournalFile(path string) ([]byte, error) {
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	f, err := filelock.OpenFile(path, os.O_RDONLY|filelock.NoFollow|filelock.Nonblock, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -703,7 +703,7 @@ func (j *ToolJournal) appendRecordLocked(rec toolJournalRecord) error {
 	// statecap21 r270: write side matches readJournalFile — a FIFO
 	// at <updateID>.jsonl blocked this O_WRONLY open forever under
 	// j.mu; a symlink redirected the append. Refuse non-regular.
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_APPEND|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0o600)
+	f, err := filelock.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_APPEND|filelock.Nonblock|filelock.NoFollow, 0o600)
 	if err != nil {
 		return fmt.Errorf("core: tool journal: open %s: %w", path, err)
 	}

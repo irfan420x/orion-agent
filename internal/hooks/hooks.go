@@ -121,6 +121,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/irfan/orion/internal/launchargs"
 	"github.com/irfan/orion/internal/security"
 	"github.com/irfan/orion/internal/tools"
 )
@@ -682,12 +683,12 @@ func (b *Bus) runHook(ctx context.Context, h *Hook, payload []byte, tool string)
 	// killing just the direct child, so the whole group dies and
 	// the pipes close. WaitDelay bounds Wait even if a detached
 	// grandchild somehow keeps a pipe open.
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	launchargs.Group(cmd)
 	cmd.Cancel = func() error {
 		if cmd.Process == nil {
 			return nil
 		}
-		return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		return launchargs.Signal(-cmd.Process.Pid, syscall.SIGKILL)
 	}
 	cmd.WaitDelay = 2 * time.Second
 	var stdout, stderr cappedBuffer

@@ -1,3 +1,5 @@
+//go:build !windows
+
 // Seccomp filtering for the sandbox.
 //
 // Feasibility survey (this VM, 2026-11-13):

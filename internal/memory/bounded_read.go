@@ -5,7 +5,8 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"syscall"
+
+	"github.com/irfan/orion/internal/filelock"
 )
 
 // Bounded state-file reads (statecap16 r264): plain os.ReadFile
@@ -39,7 +40,7 @@ const (
 var errStateFileOverCap = errors.New("state file over byte cap")
 
 func readMemoryFileBounded(path string, capBytes int64) ([]byte, error) {
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	f, err := filelock.OpenFile(path, os.O_RDONLY|filelock.Nonblock, 0)
 	if err != nil {
 		return nil, err
 	}

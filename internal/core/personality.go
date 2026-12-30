@@ -5,8 +5,9 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"syscall"
 	"unicode/utf8"
+
+	"github.com/irfan/orion/internal/filelock"
 )
 
 // Personality — Orion's voice.
@@ -71,7 +72,7 @@ func loadPersonality(dir string) string {
 	// semantics preserved. O_NOFOLLOW + OpenRoot (personality1311)
 	// refuse a symlinked personality.md and contain the open in
 	// the checked dir.
-	f, err := root.OpenFile(personalityFileName, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0)
+	f, err := filelock.OpenRootFile(root, personalityFileName, os.O_RDONLY|filelock.Nonblock|filelock.NoFollow, 0)
 	if err != nil {
 		return defaultPersonality
 	}

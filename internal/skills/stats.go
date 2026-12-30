@@ -54,9 +54,10 @@ import (
 	"sort"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 	"unicode"
+
+	"github.com/irfan/orion/internal/filelock"
 )
 
 // maxStatsEntries bounds real (registry-named) entries.
@@ -189,7 +190,7 @@ const maxStatsFileBytes = 2 << 20
 // Symlink-to-regular preserved (follow variant, statecap3/6/7
 // policy; local helper until internal/statefile promotes).
 func readStatsFileBounded(path string, capBytes int64) ([]byte, error) {
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	f, err := filelock.OpenFile(path, os.O_RDONLY|filelock.Nonblock, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -734,7 +735,7 @@ func latestTime(a, b time.Time) time.Time {
 // released automatically if a process dies.
 func acquireStatsLock(lockPath string) (func(), error) {
 	// statecap22 r271: O_NOFOLLOW + regular-only (see filelock).
-	f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0o600)
+	f, err := filelock.OpenFile(lockPath, os.O_CREATE|os.O_RDWR|filelock.NoFollow, 0o600)
 	if err != nil {
 		return nil, fmt.Errorf("skills: open stats lock %s: %w", lockPath, err)
 	}
@@ -742,7 +743,7 @@ func acquireStatsLock(lockPath string) (func(), error) {
 		_ = f.Close()
 		return nil, fmt.Errorf("skills: stats lock %s is not a regular file; refusing", lockPath)
 	}
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+	if err := filelock.LockHandle(f, true); err != nil {
 		_ = f.Close()
 		return nil, fmt.Errorf("skills: lock stats %s: %w", lockPath, err)
 	}
@@ -845,7 +846,7 @@ func (s *StatsStore) persistLocked() error {
 func syncStatsDir(dir string) error {
 	// statecap26: O_NONBLOCK+IsDir — plain os.Open blocks forever
 	// on a FIFO at the dir path (planted or swap-raced).
-	d, err := os.OpenFile(dir, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	d, err := filelock.OpenFile(dir, os.O_RDONLY|filelock.Nonblock, 0)
 	if err != nil {
 		return fmt.Errorf("skills: open stats dir for sync: %w", err)
 	}

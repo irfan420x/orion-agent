@@ -431,7 +431,7 @@ func (t *launchTool) scanAtspiWindows() ([]atspiWindow, bool) {
 	defer cancel()
 	cmd := exec.Command(py, helper, "0", "1")
 	cmd.Env = launchQueryEnv()
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	launchargs.Group(cmd)
 	stdoutBuf := &bytes.Buffer{}
 	stdout := &cappedWriter{buf: stdoutBuf, limit: launchAtspiMaxOutput}
 	stderr := &cappedWriter{buf: &bytes.Buffer{}, limit: 4 * 1024}
@@ -443,7 +443,7 @@ func (t *launchTool) scanAtspiWindows() ([]atspiWindow, bool) {
 	}
 	killGroup := func() {
 		if cmd.Process != nil {
-			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+			_ = launchargs.Signal(-cmd.Process.Pid, syscall.SIGKILL)
 		}
 	}
 	done := make(chan error, 1)
@@ -3261,7 +3261,7 @@ func launchStartDetached(cmd string, args []string, extraEnv []string) (int, err
 
 func launchStartDetachedMode(mode accessmode.Mode, cmd string, args []string, extraEnv []string) (int, error) {
 	c := exec.Command(cmd, args...)
-	c.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	launchargs.Session(c)
 	c.Stdin, c.Stdout = nil, nil
 	// Own pipe (not StderrPipe): Wait must not close the read
 	// side before the drain goroutine has the tail.
@@ -3352,7 +3352,7 @@ func launchPIDAlive(pid int) bool {
 	if pid <= 0 {
 		return false
 	}
-	err := syscall.Kill(pid, 0)
+	err := launchargs.Signal(pid, 0)
 	return err == nil || errors.Is(err, syscall.EPERM)
 }
 
@@ -3379,10 +3379,10 @@ func launchRunQueryMode(ctx context.Context, mode accessmode.Mode, name string, 
 	// CommandContext kills only the direct child, then Output()
 	// blocked on pipe EOF until a pipe-holding grandchild
 	// exited — defeating the 2s query timeout and orphaning it.
-	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	launchargs.Group(c)
 	c.Cancel = func() error {
 		if c.Process != nil {
-			return syscall.Kill(-c.Process.Pid, syscall.SIGKILL)
+			return launchargs.Signal(-c.Process.Pid, syscall.SIGKILL)
 		}
 		return nil
 	}
@@ -3402,7 +3402,7 @@ func launchRunQueryMode(ctx context.Context, mode accessmode.Mode, name string, 
 	// query helper has no legitimate surviving descendant).
 	// ESRCH (empty group) is a no-op.
 	if c.Process != nil {
-		_ = syscall.Kill(-c.Process.Pid, syscall.SIGKILL)
+		_ = launchargs.Signal(-c.Process.Pid, syscall.SIGKILL)
 	}
 	if runErr != nil {
 		return "", runErr

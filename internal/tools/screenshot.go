@@ -126,6 +126,8 @@ import (
 	"unicode"
 
 	"github.com/irfan/orion/internal/accessmode"
+	"github.com/irfan/orion/internal/filelock"
+	"github.com/irfan/orion/internal/launchargs"
 	"github.com/irfan/orion/internal/model"
 	"github.com/irfan/orion/internal/permissions"
 )
@@ -415,10 +417,10 @@ func defaultExecCmd(ctx context.Context, name string, args ...string) (string, e
 	// lacked (sessionenv549.go). env is that plus the
 	// groundpath1234 ~/.local/bin PATH guarantee above.
 	cmd.Env = env
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	launchargs.Group(cmd)
 	cmd.Cancel = func() error {
 		if cmd.Process != nil {
-			return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+			return launchargs.Signal(-cmd.Process.Pid, syscall.SIGKILL)
 		}
 		return nil
 	}
@@ -433,7 +435,7 @@ func defaultExecCmd(ctx context.Context, name string, args ...string) (string, e
 	// empty). Error semantics unchanged: ErrWaitDelay is still
 	// returned for a pipe-holding grandchild, as r326 kept.
 	if cmd.Process != nil {
-		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		_ = launchargs.Signal(-cmd.Process.Pid, syscall.SIGKILL)
 	}
 	stdoutStr, stdoutExceeded, _ := stdout.snapshot()
 	stderrStr, stderrExceeded, _ := stderr.snapshot()
@@ -2047,7 +2049,7 @@ func encodeJPEG(img image.Image, quality int) ([]byte, error) {
 // refusal above is re-checked on the held fd, so a swap between
 // Lstat/MkdirAll and chmod cannot tighten a victim dir.
 func chmodStagingDirNoFollow(dir string, perm os.FileMode) error {
-	d, err := os.OpenFile(dir, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	d, err := filelock.OpenFile(dir, os.O_RDONLY|filelock.NoFollow|filelock.Nonblock, 0)
 	if err != nil {
 		return err
 	}

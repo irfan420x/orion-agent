@@ -278,7 +278,7 @@ func (a *App) AttachLogWriter(w io.Writer) {
 // Build loads config (default path when path == "") and wires every module.
 // Provider selection comes from config only; no provider is hardcoded here.
 func Build(path string) (built *App, buildErr error) {
-	cfg, err := config.Load(path)
+	cfg, err := config.LoadForAgent(path)
 	if err != nil {
 		return nil, fmt.Errorf("app: %w", err)
 	}

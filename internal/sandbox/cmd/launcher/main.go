@@ -1,3 +1,5 @@
+//go:build !windows
+
 // Command orion-seccomp is the sandbox's seccomp helper. It installs
 // the Orion seccomp filter on itself (see
 // internal/sandbox/seccomp.go) and then execs its arguments: the

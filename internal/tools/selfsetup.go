@@ -32,8 +32,8 @@ import (
 	"os/user"
 	"strconv"
 	"strings"
-	"syscall"
 
+	"github.com/irfan/orion/internal/launchargs"
 	"github.com/irfan/orion/internal/model"
 	"github.com/irfan/orion/internal/permissions"
 )
@@ -91,7 +91,7 @@ const accessWOK uint32 = 0x2
 // disturb the device. (access uses real uid/gid; Orion runs as
 // the owner, so real == effective in the supported deployment.)
 func defaultWritable(path string) bool {
-	return accessWritable(path, syscall.Access)
+	return accessWritable(path, launchargs.Access)
 }
 
 func accessWritable(path string, access func(string, uint32) error) bool {

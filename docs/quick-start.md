@@ -5,6 +5,10 @@
 
 ## Quick start
 
+[One-command chat on Linux and Windows](../README.md#start-orion-with-one-command) includes a user-local Go installer. See [launcher options](one-command.md) for setup without a model account.
+
+## Manual Linux installation
+
 > **Go toolchain:** Orion needs Go 1.27+ — install it from
 > https://go.dev/dl and put it on PATH. (On this VM/container Go
 > 1.27.4 lives at `~/go1.27.4/bin/go` because `/usr/local` does not

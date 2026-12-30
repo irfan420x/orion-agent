@@ -29,6 +29,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/irfan/orion/internal/launchargs"
 )
 
 // sessionEnvKeys549 is the exact whitelist discovery may recover:
@@ -66,10 +68,10 @@ var sessionEnvProbe549 = func(ctx context.Context) (string, error) {
 	// Scrubbed env: systemctl needs XDG_RUNTIME_DIR (survives
 	// scrub) to reach the user manager, never daemon credentials.
 	cmd.Env = scrubEnv()
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	launchargs.Group(cmd)
 	cmd.Cancel = func() error {
 		if cmd.Process != nil {
-			return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+			return launchargs.Signal(-cmd.Process.Pid, syscall.SIGKILL)
 		}
 		return nil
 	}

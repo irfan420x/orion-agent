@@ -1,0 +1,59 @@
+name: Windows preview
+on:
+  push:
+    branches: [main, feature/cross-platform]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux-launch:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Test first launch and a second conversation without system Go
+        run: |
+          export PATH=/usr/bin:/bin
+          /usr/bin/python3 scripts/test-start.py
+      - name: Test the pinned Linux download and cached relaunch
+        run: /usr/bin/python3 scripts/test-start.py get.sh
+  native:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Build and test the native x64 console and worker
+        shell: pwsh
+        run: ./scripts/windows-preview.ps1
+      - name: Check the Windows launcher with a local model
+        shell: pwsh
+        run: python scripts/test-start.py
+      - name: Test verified toolchain installation with Windows PowerShell
+        shell: powershell
+        run: |
+          $env:LOCALAPPDATA = Join-Path $env:RUNNER_TEMP 'Orion setup test'
+          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+          .\get.ps1 -Check
+      - name: Chat twice using the pinned Windows download
+        shell: pwsh
+        run: python scripts/test-start.py get.ps1
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: orion-windows-amd64-${{ github.sha }}
+          path: |
+            bin/windows-amd64/orion.exe
+            bin/windows-amd64/oriond.exe
+            bin/windows-amd64/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 7

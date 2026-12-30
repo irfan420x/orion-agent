@@ -38,6 +38,8 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+
+	"github.com/irfan/orion/internal/filelock"
 )
 
 // maxFileSize caps how much of any one skill file is read into memory.
@@ -505,7 +507,7 @@ func parseFileWithKnownTools(path string, known map[string]bool) (Skill, error) 
 	if strings.TrimSpace(path) == "" {
 		return Skill{}, errors.New("skills: empty file path")
 	}
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	f, err := filelock.OpenFile(path, os.O_RDONLY|filelock.NoFollow|filelock.Nonblock, 0)
 	if err != nil {
 		if errors.Is(err, syscall.ELOOP) {
 			return Skill{}, fmt.Errorf("skills: refusing symlink %q: skill files must be regular files", path)
@@ -520,8 +522,10 @@ func parseFileWithKnownTools(path string, known map[string]bool) (Skill, error) 
 	if !info.Mode().IsRegular() {
 		return Skill{}, fmt.Errorf("skills: refusing non-regular file %q (mode %s): skill files must be regular files", path, info.Mode())
 	}
-	if st, ok := info.Sys().(*syscall.Stat_t); ok && st.Nlink > 1 {
-		return Skill{}, fmt.Errorf("skills: refusing hardlinked file %q (link count %d): skill files must not be hardlinked", path, st.Nlink)
+	if count, err := filelock.LinkCount(f, info); err != nil {
+		return Skill{}, fmt.Errorf("skills: cannot verify link count of %q: %w", path, err)
+	} else if count > 1 {
+		return Skill{}, fmt.Errorf("skills: refusing hardlinked file %q (link count %d): skill files must not be hardlinked", path, count)
 	}
 
 	// LimitReader caps memory use; reading one byte past the cap lets us

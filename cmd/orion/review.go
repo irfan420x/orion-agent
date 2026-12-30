@@ -1,3 +1,5 @@
+//go:build !windows
+
 // orion review — background-review / self-improvement proposals
 // (P2-10, internal/review).
 //
