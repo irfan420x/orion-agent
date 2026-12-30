@@ -5,7 +5,7 @@
 <p align="center">
   <img src="https://img.shields.io/badge/Go-1.27%2B-00ADD8?style=for-the-badge&logo=go&logoColor=white" alt="Go 1.27+">
   <img src="https://img.shields.io/badge/version-v0.2.0--rc25-8B5CF6?style=for-the-badge" alt="v0.2.0-rc25">
-  <img src="https://img.shields.io/badge/tests-5%2C866-22D3EE?style=for-the-badge" alt="5,870 tests">
+  <img src="https://img.shields.io/badge/tests-5%2C870-22D3EE?style=for-the-badge" alt="5,870 tests">
   <img src="https://img.shields.io/badge/packages-42%2F43-3B82F6?style=for-the-badge" alt="42/43 packages">
   <a href="https://github.com/irfan420x/orion-agent/actions/workflows/ci.yml"><img src="https://github.com/irfan420x/orion-agent/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status"></a>
   <img src="https://img.shields.io/badge/license-MIT-EC4899?style=for-the-badge" alt="MIT">
