@@ -36,10 +36,11 @@ var (
 		`(?:live|headless|visible|headed) brows(?:er|ing)|browse headlessly|` +
 		`(?:লাইভ|হেডলেস|হেডলস|ভিজিবল) (?:মোডে )?ব্রাউজ(?:িং|ার)?(?:টি|টা|ে)?)` +
 		`(?:$|[^\pL\pM\pN_])`)
-	negativePrefix = regexp.MustCompile(`\b(?:do not|don't|dont|never|without|avoid|no|not)\b` +
-		`(?:\s+(?:please|use|using|call|open|launch|start|run|the|a|an|any|my|in|with)){0,6}$`)
-	negativeSuffix = regexp.MustCompile(`^(?:ব্যবহার |চালু |ওপেন |খুলে )?` +
-		`(?:করো|করবেন|কোরো|কর|চালাও|খুলো|খুলবেন|করে)?\s*(?:না|নয়|নয়|ছাড়া|ছাড়া)(?:\s|$)`)
+	// Any intervening words (ever, under any circumstances, you dare)
+	// keep the negation: a fixed filler list was bypassable.
+	negativePrefix = regexp.MustCompile(`\b(?:do not|don't|dont|never|without|avoid|no|not|cannot|can't|must not|should not)\b(?:\s+\S+){0,6}$`)
+	negativeSuffix = regexp.MustCompile(`^(?:(?:is|are|was|were)\s+(?:not|never)|not\s+(?:allowed|permitted)|never)\b|` +
+		`^(?:\S+\s+){0,3}?(?:না|নয়|নয়|ছাড়া|ছাড়া)(?:\s|$)`)
 	browserDiscussion = regexp.MustCompile(`^(?:(?:please|can you|could you)\s+)?` +
 		`(?:explain|translate|define|describe|compare|what|is|does|how (?:do|does|to)|tell me about|debug|fix|implement|review|write about)\b|` +
 		`(?:মানে কি|মানে কী|কীভাবে|কিভাবে|ব্যাখ্যা|অনুবাদ|বলতে কি|বলতে কী|ফিক্স করো|ব্রাউজার কি |ব্রাউজার কী )`)
@@ -50,36 +51,61 @@ func browserIntent(input string, installed bool) browserTurn {
 	var noHeadless, noVisible bool
 	s := quotedBrowserText.ReplaceAllString(strings.ToLower(input), " ")
 	s = strings.ReplaceAll(s, "’", "'")
-	for _, part := range strings.FieldsFunc(s, func(r rune) bool { return strings.ContainsRune(".!?\n।,;", r) }) {
-		clause := strings.Join(strings.Fields(part), " ")
-		m := browserMention.FindStringSubmatchIndex(clause)
-		if m == nil {
-			continue
-		}
-		phrase := clause[m[2]:m[3]]
-		before, after := strings.TrimSpace(clause[:m[2]]), strings.TrimSpace(clause[m[3]:])
-		headless := containsAny379(phrase, "headless", "হেডলেস", "হেডলস")
-		visible := containsAny379(phrase, "visible", "headed", "ভিজিবল")
-		if negativePrefix.MatchString(before) || negativeSuffix.MatchString(after) {
-			switch {
-			case headless:
-				noHeadless = true
-			case visible:
-				noVisible = true
-			default:
-				turn.blockLive = true
+	// Negation may sit in a comma parenthetical before the mention
+	// ("do not, under any circumstances, use ..."): carry it across
+	// comma/semicolon clauses only, never across a sentence.
+	carryNeg := false
+	parts := regexp.MustCompile(`([^.!?\n।,;]+)([.!?\n।,;]?)`).FindAllStringSubmatch(s, -1)
+	for _, part := range parts {
+		clause := strings.Join(strings.Fields(part[1]), " ")
+		sep := part[2]
+		mentions := browserMention.FindAllStringSubmatchIndex(clause, -1)
+		if len(mentions) == 0 {
+			if sep == "," || sep == ";" {
+				if negativePrefix.MatchString(clause) || strings.Contains(clause, "করো না") {
+					carryNeg = true
+				}
+			} else {
+				carryNeg = false
 			}
 			continue
 		}
-		if browserDiscussion.MatchString(clause) {
-			continue
+		prevEnd := 0
+		for i, m := range mentions {
+			phrase := clause[m[2]:m[3]]
+			before := strings.TrimSpace(clause[prevEnd:m[2]])
+			afterEnd := len(clause)
+			if i+1 < len(mentions) {
+				afterEnd = mentions[i+1][2]
+			}
+			after := strings.TrimSpace(clause[m[3]:afterEnd])
+			prevEnd = m[3]
+			headless := containsAny379(phrase, "headless", "হেডলেস", "হেডলস")
+			visible := containsAny379(phrase, "visible", "headed", "ভিজিবল")
+			negated := carryNeg || negativeSuffix.MatchString(after) ||
+				(negativePrefix.MatchString(before) && !strings.Contains(before, "not only"))
+			if negated {
+				switch {
+				case headless:
+					noHeadless = true
+				case visible:
+					noVisible = true
+				default:
+					turn.blockLive = true
+				}
+				continue
+			}
+			if browserDiscussion.MatchString(clause) {
+				continue
+			}
+			if headless {
+				turn.mode = "headless"
+			} else if visible {
+				turn.mode = "visible"
+			}
+			turn.live = true
 		}
-		if headless {
-			turn.mode = "headless"
-		} else if visible {
-			turn.mode = "visible"
-		}
-		turn.live = true
+		carryNeg = false // consumed by this clause's mentions
 	}
 	if noHeadless || noVisible {
 		// Only an explicit request for the other mode resolves a refusal.

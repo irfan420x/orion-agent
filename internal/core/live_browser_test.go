@@ -74,10 +74,16 @@ func checkLiveIntent(t *testing.T) {
 		"Do not use the live browser. Calculate 21 plus 21", "Don’t open a live browser",
 		"Without live browsing, add two numbers", "লাইভ ব্রাউজিং করো না",
 		"হেডলেস ব্রাউজার ব্যবহার কোরো না", "Never call mcp__live__click",
+		"Please don't ever use the live browser", "Never ever open a live browser",
+		"Do not, under any circumstances, use the live browser",
+		"লাইভ ব্রাউজার কোনোভাবেই ব্যবহার করো না", "The live browser is not allowed here",
 	} {
 		if turn := browserIntent(input, true); turn.live || !turn.blockLive {
 			t.Errorf("negative request: %q %+v", input, turn)
 		}
+	}
+	if turn := browserIntent("Use a visible browser not a headless browser", true); !turn.live || turn.mode != "visible" || !turn.blockNative {
+		t.Errorf("second-mention negation lost: %+v", turn)
 	}
 	for input, mode := range map[string]string{
 		"Use the live browser to find today's weather": "", "mcp__live__status": "",
