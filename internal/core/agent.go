@@ -887,6 +887,15 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 				allHistory = r2
 			}
 		}
+		// Compact past skill results BEFORE window selection:
+		// bodies/catalogues are lazy-loaded for one turn only, so
+		// replaying them would waste the recent-window budget and
+		// leak a past skill into a new task. Doing it here (not
+		// in repairHistory, which stays purely structural and
+		// passes well-formed history byte-identical) means the
+		// window and history-token accounting see the compacted
+		// sizes. Stored transcript is untouched.
+		allHistory = compactPastSkills(allHistory)
 		recent = a.selectRecentWindowPinned(allHistory, recentWindowBudget(a.maxHistoryTokens()))
 		// Repair the window before it is sent: an earlier run that
 		// ended after storing an assistant tool-call message but
