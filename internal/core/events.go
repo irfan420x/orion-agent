@@ -60,7 +60,9 @@ type ServingUsageBucket struct {
 // MUST NOT call back into the Agent (no Run/RunStream/Shutdown from a
 // handler): the loop holds runMu while emitting.
 type ProgressEvent struct {
-	Kind EventKind
+	// Diagnostic contains only fixed local classifications, never tool output.
+	Diagnostic ToolDiagnostic `json:"-"`
+	Kind       EventKind
 	// Step is the 1-based provider step number within the turn.
 	Step int
 	// ToolName and Arguments describe the tool call (tool events only).

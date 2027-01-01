@@ -570,6 +570,14 @@ func (a *Agent) executeToolWave(ctx context.Context, step int, wave []model.Tool
 			}
 			*fetchCount++
 		}
+		// Browser mutations are serial barriers. Recheck across waves even
+		// when the model changes tool name or arguments after a timeout.
+		// Owner handoff remains subject to its ordinary gate and journal.
+		if state.browserEffectPending && foldedName != "mcp__live__handoff" && browserMutationNeedsIntent(tc.Name, []byte(tc.Arguments)) {
+			prepared[i] = &preparedToolCall{tc: tc, eventName: tools.BoundEchoedName(tc.Name), done: true, failed: true,
+				diagnostic: ToolDiagnostic{"browser.effect_unknown", "preflight", "possible", "Prior write unresolved. Do not repeat."}, result: tools.ToolResult{Text: "Blocked before dispatch. " + unknownBrowserEffect, Failed: true}}
+			continue
+		}
 		// The decision phase gets its own timeout from the parent
 		// ctx: approval waits (gate window 90s) must not starve
 		// execution, which gets a fresh timeout below.
@@ -683,7 +691,11 @@ func (a *Agent) executeToolWave(ctx context.Context, step int, wave []model.Tool
 				stats.toolErrors++
 			}
 		}
-		a.emit(ProgressEvent{Kind: EventToolCallFinished, Step: step, ToolName: p.eventName, Arguments: p.tc.Arguments, Duration: time.Since(started[i]), Err: toolErr, Usage: usage})
+		diagnostic := p.classifyResult(benignProbe)
+		if diagnostic.Code == "browser.effect_unknown" {
+			state.browserEffectPending = true
+		}
+		a.emit(ProgressEvent{Kind: EventToolCallFinished, Diagnostic: diagnostic, Step: step, ToolName: p.eventName, Arguments: p.tc.Arguments, Duration: time.Since(started[i]), Err: toolErr, Usage: usage})
 		// P2 guard bookkeeping on the typed outcome (never
 		// result text); a loop refusal itself is not a new
 		// failure of the call. loopCounted (the fetch-budget
@@ -716,6 +728,7 @@ func (a *Agent) executeToolWave(ctx context.Context, step int, wave []model.Tool
 			p.result.Text = admitted
 			p.result.Truncated = true
 		}
+		state.annotateResult(p, diagnostic, tools.CapForTool(foldedName, a.toolResultCapBytes()))
 		stats.noteResult(p.result.Text, p.result.Truncated)
 		appendResult(model.Message{Role: "tool", Content: p.result.Text, ToolCallID: p.tc.ID, Images: p.result.Images})
 	}

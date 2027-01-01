@@ -90,6 +90,7 @@ func (a *Agent) executeToolResult(ctx context.Context, tc model.ToolCall) (tools
 // the folded name; eventName keeps the model's spelling for
 // progress events, matching the started event.
 type preparedToolCall struct {
+	diagnostic ToolDiagnostic
 	tc         model.ToolCall
 	eventName  string
 	args       json.RawMessage
@@ -227,6 +228,7 @@ func (a *Agent) prepareToolCall(ctx context.Context, tc model.ToolCall) *prepare
 		// F17: specific bounded correction, no echo of the raw
 		// arguments (they can carry sensitive values) in the
 		// result or the log. The r592 breaker bounds repeats.
+		p.diagnostic = invalidProposalDiagnostic()
 		a.logf("tool %q: proposal rejected at validation (malformed_arguments); correction returned to model", boundedName)
 		p.result = tools.ToolResult{Text: fmt.Sprintf("Error: invalid proposal for tool %q (malformed_arguments): arguments must be a JSON object. Correct the proposal and resend it with JSON-object arguments; do not repeat it unchanged.", boundedName)}
 		p.failed = true
@@ -257,6 +259,11 @@ func (a *Agent) prepareToolCall(ctx context.Context, tc model.ToolCall) *prepare
 		a.logf("tool %q: proposal rejected at validation (%s); correction returned to model", boundedName, verr.class)
 		p.unknownTool593 = verr.unknownTool
 		p.invalidArgs594 = verr.invalidArgs
+		if verr.class == "origin_mismatch" {
+			p.diagnostic = ToolDiagnostic{"browser.origin_mismatch", "preflight", "none", "Stay on the approved origin."}
+		} else if verr.invalidArgs {
+			p.diagnostic = invalidProposalDiagnostic()
+		}
 		p.failed = true
 		p.done = true
 		if verr.class == "skill_restricted" {
@@ -486,6 +493,12 @@ func (a *Agent) executePreparedToolCall(ctx context.Context, p *preparedToolCall
 		// before a later denial). Keep the pending intent. Gate and
 		// hook refusals happened before the intent was recorded.
 		effectUnknown = mutationIntent
+		// A Live transport failure can follow input even in an interactive
+		// session with no persistent journal.
+		if mutationIntent || (isLiveAction(tc.Name) && !liveObservation(tc.Name) &&
+			(!errors.As(err, &toolErr) || toolErr.Kind == "execution" || toolErr.Kind == "timeout")) {
+			p.diagnostic = uncertainBrowserDiagnostic()
+		}
 		if errors.As(err, &toolErr) && toolErr.Kind == "unknown_tool" {
 			// r593: typed never-executed unknown-tool signal
 			// for the unknown-call breaker (unknowncall593.go).
@@ -543,6 +556,9 @@ func (a *Agent) executePreparedToolCall(ctx context.Context, p *preparedToolCall
 		// payload text.
 		toolFailed = res.Failed
 		effectUnknown = mutationIntent && res.Failed
+		if res.Failed && (mutationIntent || (isLiveAction(tc.Name) && !liveObservation(tc.Name))) {
+			p.diagnostic = uncertainBrowserDiagnostic()
+		}
 		if res.Failed {
 			// Round 305: an in-band failure logged nothing, so
 			// errors.log had no entry and the reason was lost

@@ -83,13 +83,14 @@ const (
 // run loop's sequential phases (decision and finalisation), so
 // it needs no lock.
 type toolTurnState struct {
-	stepBudget int
-	turnBudget int
-	stepUsed   int
-	turnUsed   int
-	bytesSaved int
-	storeDir   string // <DataDir>/tool-results; "" disables persistence
-	logf       func(format string, args ...any)
+	browserEffectPending bool
+	stepBudget           int
+	turnBudget           int
+	stepUsed             int
+	turnUsed             int
+	bytesSaved           int
+	storeDir             string // <DataDir>/tool-results; "" disables persistence
+	logf                 func(format string, args ...any)
 
 	// P2: identical-failure counts keyed by folded tool name +
 	// canonical arguments, and the last failure text per key
