@@ -96,6 +96,7 @@ func TestBudgetCheckpointLoop289(t *testing.T) {
 		return usageToolResponse(fmt.Sprintf("c%d", call), 10000), nil
 	}}
 	a, _, _ := budgetTestAgent(t, prov, tool)
+	a.cfg.PerTurnTokenCeiling = 65536 // explicit: hard stop (default now extends on progress)
 	var logBuf bytes.Buffer
 	a.SetLogger(log.New(&logBuf, "", 0))
 	_, err := a.Run(context.Background(), "browser task many steps")

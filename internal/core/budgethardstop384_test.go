@@ -22,12 +22,12 @@ import (
 	"github.com/irfan/orion/internal/permissions"
 )
 
-// A click flow at 15k/step under the 131,072 grace ceiling must
-// hard-stop BEFORE the ceiling: after 8 steps (120k used) the
-// next prompt projects past the ceiling, so no 9th provider call
-// is made — honest TurnCeilingError terminal with partial
-// findings, total stays under the ceiling. Pre-fix the projection
-// spent a 9th forced-final prompt and delivered at 135k.
+// A progressing click flow at 15k/step crosses the 131,072
+// grace ceiling: since Irfan 2027-01-01 the default ceiling
+// auto-extends while steps succeed instead of hard-stopping
+// mid-flow, so 10 steps (150k) plus a final answer complete.
+// (Explicit-ceiling hard-stop mechanics are pinned below and in
+// token_ceiling_progress_test.go.)
 func TestBudgetHardStopBeforeCeiling384(t *testing.T) {
 	tool := &browserStubTool289{}
 	prov := &fakeProvider{chatFn: func(call int, req model.ChatRequest) (*model.ChatResponse, error) {
@@ -36,26 +36,21 @@ func TestBudgetHardStopBeforeCeiling384(t *testing.T) {
 			r.Usage = model.Usage{PromptTokens: 15000, TotalTokens: 15000}
 			return r, nil
 		}
-		return simpleBrowserStep314(fmt.Sprintf("click-%d", call), "click", call, 15000), nil
+		if call <= 10 {
+			return simpleBrowserStep314(fmt.Sprintf("click-%d", call), "click", call, 15000), nil
+		}
+		r := textResponse("clicked through")
+		r.Usage = model.Usage{PromptTokens: 15000, TotalTokens: 15000}
+		return r, nil
 	}}
 	a, _, _ := budgetTestAgent(t, prov, tool)
 	a.RestoreRevealedTools([]string{"browser"})
 	out, err := a.Run(context.Background(), "click through the results")
-	var cerr *TurnCeilingError
-	if !errors.As(err, &cerr) {
-		t.Fatalf("out/err = %q, %v; want TurnCeilingError hard stop", out, err)
+	if err != nil || out != "clicked through" {
+		t.Fatalf("out/err = %q, %v; want completed past grace ceiling", out, err)
 	}
-	if cerr.Ceiling != 131072 || cerr.Used != 120000 {
-		t.Errorf("ceiling/used = %d/%d, want 131072/120000 (stopped before ceiling)", cerr.Ceiling, cerr.Used)
-	}
-	if prov.calls() != 8 || tool.calls.Load() != 8 {
-		t.Errorf("calls/executions = %d/%d, want 8/8 (no extra model call after crossing)", prov.calls(), tool.calls.Load())
-	}
-	if !strings.Contains(cerr.PartialSummary(), "page state after step 8") {
-		t.Errorf("partial summary = %q, want what was done before the stop", cerr.PartialSummary())
-	}
-	if !strings.Contains(err.Error(), "ceiling") {
-		t.Errorf("terminal message %q does not name the budget ceiling", err)
+	if prov.calls() != 11 || tool.calls.Load() != 10 {
+		t.Errorf("calls/executions = %d/%d, want 11/10", prov.calls(), tool.calls.Load())
 	}
 }
 
@@ -88,6 +83,7 @@ func TestBudgetHardStopCountsAppendedResult384(t *testing.T) {
 		return r, nil
 	}}
 	a, _, _ := budgetTestAgent(t, prov, tool)
+	a.cfg.PerTurnTokenCeiling = 65536 // explicit: hard stop (default now extends on progress)
 	_, err := a.Run(context.Background(), "read the huge snapshot")
 	var cerr *TurnCeilingError
 	if !errors.As(err, &cerr) {

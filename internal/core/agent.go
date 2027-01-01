@@ -1048,6 +1048,10 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 	// crossing notice to one copy.
 	flowActive := false
 	graceNoticeSent := false
+	// Progress-extension ledger (Irfan 2027-01-01): the default
+	// ceiling auto-extends while tool steps succeed; explicit
+	// ceilings never extend (turnceiling.go).
+	var ceilProg ceilingProgressState
 	// Simple-browser budget state (r314 P0-5, browserbudget314.go):
 	// simpleBrowserFlow means executed steps so far are read-only
 	// browser evidence only (no click/type/ground/screenshot/input),
@@ -1363,7 +1367,19 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 			// reaching the effective ceiling stops the turn
 			// before any further provider call, with partial
 			// findings — never a crossing forced-final spend.
-			if stop, used, ceiling, nextEst := a.ceilingHardStop(usage, messages, lastPromptTokens, flowActive); stop {
+			stop, used, ceiling, nextEst := a.ceilingHardStopExt(usage, messages, lastPromptTokens, flowActive, ceilProg.extensions)
+			if stop && ceilProg.tryExtend(a) {
+				// Default ceiling crossed while progressing:
+				// extend once per progress and continue the
+				// work instead of stopping mid-task.
+				stop, used, ceiling, nextEst = a.ceilingHardStopExt(usage, messages, lastPromptTokens, flowActive, ceilProg.extensions)
+				messages = append(messages, model.Message{
+					Role:    "user",
+					Content: ceilingExtensionNotice(used, ceiling),
+				})
+				a.logf("step %d: default ceiling extended to %d while progressing (%d used + ~%d next prompt); work continues", step+1, ceiling, used, nextEst)
+			}
+			if stop {
 				cerr := &TurnCeilingError{
 					Ceiling:  ceiling,
 					Used:     used,
@@ -1404,7 +1420,7 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 		// simple-browser 25k budget binds (its own 50%/75%
 		// steering already speaks; no double steering).
 		if step > 0 && !forceFinalStep && !((simpleBrowserFlow || turnState.armedBudgetBinds439()) && a.simpleBrowserBudgetActive()) {
-			if ceiling := a.effectiveTurnCeiling(flowActive); ceiling > 0 {
+			if ceiling := a.effectiveTurnCeilingExt(flowActive, ceilProg.extensions); ceiling > 0 {
 				used := a.ceilingUsedSoFar(usage)
 				if tier := budgetCheckpointTier(used, ceiling); tier > budgetCheckpointTierSent {
 					budgetCheckpointTierSent = tier
@@ -1732,7 +1748,7 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 				}
 			}
 			cumulative := a.ceilingUsedSoFar(usage)
-			ceiling := a.effectiveTurnCeiling(logFlow)
+			ceiling := a.effectiveTurnCeilingExt(logFlow, ceilProg.extensions)
 			pct := 0
 			if ceiling > 0 && cumulative > 0 {
 				pct = cumulative * 100 / ceiling
@@ -1903,7 +1919,20 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 					}
 				}
 			}
-			if cerr := a.checkTurnCeiling(usage, messages, pendingFlow); cerr != nil {
+			cerr := a.checkTurnCeilingExt(usage, messages, pendingFlow, ceilProg.extensions)
+			if cerr != nil && ceilProg.tryExtend(a) {
+				// Default ceiling reached with work pending
+				// but prior steps succeeded: extend and let
+				// the pending calls execute.
+				ceiling := a.effectiveTurnCeilingExt(pendingFlow, ceilProg.extensions)
+				messages = append(messages, model.Message{
+					Role:    "user",
+					Content: ceilingExtensionNotice(a.ceilingUsedSoFar(usage), ceiling),
+				})
+				a.logf("step %d: default ceiling extended to %d while progressing; pending calls execute", step+1, ceiling)
+				cerr = a.checkTurnCeilingExt(usage, messages, pendingFlow, ceilProg.extensions)
+			}
+			if cerr != nil {
 				a.logf("step %d: %v", step+1, cerr)
 				if answer, ok := deliverPartialF22("the turn token budget stopped further work"); ok {
 					return answer, nil
@@ -2120,6 +2149,7 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 				simpleBrowserSteps++
 			}
 		}
+		ceilProg.noteBatch(batchStats)
 		turnToolCalls += batchStats.calls
 		turnGateDeniedCalls += batchStats.gateDenied
 		turnToolErrors += batchStats.toolErrors

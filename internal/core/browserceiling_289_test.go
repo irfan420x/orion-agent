@@ -82,9 +82,9 @@ func TestBrowserLoginFlowSurvivesCeilingProjection289(t *testing.T) {
 	}
 }
 
-// The grace is bounded: at 30k/step the r384 hard stop must bind
-// before the 131,072 grace ceiling (step 5: 120k used + 30k next
-// prompt >= 131,072, so no 5th provider call is spent).
+// Past the grace ceiling: at 30k/step a progressing flow
+// auto-extends the default ceiling (Irfan 2027-01-01) instead
+// of hard-stopping at 131,072, so 6 steps (180k) complete.
 func TestBrowserFlowGraceStillBounded289(t *testing.T) {
 	tool := &browserStubTool289{}
 	prov := &fakeProvider{chatFn: func(call int, req model.ChatRequest) (*model.ChatResponse, error) {
@@ -93,20 +93,21 @@ func TestBrowserFlowGraceStillBounded289(t *testing.T) {
 			r.Usage = model.Usage{PromptTokens: 30000, TotalTokens: 30000}
 			return r, nil
 		}
-		return browserStep289(fmt.Sprintf("loop-%d", call), call, 30000), nil
+		if call <= 6 {
+			return browserStep289(fmt.Sprintf("loop-%d", call), call, 30000), nil
+		}
+		r := textResponse("flow finished past grace")
+		r.Usage = model.Usage{PromptTokens: 30000, TotalTokens: 30000}
+		return r, nil
 	}}
 	a, _, _ := budgetTestAgent(t, prov, tool)
 	a.RestoreRevealedTools([]string{"browser"})
-	_, err := a.Run(context.Background(), "endless browser loop")
-	var cerr *TurnCeilingError
-	if !errors.As(err, &cerr) || cerr.Ceiling != 131072 || cerr.Used != 120000 {
-		t.Fatalf("bounded grace err = %v, want TurnCeilingError 131072/120000", err)
+	out, err := a.Run(context.Background(), "long browser flow")
+	if err != nil || out != "flow finished past grace" {
+		t.Fatalf("out/err = %q, %v; want completed past grace ceiling", out, err)
 	}
-	if prov.calls() != 4 {
-		t.Errorf("provider calls = %d, want 4 (hard stop before grace ceiling)", prov.calls())
-	}
-	if tool.calls.Load() != 4 {
-		t.Errorf("browser executions = %d, want 4", tool.calls.Load())
+	if prov.calls() != 7 || tool.calls.Load() != 6 {
+		t.Errorf("calls/executions = %d/%d, want 7/6", prov.calls(), tool.calls.Load())
 	}
 }
 

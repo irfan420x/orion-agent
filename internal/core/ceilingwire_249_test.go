@@ -46,6 +46,7 @@ func TestCeilingProjectionDeferredPending249(t *testing.T) {
 		}
 	}}
 	a, _, _ := budgetTestAgent(t, prov, tool)
+	a.cfg.PerTurnTokenCeiling = 65536 // explicit: hard stop (default now extends on progress)
 	_, err := a.Run(context.Background(), "batch task near ceiling")
 	var cerr *TurnCeilingError
 	if !errors.As(err, &cerr) || cerr.Ceiling != 65536 || cerr.Used != 60000 {

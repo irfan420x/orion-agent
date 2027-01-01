@@ -374,11 +374,14 @@ type Config struct {
 	BudgetTimezone string `json:"budget_timezone,omitempty"`
 	// PerTurnTokenCeiling caps the cumulative tokens one turn may
 	// spend across all its provider calls (main loop + side
-	// channel). 0 means DefaultPerTurnTokenCeiling (65,536); a
-	// negative value disables the ceiling; a positive value sets
-	// it explicitly (1000-10000000). Unlike the daily budget this
-	// binds every channel, CLI included: a runaway turn stops
-	// with an honest report instead of burning to max_steps.
+	// channel). 0 means DefaultPerTurnTokenCeiling (65,536) as a
+	// progress checkpoint: while tool steps keep succeeding it
+	// auto-extends instead of stopping mid-work (Irfan
+	// 2027-01-01), and hard-stops only with no progress since
+	// the last extension. A negative value disables the ceiling;
+	// a positive value sets it explicitly (1000-10000000) and is
+	// a hard cap that progress never extends. Unlike the daily
+	// budget this binds every channel, CLI included.
 	PerTurnTokenCeiling int `json:"per_turn_token_ceiling,omitempty"`
 	// DailyBudgetAlertThresholdTokens is the per-chat daily usage
 	// threshold (F-A18-11, rc24) at which the owner is notified

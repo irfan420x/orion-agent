@@ -35,7 +35,7 @@ func TestBudgetHardStopHalfGateEscape483(t *testing.T) {
 		wantCeiling int
 	}{
 		{"explicit", 20000, 9000, 500, 20000},
-		{"default", 0, 30000, 2000, 65536},
+		{"explicit-65536", 65536, 30000, 2000, 65536}, // default now extends on progress; half-gate mechanics pinned explicit
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

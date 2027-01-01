@@ -79,6 +79,7 @@ func TestPerTurnCeilingStopsBeforeNextSpend(t *testing.T) {
 		return usageToolResponse(fmt.Sprintf("c%d", call), 30000), nil
 	}}
 	a, _, _ := budgetTestAgent(t, prov, tool)
+	a.cfg.PerTurnTokenCeiling = 65536 // explicit: hard stop (default now extends on progress)
 	_, err := a.Run(context.Background(), "do the long thing")
 	var ceilErr *TurnCeilingError
 	if !errors.As(err, &ceilErr) {

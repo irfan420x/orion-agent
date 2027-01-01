@@ -28,6 +28,18 @@ import (
 // orders it, so it lands here and the deviation is recorded in
 // the slice report. The D1 derived-history cap (65,536) lands
 // alongside it in maxHistoryTokens.
+//
+// Progress extension (Irfan 2027-01-01): the BUILT-IN default
+// ceiling is a checkpoint, not a mid-work stop — a turn whose
+// tool steps keep succeeding auto-extends it by one base ceiling
+// per progress-earned extension (live case: stopped after 3
+// files at 54,382/65,536). It still hard-stops when no progress
+// was made since the last extension (varied failures earn
+// nothing), repeated identical failure stops via the fail-loop
+// guard (toolbudget.go), and max_steps bounds the loop. An
+// explicit owner ceiling (config > 0) is never extended — its
+// exact hard-stop semantics are preserved; a negative config
+// still disables the ceiling entirely.
 
 // TurnCeilingError stops a turn whose cumulative usage reached
 // the per-turn ceiling with work still pending. It carries the
@@ -106,14 +118,75 @@ func interactiveFlowTool(name string) bool {
 // exactly, grace or not; a disabled ceiling stays disabled;
 // non-interactive turns keep the base ceiling exactly.
 func (a *Agent) effectiveTurnCeiling(flowActive bool) int {
+	return a.effectiveTurnCeilingExt(flowActive, 0)
+}
+
+// ceilingIsDefault reports whether the enforced ceiling is the
+// built-in default (no explicit owner value). Only the default
+// is progress-extendable; explicit and disabled ceilings are not.
+func (a *Agent) ceilingIsDefault() bool {
+	return a == nil || a.cfg == nil || a.cfg.PerTurnTokenCeiling == 0
+}
+
+// effectiveTurnCeilingExt adds progress-earned extensions (one
+// base ceiling each, default ceiling only) on top of the flow
+// grace. Extensions never apply to an explicit/disabled ceiling.
+func (a *Agent) effectiveTurnCeilingExt(flowActive bool, extensions int) int {
 	ceiling := a.perTurnCeiling()
-	if !flowActive || ceiling <= 0 {
+	if ceiling <= 0 {
 		return ceiling
 	}
 	if a != nil && a.cfg != nil && a.cfg.PerTurnTokenCeiling > 0 {
-		return ceiling // explicit owner ceiling: no grace
+		return ceiling // explicit owner ceiling: no grace, no extension
 	}
-	return saturatingAdd(ceiling, ceiling)
+	if flowActive {
+		ceiling = saturatingAdd(ceiling, ceiling)
+	}
+	for i := 0; i < extensions; i++ {
+		ceiling = saturatingAdd(ceiling, config.DefaultPerTurnTokenCeiling)
+	}
+	return ceiling
+}
+
+// ceilingProgressState is the turn-scoped progress-extension
+// ledger: progressed means at least one tool call succeeded
+// since the last extension (or turn start); extensions counts
+// base ceilings already granted. One progress earns at most one
+// extension — the next extension needs new successful work.
+type ceilingProgressState struct {
+	extensions int
+	progressed bool
+}
+
+// noteBatch records a finished tool batch: any successful call
+// (not gate-denied, not a tool error) is progress. An all-fail
+// or all-denied batch earns nothing and does not erase earlier
+// progress; repeated failure stops via the fail-loop guard.
+func (s *ceilingProgressState) noteBatch(stats toolBatchStats) {
+	if stats.calls-stats.gateDenied-stats.toolErrors > 0 {
+		s.progressed = true
+	}
+}
+
+// tryExtend grants one extension when the default ceiling is in
+// force and progress was made since the last grant.
+func (s *ceilingProgressState) tryExtend(a *Agent) bool {
+	if s == nil || !s.progressed || !a.ceilingIsDefault() {
+		return false
+	}
+	s.extensions++
+	s.progressed = false
+	return true
+}
+
+// ceilingExtensionNotice steers the model at an extension: the
+// checkpoint was crossed while progressing, so work continues —
+// finish the task, no new subtasks, wrap up when done/blocked.
+func ceilingExtensionNotice(used, ceiling int) string {
+	return fmt.Sprintf("%s — not from the user] This turn has used ~%d tokens, past its previous ceiling checkpoint, "+
+		"but tool steps are succeeding, so the ceiling is extended to %d and work continues. "+
+		"Finish the current task only — no new subtasks — and wrap up as soon as it is done or clearly blocked.",
+		softBudgetNoticeMarker, used, ceiling)
 }
 
 // ceilingGraceNotice is the one in-flight notice when a flow
@@ -133,7 +206,11 @@ func ceilingGraceNotice(used, base, grace int) string {
 // wants more work (tool calls pending), never to suppress a
 // final answer already paid for.
 func (a *Agent) checkTurnCeiling(usage model.Usage, messages []model.Message, flowActive bool) error {
-	ceiling := a.effectiveTurnCeiling(flowActive)
+	return a.checkTurnCeilingExt(usage, messages, flowActive, 0)
+}
+
+func (a *Agent) checkTurnCeilingExt(usage model.Usage, messages []model.Message, flowActive bool, extensions int) error {
+	ceiling := a.effectiveTurnCeilingExt(flowActive, extensions)
 	if ceiling <= 0 {
 		return nil
 	}
@@ -182,7 +259,11 @@ func (a *Agent) ceilingUsedSoFar(usage model.Usage) int {
 // projection entirely below half the ceiling — explicit small
 // ceilings worst — and the next call was spent past the ceiling.
 func (a *Agent) ceilingHardStop(usage model.Usage, messages []model.Message, lastPromptTokens int, flowActive bool) (stop bool, used, ceiling, nextEst int) {
-	ceiling = a.effectiveTurnCeiling(flowActive)
+	return a.ceilingHardStopExt(usage, messages, lastPromptTokens, flowActive, 0)
+}
+
+func (a *Agent) ceilingHardStopExt(usage model.Usage, messages []model.Message, lastPromptTokens int, flowActive bool, extensions int) (stop bool, used, ceiling, nextEst int) {
+	ceiling = a.effectiveTurnCeilingExt(flowActive, extensions)
 	if ceiling <= 0 {
 		return false, 0, ceiling, 0
 	}
