@@ -77,6 +77,20 @@ func (g *TelegramGateway) EditMessageTextMarkup(ctx context.Context, chatID, mes
 	return err
 }
 
+// DeleteMessage removes messageID from chatID. A resolved approval
+// card is deleted rather than edited into an outcome line: the card
+// was sent after the turn's status message, so an edited outcome
+// stays below the final response and buries it (live report
+// 2027-01-01). The outcome still reaches the tapper as the callback
+// toast.
+func (g *TelegramGateway) DeleteMessage(ctx context.Context, chatID, messageID int64) error {
+	_, err := g.call(ctx, "deleteMessage", nil, struct {
+		ChatID    int64 `json:"chat_id"`
+		MessageID int64 `json:"message_id"`
+	}{ChatID: chatID, MessageID: messageID})
+	return err
+}
+
 // EditMessageTextPlain edits messageID in chatID in place with new
 // PLAIN text (no parse_mode): the streamed-reply counterpart of
 // EditMessageText. Model reply text is plain on the whole-message

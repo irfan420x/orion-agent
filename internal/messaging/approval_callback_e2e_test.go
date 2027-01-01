@@ -51,6 +51,7 @@ type w6FakeBot struct {
 	sent     []w6CapturedSend // sendMessage bodies, in order
 	answers  []map[string]any // answerCallbackQuery bodies
 	edits    []map[string]any // editMessageText bodies
+	deletes  []map[string]any // deleteMessage bodies
 	actions  int              // sendChatAction calls
 	nextMsg  int64            // next message_id to hand out
 	getCalls int
@@ -156,6 +157,13 @@ func (f *w6FakeBot) handler(w http.ResponseWriter, r *http.Request) {
 		f.edits = append(f.edits, raw)
 		f.mu.Unlock()
 		writeOK(`{"message_id":257}`)
+	case strings.HasSuffix(path, "/deleteMessage"):
+		var raw map[string]any
+		_ = json.Unmarshal(body, &raw)
+		f.mu.Lock()
+		f.deletes = append(f.deletes, raw)
+		f.mu.Unlock()
+		writeOK(`true`)
 	case strings.HasSuffix(path, "/getUpdates"):
 		f.mu.Lock()
 		f.getCalls++
@@ -424,17 +432,14 @@ func TestW6ApprovalApproveEndToEnd(t *testing.T) {
 		_, ok := h.answerWithText("✅ Approved — running it now.")
 		return ok
 	})
-	// The card was edited in place to show the outcome, keyboard removed.
-	w6WaitFor(t, "outcome edit of the card", func() bool {
+	// The resolved card was deleted, so it cannot bury the final
+	// response below it (live report 2027-01-01).
+	w6WaitFor(t, "delete of the resolved card", func() bool {
 		h.fake.mu.Lock()
 		defer h.fake.mu.Unlock()
-		for _, e := range h.fake.edits {
-			if msgID, _ := e["message_id"].(float64); int64(msgID) == 257 {
-				if kb, ok := e["reply_markup"].(map[string]any); ok {
-					if rows, _ := kb["inline_keyboard"].([]any); len(rows) == 0 {
-						return true
-					}
-				}
+		for _, d := range h.fake.deletes {
+			if msgID, _ := d["message_id"].(float64); int64(msgID) == 257 {
+				return true
 			}
 		}
 		return false

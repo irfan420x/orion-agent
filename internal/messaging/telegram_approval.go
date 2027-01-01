@@ -432,17 +432,20 @@ func HandleApprovalCallback(ctx context.Context, gw *TelegramGateway, gate *perm
 	}
 	fmt.Fprintf(stderr, "%s: approval tap: request %s resolved approved=%v\n", logPrefix, id, approved)
 	cards.Forget(id)
-	// Edit the prompt in place so the chat shows the outcome. The
-	// edit carries the outcome only (no tool arguments): the
-	// prompt's summary is user/model-derived text and
-	// EditMessageText sends HTML, so echoing it back could break
-	// the markup. The edit uses EditMessageTextMarkup with an EMPTY
-	// keyboard: omitting reply_markup leaves the old keyboard in
-	// place, so a resolved card would keep live Approve/Deny
-	// buttons. An edit failure is logged, never swallowed.
+	// Delete the resolved card: it was sent after the turn's status
+	// message, so editing it into an outcome line leaves it below
+	// the final response and buries it (live report 2027-01-01:
+	// three "Approved" cards under the answer). The outcome reaches
+	// the tapper as the callback toast below. If the delete fails,
+	// fall back to the outcome edit with an EMPTY keyboard so no
+	// live Approve/Deny buttons remain. Failures are logged, never
+	// swallowed.
 	if q.Message != nil {
-		if err := gw.EditMessageTextMarkup(ctx, q.Message.Chat.ID, q.Message.MessageID, "⚠️ Approval request: "+outcome, InlineKeyboardMarkup{InlineKeyboard: [][]InlineKeyboardButton{}}); err != nil {
-			fmt.Fprintf(stderr, "%s: approval tap: request %s outcome edit failed: %v\n", logPrefix, id, err)
+		if err := gw.DeleteMessage(ctx, q.Message.Chat.ID, q.Message.MessageID); err != nil {
+			fmt.Fprintf(stderr, "%s: approval tap: request %s card delete failed: %v\n", logPrefix, id, err)
+			if err := gw.EditMessageTextMarkup(ctx, q.Message.Chat.ID, q.Message.MessageID, "⚠️ Approval request: "+outcome, InlineKeyboardMarkup{InlineKeyboard: [][]InlineKeyboardButton{}}); err != nil {
+				fmt.Fprintf(stderr, "%s: approval tap: request %s outcome edit failed: %v\n", logPrefix, id, err)
+			}
 		}
 	}
 	return gw.AnswerCallbackQuery(ctx, q.ID, outcome)
