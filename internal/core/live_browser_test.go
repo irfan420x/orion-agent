@@ -82,6 +82,21 @@ func checkLiveIntent(t *testing.T) {
 			t.Errorf("negative request: %q %+v", input, turn)
 		}
 	}
+	for _, input := range []string{
+		"Please don't ever under any circumstances at all really use the live browser",
+		"Never in a million years would I want you to open a live browser",
+		"Using the live browser is forbidden",
+		"The live browser is forbidden here",
+		"You must never use the live browser",
+		"Live browsing is strictly forbidden",
+	} {
+		if turn := browserIntent(input, true); turn.live || !turn.blockLive {
+			t.Errorf("residual negative request: %q %+v", input, turn)
+		}
+	}
+	if turn := browserIntent("Do not use the calculator, use the live browser", true); !turn.live || turn.blockLive {
+		t.Errorf("comma carry over-blocked a positive request: %+v", turn)
+	}
 	if turn := browserIntent("Use a visible browser not a headless browser", true); !turn.live || turn.mode != "visible" || !turn.blockNative {
 		t.Errorf("second-mention negation lost: %+v", turn)
 	}

@@ -38,8 +38,12 @@ var (
 		`(?:$|[^\pL\pM\pN_])`)
 	// Any intervening words (ever, under any circumstances, you dare)
 	// keep the negation: a fixed filler list was bypassable.
-	negativePrefix = regexp.MustCompile(`\b(?:do not|don't|dont|never|without|avoid|no|not|cannot|can't|must not|should not)\b(?:\s+\S+){0,6}$`)
-	negativeSuffix = regexp.MustCompile(`^(?:(?:is|are|was|were)\s+(?:not|never)|not\s+(?:allowed|permitted)|never)\b|` +
+	negativePrefix = regexp.MustCompile(`\b(?:do not|don't|dont|never|without|avoid|no|not|cannot|can't|must not|must never|should not|forbidden|prohibited)\b(?:\s+\S+)*$`)
+	// Carry across a comma only when the clause ends on the negation
+	// itself ("do not, under any circumstances, ..."), never when the
+	// negation already has its own object ("do not use X, use ...").
+	negativeCarry  = regexp.MustCompile(`\b(?:do not|don't|dont|never|without|avoid|cannot|can't|must not|must never|should not)$`)
+	negativeSuffix = regexp.MustCompile(`^(?:(?:is|are|was|were)\s+(?:not|never|strictly\s+forbidden|forbidden|prohibited|banned)|not\s+(?:allowed|permitted)|never|forbidden|prohibited)\b|` +
 		`^(?:\S+\s+){0,3}?(?:না|নয়|নয়|ছাড়া|ছাড়া)(?:\s|$)`)
 	browserDiscussion = regexp.MustCompile(`^(?:(?:please|can you|could you)\s+)?` +
 		`(?:explain|translate|define|describe|compare|what|is|does|how (?:do|does|to)|tell me about|debug|fix|implement|review|write about)\b|` +
@@ -62,7 +66,7 @@ func browserIntent(input string, installed bool) browserTurn {
 		mentions := browserMention.FindAllStringSubmatchIndex(clause, -1)
 		if len(mentions) == 0 {
 			if sep == "," || sep == ";" {
-				if negativePrefix.MatchString(clause) || strings.Contains(clause, "করো না") {
+				if negativeCarry.MatchString(clause) || strings.Contains(clause, "করো না") {
 					carryNeg = true
 				}
 			} else {
