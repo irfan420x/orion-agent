@@ -39,18 +39,27 @@ func TestValidPoolCalls(t *testing.T) {
 		{"no-call", nil, false},
 		{"one-bad-of-two", []ToolCall{{Name: "weather", Arguments: `{"city":"Dhaka"}`}, {Name: "weather", Arguments: `{}`}}, false},
 	}
-	for _, c := range cases {
-		if got := validPoolCalls(tools, c.calls); got != c.want {
-			t.Errorf("%s: validPoolCalls=%v want %v", c.name, got, c.want)
+	for _, required := range []any{[]any{"city"}, []string{"city"}} {
+		tools[0].Parameters["required"] = required
+		for _, c := range cases {
+			if got := validPoolCalls(tools, c.calls); got != c.want {
+				t.Errorf("%T %s: validPoolCalls=%v want %v", required, c.name, got, c.want)
+			}
+		}
+	}
+	for _, malformed := range []any{"city", []any{42}} {
+		tools[0].Parameters["required"] = malformed
+		if validPoolCalls(tools, cases[0].calls) {
+			t.Errorf("gave credit with malformed required list %v", malformed)
 		}
 	}
 }
 
 func TestRecordSuccessToolCreditOnlyValid(t *testing.T) {
 	p := &freePoolProvider{state: &freePoolState{stats: map[string]*freePoolModelStat{}}, now: time.Now}
-	p.recordSuccess("bad", true, false, time.Millisecond)
-	p.recordSuccess("none", true, false, time.Millisecond)
-	p.recordSuccess("good", true, true, time.Millisecond)
+	p.recordSuccess("bad", true, false, time.Millisecond, Usage{})
+	p.recordSuccess("none", true, false, time.Millisecond, Usage{})
+	p.recordSuccess("good", true, true, time.Millisecond, Usage{})
 	for id, wantTool := range map[string]int{"bad": 0, "none": 0, "good": 1} {
 		st := p.state.stats[id]
 		if st.ToolAttempts != 1 || st.ToolSuccesses != wantTool {

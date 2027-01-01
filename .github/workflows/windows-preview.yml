@@ -1,7 +1,7 @@
 name: Windows preview
 on:
   push:
-    branches: [main, feature/cross-platform]
+    branches: [main, feature/cross-platform, 'fix/*launch*']
   pull_request:
   workflow_dispatch:
 
@@ -21,7 +21,7 @@ jobs:
           export PATH=/usr/bin:/bin
           /usr/bin/python3 scripts/test-start.py
       - name: Test the pinned Linux download and cached relaunch
-        run: /usr/bin/python3 scripts/test-start.py get.sh
+        run: /usr/bin/python3 scripts/test-start.py get.sh ${{ startsWith(github.ref, 'refs/heads/fix/') && '--verify-source' || '' }}
   native:
     runs-on: windows-2025
     timeout-minutes: 20
@@ -47,7 +47,7 @@ jobs:
           .\get.ps1 -Check
       - name: Chat twice using the pinned Windows download
         shell: pwsh
-        run: python scripts/test-start.py get.ps1
+        run: python scripts/test-start.py get.ps1 ${{ startsWith(github.ref, 'refs/heads/fix/') && '--verify-source' || '' }}
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: orion-windows-amd64-${{ github.sha }}

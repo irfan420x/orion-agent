@@ -102,6 +102,7 @@ type ProviderStat struct {
 	PromptTokens       int      `json:"prompt_tokens"`
 	CachedTokens       int      `json:"cached_tokens"`
 	CacheHitRate       *float64 `json:"cache_hit_rate"`
+	CachePromptTokens  int      `json:"cache_prompt_tokens"`
 	CacheReportedTurns int      `json:"cache_reported_turns"`
 	CacheUnknownTurns  int      `json:"cache_unknown_turns"` // tagged cache_reported=0
 	CacheLegacyTurns   int      `json:"cache_legacy_turns"`  // no tag: excluded from the rate
@@ -219,7 +220,6 @@ type providerAgg struct {
 	stat           ProviderStat
 	tokens         []float64
 	steps          []float64
-	reportedPrompt int
 	reportedCached int
 }
 
@@ -335,23 +335,14 @@ func Aggregate(turns []failstats.TurnRecord) Report {
 		switch {
 		case t.HasCacheReported && t.CacheReported:
 			pa.stat.CacheReportedTurns++
-			// F5: covered denominator when tagged; legacy
-			// reported turns keep the full-prompt denominator.
+			covered := t.Prompt
 			if t.HasCacheCovered {
-				covered := t.CacheCovered
-				if covered > t.Prompt {
-					covered = t.Prompt
-				}
-				if covered < 0 {
-					covered = 0
-				}
-				pa.reportedPrompt += covered
-				if cached > covered {
-					cached = covered
-				}
-			} else {
-				pa.reportedPrompt += t.Prompt
+				covered = min(t.Prompt, max(0, t.CacheCovered))
+				cached = min(cached, covered)
+			} else if t.HasCachePrompt {
+				covered = t.CachePrompt
 			}
+			pa.stat.CachePromptTokens += covered
 			pa.reportedCached += cached
 		case t.HasCacheReported:
 			pa.stat.CacheUnknownTurns++
@@ -431,8 +422,8 @@ func Aggregate(turns []failstats.TurnRecord) Report {
 		pa.stat.MedianTokens = distribution(pa.tokens).Median
 		pa.stat.P90Tokens = distribution(pa.tokens).P90
 		pa.stat.MedianSteps = distribution(pa.steps).Median
-		if pa.reportedPrompt > 0 {
-			rate := float64(pa.reportedCached) / float64(pa.reportedPrompt)
+		if pa.stat.CachePromptTokens > 0 {
+			rate := float64(pa.reportedCached) / float64(pa.stat.CachePromptTokens)
 			pa.stat.CacheHitRate = &rate
 		}
 		rep.Providers = append(rep.Providers, pa.stat)
@@ -542,6 +533,9 @@ func Format(w io.Writer, rep Report) {
 		hit := "cache-hit unknown (no reported split)"
 		if p.CacheHitRate != nil {
 			hit = fmt.Sprintf("cache-hit %.1f%% of reported prompt", 100**p.CacheHitRate)
+			if p.PromptTokens > 0 {
+				hit += fmt.Sprintf(" (coverage %.1f%%)", 100*float64(p.CachePromptTokens)/float64(p.PromptTokens))
+			}
 		}
 		fmt.Fprintf(w, "  %-16s turns %4d  tokens %8d  median %.0f  p90 %.0f  steps median %.1f  %s (reported %d, unknown %d, legacy excluded %d)\n",
 			p.Provider, p.Turns, p.TotalTokens, p.MedianTokens, p.P90Tokens, p.MedianSteps, hit,

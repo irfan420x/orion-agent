@@ -11,7 +11,7 @@ The Linux launcher also recognizes arm64 and pins its Go archive. ARM hardware h
 
 ## What happens
 
-1. `get.sh` or `get.ps1` downloads Orion snapshot `1ee301df2746fe42fa93b80b865339b6bc09baa3` into a private staging directory and checks the archive SHA-256 before extraction. The default download uses this fork. Review the bootstrap from a trusted commit before running it. The checksum protects the archive and assumes the bootstrap itself is trusted.
+1. `get.sh` or `get.ps1` downloads Orion snapshot `e15f9a4599fcd95563fd64ee0b2d9198d21897b1` into a private staging directory and checks the archive SHA-256 before extraction. The default download uses this fork. Review the bootstrap from a trusted commit before running it. The checksum protects the archive and assumes the bootstrap itself is trusted.
 2. `start.sh` or `start.ps1` reuses a compatible local Go compiler. If necessary it downloads Go 1.27.5 from go.dev, checks the pinned SHA-256 and unpacks it under the current account. A cold build can take several minutes.
 3. Linux builds the CLI, daemon and static seccomp helper. Windows builds the [native preview](windows.md) and checks both executables with the offline calculator. Only the CLI starts. The launcher leaves login profiles, system PATH, services and existing config files in place.
 4. Choose **1** for OpenRouter free routing or **2** for Ollama. Enter a key only at the hidden prompt. The launcher passes it to this session through the environment and does not save it. A hosted provider receives the messages you send. For Ollama, start the local server at port 11434 and select an installed tool-capable model. The launcher does not download model weights.
@@ -41,4 +41,11 @@ Downloaded sources and private tools live in `~/.local/share/orion-start` on Lin
 
 To remove the downloaded copy, close Orion and remove only the launcher's directory after checking for local edits. Linux conversations and configuration remain in `~/.orion`. A system Go installation, its shared build cache and any separate service installation have their own lifecycles.
 
-When promoting another snapshot, first test the checkout, then pin the same commit in both bootstrap files and this document. Verify fresh GitHub codeload archives for both formats, refresh their SHA-256 values and run the launcher workflow. A changed Go version also requires updated official toolchain checksums. The workflow uses a loopback Ollama fixture and no production credentials.
+## Verify and publish a new snapshot
+
+The [launcher revision](https://github.com/irfanpc420/orion-agent/tree/2e01d1143a4da6b787a025ee858ad5afe984c4a2) contains the archive hashes for the earlier source revision listed above. Both revisions are immutable. Use `start.sh` or `start.ps1` from a checkout to test changes made after that snapshot.
+
+1. Test the source commit. Download its GitHub codeload tar.gz and zip archives. Check their contents against the source tree and calculate each SHA-256.
+2. Commit both launchers with the same source commit and their respective checksums. When the Go version changes, update the official toolchain checksums too.
+3. Pin the README commands and review links to the launcher commit. Update both revisions in this guide. Keep the commits reachable in the download repository.
+4. From a clean checkout, run `python3 scripts/test-start.py get.sh --verify-source` on Linux and `python scripts/test-start.py get.ps1 --verify-source` on Windows. These checks require port 11434 to be free. They use a loopback Ollama fixture and verify the downloaded runtime, including embedded assets, against the checkout. The launcher workflow runs these checks on pushes to `fix/*launch*` branches. Ordinary development builds can use the last published snapshot without requiring it to include unreleased changes.

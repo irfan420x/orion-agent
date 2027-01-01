@@ -1,0 +1,40 @@
+=== RUN   TestReviewRouting
+    review_external_test.go:31: installed=false prompt="Calculate 21 plus 21" tools=11 calculator=true Live=false
+    review_external_test.go:31: installed=false prompt="Do not use the live browser. Calculate 21 plus 21" tools=0 calculator=false Live=false
+    review_external_test.go:31: installed=false prompt="Explain the phrase 'live browser' in Bengali" tools=0 calculator=false Live=false
+    review_external_test.go:31: installed=false prompt="Open a headless browser" tools=11 calculator=true Live=false
+    review_external_test.go:31: installed=false prompt="লাইভ ব্রাউজিং করো" tools=0 calculator=false Live=false
+    review_external_test.go:31: installed=true prompt="Calculate 21 plus 21" tools=11 calculator=true Live=false
+    review_external_test.go:31: installed=true prompt="Do not use the live browser. Calculate 21 plus 21" tools=12 calculator=false Live=true
+    review_external_test.go:31: installed=true prompt="Explain the phrase 'live browser' in Bengali" tools=12 calculator=false Live=true
+    review_external_test.go:31: installed=true prompt="Open a headless browser" tools=12 calculator=false Live=true
+    review_external_test.go:31: installed=true prompt="লাইভ ব্রাউজিং করো" tools=12 calculator=false Live=true
+--- PASS: TestReviewRouting (0.04s)
+=== RUN   TestReviewJournal
+    review_external_test.go:37: native click intent true
+    review_external_test.go:40: mcp__live__status skip-replay=false pre-effect-intent=false
+    review_external_test.go:40: mcp__live__look skip-replay=false pre-effect-intent=false
+    review_external_test.go:40: mcp__live__tabs skip-replay=false pre-effect-intent=false
+    review_external_test.go:40: mcp__live__wait_text skip-replay=false pre-effect-intent=false
+    review_external_test.go:40: mcp__live__click skip-replay=false pre-effect-intent=false
+    review_external_test.go:40: mcp__live__type skip-replay=false pre-effect-intent=false
+    review_external_test.go:40: mcp__live__select skip-replay=false pre-effect-intent=false
+    review_external_test.go:40: mcp__live__open skip-replay=false pre-effect-intent=false
+    review_external_test.go:56: after reopen: old observation available=true result=old-page
+--- PASS: TestReviewJournal (0.00s)
+PASS
+ok  	github.com/irfan/orion/internal/core	0.079s
+=== RUN   TestReviewModelQuality
+    review_external_test.go:8: args={"city":"Dhaka"} validPoolCalls=true
+    review_external_test.go:8: args={} validPoolCalls=true
+    review_external_test.go:8: args={"city":7} validPoolCalls=true
+    review_external_test.go:8: args=[] validPoolCalls=false
+--- PASS: TestReviewModelQuality (0.00s)
+PASS
+ok  	github.com/irfan/orion/internal/model	0.006s
+=== RUN   TestReviewCacheCoverage
+    review_external_test.go:25: usage covered=1000 unknown=9000 log cache_prompt=1000
+    review_external_test.go:25: usage covered=0 unknown=9000 log cache_prompt=9000
+--- PASS: TestReviewCacheCoverage (0.00s)
+PASS
+ok  	github.com/irfan/orion/internal/app	0.065s

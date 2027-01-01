@@ -12,8 +12,8 @@ import (
 	"github.com/irfan/orion/internal/sandbox"
 )
 
-// P0-7 (r215): full access is the main user — env, file caps,
-// symlink/hardlink handling and code_exec posture lift in full;
+// Full shell/code children inherit non-secret session variables only (egress852).
+// File caps, symlink/hardlink handling and code_exec posture lift in full;
 // default/zero/bogus stay byte-identical to the historical rules.
 
 func TestFull215ShellEnvOwnEnv(t *testing.T) {
@@ -26,7 +26,7 @@ func TestFull215ShellEnvOwnEnv(t *testing.T) {
 		mode accessmode.Mode
 		want string
 	}{
-		{accessmode.Full, "/run/user/1000/agent.sock|/run/user/1000/gpg.sock|"}, // egress852: secret-named vars drop even in full
+		{accessmode.Full, "|/run/user/1000/gpg.sock|"},
 		{accessmode.Default, "||"},
 		{accessmode.Mode(""), "||"},
 		{accessmode.Mode("bogus"), "||"},
@@ -39,11 +39,8 @@ func TestFull215ShellEnvOwnEnv(t *testing.T) {
 		if !strings.Contains(out, tc.want) {
 			t.Errorf("mode %q: out %q does not contain %q", tc.mode, out, tc.want)
 		}
-		if strings.Contains(out, "test-value-215") {
-			t.Errorf("mode %q leaked secret-named env (egress852): %q", tc.mode, out)
-		}
-		if tc.mode != accessmode.Full && strings.Contains(out, "agent.sock") {
-			t.Errorf("mode %q leaked SSH_AUTH_SOCK: %q", tc.mode, out)
+		if strings.Contains(out, "agent.sock") || strings.Contains(out, "test-value-215") {
+			t.Errorf("mode %q leaked a credential or agent socket: %q", tc.mode, out)
 		}
 	}
 }
@@ -58,15 +55,15 @@ func TestFull215CodeExecUnsandboxedMainUser(t *testing.T) {
 	code := "import os;print(os.environ.get('SSH_AUTH_SOCK',''));print(open(" +
 		"'" + hostFile + "').read())"
 	args, _ := json.Marshal(map[string]any{"language": "python", "code": code})
-	// Full: no sandbox — host FS and own env reachable even though
+	// Full: no sandbox — host FS reachable and credentials filtered even though
 	// the configured sandbox root does not exist / would refuse.
 	full := &codeExecTool{sandboxCfg: sandbox.Config{Root: filepath.Join(dir, "nope")}, mode: accessmode.Full}
 	out, err := full.Execute(context.Background(), args)
 	if err != nil {
 		t.Fatalf("full code_exec: %v", err)
 	}
-	if !strings.Contains(out, "host-content-215") || !strings.Contains(out, "agent.sock") {
-		t.Errorf("full code_exec out %q, want host content + SSH_AUTH_SOCK", out)
+	if !strings.Contains(out, "host-content-215") || strings.Contains(out, "agent.sock") {
+		t.Errorf("full code_exec out %q, want host content without SSH_AUTH_SOCK", out)
 	}
 	// Bogus fails closed to the forced sandbox: host file and
 	// SSH_AUTH_SOCK must not surface (sandbox refusal also passes).

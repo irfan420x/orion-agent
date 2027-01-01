@@ -571,7 +571,9 @@ func TestPollStreamNoToolCallsSendsNoCard(t *testing.T) {
 // edit sends a fresh card message and the turn still completes.
 func TestPollStreamEditFailureFallsBackToFreshCard(t *testing.T) {
 	fake := &streamFake{
-		failFirstEdit: true,
+		failFirstEdit:      true,
+		blockFirstHTMLSend: make(chan struct{}),
+		htmlSendStarted:    make(chan struct{}, 1),
 		updates: []Update{
 			{UpdateID: 1, Message: &TGMessage{MessageID: 1, Chat: TGChat{ID: 11}, Text: "hi", From: &TGUser{ID: 11}}},
 		},
@@ -580,16 +582,22 @@ func TestPollStreamEditFailureFallsBackToFreshCard(t *testing.T) {
 	defer srv.Close()
 	g := newTestGateway(t, srv)
 
-	// Spaced emits (card-UX fix round 1): async sync coalesces a
-	// fast turn into one creation send with the final render, so
-	// no edit would ever fail. Emit, wait past the throttle so
-	// the card exists, emit more — the final flush then edits,
-	// fails, and must fall back to a fresh card.
+	// Hold the initial send in flight while both calculator events accrue.
+	// This forces an edit with the full render even on a slow race runner.
+	release := sync.OnceFunc(func() { close(fake.blockFirstHTMLSend) })
+	defer release()
 	handler := func(ctx context.Context, chatID int64, text string, images []model.ImageContent, emit func(core.ProgressEvent)) (string, *core.TurnStats, error) {
 		args := mustJSONArgsForTest("command", "echo hello")
 		emit(started("shell_exec", args))
 		emit(finished("shell_exec", args, nil))
-		time.Sleep(cardEditThrottle + 200*time.Millisecond)
+		defer release()
+		select {
+		case <-fake.htmlSendStarted:
+		case <-ctx.Done():
+			return "", nil, ctx.Err()
+		case <-time.After(4 * time.Second):
+			return "", nil, errors.New("initial card send did not start")
+		}
 		calc := mustJSONArgsForTest("expression", "17*23+5")
 		emit(started("calculator", calc))
 		emit(finished("calculator", calc, nil))

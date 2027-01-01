@@ -270,6 +270,9 @@ func TestTerminalCardIgnoresNonToolEvents(t *testing.T) {
 // silently: the per-turn and cumulative numbers must never be
 // confused at this layer.
 func TestFormatFooterPerTurnTokens(t *testing.T) {
+	if got := FormatFooter(&core.TurnStats{Tokens: 10500, PromptTokens: 10000, CacheReported: true, CacheHitTokens: 800, CacheCoveredPromptTokens: 1000}); !strings.Contains(got, "cache data for 1,000 prompt tokens") {
+		t.Errorf("partial coverage missing from footer %q", got)
+	}
 	// The turn as measured: 1 step, 59,732 tokens total (59,559
 	// prompt + 173 completion), ~4.0s.
 	turn := &core.TurnStats{Provider: "deepseek", Model: "deepseek-chat", Tokens: 59732, Steps: 1, Duration: 4 * time.Second}

@@ -1,0 +1,58 @@
+=== RUN   TestF27CancelledExecutorHoldsSlotUntilItReturns
+--- PASS: TestF27CancelledExecutorHoldsSlotUntilItReturns (0.00s)
+=== RUN   TestF27TimedOutExecutorHoldsSlotUntilItReturns
+--- PASS: TestF27TimedOutExecutorHoldsSlotUntilItReturns (0.02s)
+=== RUN   TestLateUsageFromIgnoringExecutorIsCharged
+--- PASS: TestLateUsageFromIgnoringExecutorIsCharged (0.32s)
+=== RUN   TestLateUsageFromCancelledExecutorIsCharged
+--- PASS: TestLateUsageFromCancelledExecutorIsCharged (0.30s)
+=== RUN   TestWaitReleasesCapacityBeforeListener
+--- PASS: TestWaitReleasesCapacityBeforeListener (0.00s)
+PASS
+ok  	github.com/irfan/orion/internal/subagent	1.683s
+=== RUN   TestPoolOutcomeAndPreferredFreeModel
+--- PASS: TestPoolOutcomeAndPreferredFreeModel (0.02s)
+=== RUN   TestPartialPromptCoverage
+--- PASS: TestPartialPromptCoverage (0.00s)
+PASS
+ok  	github.com/irfan/orion/internal/model	1.120s
+=== RUN   TestCachePromptCoverage
+--- PASS: TestCachePromptCoverage (0.00s)
+PASS
+ok  	github.com/irfan/orion/internal/coststats	1.072s
+=== RUN   TestBrowserMutationJournalSurvivesCrashBeforeResult
+=== RUN   TestBrowserMutationJournalSurvivesCrashBeforeResult/interrupted_mutation_is_not_dispatched_again
+=== RUN   TestBrowserMutationJournalSurvivesCrashBeforeResult/completed_mutation_replays_its_real_outcome
+=== RUN   TestBrowserMutationJournalSurvivesCrashBeforeResult/cannot_persist_intent:_no_effect
+=== RUN   TestBrowserMutationJournalSurvivesCrashBeforeResult/ambiguous_transport_failure_leaves_intent_unresolved
+=== RUN   TestBrowserMutationJournalSurvivesCrashBeforeResult/corrupt_journal_is_not_permission_to_mutate
+=== RUN   TestBrowserMutationJournalSurvivesCrashBeforeResult/atomic_claim_and_task_isolation
+--- PASS: TestBrowserMutationJournalSurvivesCrashBeforeResult (0.08s)
+    --- PASS: TestBrowserMutationJournalSurvivesCrashBeforeResult/interrupted_mutation_is_not_dispatched_again (0.06s)
+    --- PASS: TestBrowserMutationJournalSurvivesCrashBeforeResult/completed_mutation_replays_its_real_outcome (0.01s)
+    --- PASS: TestBrowserMutationJournalSurvivesCrashBeforeResult/cannot_persist_intent:_no_effect (0.00s)
+    --- PASS: TestBrowserMutationJournalSurvivesCrashBeforeResult/ambiguous_transport_failure_leaves_intent_unresolved (0.01s)
+    --- PASS: TestBrowserMutationJournalSurvivesCrashBeforeResult/corrupt_journal_is_not_permission_to_mutate (0.00s)
+    --- PASS: TestBrowserMutationJournalSurvivesCrashBeforeResult/atomic_claim_and_task_isolation (0.00s)
+=== RUN   TestExactlyOnceResumeAfterInterrupt
+--- PASS: TestExactlyOnceResumeAfterInterrupt (0.09s)
+=== RUN   TestLiveRoutingAndDiscovery
+--- PASS: TestLiveRoutingAndDiscovery (0.02s)
+PASS
+ok  	github.com/irfan/orion/internal/core	1.299s
+=== RUN   TestBusyInterruptCancelsRunningTurn
+--- PASS: TestBusyInterruptCancelsRunningTurn (1.03s)
+=== RUN   TestRC13ApprovalExpiryLogsToInstallTimeStderr
+--- PASS: TestRC13ApprovalExpiryLogsToInstallTimeStderr (0.17s)
+PASS
+ok  	github.com/irfan/orion/internal/messaging	2.285s
+=== RUN   TestBrowserInputGuardInterruptions
+=== RUN   TestBrowserInputGuardInterruptions/hover_changes_target
+=== RUN   TestBrowserInputGuardInterruptions/focus_moved
+--- PASS: TestBrowserInputGuardInterruptions (0.02s)
+    --- PASS: TestBrowserInputGuardInterruptions/hover_changes_target (0.01s)
+    --- PASS: TestBrowserInputGuardInterruptions/focus_moved (0.01s)
+=== RUN   TestLocationCacheOrderCleanup
+--- PASS: TestLocationCacheOrderCleanup (0.00s)
+PASS
+ok  	github.com/irfan/orion/internal/tools	1.145s

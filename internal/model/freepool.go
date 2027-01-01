@@ -33,7 +33,7 @@
 //
 // Beyond Orion Core's static cascade (tool-capable first, largest
 // context, fixed cooldown): ranking is learned per model from
-// observed success rate, tool-turn success rate and latency EWMA
+// request success, structural tool-call validity and latency EWMA
 // with a neutral prior, so unseen models are explored after
 // proven ones and proven-bad ones sink. Cooldowns escalate on
 // consecutive failures and carry jitter. Attempts are bounded
@@ -62,6 +62,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"math/rand"
 	"net/http"
 	"sort"
@@ -198,6 +199,14 @@ type freePoolModel struct {
 	VisionCapable bool
 }
 
+// FreePoolCache tracks prompt volume for one catalog model. Total includes
+// estimates. Only covered prompt tokens contribute to the cache hit rate.
+type FreePoolCache struct {
+	PromptTokens  int64
+	CoveredTokens int64
+	HitTokens     int64
+}
+
 // freePoolModelStat is the learned health record for one model.
 // The exported copy is FreePoolModelStat.
 type freePoolModelStat struct {
@@ -207,6 +216,7 @@ type freePoolModelStat struct {
 	ToolAttempts      int
 	ToolSuccesses     int
 	ToolCallResponses int
+	Cache             FreePoolCache
 	LatencyEWMAms     float64
 	ConsecutiveFails  int
 	CooldownUntil     time.Time
@@ -228,6 +238,7 @@ type FreePoolModelStat struct {
 	ToolAttempts      int
 	ToolSuccesses     int
 	ToolCallResponses int
+	Cache             FreePoolCache
 	LatencyEWMAms     float64
 	CooldownUntil     time.Time
 	LastErrorClass    string
@@ -817,8 +828,6 @@ func freePoolScore(st *freePoolModelStat, toolTurn bool) float64 {
 		success = float64(st.Successes+1) / float64(st.Attempts+2)
 		if st.ToolAttempts > 0 {
 			tool = float64(st.ToolSuccesses+1) / float64(st.ToolAttempts+2)
-		} else {
-			tool = success
 		}
 		if st.LatencyEWMAms > 0 {
 			latency = 1 / (1 + st.LatencyEWMAms/10000)
@@ -862,6 +871,17 @@ func (p *freePoolProvider) candidates(ctx context.Context, req ChatRequest, clie
 	if len(ranked) == 0 {
 		return nil, poolError(ctx, fmt.Errorf("openrouter free pool: all %d eligible free model(s) are cooling down after failures: %w",
 			len(eligible), &APIError{Provider: "openrouter", Status: http.StatusTooManyRequests, Body: "free pool exhausted (all models cooling down)"}))
+	}
+	// Reuse the last successful catalog ID within this turn. Preference
+	// can only reorder already eligible, non-cooling free candidates.
+	if req.PreferredFreeModel != "" {
+		for i, m := range ranked {
+			if m.ID == req.PreferredFreeModel {
+				copy(ranked[1:i+1], ranked[:i])
+				ranked[0] = m
+				break
+			}
+		}
 	}
 	if len(ranked) > p.maxAttempts {
 		ranked = ranked[:p.maxAttempts]
@@ -912,16 +932,25 @@ func validPoolCalls(tools []ToolDefinition, calls []ToolCall) bool {
 		if err := json.Unmarshal([]byte(c.Arguments), &args); err != nil || args == nil {
 			return false
 		}
-		if req, ok := td.Parameters["required"].([]any); ok {
-			for _, r := range req {
-				name, ok := r.(string)
-				if !ok {
-					continue
-				}
+		// In-process tools use []string. JSON-decoded tools use []any.
+		// A malformed required list must not award the model tool credit.
+		switch req := td.Parameters["required"].(type) {
+		case nil:
+		case []string:
+			for _, name := range req {
 				if _, present := args[name]; !present {
 					return false
 				}
 			}
+		case []any:
+			for _, r := range req {
+				name, ok := r.(string)
+				if _, present := args[name]; !ok || !present {
+					return false
+				}
+			}
+		default:
+			return false
 		}
 		if props, ok := td.Parameters["properties"].(map[string]any); ok {
 			for name, spec := range props {
@@ -969,12 +998,35 @@ func poolArgTypeOK(typ string, v any) bool {
 	return true // unknown schema type: not this check's call
 }
 
-func (p *freePoolProvider) recordSuccess(id string, toolTurn bool, toolValid bool, dur time.Duration) {
+// Keep streaming and ordinary replies on the same scoring and affinity
+// path. A malformed tool call should not lock a retry onto that model.
+func (p *freePoolProvider) acceptResponse(id string, req ChatRequest, resp *ChatResponse, dur time.Duration) {
+	calls := resp.Message.ToolCalls
+	valid := validPoolCalls(req.Tools, calls)
+	p.recordSuccess(id, len(req.Tools) > 0, valid, dur, resp.Usage)
+	if len(calls) == 0 || valid {
+		resp.PoolModelID = id
+	}
+	if resp.ServingModel == "" {
+		resp.ServingModel = id
+	}
+}
+
+func (p *freePoolProvider) recordSuccess(id string, toolTurn bool, toolValid bool, dur time.Duration, u Usage) {
 	p.state.mu.Lock()
 	defer p.state.mu.Unlock()
 	st := p.statLocked(id)
 	st.Attempts++
 	st.Successes++
+	// Update the counters with the outcome under the same lock. Missing
+	// splits affect coverage only. Never convert an unknown hit into zero.
+	if prompt := int64(u.PromptTokens); prompt > 0 && prompt <= math.MaxInt64-st.Cache.PromptTokens {
+		st.Cache.PromptTokens += prompt
+		if covered := u.CoveredPrompt(); covered > 0 && u.PromptCacheHitTokens >= 0 && u.PromptCacheHitTokens <= covered {
+			st.Cache.CoveredTokens += int64(covered)
+			st.Cache.HitTokens += int64(u.PromptCacheHitTokens)
+		}
+	}
 	st.ConsecutiveFails = 0
 	st.CooldownUntil = time.Time{}
 	if toolTurn {
@@ -1000,7 +1052,7 @@ func (p *freePoolProvider) recordSuccess(id string, toolTurn bool, toolValid boo
 // is at fault, not the model, so attempts/failures/escalation
 // must not be polluted by a bad credential. Cooldowns escalate
 // x2 per consecutive failure, capped, with ±20% jitter.
-func (p *freePoolProvider) recordFailure(id string, toolTurn bool, class FailoverClass, dur time.Duration) {
+func (p *freePoolProvider) recordFailure(id string, class FailoverClass, dur time.Duration) {
 	if class == FailoverAuth {
 		return
 	}
@@ -1010,9 +1062,6 @@ func (p *freePoolProvider) recordFailure(id string, toolTurn bool, class Failove
 	st.Attempts++
 	st.Failures++
 	st.ConsecutiveFails++
-	if toolTurn {
-		st.ToolAttempts++
-	}
 	st.LastErrorClass = class.String()
 	st.LastSeen = p.now()
 	base := p.cooldown
@@ -1078,17 +1127,13 @@ func (p *freePoolProvider) Chat(ctx context.Context, req ChatRequest) (*ChatResp
 	if err != nil {
 		return nil, err
 	}
-	toolTurn := len(req.Tools) > 0
 	var lastErr error
 	for _, m := range ranked {
 		start := p.now()
 		resp, err := p.subProvider(m.ID, client).Chat(ctx, req)
 		dur := p.now().Sub(start)
 		if err == nil {
-			p.recordSuccess(m.ID, toolTurn, validPoolCalls(req.Tools, resp.Message.ToolCalls), dur)
-			if resp.ServingModel == "" {
-				resp.ServingModel = m.ID
-			}
+			p.acceptResponse(m.ID, req, resp, dur)
 			return resp, nil
 		}
 		if ctx.Err() != nil {
@@ -1099,7 +1144,7 @@ func (p *freePoolProvider) Chat(ctx context.Context, req ChatRequest) (*ChatResp
 			return nil, poolError(ctx, fmt.Errorf("openrouter free pool: stopped after %d requests in one call (attempt bound x credential rotation cap): %w", freePoolMaxRequestsPerCall, err))
 		}
 		class := ClassifyProviderError(err)
-		p.recordFailure(m.ID, toolTurn, class, dur)
+		p.recordFailure(m.ID, class, dur)
 		if class == FailoverAuth {
 			return nil, poolError(ctx, err)
 		}
@@ -1125,7 +1170,6 @@ func (p *freePoolProvider) Stream(ctx context.Context, req ChatRequest, fn func(
 	if err != nil {
 		return nil, err
 	}
-	toolTurn := len(req.Tools) > 0
 	var lastErr error
 	for _, m := range ranked {
 		emitted := 0
@@ -1142,10 +1186,7 @@ func (p *freePoolProvider) Stream(ctx context.Context, req ChatRequest, fn func(
 		resp, err := p.subProvider(m.ID, client).Stream(ctx, req, wrapped)
 		dur := p.now().Sub(start)
 		if err == nil {
-			p.recordSuccess(m.ID, toolTurn, validPoolCalls(req.Tools, resp.Message.ToolCalls), dur)
-			if resp.ServingModel == "" {
-				resp.ServingModel = m.ID
-			}
+			p.acceptResponse(m.ID, req, resp, dur)
 			return resp, nil
 		}
 		if fnErr != nil {
@@ -1159,7 +1200,7 @@ func (p *freePoolProvider) Stream(ctx context.Context, req ChatRequest, fn func(
 			return nil, poolError(ctx, fmt.Errorf("openrouter free pool: stopped after %d requests in one call (attempt bound x credential rotation cap): %w", freePoolMaxRequestsPerCall, err))
 		}
 		class := ClassifyProviderError(err)
-		p.recordFailure(m.ID, toolTurn, class, dur)
+		p.recordFailure(m.ID, class, dur)
 		if class == FailoverAuth || emitted > 0 {
 			return nil, poolError(ctx, err)
 		}
@@ -1207,6 +1248,7 @@ func (s *freePoolState) statsSnapshot() []FreePoolModelStat {
 			rec.ToolAttempts = st.ToolAttempts
 			rec.ToolSuccesses = st.ToolSuccesses
 			rec.ToolCallResponses = st.ToolCallResponses
+			rec.Cache = st.Cache
 			rec.LatencyEWMAms = st.LatencyEWMAms
 			rec.CooldownUntil = st.CooldownUntil
 			rec.LastErrorClass = st.LastErrorClass
@@ -1270,7 +1312,14 @@ func FreePoolUsageLines() []string {
 			shown++
 			line := fmt.Sprintf("  %s: %d/%d ok", rec.Model, rec.Successes, rec.Attempts)
 			if rec.ToolAttempts > 0 {
-				line += fmt.Sprintf(", tools %d/%d", rec.ToolSuccesses, rec.ToolAttempts)
+				line += fmt.Sprintf(", valid tool responses %d/%d", rec.ToolSuccesses, rec.ToolAttempts)
+			}
+			if c := rec.Cache; c.CoveredTokens > 0 {
+				line += fmt.Sprintf(", cache %.1f%% hit (%.1f%% coverage)",
+					100*float64(c.HitTokens)/float64(c.CoveredTokens),
+					100*float64(c.CoveredTokens)/float64(c.PromptTokens))
+			} else if rec.Successes > 0 {
+				line += ", cache unknown"
 			}
 			if rec.LatencyEWMAms > 0 {
 				line += fmt.Sprintf(", ~%dms", int(rec.LatencyEWMAms))

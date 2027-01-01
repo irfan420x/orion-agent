@@ -1,0 +1,40 @@
+package app
+
+import (
+	"bytes"
+	"log"
+	"strings"
+	"testing"
+
+	"github.com/irfan/orion/internal/core"
+	"github.com/irfan/orion/internal/coststats"
+	"github.com/irfan/orion/internal/failstats"
+	"github.com/irfan/orion/internal/model"
+)
+
+func TestReviewCacheRoundTrip(t *testing.T) {
+	for _, known := range []int{1000, 0} {
+		var usage model.Usage
+		usage.Add(model.Usage{CacheReported: true, PromptTokens: known, CacheCoveredPromptTokens: known, PromptCacheHitTokens: known * 8 / 10})
+		usage.Add(model.Usage{PromptTokens: 9000})
+		var buf bytes.Buffer
+		a := &App{Logger: log.New(&buf, "2026/01/01 12:00:00 ", 0)}
+		stats := &core.TurnStats{Tokens: usage.PromptTokens, PromptTokens: usage.PromptTokens, CacheReported: usage.CacheReported,
+			CacheHitTokens: usage.CacheHit(), CacheCoveredPromptTokens: usage.CoveredPrompt(), Provider: "fixture", Model: "fixture"}
+		a.logTurnUsage(7, stats, nil)
+		rec, ok := failstats.ParseTurnLine(strings.TrimSpace(buf.String()))
+		if !ok || rec.Corrupt || !rec.HasCacheCovered || rec.CacheCovered != known {
+			t.Fatalf("bad log %s", buf.String())
+		}
+		p := coststats.Aggregate([]failstats.TurnRecord{rec}).Providers[0]
+		if p.CachePromptTokens != known || (known == 0 && p.CacheHitRate != nil) ||
+			(known > 0 && (p.CacheHitRate == nil || *p.CacheHitRate != 0.8)) {
+			t.Fatalf("bad aggregate %+v", p)
+		}
+		rate := "unknown"
+		if p.CacheHitRate != nil {
+			rate = "80%"
+		}
+		t.Logf("prompt=%d covered=%d cached=%d rate=%s", p.PromptTokens, p.CachePromptTokens, p.CachedTokens, rate)
+	}
+}

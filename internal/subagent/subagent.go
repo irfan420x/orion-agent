@@ -721,8 +721,12 @@ func (m *Manager) runTask(entry *taskEntry, ctx context.Context, cancel context.
 	// slotTransferred is set when the late-arrival waiter takes over
 	// releasing the slot (executor still alive at record time).
 	slotTransferred := false
+	// slotReleased is set when the slot is freed early, before
+	// entry.done closes (executor already returned): the deferred
+	// release must not free it a second time.
+	slotReleased := false
 	defer func() {
-		if !slotTransferred {
+		if !slotTransferred && !slotReleased {
 			<-m.sem
 		}
 	}()
@@ -812,6 +816,16 @@ func (m *Manager) runTask(entry *taskEntry, ctx context.Context, cancel context.
 	// disk (or queued, if the attempt failed not-landed).
 	m.queueOpLocked(persistOp{kind: opUpsert, record: m.entryRecordLocked(entry)})
 	_ = m.attemptPersistLocked()
+	// A caller returning from Wait can immediately start the next task.
+	// Release the slot before publishing completion, even if a finish
+	// listener blocks — but only when the executor has truly
+	// returned. On the lateUsage path the executor is still alive
+	// and keeps its slot until awaitLateOutcome releases it (F27).
+	// Shutdown still joins this goroutine through wg.
+	if !lateUsage {
+		<-m.sem
+		slotReleased = true
+	}
 	close(entry.done)
 	m.mu.Unlock()
 	// S3c: a finished task is the idle-handoff trigger.

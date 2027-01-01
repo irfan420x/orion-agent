@@ -1,0 +1,57 @@
+package core
+
+import (
+	"context"
+	"github.com/irfan/orion/internal/model"
+	"testing"
+)
+
+func TestReviewRouting(t *testing.T) {
+	for _, installed := range []bool{false, true} {
+		for _, msg := range []string{"Calculate 21 plus 21", "Do not use the live browser. Calculate 21 plus 21", "Explain the phrase 'live browser' in Bengali", "Open a headless browser", "লাইভ ব্রাউজিং করো"} {
+			var first model.ChatRequest
+			p := &fakeProvider{chatFn: func(n int, req model.ChatRequest) (*model.ChatResponse, error) {
+				if n == 1 {
+					first = req
+				}
+				return textResponse("answer"), nil
+			}}
+			a := deferralTestAgentWithProvider(t, p)
+			if installed {
+				for _, op := range liveActions {
+					if err := a.tools.Register(&gateStubTool{name: "mcp__live__" + op}); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			if _, err := a.Run(context.Background(), msg); err != nil {
+				t.Fatal(err)
+			}
+			names := defNameSet(first.Tools)
+			t.Logf("installed=%t prompt=%q tools=%d calculator=%t Live=%t", installed, msg, len(first.Tools), names["calculator"], names["mcp__live__status"])
+		}
+	}
+}
+func TestReviewJournal(t *testing.T) {
+	args := []byte(`{"action":"click","selector":"#save","expect_origin":"https://example.com"}`)
+	t.Log("native click intent", browserMutationNeedsIntent("browser", args))
+	for _, op := range []string{"status", "look", "tabs", "wait_text", "click", "type", "select", "open"} {
+		name := "mcp__live__" + op
+		t.Logf("%s skip-replay=%t pre-effect-intent=%t", name, journalExcludedCall(name, []byte("{}")), browserMutationNeedsIntent(name, []byte("{}")))
+	}
+	id := TaskIdentity{Surface: "telegram", ChatID: 11, UpdateID: 701}
+	dir := t.TempDir()
+	j, err := NewToolJournal(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = j.RecordTask(id, "mcp__live__look", "{}", "old-page", 0, false); err != nil {
+		t.Fatal(err)
+	}
+	j2, err := NewToolJournal(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _, hit := j2.LookupTask(id, "mcp__live__look", "{}", 0)
+	t.Logf("after reopen: old observation available=%t result=%s", hit, got)
+}

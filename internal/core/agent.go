@@ -676,6 +676,7 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 	var servingUsage []ServingUsageBucket
 	servingBucketIndex := map[string]int{}
 	var servingModels []string
+	var preferredFreeModel string
 	// firstCall captures the first successful main-loop response
 	// (slice A); firstCallHistTok is the fc_hist_tok candidate
 	// computed from step 1's request copy before the call, so a
@@ -1507,7 +1508,8 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 			// M-H2: the leading core definitions are the
 			// byte-stable prefix; revealed tools are the
 			// volatile tail after it.
-			StableTools: stableTools,
+			StableTools:        stableTools,
+			PreferredFreeModel: preferredFreeModel,
 		}
 		// One provider call per step, under its own timeout. The
 		// step timeout is released as soon as the provider call
@@ -1669,7 +1671,9 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 		// that switched providers meters each leg under its own
 		// provider instead of lumping the whole turn on the one
 		// that answered last.
+		preferredFreeModel = resp.PoolModelID
 		servingModel = strings.TrimSpace(resp.ServingModel)
+		preferredFreeModel = resp.PoolModelID
 		if !firstCall.Present {
 			fcProvider := ""
 			if provider != nil {

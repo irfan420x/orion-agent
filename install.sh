@@ -180,12 +180,12 @@ cd "$REPO_ROOT"
 GO=""
 if command -v go >/dev/null 2>&1; then
 	GO="$(command -v go)"
-elif [ -x "$HOME/go1.27.4/bin/go" ]; then
-	GO="$HOME/go1.27.4/bin/go"
+elif [ -x "$HOME/go1.27.5/bin/go" ]; then
+	GO="$HOME/go1.27.5/bin/go"
 elif [ -x /usr/local/go/bin/go ]; then
 	GO=/usr/local/go/bin/go
 else
-	die "go toolchain not found (need Go 1.27+). Install Go from https://go.dev/dl and put it on PATH, e.g. ~/go1.27.4/bin/go"
+	die "go toolchain not found (need Go 1.27.5+). Install Go from https://go.dev/dl and put it on PATH, e.g. ~/go1.27.5/bin/go"
 fi
 
 # Build info for `orion version`. Outside a git checkout the commit

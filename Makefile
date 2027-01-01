@@ -166,7 +166,7 @@ else
 _NEEDS_GO := $(filter-out $(GO_FREE_GOALS),$(MAKECMDGOALS))
 endif
 ifeq ($(shell GOROOT= GOENV=off GOTOOLCHAIN=local GOWORK=off $(GO) version >/dev/null 2>&1 && echo ok),)
-GO := $(HOME)/go1.27.4/bin/go
+GO := $(HOME)/go1.27.5/bin/go
 endif
 ifeq ($(shell GOROOT= GOENV=off GOTOOLCHAIN=local GOWORK=off $(GO) version >/dev/null 2>&1 && echo ok),)
 GO := /usr/local/go/bin/go
@@ -176,7 +176,7 @@ GO := $(HOME)/workspace/orion-audit/toolchain/go/bin/go
 endif
 ifeq ($(shell GOROOT= GOENV=off GOTOOLCHAIN=local GOWORK=off $(GO) version >/dev/null 2>&1 && echo ok),)
 ifneq ($(_NEEDS_GO),)
-$(error Go toolchain not found or not runnable: checked 'go' on PATH, $(HOME)/go1.27.4/bin/go, /usr/local/go/bin/go and $(HOME)/workspace/orion-audit/toolchain/go/bin/go (need Go 1.27+); install Go from https://go.dev/dl or pass a working toolchain with make GO=/path/to/go)
+$(error Go toolchain not found or not runnable: checked 'go' on PATH, $(HOME)/go1.27.5/bin/go, /usr/local/go/bin/go and $(HOME)/workspace/orion-audit/toolchain/go/bin/go (need Go 1.27.5+); install Go from https://go.dev/dl or pass a working toolchain with make GO=/path/to/go)
 endif
 endif
 # P0 (gofmtpin724): the format gates must run the resolved

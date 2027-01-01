@@ -15,7 +15,9 @@ func TestLiveRoutingAndDiscovery(t *testing.T) {
 	p := &fakeProvider{chatFn: func(n int, req model.ChatRequest) (*model.ChatResponse, error) {
 		requests = append(requests, req)
 		if n == 1 {
-			return toolCallResponse("x", "mcp__live__status", "{}"), nil
+			res := toolCallResponse("x", "mcp__live__status", "{}")
+			res.PoolModelID = "vendor/a:free"
+			return res, nil
 		}
 		return textResponse("done"), nil
 	}}
@@ -41,10 +43,13 @@ func TestLiveRoutingAndDiscovery(t *testing.T) {
 			}
 		}
 	}
+	if requests[1].PreferredFreeModel != "vendor/a:free" {
+		t.Fatal("lost free model hint")
+	}
 	if _, err := a.Run(context.Background(), "Calculate the sum of 2 and 4"); err != nil {
 		t.Fatal(err)
 	}
-	if last := requests[len(requests)-1]; !defNameSet(last.Tools)["calculator"] {
+	if last := requests[len(requests)-1]; last.PreferredFreeModel != "" || !defNameSet(last.Tools)["calculator"] {
 		t.Fatal("live workflow leaked across tasks")
 	}
 	hits := a.tools.SearchDeferred("ক্লিক", 5)

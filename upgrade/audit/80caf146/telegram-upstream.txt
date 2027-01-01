@@ -1,0 +1,30 @@
+existing 1 === RUN   TestBusyInterruptCancelsRunningTurn
+    busy_test.go:408: turns = [{77 first} {77 second} {77 second}], want [first second]
+--- FAIL: TestBusyInterruptCancelsRunningTurn (1.02s)
+=== RUN   TestBusyInterruptCancelsRunningTurn
+--- PASS: TestBusyInterruptCancelsRunningTurn (1.01s)
+=== RUN   TestBusyInterruptCancelsRunningTurn
+    busy_test.go:408: turns = [{77 first} {77 second} {77 second}], want [first second]
+--- FAIL: TestBusyInterruptCancelsRunningTurn (1.02s)
+=== RUN   TestBusyInterruptCancelsRunningTurn
+    busy_test.go:408: turns = [{77 first} {77 second} {77 second}], want [first second]
+--- FAIL: TestBusyInterruptCancelsRunningTurn (1.01s)
+=== RUN   TestBusyInterruptCancelsRunningTurn
+    busy_test.go:408: turns = [{77 first} {77 second} {77 second}], want [first second]
+--- FAIL: TestBusyInterruptCancelsRunningTurn (1.03s)
+FAIL
+FAIL	github.com/irfan/orion/internal/messaging	5.110s
+FAIL
+
+atomic 0 === RUN   TestBusyInterruptCancelsRunningTurn
+--- PASS: TestBusyInterruptCancelsRunningTurn (1.07s)
+=== RUN   TestBusyInterruptCancelsRunningTurn
+--- PASS: TestBusyInterruptCancelsRunningTurn (1.10s)
+=== RUN   TestBusyInterruptCancelsRunningTurn
+--- PASS: TestBusyInterruptCancelsRunningTurn (1.03s)
+=== RUN   TestBusyInterruptCancelsRunningTurn
+--- PASS: TestBusyInterruptCancelsRunningTurn (1.02s)
+=== RUN   TestBusyInterruptCancelsRunningTurn
+--- PASS: TestBusyInterruptCancelsRunningTurn (1.01s)
+PASS
+ok  	github.com/irfan/orion/internal/messaging	5.254s

@@ -53,6 +53,9 @@ func saturatingAdd(a, b int) int {
 // accumulator guarantee it); u may hold anything a provider
 // reported.
 func addUsageSaturating(u *model.Usage, o model.Usage) {
+	if u.CacheReported || o.CacheReported {
+		u.UnreportedPromptTokens = saturatingAdd(u.UnknownPrompt(), o.UnknownPrompt())
+	}
 	u.PromptTokens = saturatingAdd(u.PromptTokens, o.PromptTokens)
 	u.CompletionTokens = saturatingAdd(u.CompletionTokens, o.CompletionTokens)
 	u.TotalTokens = saturatingAdd(u.TotalTokens, o.TotalTokens)

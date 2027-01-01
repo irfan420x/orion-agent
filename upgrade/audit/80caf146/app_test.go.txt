@@ -1,0 +1,29 @@
+package app
+
+import (
+	"bytes"
+	"log"
+	"strings"
+	"testing"
+
+	"github.com/irfan/orion/internal/core"
+	"github.com/irfan/orion/internal/model"
+)
+
+func TestReviewCacheCoverage(t *testing.T) {
+	for _, known := range []int{1000, 0} {
+		var usage model.Usage
+		usage.Add(model.Usage{CacheReported: true, PromptTokens: known, PromptCacheHitTokens: known * 8 / 10})
+		usage.Add(model.Usage{PromptTokens: 9000})
+		var buf bytes.Buffer
+		a := &App{Logger: log.New(&buf, "", 0)}
+		stats := &core.TurnStats{PromptTokens: usage.PromptTokens, CacheReported: usage.CacheReported,
+			CacheHitTokens: usage.CacheHit(), CachePromptTokens: usage.CachePrompt(), Provider: "fixture", Model: "fixture"}
+		a.logTurnUsage(7, stats, nil)
+		for _, item := range strings.Fields(buf.String()) {
+			if strings.HasPrefix(item, "cache_prompt=") {
+				t.Logf("usage covered=%d unknown=%d log %s", usage.CachePrompt(), usage.UnknownPrompt(), item)
+			}
+		}
+	}
+}

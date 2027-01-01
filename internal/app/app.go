@@ -1281,6 +1281,7 @@ func (a *App) HandleWithStats(ctx context.Context, input string) (string, *core.
 				CacheHitTokens:           ev.Usage.CacheHit(),
 				CacheReported:            ev.Usage.CacheReported,
 				CacheCoveredPromptTokens: ev.Usage.CoveredPrompt(),
+				CachePromptTokens:        ev.Usage.CachePrompt(),
 				Steps:                    ev.Step,
 				Duration:                 ev.Duration,
 				MemoriesUsed:             ev.MemoriesUsed,

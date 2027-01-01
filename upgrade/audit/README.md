@@ -1,5 +1,9 @@
 # Orion external audit · ২১ ডিসেম্বর ২০২৬
 
+[Update review of f44d2812](f44d2812/README.md) · The Telegram guard is now integrated. The earlier patch is historical.
+
+[Follow-up engineering review of 80caf146](80caf146/README.md) · [Proposed Telegram patch](80caf146/telegram-claim.patch)
+
 **রায় — স্থিতিশীল রিলিজের অনুমোদন দেওয়া যাচ্ছে না।** প্রধান বাধা তিনটি। বর্তমান CI পরীক্ষাগুলো চালানোর আগেই থেমে যাচ্ছে। ব্রাউজারে সঠিক ট্যাব ও অ্যাকাউন্টের অবস্থা নিশ্চিত করার ঘাটতি আছে। আর মালিকের মোট টোকেন সীমা ও সাধারণ browser counter ভিন্ন খরচ গোনে।
 
 ## প্রমাণ থেকে সিদ্ধান্ত

@@ -17,6 +17,7 @@ import (
 	"context"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"strings"
 	"sync"
 	"testing"
@@ -45,6 +46,22 @@ func (b *rc13SyncBuffer) String() string {
 }
 
 func TestRC13ApprovalExpiryLogsToInstallTimeStderr(t *testing.T) {
+	// The regression needs a real change to the process-wide stderr.
+	// Isolate that change from background loggers in the other gateway
+	// tests. The child runs this same test binary (including -race).
+	const child = "ORION_TEST_APPROVAL_STDERR_CHILD"
+	if os.Getenv(child) != "1" {
+		exe, err := os.Executable()
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.CommandContext(t.Context(), exe, "-test.run=^TestRC13ApprovalExpiryLogsToInstallTimeStderr$", "-test.timeout=30s")
+		cmd.Env = append(os.Environ(), child+"=1")
+		if output, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("isolated stderr regression: %v\n%s", err, output)
+		}
+		return
+	}
 	stderrBefore := os.Stderr
 	logs := &rc13SyncBuffer{}
 
@@ -55,6 +72,8 @@ func TestRC13ApprovalExpiryLogsToInstallTimeStderr(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The injected writer carries the log lines; os.Stderr is
+	// never swapped (asserted below).
 	cards := NewApprovalCards()
 	gate := permissions.NewGate(permissions.NewRuleStore(""), approvalPrompterRouted(gw, cards, 0, "test", logs))
 	gate.SetTimeout(150 * time.Millisecond)

@@ -858,6 +858,7 @@ func (a *App) runChatTurnWithImages(ctx context.Context, chatID int64, input str
 				CacheHitTokens:           ev.Usage.CacheHit(),
 				CacheReported:            ev.Usage.CacheReported,
 				CacheCoveredPromptTokens: ev.Usage.CoveredPrompt(),
+				CachePromptTokens:        ev.Usage.CachePrompt(),
 				Steps:                    ev.Step,
 				Duration:                 ev.Duration,
 				MemoriesUsed:             ev.MemoriesUsed,
@@ -1132,8 +1133,13 @@ func (a *App) logTurnUsage(chatID int64, stats *core.TurnStats, turnErr error) {
 			stats.FirstCall.PromptTokens, stats.FirstCall.CacheHitTokens, fcCacheReported,
 			stats.FirstCall.HistoryTokens, fcProvider, fcModel)
 	}
-	a.Logger.Printf("app: chat %d: turn usage tokens=%d prompt=%d completion=%d cached=%d steps=%d latency=%s model=%s provider=%s source=%s estimated=%d delta=%+d%s outcome=%s first_error=%s tools=%d tool_errors=%d gate_denied=%d side=%d subagent=%d cache_reported=%d%s hist_tok=%d recall=%d revealed=%d tool_bytes=%d tool_max=%d cap_hits=%d bytes_saved=%d%s",
-		chatID, stats.Tokens, stats.PromptTokens, stats.CompletionTokens, stats.CacheHitTokens, stats.Steps, stats.Duration, stats.Model, stats.Provider, source, stats.EstimatedTokens, stats.UsageDelta, models, outcome, firstError, stats.ToolCalls, stats.ToolErrors, stats.GateDeniedCalls, stats.SideTokens, stats.SubagentTokens, cacheReported, planTags, stats.HistoryTokens, stats.RecallItems, stats.RevealedTools, stats.ToolResultBytes, stats.ToolResultMaxBytes, stats.ToolCapHits, stats.ToolBytesSaved, fcTags)
+	// Legacy hand-built stats with a reported split imply full coverage.
+	covered := stats.CachePromptTokens
+	if stats.CacheReported && covered == 0 {
+		covered = stats.PromptTokens
+	}
+	a.Logger.Printf("app: chat %d: turn usage tokens=%d prompt=%d completion=%d cached=%d steps=%d latency=%s model=%s provider=%s source=%s estimated=%d delta=%+d%s outcome=%s first_error=%s tools=%d tool_errors=%d gate_denied=%d side=%d subagent=%d cache_reported=%d cache_prompt=%d%s hist_tok=%d recall=%d revealed=%d tool_bytes=%d tool_max=%d cap_hits=%d bytes_saved=%d%s",
+		chatID, stats.Tokens, stats.PromptTokens, stats.CompletionTokens, stats.CacheHitTokens, stats.Steps, stats.Duration, stats.Model, stats.Provider, source, stats.EstimatedTokens, stats.UsageDelta, models, outcome, firstError, stats.ToolCalls, stats.ToolErrors, stats.GateDeniedCalls, stats.SideTokens, stats.SubagentTokens, cacheReported, covered, planTags, stats.HistoryTokens, stats.RecallItems, stats.RevealedTools, stats.ToolResultBytes, stats.ToolResultMaxBytes, stats.ToolCapHits, stats.ToolBytesSaved, fcTags)
 }
 
 // logTurnRefused writes the M-G1 record for a turn that never ran

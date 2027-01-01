@@ -121,6 +121,8 @@ type ChatRequest struct {
 	// Callers sending tools with a stable core (the agent loop)
 	// set the exact count.
 	StableTools int `json:"-"`
+	// Only eligible free candidates can satisfy this turn-local hint.
+	PreferredFreeModel string `json:"-"`
 }
 
 // Usage reports token consumption when the provider supplies it.
@@ -155,6 +157,7 @@ type Usage struct {
 	// for a cache-hit rate. Prompt from unreported calls is
 	// unknown coverage, never a measured miss (F5).
 	CacheCoveredPromptTokens int `json:"cache_covered_prompt_tokens,omitempty"`
+	UnreportedPromptTokens   int `json:"unreported_prompt_tokens,omitempty"`
 	// Source says where the counts came from (M-F10):
 	// UsageSourceProvider when the provider reported them (the
 	// numbers budgets charge), UsageSourceEstimated when it
@@ -193,12 +196,29 @@ func CombineUsageSource(a, b string) string {
 	return UsageSourceMixed
 }
 
+// CachePrompt is the prompt denominator with provider cache metadata.
+// Single-call reports implicitly cover their prompt. Only mixed aggregates
+// need to keep an explicit count of the unreported portion.
+func (u Usage) CachePrompt() int {
+	if !u.CacheReported {
+		return 0
+	}
+	return max(0, u.PromptTokens-max(0, u.UnreportedPromptTokens))
+}
+
+func (u Usage) UnknownPrompt() int {
+	return max(0, u.PromptTokens-u.CachePrompt())
+}
+
 // Add accumulates o into u: counts, cache split, estimated
 // total and source. CacheReported sticks once any part reported
 // a split. This is the one accumulation rule every meter (turn,
 // per-provider bucket, side channel) shares, so no field can be
 // silently dropped by one path and kept by another.
 func (u *Usage) Add(o Usage) {
+	if u.CacheReported || o.CacheReported {
+		u.UnreportedPromptTokens = u.UnknownPrompt() + o.UnknownPrompt()
+	}
 	u.PromptTokens += o.PromptTokens
 	u.CompletionTokens += o.CompletionTokens
 	u.TotalTokens += o.TotalTokens
@@ -291,6 +311,8 @@ type ChatResponse struct {
 	// Empty when the provider reports none — callers fall back to
 	// the configured model, exactly as before.
 	ServingModel string `json:"serving_model,omitempty"`
+	// The ID selected from the free catalog can differ from the wire model.
+	PoolModelID string `json:"-"`
 }
 
 // Provider is the interface every LLM provider must implement.

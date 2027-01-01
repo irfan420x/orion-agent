@@ -866,12 +866,13 @@ func scrubEnvModeKeep(mode accessmode.Mode, keep map[string]bool, verbatimFull b
 		if !mode.Full() && ((scrubExactEnvNames[upper] && !keep[upper]) || scrubEnvNamePrefix(upper)) {
 			continue
 		}
-		// full2151198: SSH_AUTH_SOCK is exempt from the name-substring
-		// leg only (its "AUTH" is the agent socket, not a credential
-		// value; XAUTHORITY precedent). Default/zero/bogus still drop
-		// it via scrubExactEnvNames above; Full keeps it per the r215
-		// owner-session contract. Value legs below still apply.
-		if upper != "XAUTHORITY" && upper != "SSH_AUTH_SOCK" && (strings.HasPrefix(upper, "ORION_") ||
+		// SSH_AUTH_SOCK is dropped in every mode (fork audit fix):
+		// the agent socket is a credential channel, and a child
+		// process must never inherit it, Full included.
+		if upper == "SSH_AUTH_SOCK" && !keep[upper] {
+			continue
+		}
+		if upper != "XAUTHORITY" && (strings.HasPrefix(upper, "ORION_") ||
 			hasPassComponent(upper) ||
 			strings.Contains(upper, "API_KEY") ||
 			strings.Contains(upper, "TOKEN") ||

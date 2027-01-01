@@ -23,11 +23,11 @@ func findGo(t *testing.T) string {
 		return goBin
 	}
 	if home, err := os.UserHomeDir(); err == nil {
-		if goBin := filepath.Join(home, "go1.27.4", "bin", "go"); fileExists(goBin) {
+		if goBin := filepath.Join(home, "go1.27.5", "bin", "go"); fileExists(goBin) {
 			return goBin
 		}
 	}
-	t.Skip("no go toolchain found (GOROOT, PATH, ~/go1.27.4/bin/go)")
+	t.Skip("no go toolchain found (GOROOT, PATH, ~/go1.27.5/bin/go)")
 	return ""
 }
 

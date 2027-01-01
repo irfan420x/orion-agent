@@ -676,7 +676,7 @@ func TestMakefileFmtGateNeverFalseGreen(t *testing.T) {
 }
 
 // P0 (gofmtpin724): toolchain resolution resolves GO to a
-// fallback path (~/go1.27.4/bin/go etc.) when `go` is not on
+// fallback path (~/go1.27.5/bin/go etc.) when `go` is not on
 // PATH, but the make ci gofmt leg and make fmt called bare
 // `gofmt` from PATH. On a fallback host the format gate either
 // could not run (gofmt absent — fmtgate721's red, permanent on

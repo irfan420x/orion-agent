@@ -1,0 +1,63 @@
+Merged fork f44d281205696dfbafd392dac0f6d66251dff202
+
+=== RUN   TestReviewRouting
+    review_external_test.go:31: installed=false prompt="Calculate 21 plus 21" tools=11 calculator=true Live=false
+    review_external_test.go:31: installed=false prompt="Do not use the live browser. Calculate 21 plus 21" tools=0 calculator=false Live=false
+    review_external_test.go:31: installed=false prompt="Explain the phrase 'live browser' in Bengali" tools=0 calculator=false Live=false
+    review_external_test.go:31: installed=false prompt="Open a headless browser" tools=11 calculator=true Live=false
+    review_external_test.go:31: installed=false prompt="লাইভ ব্রাউজিং করো" tools=0 calculator=false Live=false
+    review_external_test.go:31: installed=true prompt="Calculate 21 plus 21" tools=11 calculator=true Live=false
+    review_external_test.go:31: installed=true prompt="Do not use the live browser. Calculate 21 plus 21" tools=12 calculator=false Live=true
+    review_external_test.go:31: installed=true prompt="Explain the phrase 'live browser' in Bengali" tools=12 calculator=false Live=true
+    review_external_test.go:31: installed=true prompt="Open a headless browser" tools=12 calculator=false Live=true
+    review_external_test.go:31: installed=true prompt="লাইভ ব্রাউজিং করো" tools=12 calculator=false Live=true
+--- PASS: TestReviewRouting (0.05s)
+=== RUN   TestReviewJournal
+    review_external_test.go:37: native click intent true
+    review_external_test.go:40: mcp__live__status skip-replay=false pre-effect-intent=false
+    review_external_test.go:40: mcp__live__look skip-replay=false pre-effect-intent=false
+    review_external_test.go:40: mcp__live__tabs skip-replay=false pre-effect-intent=false
+    review_external_test.go:40: mcp__live__wait_text skip-replay=false pre-effect-intent=false
+    review_external_test.go:40: mcp__live__click skip-replay=false pre-effect-intent=false
+    review_external_test.go:40: mcp__live__type skip-replay=false pre-effect-intent=false
+    review_external_test.go:40: mcp__live__select skip-replay=false pre-effect-intent=false
+    review_external_test.go:40: mcp__live__open skip-replay=false pre-effect-intent=false
+    review_external_test.go:56: after reopen: old observation available=true result=old-page
+--- PASS: TestReviewJournal (0.00s)
+PASS
+ok  	github.com/irfan/orion/internal/core	0.077s
+=== RUN   TestReviewModelQuality
+    review_external_test.go:8: args={"city":"Dhaka"} validPoolCalls=true
+    review_external_test.go:8: args={} validPoolCalls=false
+    review_external_test.go:8: args={"city":7} validPoolCalls=false
+    review_external_test.go:8: args=[] validPoolCalls=false
+--- PASS: TestReviewModelQuality (0.00s)
+PASS
+ok  	github.com/irfan/orion/internal/model	0.017s
+=== RUN   TestReviewCacheRoundTrip
+    review_external_test.go:38: prompt=10000 covered=1000 cached=800 rate=80%
+    review_external_test.go:38: prompt=9000 covered=0 cached=0 rate=unknown
+--- PASS: TestReviewCacheRoundTrip (0.00s)
+PASS
+ok  	github.com/irfan/orion/internal/app	0.068s
+=== RUN   TestReviewRendering
+    review_external_test.go:10: input="**Ready**" CLI="Ready" Telegram="<b>Ready</b>"
+    review_external_test.go:10: input="`a*b*c`" CLI="abc" Telegram="<code>a<i>b</i>c</code>"
+    review_external_test.go:10: input="```python\na*b*c\n```" CLI="abc" Telegram="<pre>\na*b*c\n</pre>"
+    review_external_test.go:10: input="2 * 3 * 4" CLI="2  3  4" Telegram="2 <i> 3 </i> 4"
+    review_external_test.go:10: input="```sh\n# preserve this\n```" CLI="preserve this" Telegram="<pre>\n# preserve this\n</pre>"
+    review_external_test.go:14: chunks=2 Telegram last chunk="xxxxxxxx\n<b>literal</b>\n<pre>\n</pre>"
+--- PASS: TestReviewRendering (0.00s)
+PASS
+ok  	github.com/irfan/orion/internal/messaging	0.016s
+
+Upstream cac250e7, same model probe only
+
+=== RUN   TestReviewModelQuality
+    review_external_test.go:8: args={"city":"Dhaka"} validPoolCalls=true
+    review_external_test.go:8: args={} validPoolCalls=true
+    review_external_test.go:8: args={"city":7} validPoolCalls=false
+    review_external_test.go:8: args=[] validPoolCalls=false
+--- PASS: TestReviewModelQuality (0.00s)
+PASS
+ok  	github.com/irfan/orion/internal/model	0.003s

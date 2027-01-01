@@ -287,6 +287,7 @@ type TurnStats struct {
 	// CacheHitTokens (F5): prompt from calls that reported a
 	// split. Zero with CacheReported true means unknown rate.
 	CacheCoveredPromptTokens int
+	CachePromptTokens        int
 	Steps                    int // last step number
 	Duration                 time.Duration
 	// MemoriesUsed counts the typed memories injected this turn

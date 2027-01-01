@@ -1,0 +1,15 @@
+package messaging
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestReviewRendering(t *testing.T) {
+	for _, s := range []string{"**Ready**", "\x60a*b*c\x60", "\x60\x60\x60python\na*b*c\n\x60\x60\x60", "2 * 3 * 4", "\x60\x60\x60sh\n# preserve this\n\x60\x60\x60"} {
+		t.Logf("input=%q CLI=%q Telegram=%q", s, StripMarkdown(s), MarkdownToTelegramHTML(s))
+	}
+	s := "\x60\x60\x60text\n" + strings.Repeat("x", MaxMessageLength) + "\n**literal**\n\x60\x60\x60"
+	parts := splitMessage(s)
+	t.Logf("chunks=%d Telegram last chunk=%q", len(parts), MarkdownToTelegramHTML(parts[len(parts)-1]))
+}

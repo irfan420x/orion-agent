@@ -1,0 +1,10 @@
+package model
+
+import "testing"
+
+func TestReviewModelQuality(t *testing.T) {
+	defs := []ToolDefinition{{Name: "lookup", Parameters: map[string]any{"type": "object", "required": []string{"city"}, "properties": map[string]any{"city": map[string]any{"type": "string"}}}}}
+	for _, v := range []string{`{"city":"Dhaka"}`, `{}`, `{"city":7}`, `[]`} {
+		t.Logf("args=%s validPoolCalls=%t", v, validPoolCalls(defs, []ToolCall{{Name: "lookup", Arguments: v}}))
+	}
+}

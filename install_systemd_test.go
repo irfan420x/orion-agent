@@ -46,7 +46,7 @@ func installTestGoDir(t *testing.T) string {
 	home, err := os.UserHomeDir()
 	if err == nil {
 		for _, cand := range []string{
-			filepath.Join(home, "go1.27.4", "bin", "go"),
+			filepath.Join(home, "go1.27.5", "bin", "go"),
 			"/usr/local/go/bin/go",
 		} {
 			if st, err := os.Stat(cand); err == nil && !st.IsDir() {

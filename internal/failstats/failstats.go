@@ -111,6 +111,8 @@ type TurnRecord struct {
 	HasCacheReported bool
 	CacheCovered     int
 	HasCacheCovered  bool
+	CachePrompt      int
+	HasCachePrompt   bool
 	// Turn-log instrumentation (token-cut sizing): history-window
 	// fill at turn start (hist_tok, CountTokens estimate of the
 	// repaired recent window actually sent), recall items
@@ -296,6 +298,10 @@ func ParseTurnLine(line string) (TurnRecord, bool) {
 	if _, ok := kv["cache_covered"]; ok {
 		rec.HasCacheCovered = true
 		rec.CacheCovered = num("cache_covered")
+	} else if _, ok := kv["cache_prompt"]; ok {
+		// Earlier fork logs used cache_prompt for the same denominator.
+		rec.HasCacheCovered = true
+		rec.CacheCovered = num("cache_prompt")
 	}
 	if raw, ok := kv["cache_reported"]; ok {
 		rec.HasCacheReported = true
@@ -306,6 +312,16 @@ func ParseTurnLine(line string) (TurnRecord, bool) {
 		default:
 			rec.Corrupt = true
 		}
+	}
+	if _, ok := kv["cache_prompt"]; ok {
+		rec.HasCachePrompt = true
+		rec.CachePrompt = num("cache_prompt")
+		if rec.CachePrompt > rec.Prompt || rec.Cached > rec.CachePrompt || (rec.CachePrompt > 0 && !rec.CacheReported) {
+			rec.Corrupt = true
+		}
+	}
+	if rec.HasCacheCovered && (rec.CacheCovered > rec.Prompt || rec.Cached > rec.CacheCovered || (rec.CacheCovered > 0 && !rec.CacheReported)) {
+		rec.Corrupt = true
 	}
 	switch m[3] {
 	case "refused":

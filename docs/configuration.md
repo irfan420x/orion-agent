@@ -35,8 +35,13 @@
   // enabled): instead of one pinned model, Orion discovers
   // OpenRouter's live free pool from its catalog and rotates
   // across verifiably 0/0-priced, tool-capable models by learned
-  // health (success/tool success/latency) with cooldowns. The
-  // pinned "model" is NOT a fallback while the pool is on: an
+  // health (success/tool success/latency) with cooldowns. Within
+  // a turn Orion prefers the previous successful model if still
+  // eligible. /usage shows each catalog model's cache hit rate
+  // over covered prompt tokens and coverage over all prompt tokens
+  // (including estimates). Missing splits show as unknown. These
+  // counters belong to the active router and reset on restart.
+  // The pinned "model" is NOT a fallback while the pool is on: an
   // empty/exhausted/cooled pool or a catalog failure is an
   // error, never a paid call — and pool failures do NOT fail
   // over to another provider in the fallback chain either, so
@@ -504,3 +509,12 @@ tail. It is **off by default** and opt-in only:
   a `default-src 'none'` CSP. Only `oriond` serves it — the CLI
   loops have no exit-42 restart. `orion config show` prints the
   `control_ui:` state line.
+
+
+### OpenRouter free model and cache diagnostics
+
+When the native free pool is enabled, each turn prefers the last successful catalog model for its next step. Eligibility, tool and vision capabilities, context limits, cooldowns and free pricing still apply. The hint is local to that turn. A pinned model and an external or-free aggregator have separate routing policies.
+
+A successful text answer by itself no longer earns tool-call credit. The pool checks offered tool names and JSON object arguments. Execution, approvals and page outcomes still need separate evidence.
+
+Turn logs include `cache_prompt`, the number of prompt tokens with a reported cache split. `orion stats cost` uses this denominator and shows coverage. A known zero counts as observed. Missing cache metadata stays unknown. Existing logs with only `cache_reported=1` retain the previous full-turn denominator. For example, 800 cached tokens out of 1,000 observed prompt tokens in a 10,000-token turn give 80% observed hits at 10% coverage. Pricing remains conservative for unreported prompts.

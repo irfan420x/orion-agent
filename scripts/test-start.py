@@ -1,10 +1,10 @@
 """Run an end-to-end chat on a disposable CI machine with port 11434 free."""
 
+import argparse
 import json
 import os
 from pathlib import Path
 import subprocess
-import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from tempfile import TemporaryDirectory
 from threading import Thread
@@ -41,8 +41,42 @@ class Ollama(BaseHTTPRequestHandler):
         self.reply({"message": {"role": "assistant", "content": ANSWER}, "done": True})
 
 
+def verify_source(home):
+    """Compare the actual download with a clean checkout, including embedded assets."""
+    cache = home / ("Local AppData/OrionStart" if WINDOWS else ".local/share/orion-start")
+    entry = "start.ps1" if WINDOWS else "start.sh"
+    releases = [p for p in cache.iterdir() if (p / entry).is_file()]
+    if len(releases) != 1:
+        raise RuntimeError(f"expected one installed source tree, found {len(releases)}")
+    release = releases[0]
+
+    def paths(root):
+        files = {"go.mod", "start.sh", "start.ps1", "scripts/windows-preview.ps1"}
+        for name in ("internal", "cmd", "addons/orion-live"):
+            files.update(p.relative_to(root).as_posix() for p in (root / name).rglob("*")
+                         if p.is_file() and "__pycache__" not in p.parts)
+        return files
+
+    def read(path):
+        return path.read_bytes().replace(b"\r\n", b"\n")
+
+    expected, actual = paths(ROOT), paths(release)
+    changed = expected ^ actual
+    changed.update(p for p in expected & actual if read(ROOT / p) != read(release / p))
+    if changed:
+        raise RuntimeError(f"download {release.name} differs in {len(changed)} files: "
+                           + ", ".join(sorted(changed)[:10]))
+    print(f"PASS: downloaded {release.name} matches {len(expected)} checkout files")
+
+
 def main():
-    launcher = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else ROOT / ("start.ps1" if WINDOWS else "start.sh")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("launcher", type=Path, nargs="?", default=ROOT / ("start.ps1" if WINDOWS else "start.sh"))
+    parser.add_argument("--verify-source", action="store_true", help="compare downloaded runtime to this clean checkout")
+    args = parser.parse_args()
+    launcher = args.launcher.resolve()
+    if args.verify_source and launcher.name not in {"get.sh", "get.ps1"}:
+        parser.error("--verify-source requires a download launcher")
     cmd = ["pwsh", "-NoProfile", "-File", str(launcher)] if WINDOWS else ["bash", str(launcher)]
     with TemporaryDirectory(prefix="Orion test ") as tmp:
         env = {k: v for k, v in os.environ.items() if not k.upper().startswith("ORION_")}
@@ -64,6 +98,8 @@ def main():
                     raise RuntimeError("offline build check missing")
                 if calls:
                     raise RuntimeError("offline check called the model")
+                if args.verify_source:
+                    verify_source(Path(tmp))
                 config = Path(tmp, ".orion", "config.json")
                 config.parent.mkdir(mode=0o700, exist_ok=True)
                 original = b'{"default_provider":"ollama","price_refresh":false}\n'

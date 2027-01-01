@@ -1,0 +1,117 @@
+{
+  "revision": "f44d281205696dfbafd392dac0f6d66251dff202",
+  "upstream": "cac250e720ee98ccd74f07bd8b8bc89cdbffa3eb",
+  "go": "go1.27.5 linux/amd64",
+  "command": "go test -p 6 -timeout 20m -shuffle=on -count=1 -json ./internal/tools ./internal/sandbox ./internal/messaging ./...",
+  "counts": {
+    "pass": 5860,
+    "skip": 5,
+    "fail": 2
+  },
+  "exceptions": [
+    {
+      "Package": "github.com/irfan/orion/internal/core",
+      "Test": "TestOllamaSmokeIfAvailable",
+      "Action": "skip"
+    },
+    {
+      "Package": "github.com/irfan/orion/internal/core",
+      "Test": "TestEvalHarness907CorpusFile",
+      "Action": "skip"
+    },
+    {
+      "Package": "github.com/irfan/orion/internal/core",
+      "Test": "TestLiveOllamaAgentE2E",
+      "Action": "skip"
+    },
+    {
+      "Package": "github.com/irfan/orion/internal/core",
+      "Test": "TestLiveOllamaMultiTurnE2E",
+      "Action": "skip"
+    },
+    {
+      "Package": "github.com/irfan/orion/internal/mcp",
+      "Test": "TestFakeMCPServerProcess",
+      "Action": "skip"
+    },
+    {
+      "Package": "github.com/irfan/orion/internal/sandbox",
+      "Test": "TestSeccompControlWithoutFilter",
+      "Action": "fail"
+    },
+    {
+      "Package": "github.com/irfan/orion/internal/tools",
+      "Test": "TestCodeExecJavaScriptHello",
+      "Action": "fail"
+    }
+  ],
+  "seeds": {
+    "github.com/irfan/orion/internal/tools": "1798598150325641428",
+    "github.com/irfan/orion/internal/sandbox": "1798598150422113751",
+    "github.com/irfan/orion/internal/messaging": "1798598150819749011",
+    "github.com/irfan/orion": "1798598150893317293",
+    "github.com/irfan/orion/cmd/orion": "1798598150995113488",
+    "github.com/irfan/orion/cmd/oriond": "1798598151081326940",
+    "github.com/irfan/orion/internal/accessmode": "1798598157824369473",
+    "github.com/irfan/orion/internal/app": "1798598157886910683",
+    "github.com/irfan/orion/internal/backup": "1798598180894861841",
+    "github.com/irfan/orion/internal/browserargs": "1798598181814160459",
+    "github.com/irfan/orion/internal/budget": "1798598181878652448",
+    "github.com/irfan/orion/internal/config": "1798598184710097452",
+    "github.com/irfan/orion/internal/controlui": "1798598187602450894",
+    "github.com/irfan/orion/internal/core": "1798598188992718570",
+    "github.com/irfan/orion/internal/cost": "1798598189772722115",
+    "github.com/irfan/orion/internal/coststats": "1798598190935536979",
+    "github.com/irfan/orion/internal/debug": "1798598193396112247",
+    "github.com/irfan/orion/internal/egress": "1798598197232576482",
+    "github.com/irfan/orion/internal/errlog": "1798598199215286131",
+    "github.com/irfan/orion/internal/failstats": "1798598200184600905",
+    "github.com/irfan/orion/internal/filelock": "1798598200894067227",
+    "github.com/irfan/orion/internal/hooks": "1798598202509850182",
+    "github.com/irfan/orion/internal/inbox": "1798598204019059129",
+    "github.com/irfan/orion/internal/launchargs": "1798598205678951683",
+    "github.com/irfan/orion/internal/mcp": "1798598206780887334",
+    "github.com/irfan/orion/internal/memory": "1798598220671875424",
+    "github.com/irfan/orion/internal/model": "1798598235127902623",
+    "github.com/irfan/orion/internal/origin": "1798598237122613133",
+    "github.com/irfan/orion/internal/permissions": "1798598237705568137",
+    "github.com/irfan/orion/internal/review": "1798598241787442137",
+    "github.com/irfan/orion/internal/roles": "1798598269292524483",
+    "github.com/irfan/orion/internal/room": "1798598270436521183",
+    "github.com/irfan/orion/internal/runs": "1798598270611418167",
+    "github.com/irfan/orion/internal/sandbox/cmd/launcher": "1798598270883359110",
+    "github.com/irfan/orion/internal/security": "1798598272112972756",
+    "github.com/irfan/orion/internal/selfheal": "1798598272630189262",
+    "github.com/irfan/orion/internal/session": "1798598273324586665",
+    "github.com/irfan/orion/internal/skills": "1798598273499403530",
+    "github.com/irfan/orion/internal/subagent": "1798598277227297659",
+    "github.com/irfan/orion/internal/version": "1798598284625640490",
+    "github.com/irfan/orion/tools/deploymanifest": "1798598285176084778",
+    "github.com/irfan/orion/tools/testinventory": "1798598285575966952"
+  },
+  "focused_race_passed": [
+    "TestBackgroundNoticeOncePerChatSession",
+    "TestBusyInterruptCancelsRunningTurn",
+    "TestMarkdownToTelegramHTML",
+    "TestStripMarkdownCLI",
+    "TestMarkdownHrefQuoteBreak",
+    "TestTelegramClaimRaceMessageRunsOnce",
+    "TestTelegramClaimRaceCallbackRunsOnce",
+    "TestValidPoolCalls",
+    "TestRecordSuccessToolCreditOnlyValid",
+    "TestUsageCacheCovered",
+    "TestPoolOutcomeAndPreferredFreeModel",
+    "TestPartialPromptCoverage",
+    "TestBrowserMutationJournalSurvivesCrashBeforeResult",
+    "TestExactlyOnceResumeAfterInterrupt",
+    "TestLiveRoutingAndDiscovery",
+    "TestCacheHitRateCoveredDenominator",
+    "TestCachePromptCoverage"
+  ],
+  "repeat_passes": {
+    "TestBackgroundNoticeOncePerChatSession": 5,
+    "TestBusyInterruptCancelsRunningTurn": 5,
+    "TestTelegramClaimRaceMessageRunsOnce": 5,
+    "TestTelegramClaimRaceCallbackRunsOnce": 5
+  }
+}

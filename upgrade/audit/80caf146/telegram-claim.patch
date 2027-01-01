@@ -1,0 +1,11 @@
+--- a/internal/messaging/telegram_stream.go
++++ b/internal/messaging/telegram_stream.go
+@@ -540,7 +540,7 @@
+ 	markInFlight := func(id int64) bool {
+ 		confirmMu.Lock()
+ 		defer confirmMu.Unlock()
+-		if inFlight[id] {
++		if decided[id] || inFlight[id] {
+ 			return false
+ 		}
+ 		inFlight[id] = true
