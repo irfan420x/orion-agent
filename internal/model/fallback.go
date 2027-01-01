@@ -243,3 +243,25 @@ func (c *FailoverChain) FirstAvailable(exclude map[string]bool) (string, bool) {
 func (c *FailoverChain) NextAvailable(attempted map[string]bool) (string, bool) {
 	return c.FirstAvailable(attempted)
 }
+
+// NextAlternative is the no-limit-stop selection (Irfan 2027-01-01):
+// prefer an uncooled untried provider, else a benched-but-untried
+// one — a cooldown bench is not a reason to stop while an untried
+// alternative exists. Only when every provider was attempted this
+// turn is there no alternative (repeated failure, honest stop).
+func (c *FailoverChain) NextAlternative(attempted map[string]bool) (string, bool) {
+	if next, ok := c.FirstAvailable(attempted); ok {
+		return next, true
+	}
+	if c == nil {
+		return "", false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, name := range c.order {
+		if !attempted[name] {
+			return name, true
+		}
+	}
+	return "", false
+}

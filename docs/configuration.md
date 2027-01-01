@@ -56,7 +56,7 @@
   // after the configured model changes. Internal catalog /
   // chat / stream timeouts are pool failures too — they never
   // fail over to a paid provider. Per-model stats show in
-  // /usage while the pool is on. Defaults: max_attempts 4
+  // /usage while the pool is on. Defaults: max_attempts 0 (all ranked models)
   // (1-8 distinct models per call; credential rotation inside
   // an attempt can add one request per key, so worst case is
   // max_attempts x keys + catalog fetches, hard-capped at 32

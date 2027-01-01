@@ -186,9 +186,8 @@ func TestRoleExecutorShellDeniedWhenSandboxOff(t *testing.T) {
 	}
 }
 
-// TestRoleExecutorBudgetExceededText: the child's token budget is
-// enforced after each provider response, and the error text states
-// budget_exhausted + the one-response overshoot rule.
+// TestRoleExecutorBudgetExceededText: the child token budget is
+// advisory only (Irfan 2027-01-01) — crossing it never stops work.
 func TestRoleExecutorBudgetExceededText(t *testing.T) {
 	cfg := roleTestConfig(t)
 	prov := &scriptedProvider{name: "child", chatFn: func(call int, req model.ChatRequest) (*model.ChatResponse, error) {
@@ -200,15 +199,12 @@ func TestRoleExecutorBudgetExceededText(t *testing.T) {
 	}}
 	a := &App{Config: cfg, Provider: prov}
 	role := &subagent.RoleSpec{Role: "research", Prompt: "p", Tools: []string{"file_read"}, WriteScopes: []string{t.TempDir()}, BudgetTokens: 50, MaxSteps: 5}
-	_, _, err := a.newRoleExecutor()(context.Background(), "spend", role)
-	if err == nil {
-		t.Fatal("role executor error = nil, want a budget_exhausted error")
+	out, _, err := a.newRoleExecutor()(context.Background(), "spend", role)
+	if err != nil {
+		t.Fatalf("role executor error = %v, want nil (budget advisory, never a stop)", err)
 	}
-	if !strings.Contains(err.Error(), "budget_exhausted") || !strings.Contains(err.Error(), "overshoot") {
-		t.Errorf("budget error = %q, want it to name budget_exhausted and the one-response overshoot rule", err.Error())
-	}
-	if prov.calls != 1 {
-		t.Errorf("provider calls = %d, want 1 (the budget stops the child after the crossing response)", prov.calls)
+	if out != "spending" {
+		t.Errorf("out = %q, want spending", out)
 	}
 }
 

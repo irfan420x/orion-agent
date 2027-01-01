@@ -190,7 +190,7 @@ func validateFreePool(key, entryName string, p ProviderConfig) error {
 	}
 	fp := *p.FreePool
 	if fp.MaxAttempts < 0 || fp.MaxAttempts > 8 {
-		return fmt.Errorf("config: provider %q free_pool.max_attempts must be 0 (default 4) or 1-8, got %d", key, fp.MaxAttempts)
+		return fmt.Errorf("config: provider %q free_pool.max_attempts must be 0 (all ranked models) or 1-8, got %d", key, fp.MaxAttempts)
 	}
 	if fp.RefreshSeconds != 0 && (fp.RefreshSeconds < 60 || fp.RefreshSeconds > 3600) {
 		return fmt.Errorf("config: provider %q free_pool.refresh_seconds must be 0 (default 600) or 60-3600, got %d", key, fp.RefreshSeconds)

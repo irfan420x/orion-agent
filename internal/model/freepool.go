@@ -350,10 +350,10 @@ func newFreePoolProvider(cfg ProviderConfig, client *http.Client) (*freePoolProv
 		return nil, err
 	}
 	fp := cfg.FreePool
+	// 0 = try every ranked model (Irfan 2027-01-01, no
+	// provider-limit stop); an explicit max_attempts is the
+	// owner's own bound and is respected.
 	maxAttempts := fp.MaxAttempts
-	if maxAttempts == 0 {
-		maxAttempts = FreePoolDefaultMaxAttempts
-	}
 	refresh := time.Duration(fp.RefreshSeconds) * time.Second
 	if refresh == 0 {
 		refresh = FreePoolDefaultRefreshSeconds * time.Second
@@ -883,7 +883,7 @@ func (p *freePoolProvider) candidates(ctx context.Context, req ChatRequest, clie
 			}
 		}
 	}
-	if len(ranked) > p.maxAttempts {
+	if p.maxAttempts > 0 && len(ranked) > p.maxAttempts {
 		ranked = ranked[:p.maxAttempts]
 	}
 	return ranked, nil

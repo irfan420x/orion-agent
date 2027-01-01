@@ -406,11 +406,11 @@ func (a *App) ModelDetail() string {
 	// /model auto resolves to under this config, stated up front.
 	lines := []string{a.Config.AutoRouteExplanation()}
 	if entry, _, found := a.lookupProviderEntry("openrouter"); found && entry.FreePool != nil && entry.FreePool.Enabled {
-		attempts := entry.FreePool.MaxAttempts
-		if attempts == 0 {
-			attempts = model.FreePoolDefaultMaxAttempts
+		attempts := "all ranked models"
+		if entry.FreePool.MaxAttempts > 0 {
+			attempts = fmt.Sprintf("max %d attempts", entry.FreePool.MaxAttempts)
 		}
-		lines = append(lines, fmt.Sprintf("Free pool: native router ON for openrouter (live 0/0-priced models only, never paid — pool failures do not fail over to another provider, max %d attempts; an explicit model pin bypasses the pool and persists pool-off)", attempts))
+		lines = append(lines, fmt.Sprintf("Free pool: native router ON for openrouter (live 0/0-priced models only, never paid — pool failures do not fail over to another provider, %s; an explicit model pin bypasses the pool and persists pool-off)", attempts))
 	}
 	if s := a.Config.SideCallSettings(); s.Configured {
 		modelName := s.Model

@@ -242,8 +242,10 @@ func TestCredentialRotationAllKeysFail(t *testing.T) {
 }
 
 func TestCredentialRotationNonRotatingErrors(t *testing.T) {
-	// 400/402/404 are not auth/rate-limit failures: another key
-	// would get the same answer, so key 2 must not be consumed.
+	// 400/404 are not credential failures: another key would get
+	// the same answer, so key 2 must not be consumed. 402 DOES
+	// rotate (billing is per-key; Irfan 2027-01-01) — covered by
+	// TestBillingRotatesCredential + the case below.
 	// 5xx keeps the existing same-key retry (maxAttempts) and
 	// likewise never rotates.
 	cases := []struct {
@@ -251,7 +253,7 @@ func TestCredentialRotationNonRotatingErrors(t *testing.T) {
 		wantReqs int
 	}{
 		{http.StatusBadRequest, 1},
-		{http.StatusPaymentRequired, 1},
+		{http.StatusPaymentRequired, 2},
 		{http.StatusNotFound, 1},
 		{http.StatusInternalServerError, maxAttempts},
 	}
@@ -273,9 +275,11 @@ func TestCredentialRotationNonRotatingErrors(t *testing.T) {
 			if len(got) != tc.wantReqs {
 				t.Fatalf("status %d: %d requests %v, want %d", tc.status, len(got), got, tc.wantReqs)
 			}
-			for _, auth := range got {
-				if auth != bearer(fakeKeyOne) {
-					t.Fatalf("status %d consumed key 2 (%v); non-rotating errors must not rotate", tc.status, got)
+			if tc.status != http.StatusPaymentRequired {
+				for _, auth := range got {
+					if auth != bearer(fakeKeyOne) {
+						t.Fatalf("status %d consumed key 2 (%v); non-rotating errors must not rotate", tc.status, got)
+					}
 				}
 			}
 		})

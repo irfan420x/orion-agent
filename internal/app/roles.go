@@ -46,19 +46,6 @@ func childFileRoots(scopes []string) []string {
 // — the spawn card says planning=parent-chat).
 var rolePlanningTools = []string{"task_create", "task_get", "task_list", "task_update", "todo_write", "tool_search"}
 
-// roleBudgetExceededError is the child budget error: it names the
-// budget and states the overshoot rule (the check fires after each
-// provider response, so one response may overshoot).
-type roleBudgetExceededError struct {
-	Role   string
-	Budget int
-	Used   int
-}
-
-func (e *roleBudgetExceededError) Error() string {
-	return fmt.Sprintf("budget_exhausted: role %q budget %d tokens reached (used %d after this response; the budget is checked after each provider response, so one response may overshoot)", e.Role, e.Budget, e.Used)
-}
-
 // roleAllowSet is the child's effective tool allowlist: the role's
 // tools plus the planning tools. A role's own list is validated at
 // load (unknown tool = loud error); this never widens it.
@@ -267,10 +254,18 @@ func (a *App) newRoleExecutor() subagent.RoleExecutor {
 		}
 		child.SetHybridRetrieval(a.Config.HybridRetrievalEnabled())
 		if role.BudgetTokens > 0 {
+			// Advisory only (Irfan 2027-01-01): a subagent budget
+			// must never stop work mid-task. Crossing it logs once;
+			// the child continues until it finishes or repeatedly
+			// fails (fail-loop guard / max_steps safety bound).
 			budget := role.BudgetTokens
+			warned := false
 			child.SetTurnUsageLimitCheck(func(u model.Usage) error {
-				if u.TotalTokens > budget {
-					return &roleBudgetExceededError{Role: role.Role, Budget: budget, Used: u.TotalTokens}
+				if u.TotalTokens > budget && !warned {
+					warned = true
+					if a.Logger != nil {
+						a.Logger.Printf("app: role %q budget %d tokens crossed (used %d); advisory only, child continues", role.Role, budget, u.TotalTokens)
+					}
 				}
 				return nil
 			})

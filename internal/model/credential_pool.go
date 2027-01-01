@@ -88,8 +88,12 @@ func newCredentialPool(provider string, cfg ProviderConfig) *credentialPool {
 // 404, 5xx, transport faults) follows the existing handling and
 // never consumes the next key.
 func isRotatingStatus(status int) bool {
+	// 402 included (Irfan 2027-01-01, no provider-limit stop):
+	// billing is per-key/account, another key may have balance —
+	// try every alternative before failing over/stopping.
 	return status == http.StatusUnauthorized ||
 		status == http.StatusForbidden ||
+		status == http.StatusPaymentRequired ||
 		status == http.StatusTooManyRequests
 }
 

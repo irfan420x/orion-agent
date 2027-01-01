@@ -203,14 +203,25 @@ func (a *Agent) tryFailover(ctx context.Context, failed model.Provider, err erro
 		failedName = strings.ToLower(strings.TrimSpace(failed.Name()))
 	}
 	a.fallback.MarkFailed(failedName, class)
-	next, ok := a.fallback.NextAvailable(attempted)
-	if !ok {
-		return nil, false
-	}
-	np, berr := a.fallback.Build(next)
-	if berr != nil {
-		a.logf("fallback: cannot build %s (%v); turn fails on %s", next, berr, failedName)
-		return nil, false
+	// No provider-limit stop (Irfan 2027-01-01): try every
+	// alternative — benched-but-untried providers included, and a
+	// provider that cannot be built is skipped for the next
+	// candidate, never a turn failure while alternatives remain.
+	var next string
+	var np model.Provider
+	for {
+		cand, ok := a.fallback.NextAlternative(attempted)
+		if !ok {
+			return nil, false
+		}
+		attempted[strings.ToLower(strings.TrimSpace(cand))] = true
+		built, berr := a.fallback.Build(cand)
+		if berr != nil {
+			a.logf("fallback: cannot build %s (%v); trying next alternative", cand, berr)
+			continue
+		}
+		next, np = cand, built
+		break
 	}
 	*hops = append(*hops, model.FallbackHop{
 		From:   failedName,
@@ -218,7 +229,6 @@ func (a *Agent) tryFailover(ctx context.Context, failed model.Provider, err erro
 		Class:  class,
 		Reason: fmt.Sprintf("%s: %s", class, truncateRunesForHop(err.Error())),
 	})
-	attempted[strings.ToLower(strings.TrimSpace(next))] = true
 	a.setProvider(np)
 	a.fallbackProvider = true
 	a.logf("fallback: %s failed (%s); continuing on %s", failedName, class, next)
