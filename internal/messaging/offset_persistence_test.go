@@ -91,6 +91,7 @@ func TestRestartUpdateNotReplayedAfterRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	confirmed := make(chan error, 1)
+	triggered := make(chan struct{})
 	release := make(chan struct{})
 	var releaseOnce sync.Once
 	releaseAll := func() { releaseOnce.Do(func() { close(release) }) }
@@ -99,6 +100,7 @@ func TestRestartUpdateNotReplayedAfterRestart(t *testing.T) {
 		// The /restart command path: confirm first, then trigger.
 		confirmed <- g1.ConfirmCurrentUpdate(ctx)
 		restarts.Add(1)
+		close(triggered)
 		<-release // process exit races everything after this point
 		return "🔄 Restarting…", nil, nil
 	}
@@ -118,6 +120,17 @@ func TestRestartUpdateNotReplayedAfterRestart(t *testing.T) {
 	// the handler is still blocked: exit cannot un-decide it.
 	if got := offsetFileValue(t, dir); got != "101" {
 		t.Fatalf("persisted offset while /restart handler blocked = %q, want 101", got)
+	}
+	// The handler signals only after restarts.Add(1), so this
+	// receive is the happens-before edge the assert below needs:
+	// without it the handler can be descheduled between the
+	// confirmed send and the Add while the test cancels and
+	// stops polling, reading restarts == 0 (CI race run
+	// 53222024525).
+	select {
+	case <-triggered:
+	case <-time.After(10 * time.Second):
+		t.Fatal("handler never triggered the restart after confirming")
 	}
 	// Simulate the exit-42 restart: cancel polling, let the
 	// handler unwind, then build the post-restart gateway.
