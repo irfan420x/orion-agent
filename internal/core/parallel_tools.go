@@ -104,6 +104,7 @@ func parallelSafeTool(name string) bool {
 // contributes (see TurnStats): calls attempted, gate denials, and
 // tool errors (a gate denial is not a tool error).
 type toolBatchStats struct {
+	progress   *ceilingProgressState
 	calls      int
 	gateDenied int
 	toolErrors int
@@ -690,6 +691,9 @@ func (a *Agent) executeToolWave(ctx context.Context, step int, wave []model.Tool
 			if effectiveFailed && !p.gateDenied {
 				stats.toolErrors++
 			}
+		}
+		if p.executed && !p.failed && !p.gateDenied {
+			stats.progress.observe(foldedName, string(p.args), p.result.Text)
 		}
 		diagnostic := p.classifyResult(benignProbe)
 		if diagnostic.Code == "browser.effect_unknown" {

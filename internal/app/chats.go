@@ -1133,11 +1133,9 @@ func (a *App) logTurnUsage(chatID int64, stats *core.TurnStats, turnErr error) {
 			stats.FirstCall.PromptTokens, stats.FirstCall.CacheHitTokens, fcCacheReported,
 			stats.FirstCall.HistoryTokens, fcProvider, fcModel)
 	}
-	// Legacy hand-built stats with a reported split imply full coverage.
-	covered := stats.CachePromptTokens
-	if stats.CacheReported && covered == 0 {
-		covered = stats.PromptTokens
-	}
+	// Emit the compatibility tag from the canonical denominator. A
+	// reported zero split plus unreported calls is still unknown.
+	covered := stats.CacheCoveredPromptTokens
 	a.Logger.Printf("app: chat %d: turn usage tokens=%d prompt=%d completion=%d cached=%d steps=%d latency=%s model=%s provider=%s source=%s estimated=%d delta=%+d%s outcome=%s first_error=%s tools=%d tool_errors=%d gate_denied=%d side=%d subagent=%d cache_reported=%d cache_prompt=%d%s hist_tok=%d recall=%d revealed=%d tool_bytes=%d tool_max=%d cap_hits=%d bytes_saved=%d%s",
 		chatID, stats.Tokens, stats.PromptTokens, stats.CompletionTokens, stats.CacheHitTokens, stats.Steps, stats.Duration, stats.Model, stats.Provider, source, stats.EstimatedTokens, stats.UsageDelta, models, outcome, firstError, stats.ToolCalls, stats.ToolErrors, stats.GateDeniedCalls, stats.SideTokens, stats.SubagentTokens, cacheReported, covered, planTags, stats.HistoryTokens, stats.RecallItems, stats.RevealedTools, stats.ToolResultBytes, stats.ToolResultMaxBytes, stats.ToolCapHits, stats.ToolBytesSaved, fcTags)
 }

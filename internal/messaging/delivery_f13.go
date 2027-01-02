@@ -118,7 +118,12 @@ func (g *TelegramGateway) sendTextParts(ctx context.Context, chatID int64, text 
 // sendTextPartsMode with html=true renders each chunk's markdown
 // as Telegram HTML (plain fallback inside SendMessageHTML).
 func (g *TelegramGateway) sendTextPartsMode(ctx context.Context, chatID int64, text string, start int, onConfirmed func(sent int) error, html bool) deliveryResult {
-	chunks := splitMessage(text)
+	var chunks []string
+	if html {
+		chunks = telegramMarkdownParts(text)
+	} else {
+		chunks = splitMessage(text)
+	}
 	if text == "" {
 		chunks = nil
 	}
@@ -133,7 +138,7 @@ func (g *TelegramGateway) sendTextPartsMode(ctx context.Context, chatID int64, t
 	for i := sent; i < total; i++ {
 		var err error
 		if html {
-			_, err = g.SendMessageHTML(ctx, chatID, MarkdownToTelegramHTML(chunks[i]))
+			_, err = g.SendMessageHTML(ctx, chatID, chunks[i])
 		} else {
 			err = g.sendMessageOnce(ctx, chatID, chunks[i])
 		}

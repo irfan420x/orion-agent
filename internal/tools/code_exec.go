@@ -111,11 +111,8 @@ const (
 // codeExecLanguages maps the language enum to the interpreter
 // invocation inside the sandbox. The bootstrap is fixed; the
 // snippet arrives base64 in argv[1] (see package comment).
-// Interpreters are resolved by name inside the sandbox PATH
-// (/usr/local/bin:/usr/bin:/bin:...), whose /usr is the host's
-// read-only bind — so a host interpreter is a sandbox
-// interpreter, and a missing one exits 127 with the shell's
-// "not found" on stderr rather than running anything else.
+// Check availability in the execution environment. A version manager
+// may expose node on the host while the isolated runtime cannot see it.
 var codeExecLanguages = map[string]string{
 	"python":     `python3 -c 'import base64,sys;exec(compile(base64.b64decode(sys.argv[1]),"<code_exec>","exec"))'`,
 	"javascript": `node -e 'eval(Buffer.from(process.argv[1],"base64").toString("utf8"))'`,
@@ -269,7 +266,11 @@ func (t *codeExecTool) execute(ctx context.Context, args json.RawMessage) (strin
 	}
 	defer releaseSpawn()
 
-	command := bootstrap + " '" + base64.StdEncoding.EncodeToString([]byte(a.Code)) + "'"
+	// Both the command and the executable name come from the fixed
+	// language table. Never use a host path or retry outside the runtime.
+	interpreter, _, _ := strings.Cut(bootstrap, " ")
+	check := "command -v " + interpreter + " >/dev/null 2>&1 || { echo 'Interpreter unavailable in execution environment: " + interpreter + ". Configure the runtime before retrying.' >&2; exit 127; }; "
+	command := check + bootstrap + " '" + base64.StdEncoding.EncodeToString([]byte(a.Code)) + "'"
 	cmd := exec.CommandContext(timeoutCtx, "/bin/sh", "-c", command)
 	cmd.Env = shellEnv1216(scrubEnvMode(t.mode)) // codeexec1218: ~/.local/bin on PATH, as shell_exec (path1216)
 	cmd.Stdin = strings.NewReader(a.Stdin)

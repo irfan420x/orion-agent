@@ -230,8 +230,13 @@ func runProbeOnHost(t *testing.T) map[string]bool {
 		t.Skip("python3 not available")
 	}
 	probe := testdataPath(t, "seccomp_probe.py")
-	if out, err := exec.Command("unshare", "--user", "--map-root-user", "--mount", python, probe).CombinedOutput(); err == nil {
-		return parseProbeOutput(t, string(out))
+	// The bubblewrap backend drops capabilities. Calibrating that
+	// negative control as namespace root introduces extra privileges
+	// and falsely attributes the difference to the filter.
+	if !bwrapBackend() {
+		if out, err := exec.Command("unshare", "--user", "--map-root-user", "--mount", python, probe).CombinedOutput(); err == nil {
+			return parseProbeOutput(t, string(out))
+		}
 	}
 	out, err := exec.Command(python, probe).CombinedOutput()
 	if err != nil {

@@ -10,7 +10,6 @@ package tools
 import (
 	"context"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -50,15 +49,20 @@ func TestCodeExecPythonHello(t *testing.T) {
 }
 
 func TestCodeExecJavaScriptHello(t *testing.T) {
-	if _, err := exec.LookPath("node"); err != nil {
-		t.Skip("node not installed")
-	}
 	tool, _ := codeExecTestTool(t)
-	out, err := tool.Execute(context.Background(), mustJSON(t, map[string]any{
+	res, err := tool.ExecuteResult(context.Background(), mustJSON(t, map[string]any{
 		"language": "javascript", "code": "console.log(40 + 2)",
 	}))
 	if err != nil {
 		t.Fatalf("Execute: %v", err)
+	}
+	out := res.Text
+	if strings.Contains(out, "Interpreter unavailable in execution environment: node.") {
+		if !res.Failed || !strings.Contains(out, "exit_code: 127") {
+			t.Fatalf("missing Node was not reported as unavailable: %q", out)
+		}
+		t.Log("Node unavailable inside the runtime. Missing dependency path verified.")
+		return
 	}
 	if !strings.Contains(out, "exit_code: 0") || !strings.Contains(out, "42") {
 		t.Fatalf("unexpected output:\n%s", out)

@@ -1,6 +1,7 @@
 package core
 
 import (
+	"crypto/sha256"
 	"fmt"
 
 	"github.com/irfan/orion/internal/config"
@@ -31,7 +32,7 @@ import (
 //
 // Progress extension (Irfan 2027-01-01): the BUILT-IN default
 // ceiling is a checkpoint, not a mid-work stop — a turn whose
-// tool steps keep succeeding auto-extends it by one base ceiling
+// tool steps provide new evidence auto-extends it by one base ceiling
 // per progress-earned extension (live case: stopped after 3
 // files at 54,382/65,536). It still hard-stops when no progress
 // was made since the last extension (varied failures earn
@@ -156,16 +157,25 @@ func (a *Agent) effectiveTurnCeilingExt(flowActive bool, extensions int) int {
 type ceilingProgressState struct {
 	extensions int
 	progressed bool
+	seen       map[[32]byte]struct{}
 }
 
-// noteBatch records a finished tool batch: any successful call
-// (not gate-denied, not a tool error) is progress. An all-fail
-// or all-denied batch earns nothing and does not erase earlier
-// progress; repeated failure stops via the fail-loop guard.
-func (s *ceilingProgressState) noteBatch(stats toolBatchStats) {
-	if stats.calls-stats.gateDenied-stats.toolErrors > 0 {
-		s.progressed = true
+// Count only new evidence from a successful, actually dispatched call.
+// Keep fixed-size fingerprints for this one bounded turn. Replaying the
+// same result, including an A-B-A loop, cannot renew the budget.
+func (s *ceilingProgressState) observe(name, args, result string) {
+	if s == nil {
+		return
 	}
+	if s.seen == nil {
+		s.seen = make(map[[32]byte]struct{})
+	}
+	key := sha256.Sum256([]byte(name + "\x00" + CanonicalToolArguments(args) + "\x00" + result))
+	if _, seen := s.seen[key]; seen {
+		return
+	}
+	s.seen[key] = struct{}{}
+	s.progressed = true
 }
 
 // tryExtend grants one extension when the default ceiling is in
@@ -259,10 +269,10 @@ func (a *Agent) ceilingUsedSoFar(usage model.Usage) int {
 // projection entirely below half the ceiling — explicit small
 // ceilings worst — and the next call was spent past the ceiling.
 func (a *Agent) ceilingHardStop(usage model.Usage, messages []model.Message, lastPromptTokens int, flowActive bool) (stop bool, used, ceiling, nextEst int) {
-	return a.ceilingHardStopExt(usage, messages, lastPromptTokens, flowActive, 0)
+	return a.ceilingHardStopExt(usage, messages, lastPromptTokens, flowActive, 0, a.toolDefinitions())
 }
 
-func (a *Agent) ceilingHardStopExt(usage model.Usage, messages []model.Message, lastPromptTokens int, flowActive bool, extensions int) (stop bool, used, ceiling, nextEst int) {
+func (a *Agent) ceilingHardStopExt(usage model.Usage, messages []model.Message, lastPromptTokens int, flowActive bool, extensions int, defs []model.ToolDefinition) (stop bool, used, ceiling, nextEst int) {
 	ceiling = a.effectiveTurnCeilingExt(flowActive, extensions)
 	if ceiling <= 0 {
 		return false, 0, ceiling, 0
@@ -276,7 +286,7 @@ func (a *Agent) ceilingHardStopExt(usage model.Usage, messages []model.Message, 
 	if t, _ := trimHistoryToBudget(messages, a.maxHistoryTokens()); t != nil {
 		trimmed = t
 	}
-	if est := estimateTurnPlan(trimmed, a.toolDefinitions(), 0, 0).EstPromptTokens; est > nextEst {
+	if est := estimateTurnPlan(evictOldScreenshotImages(trimmed), defs, 0, 0).EstPromptTokens; est > nextEst {
 		nextEst = est
 	}
 	if nextEst <= 0 {

@@ -451,8 +451,10 @@ func (a *Agent) executePreparedToolCall(ctx context.Context, p *preparedToolCall
 	tc := p.tc
 	args := p.args
 	boundedName := tools.BoundEchoedName(tc.Name)
-	mutationIntent := p.journal != nil && browserMutationNeedsIntent(tc.Name, args)
-	if mutationIntent {
+	// Uncertainty is a property of dispatch, independent of the transport
+	// supplying a durable update ID. Interactive turns need the same guard.
+	mutationIntent := browserMutationNeedsIntent(tc.Name, args)
+	if mutationIntent && p.journal != nil {
 		text, failed, replayed, err := p.journal.BeginBrowserEffect(p.journalTask, tc.Name, p.journalArg, p.journalOcc)
 		if err != nil {
 			a.logf("browser dispatch refused: durable intent could not be recorded for update %d: %v", p.journalUID, err)
@@ -492,11 +494,13 @@ func (a *Agent) executePreparedToolCall(ctx context.Context, p *preparedToolCall
 		// does not prove no effect (e.g. chain partially executes
 		// before a later denial). Keep the pending intent. Gate and
 		// hook refusals happened before the intent was recorded.
-		effectUnknown = mutationIntent
-		// A Live transport failure can follow input even in an interactive
-		// session with no persistent journal.
-		if mutationIntent || (isLiveAction(tc.Name) && !liveObservation(tc.Name) &&
-			(!errors.As(err, &toolErr) || toolErr.Kind == "execution" || toolErr.Kind == "timeout")) {
+		// The registry sanitises errors, retaining only the typed kind.
+		// Never infer successful dispatch or non-dispatch from page text.
+		beforeInput := errors.As(err, &toolErr) && toolErr.Kind == "preflight"
+		effectUnknown = mutationIntent && !beforeInput
+		if beforeInput {
+			p.diagnostic = ToolDiagnostic{"tool.preflight", "preflight", "none", "Check the tool configuration or target before proceeding."}
+		} else if effectUnknown && (p.journal != nil || toolErr == nil || toolErr.Kind == "execution" || toolErr.Kind == "timeout") {
 			p.diagnostic = uncertainBrowserDiagnostic()
 		}
 		if errors.As(err, &toolErr) && toolErr.Kind == "unknown_tool" {
@@ -556,7 +560,7 @@ func (a *Agent) executePreparedToolCall(ctx context.Context, p *preparedToolCall
 		// payload text.
 		toolFailed = res.Failed
 		effectUnknown = mutationIntent && res.Failed
-		if res.Failed && (mutationIntent || (isLiveAction(tc.Name) && !liveObservation(tc.Name))) {
+		if effectUnknown {
 			p.diagnostic = uncertainBrowserDiagnostic()
 		}
 		if res.Failed {

@@ -24,7 +24,11 @@ func TestDefaultCeilingExtendsWhileProgressing(t *testing.T) {
 	tool := &ceilingTool{}
 	prov := &fakeProvider{chatFn: func(call int, _ model.ChatRequest) (*model.ChatResponse, error) {
 		if call <= 4 {
-			return usageToolResponse(fmt.Sprintf("c%d", call), 30000), nil
+			r := usageToolResponse(fmt.Sprintf("c%d", call), 30000)
+			// Simulate distinct tasks. Repeating the same successful read
+			// must not unlock another extension.
+			r.Message.ToolCalls[0].Arguments = fmt.Sprintf(`{"n":%d}`, call)
+			return r, nil
 		}
 		r := textResponse("finished past ceiling")
 		r.Usage = model.Usage{PromptTokens: 30000, TotalTokens: 30000}

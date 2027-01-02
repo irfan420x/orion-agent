@@ -314,11 +314,10 @@ func ParseTurnLine(line string) (TurnRecord, bool) {
 		}
 	}
 	if _, ok := kv["cache_prompt"]; ok {
+		// The legacy alias is a fallback only. A stale second copy must
+		// not invalidate a complete canonical record.
 		rec.HasCachePrompt = true
-		rec.CachePrompt = num("cache_prompt")
-		if rec.CachePrompt > rec.Prompt || rec.Cached > rec.CachePrompt || (rec.CachePrompt > 0 && !rec.CacheReported) {
-			rec.Corrupt = true
-		}
+		rec.CachePrompt = rec.CacheCovered
 	}
 	if rec.HasCacheCovered && (rec.CacheCovered > rec.Prompt || rec.Cached > rec.CacheCovered || (rec.CacheCovered > 0 && !rec.CacheReported)) {
 		rec.Corrupt = true

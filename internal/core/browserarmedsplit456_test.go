@@ -10,6 +10,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/irfan/orion/internal/tools"
 	"strings"
 	"sync"
 	"testing"
@@ -51,7 +52,9 @@ func (b *splitStub456) Execute(_ context.Context, raw json.RawMessage) (string, 
 	}
 	b.mu.Unlock()
 	if fail {
-		return "", fmt.Errorf("in-page leg failed for %s", string(raw))
+		// A target rejected before input is safe to re-plan. A generic
+		// transport error after dispatch would be an ambiguous write.
+		return "", &tools.ToolError{Tool: "browser", Kind: "preflight", Err: fmt.Errorf("target unavailable before input for %s", string(raw))}
 	}
 	return "Page: https://duckduckgo.com/\nTitle: orion agent at DuckDuckGo", nil
 }

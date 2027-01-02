@@ -46,8 +46,8 @@ var (
 	negativeSuffix = regexp.MustCompile(`^(?:(?:is|are|was|were)\s+(?:not|never|strictly\s+forbidden|forbidden|prohibited|banned)|not\s+(?:allowed|permitted)|never|forbidden|prohibited)\b|` +
 		`^(?:\S+\s+){0,3}?(?:না|নয়|নয়|ছাড়া|ছাড়া)(?:\s|$)`)
 	browserDiscussion = regexp.MustCompile(`^(?:(?:please|can you|could you)\s+)?` +
-		`(?:explain|translate|define|describe|compare|what|is|does|how (?:do|does|to)|tell me about|debug|fix|implement|review|write about)\b|` +
-		`(?:মানে কি|মানে কী|কীভাবে|কিভাবে|ব্যাখ্যা|অনুবাদ|বলতে কি|বলতে কী|ফিক্স করো|ব্রাউজার কি |ব্রাউজার কী )`)
+		`(?:explain|translate|define|describe|compare|what|is|does|how (?:do|does|to|can|could|should|would|is)|i (?:want|need) to (?:know|understand|learn)|tell me about|debug|fix|implement|review|write about)\b|` +
+		`(?:পার্থক্য|(?:ব্রাউজিং|ব্রাউজার|ব্রাউজারটা|ব্রাউজারটি) (?:কি|কী)(?:$| (?:জিনিস|কাজ করে|বোঝায়|বোঝায়))|মানে কি|মানে কী|কীভাবে|কিভাবে|ব্যাখ্যা|অনুবাদ|বলতে কি|বলতে কী|ফিক্স করো|ব্রাউজার কি |ব্রাউজার কী )`)
 )
 
 func browserIntent(input string, installed bool) browserTurn {

@@ -11,10 +11,10 @@ The Linux launcher also recognizes arm64 and pins its Go archive. ARM hardware h
 
 ## What happens
 
-1. `get.sh` or `get.ps1` downloads Orion snapshot `e15f9a4599fcd95563fd64ee0b2d9198d21897b1` into a private staging directory and checks the archive SHA-256 before extraction. The default download uses this fork. Review the bootstrap from a trusted commit before running it. The checksum protects the archive and assumes the bootstrap itself is trusted.
+1. `get.sh` or `get.ps1` downloads Orion snapshot `bd3512ac9fdf9f54ac72ee6b805c2cd12b313aa9` into a private staging directory and checks the archive SHA-256 before extraction. The default download uses this fork. Review the bootstrap from a trusted commit before running it. The checksum protects the archive and assumes the bootstrap itself is trusted.
 2. `start.sh` or `start.ps1` reuses a compatible local Go compiler. If necessary it downloads Go 1.27.5 from go.dev, checks the pinned SHA-256 and unpacks it under the current account. A cold build can take several minutes.
 3. Linux builds the CLI, daemon and static seccomp helper. Windows builds the [native preview](windows.md) and checks both executables with the offline calculator. Only the CLI starts. The launcher leaves login profiles, system PATH, services and existing config files in place.
-4. Choose **1** for OpenRouter free routing or **2** for Ollama. Enter a key only at the hidden prompt. The launcher passes it to this session through the environment and does not save it. A hosted provider receives the messages you send. For Ollama, start the local server at port 11434 and select an installed tool-capable model. The launcher does not download model weights.
+4. Choose **1** for OpenRouter free routing or **2** for Ollama. Enter a key only at the hidden prompt. The launcher passes it to this session through the environment and does not save it. A hosted provider receives the messages you send. For Ollama, use an installed tool-capable model. Windows preview expects the default port 11434. On Linux, both saved config mode and --ollama honor the configured Ollama base URL. The launcher does not download model weights.
 5. Type a message. Type `/quit` to leave. The printed local command starts the same snapshot again without fetching the bootstrap. Go reuses its build cache.
 
 ## Local commands
@@ -43,7 +43,7 @@ To remove the downloaded copy, close Orion and remove only the launcher's direct
 
 ## Verify and publish a new snapshot
 
-The [launcher revision](https://github.com/irfanpc420/orion-agent/tree/2e01d1143a4da6b787a025ee858ad5afe984c4a2) contains the archive hashes for the earlier source revision listed above. Both revisions are immutable. Use `start.sh` or `start.ps1` from a checkout to test changes made after that snapshot.
+The [launcher revision](https://github.com/irfanpc420/orion-agent/tree/8df9e535817404e3751fc7a28ff6a60bc5d2f12f) contains the archive hashes for the earlier source revision listed above. Both revisions are immutable. Use `start.sh` or `start.ps1` from a checkout to test changes made after that snapshot.
 
 1. Test the source commit. Download its GitHub codeload tar.gz and zip archives. Check their contents against the source tree and calculate each SHA-256.
 2. Commit both launchers with the same source commit and their respective checksums. When the Go version changes, update the official toolchain checksums too.

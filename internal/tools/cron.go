@@ -225,6 +225,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -3171,7 +3172,8 @@ func watcherGenOf(j *CronJob) *int {
 // whole tick. Per-chat failures are logged and do not stop other
 // chats; a nil store or a missing runner is a returned error (a
 // wiring fault the daemon must hear about) and leaves every job
-// untouched.
+// untouched. If cancellation interrupts dispatch or a chat's
+// scan, return the context error after all workers have joined.
 func (s *CronScheduler) ProcessDue(ctx context.Context, now time.Time) error {
 	if s.store == nil {
 		return errors.New("cron: no planning store configured")
@@ -3195,16 +3197,14 @@ func (s *CronScheduler) ProcessDue(ctx context.Context, now time.Time) error {
 	// run turns at once, even across overlapping ticks.
 	sem := s.workerPool()
 	var wg sync.WaitGroup
-	// dispatchErr is a ctx error seen while dispatching: the
-	// loop stops dispatching further chats, but ProcessDue
-	// still waits for every dispatched chat to finish before
-	// returning, so its "returns only once every dispatched
-	// chat's work is done" contract holds on the cancel path
-	// too.
-	var dispatchErr error
+	// The last worker may see cancellation after all chats have
+	// been dispatched. Only flag interrupted work. A job that
+	// completed and saved its outcome during shutdown still counts
+	// as handled.
+	var interrupted atomic.Bool
 	for _, b := range buckets {
-		if err := ctx.Err(); err != nil {
-			dispatchErr = err
+		if ctx.Err() != nil {
+			interrupted.Store(true)
 			break
 		}
 		if !s.tryClaim(b.chatID) {
@@ -3227,12 +3227,21 @@ func (s *CronScheduler) ProcessDue(ctx context.Context, now time.Time) error {
 				}
 			}()
 			if err := s.processChat(ctx, b, now, wallStart, sem, runner); err != nil {
+				// processChat returns ctx.Err() directly on an interrupted
+				// scan. Wrapped errors such as a load-lock timeout belong
+				// to this chat alone and follow the logging contract.
+				if cause := ctx.Err(); cause != nil && err == cause {
+					interrupted.Store(true)
+				}
 				s.logf("chat %d: %v", b.chatID, err)
 			}
 		}(b)
 	}
 	wg.Wait()
-	return dispatchErr
+	if interrupted.Load() {
+		return ctx.Err()
+	}
+	return nil
 }
 
 // tryClaim marks chatID as having a tick's work in progress. It

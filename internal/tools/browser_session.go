@@ -215,7 +215,7 @@ func (t *browserTool) executeSession(ctx context.Context, a browserargs.Args) (T
 		bidiPort = defaultBiDiPort
 	}
 	if bidiPort < 1 || bidiPort > 65535 {
-		return ToolResult{}, t.sessionError("execution", "browser session port %d in config is out of range", bidiPort)
+		return ToolResult{}, t.sessionError("preflight", "browser session port %d in config is out of range", bidiPort)
 	}
 
 	runCtx, cancel := context.WithTimeout(ctx, browserSessionTimeout)

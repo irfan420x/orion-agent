@@ -873,10 +873,12 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 	}
 	var recent []model.Message
 	var allHistory []model.Message
+	var continuity string
 	if r, err := a.memory.RecentMessages(0); err != nil {
 		a.logf("memory RecentMessages failed (continuing without history): %v", err)
 	} else {
 		allHistory = r
+		continuity = projectContinuation(input, r)
 		if a.maybeAutoCompact(ctx, allHistory) {
 			// History changed under us: re-read the recent
 			// window from the compacted store. A re-read
@@ -984,7 +986,7 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 		turnState.cf.armed = chainForceIntent404(input)
 		turnState.cf.secretTurn439 = chainSecretRefuse423(input, "", "")
 	}
-	userMsg := model.Message{Role: "user", Content: input, Images: images}
+	userMsg := model.Message{Role: "user", Content: input + continuity, Images: images}
 	messages = append(messages, userMsg)
 	// recordMessage stores in memory AND appends to the wired
 	// per-session transcript (best-effort on the transcript leg).
@@ -995,6 +997,7 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 	// the first line of defence. The live messages slice above
 	// keeps the images for this turn's provider calls.
 	recorded := userMsg
+	recorded.Content = input // do not store the reconstructed window again
 	recorded.Images = nil
 	a.recordMessage(recorded)
 
@@ -1361,18 +1364,76 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 			a.logf("step %d: F22 partial on force-final (no chain final): evidence delivered", step+1)
 			return answer, nil
 		}
+		// Select the wire catalog once, including Live and narrowed routes.
+		var toolDefs []model.ToolDefinition
+		var stableTools int
+		if liveRoute {
+			toolDefs = a.liveDefinitions()
+			stableTools = len(toolDefs)
+		} else {
+			toolDefs, stableTools = a.toolDefinitionsWithStable()
+			toolDefs, stableTools = browsing.filter(toolDefs, stableTools)
+		}
+		if directPending1341 {
+			// greet1341: the direct step offers no tools at
+			// all — the provider answers, or escapes via
+			// the sentinel / a skill detour into the normal
+			// lane. directsec1342: a hallucinated restricted
+			// call on this step is denied, never executed.
+			toolDefs, stableTools = nil, 0
+		}
+		if userSentinel1346Turn && step == 0 {
+			// sentineluser1346: no tools offered for a
+			// user-typed sentinel.
+			toolDefs, stableTools = nil, 0
+		}
+		if forceFinalStep {
+			// No definitions: the model cannot spend this step
+			// on calls the ceiling would discard, and the prompt
+			// also sheds the catalogue cost.
+			toolDefs, stableTools = nil, 0
+		}
+		if !liveRoute && chainContinuationStep && !forceFinalStep {
+			// r404: the continuation step is browser-or-answer —
+			// only the browser definition rides this prompt, so
+			// the model cannot detour and the catalogue cost is
+			// shed (Atlas 4c9d442d: forced/default, not steer).
+			toolDefs = onlyBrowserToolDefs404(toolDefs)
+			stableTools = 0
+		}
+		if !liveRoute && (flowActive || simpleBrowserFlow) && !forceFinalStep && !chainContinuationStep {
+			// r420: the step after an interactive/simple browser
+			// batch is answer-or-browser — the full core catalogue
+			// (<=4,168 wire tok) is dead weight there. Narrow to
+			// tool_search + revealed tools; exact tool_search
+			// reveals any core tool back (one step, only if the
+			// task actually leaves the browser); r442: the
+			// revealed set rides in so a revealed core tool
+			// survives narrowing while simpleBrowserFlow is
+			// still latched (Vega 99273ec5).
+			toolDefs = narrowDefsAfterBrowser420(toolDefs, stableTools, a.revealedToolNames())
+			stableTools = 0
+		}
+		if withholdExpensive && !forceFinalStep {
+			// r314 P0-5 cheapest-evidence enforcement at the 75%
+			// tier: screenshot/ground cannot be chosen this step.
+			// The stable prefix no longer matches, so stableTools
+			// resets (one-step cache tradeoff, named).
+			toolDefs = withoutExpensiveObservationTools(toolDefs)
+			stableTools = 0
+		}
 		if step > 0 && !forceFinalStep {
 			// Hard budget stop (r384): projected cost (used +
 			// next prompt estimate incl. appended tool results)
 			// reaching the effective ceiling stops the turn
 			// before any further provider call, with partial
 			// findings — never a crossing forced-final spend.
-			stop, used, ceiling, nextEst := a.ceilingHardStopExt(usage, messages, lastPromptTokens, flowActive, ceilProg.extensions)
+			stop, used, ceiling, nextEst := a.ceilingHardStopExt(usage, messages, lastPromptTokens, flowActive, ceilProg.extensions, toolDefs)
 			if stop && ceilProg.tryExtend(a) {
 				// Default ceiling crossed while progressing:
 				// extend once per progress and continue the
 				// work instead of stopping mid-task.
-				stop, used, ceiling, nextEst = a.ceilingHardStopExt(usage, messages, lastPromptTokens, flowActive, ceilProg.extensions)
+				stop, used, ceiling, nextEst = a.ceilingHardStopExt(usage, messages, lastPromptTokens, flowActive, ceilProg.extensions, toolDefs)
 				messages = append(messages, model.Message{
 					Role:    "user",
 					Content: ceilingExtensionNotice(used, ceiling),
@@ -1459,63 +1520,6 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 					firstCallHistTok += messageTokens(m)
 				}
 			}
-		}
-		var toolDefs []model.ToolDefinition
-		var stableTools int
-		if liveRoute {
-			toolDefs = a.liveDefinitions()
-			stableTools = len(toolDefs)
-		} else {
-			toolDefs, stableTools = a.toolDefinitionsWithStable()
-			toolDefs, stableTools = browsing.filter(toolDefs, stableTools)
-		}
-		if directPending1341 {
-			// greet1341: the direct step offers no tools at
-			// all — the provider answers, or escapes via
-			// the sentinel / a skill detour into the normal
-			// lane. directsec1342: a hallucinated restricted
-			// call on this step is denied, never executed.
-			toolDefs, stableTools = nil, 0
-		}
-		if userSentinel1346Turn && step == 0 {
-			// sentineluser1346: no tools offered for a
-			// user-typed sentinel.
-			toolDefs, stableTools = nil, 0
-		}
-		if forceFinalStep {
-			// No definitions: the model cannot spend this step
-			// on calls the ceiling would discard, and the prompt
-			// also sheds the catalogue cost.
-			toolDefs, stableTools = nil, 0
-		}
-		if !liveRoute && chainContinuationStep && !forceFinalStep {
-			// r404: the continuation step is browser-or-answer —
-			// only the browser definition rides this prompt, so
-			// the model cannot detour and the catalogue cost is
-			// shed (Atlas 4c9d442d: forced/default, not steer).
-			toolDefs = onlyBrowserToolDefs404(toolDefs)
-			stableTools = 0
-		}
-		if !liveRoute && (flowActive || simpleBrowserFlow) && !forceFinalStep && !chainContinuationStep {
-			// r420: the step after an interactive/simple browser
-			// batch is answer-or-browser — the full core catalogue
-			// (<=4,168 wire tok) is dead weight there. Narrow to
-			// tool_search + revealed tools; exact tool_search
-			// reveals any core tool back (one step, only if the
-			// task actually leaves the browser); r442: the
-			// revealed set rides in so a revealed core tool
-			// survives narrowing while simpleBrowserFlow is
-			// still latched (Vega 99273ec5).
-			toolDefs = narrowDefsAfterBrowser420(toolDefs, stableTools, a.revealedToolNames())
-			stableTools = 0
-		}
-		if withholdExpensive && !forceFinalStep {
-			// r314 P0-5 cheapest-evidence enforcement at the 75%
-			// tier: screenshot/ground cannot be chosen this step.
-			// The stable prefix no longer matches, so stableTools
-			// resets (one-step cache tradeoff, named).
-			toolDefs = withoutExpensiveObservationTools(toolDefs)
-			stableTools = 0
 		}
 		req := model.ChatRequest{
 			Messages:    append([]model.Message(nil), reqMessages...),
@@ -1689,7 +1693,6 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 		// that answered last.
 		preferredFreeModel = resp.PoolModelID
 		servingModel = strings.TrimSpace(resp.ServingModel)
-		preferredFreeModel = resp.PoolModelID
 		if !firstCall.Present {
 			fcProvider := ""
 			if provider != nil {
@@ -2107,7 +2110,7 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 		messages = append(messages, assistantMsg)
 		a.recordMessage(assistantMsg.WithoutReasoningContent())
 
-		batchStats := toolBatchStats{}
+		batchStats := toolBatchStats{progress: &ceilProg}
 		batchErr := a.executeToolBatch(ctx, step+1, toolCalls, usage, &fetchCount, &searchedUsable, turnState, &batchStats, func(toolMsg model.Message) {
 			messages = append(messages, toolMsg)
 			a.recordMessage(toolMsg)
@@ -2149,7 +2152,6 @@ func (a *Agent) run(ctx context.Context, input string, images []model.ImageConte
 				simpleBrowserSteps++
 			}
 		}
-		ceilProg.noteBatch(batchStats)
 		turnToolCalls += batchStats.calls
 		turnGateDeniedCalls += batchStats.gateDenied
 		turnToolErrors += batchStats.toolErrors

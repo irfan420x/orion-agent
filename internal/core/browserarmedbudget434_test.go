@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/irfan/orion/internal/tools"
 	"sync"
 	"testing"
 
@@ -44,7 +45,9 @@ func (b *armedStub434) Execute(_ context.Context, raw json.RawMessage) (string, 
 	// legs undone is the live shape, not a stub success.
 	if b.fail[parsed.Action] ||
 		(b.failLegs && parsed.Action == "navigate" && (parsed.Value != "" || parsed.Text != "")) {
-		return "", fmt.Errorf("in-page leg failed for %s", string(raw))
+		// A target rejected before input is safe to re-plan. A generic
+		// transport error after dispatch would be an ambiguous write.
+		return "", &tools.ToolError{Tool: "browser", Kind: "preflight", Err: fmt.Errorf("target unavailable before input for %s", string(raw))}
 	}
 	return "results page title: orion agent at DuckDuckGo", nil
 }

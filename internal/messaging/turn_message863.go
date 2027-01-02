@@ -209,9 +209,9 @@ func (o *turnMessage863) finalPlainTracked(text string, onConfirmed func(sent in
 	if o.msgID == 0 {
 		return false, deliveryResult{}
 	}
-	chunks := splitMessage(text)
+	chunks := telegramMarkdownParts(text)
 	total := len(chunks)
-	if err := o.g.EditMessageText(o.ctx, o.chatID, o.msgID, MarkdownToTelegramHTML(chunks[0])); err != nil {
+	if err := o.g.EditMessageText(o.ctx, o.chatID, o.msgID, chunks[0]); err != nil {
 		if classifyDeliveryError(err) == deliveryUnknown {
 			return true, deliveryResult{Outcome: deliveryUnknown, SentParts: 0, TotalParts: total, Err: err}
 		}
@@ -224,7 +224,7 @@ func (o *turnMessage863) finalPlainTracked(text string, onConfirmed func(sent in
 		}
 	}
 	for _, chunk := range chunks[1:] {
-		if _, err := o.g.SendMessageHTML(o.ctx, o.chatID, MarkdownToTelegramHTML(chunk)); err != nil {
+		if _, err := o.g.SendMessageHTML(o.ctx, o.chatID, chunk); err != nil {
 			outcome := classifyDeliveryError(err)
 			if outcome == deliveryFailed {
 				outcome = deliveryPartial

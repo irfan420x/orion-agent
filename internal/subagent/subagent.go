@@ -828,8 +828,6 @@ func (m *Manager) runTask(entry *taskEntry, ctx context.Context, cancel context.
 	}
 	close(entry.done)
 	m.mu.Unlock()
-	// S3c: a finished task is the idle-handoff trigger.
-	m.notifyFinish(entry.task.ID, entry.task.ChatID)
 	if lateUsage {
 		// The executor is still running: it keeps counting against
 		// maxConcurrent (F27). Slot ownership transfers to the
@@ -850,6 +848,8 @@ func (m *Manager) runTask(entry *taskEntry, ctx context.Context, cancel context.
 		m.wg.Add(1)
 		go m.awaitLateOutcome(entry, ch)
 	}
+	// A slow listener must not hold a returned executor's slot or usage.
+	m.notifyFinish(entry.task.ID, entry.task.ChatID)
 }
 
 // awaitLateOutcome waits for a timed-out or cancelled task's
@@ -889,10 +889,11 @@ func (m *Manager) awaitLateOutcome(entry *taskEntry, ch <-chan outcome) {
 	// consumed and the late usage recorded below — means a spawn
 	// that acquires the slot can already see the settled usage,
 	// and no spawn can start while the executor is still alive.
-	defer func() { <-m.sem }()
 	o := <-ch
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	// Publish available capacity before readers can observe settled usage.
+	defer func() { <-m.sem }()
 	if entry.detached {
 		// ledgerAdd delta (locks 8a): evict-unsettled already
 		// counted the task at evict (delta 0); forget-unsettled

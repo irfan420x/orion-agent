@@ -690,6 +690,11 @@ func TestCronSchedulerDeadlineRaceUsesResult(t *testing.T) {
 // "fix-verified-by-inspection only"; it is deterministically
 // testable.)
 func TestCronSchedulerCancelWaitsForDispatchedChat(t *testing.T) {
+	t.Run("last-chat", func(t *testing.T) { checkCronCancelWait(t, 0) })
+	t.Run("many-chats", func(t *testing.T) { checkCronCancelWait(t, 2000) })
+}
+
+func checkCronCancelWait(t *testing.T, trailing int64) {
 	store := NewPlanningStore("")
 	sched, _, _ := cronTestTools(store)
 	ctx111 := cronChatCtx(111, 111)
@@ -701,9 +706,9 @@ func TestCronSchedulerCancelWaitsForDispatchedChat(t *testing.T) {
 	// the dispatch loop must wait for.
 	cronDueJob(t, store, ctx111, sched, "*/5 * * * *", "first job", now.Add(-time.Minute))
 	cronDueJob(t, store, ctx111, sched, "*/5 * * * *", "second job", now.Add(-time.Minute))
-	// Many trailing buckets stretch the dispatch loop so the
-	// runner's cancel lands while it is still dispatching.
-	for id := int64(1000); id < 3000; id++ {
+	// With no trailing buckets the dispatch loop cannot observe
+	// cancellation itself. With many buckets either path can win.
+	for id := int64(1000); id < 1000+trailing; id++ {
 		store.bucket(fmt.Sprintf("chat:%d", id))
 	}
 	ctx, cancel := context.WithCancel(cronChatCtx(111, 111))

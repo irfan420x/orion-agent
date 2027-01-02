@@ -29,7 +29,7 @@ type Tool interface {
 // timeout, and execution errors).
 type ToolError struct {
 	Tool string
-	Kind string // invalid_args | denied | timeout | execution | unknown_tool
+	Kind string // invalid_args | denied | preflight (no dispatch) | timeout | execution | unknown_tool
 	Err  error
 }
 

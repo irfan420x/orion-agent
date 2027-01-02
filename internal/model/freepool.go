@@ -928,74 +928,25 @@ func validPoolCalls(tools []ToolDefinition, calls []ToolCall) bool {
 		if !ok {
 			return false
 		}
-		var args map[string]any
-		if err := json.Unmarshal([]byte(c.Arguments), &args); err != nil || args == nil {
+		// Only award credit for a submitted object. The execution path
+		// also accepts an omitted object for zero-argument tools.
+		if !strings.HasPrefix(strings.TrimSpace(c.Arguments), "{") || ValidateToolArguments(td, []byte(c.Arguments)) != nil {
 			return false
 		}
-		// In-process tools use []string. JSON-decoded tools use []any.
-		// A malformed required list must not award the model tool credit.
-		switch req := td.Parameters["required"].(type) {
-		case nil:
-		case []string:
-			for _, name := range req {
-				if _, present := args[name]; !present {
-					return false
-				}
-			}
+		// Malformed provider schemas do not justify routing credit.
+		switch required := td.Parameters["required"].(type) {
+		case nil, []string:
 		case []any:
-			for _, r := range req {
-				name, ok := r.(string)
-				if _, present := args[name]; !ok || !present {
+			for _, key := range required {
+				if _, ok := key.(string); !ok {
 					return false
 				}
 			}
 		default:
 			return false
 		}
-		if props, ok := td.Parameters["properties"].(map[string]any); ok {
-			for name, spec := range props {
-				v, present := args[name]
-				if !present {
-					continue
-				}
-				specMap, ok := spec.(map[string]any)
-				if !ok {
-					continue
-				}
-				typ, _ := specMap["type"].(string)
-				if typ != "" && !poolArgTypeOK(typ, v) {
-					return false
-				}
-			}
-		}
 	}
 	return true
-}
-
-func poolArgTypeOK(typ string, v any) bool {
-	switch typ {
-	case "string":
-		_, ok := v.(string)
-		return ok
-	case "boolean":
-		_, ok := v.(bool)
-		return ok
-	case "number":
-		_, ok := v.(float64)
-		return ok
-	case "integer":
-		f, ok := v.(float64)
-		return ok && f == float64(int64(f))
-	case "object":
-		_, ok := v.(map[string]any)
-		return ok
-	case "array":
-		_, ok := v.([]any)
-		return ok
-	case "null":
-		return v == nil
-	}
-	return true // unknown schema type: not this check's call
 }
 
 // Keep streaming and ordinary replies on the same scoring and affinity

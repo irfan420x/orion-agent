@@ -11,8 +11,8 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) { throw 'Use get.sh on Linux.' }
-$rev = 'e15f9a4599fcd95563fd64ee0b2d9198d21897b1'
-$digest = '9b6266e23d216a3b97079611972d2b4b5e025c5c44fe6e7bd8f968bd41fcceb2'
+$rev = 'bd3512ac9fdf9f54ac72ee6b805c2cd12b313aa9'
+$digest = 'd591608e05ab229bfa4289f2ca74027d41403fe4fdba95f25d733ca4433d5fbe'
 $root = Join-Path $env:LOCALAPPDATA 'OrionStart'
 $release = Join-Path $root $rev
 $entry = Join-Path $release 'start.ps1'
@@ -34,5 +34,6 @@ if (!(Test-Path -LiteralPath $entry -PathType Leaf)) {
     }
 }
 $quoted = $entry.Replace("'", "''")
+Write-Host "Orion source revision $rev"
 Write-Host "Next launch without a download: & '$quoted'"
 & $entry @PSBoundParameters

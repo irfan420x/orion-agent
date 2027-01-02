@@ -109,8 +109,7 @@ if [[ ${ORION_FREE_POOL:-} == 1 ]]; then
     fi
 elif [[ ${ORION_PROVIDER:-} == ollama ]]; then
     unset ORION_API_KEY
-    if command -v curl >/dev/null && ! curl -qfsS --noproxy '*' --max-time 4 http://127.0.0.1:11434/api/tags >/dev/null; then
-        die 'Ollama is not running on port 11434. Start it and pull your model, or use --free.'
-    fi
+    # The provider resolves the configured base URL. An unrelated local
+    # instance on 11434 says nothing about that endpoint's availability.
 fi
 exec "$bin/orion" chat

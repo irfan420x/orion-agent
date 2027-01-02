@@ -375,7 +375,7 @@ type Config struct {
 	// PerTurnTokenCeiling caps the cumulative tokens one turn may
 	// spend across all its provider calls (main loop + side
 	// channel). 0 means DefaultPerTurnTokenCeiling (65,536) as a
-	// progress checkpoint: while tool steps keep succeeding it
+	// progress checkpoint: while successful tools yield new evidence it
 	// auto-extends instead of stopping mid-work (Irfan
 	// 2027-01-01), and hard-stops only with no progress since
 	// the last extension. A negative value disables the ceiling;

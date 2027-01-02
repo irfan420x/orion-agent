@@ -190,7 +190,14 @@ func (h *host) run(ctx context.Context, daemon bool, args []string) error {
 		}
 		reply, err := turn(ctx, a, line)
 		if err != nil {
-			return err
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			// turn returns bounded diagnostics. Never resend a failed prompt.
+			if _, werr := fmt.Fprintln(h.diag, terminalText(err.Error())); werr != nil {
+				return werr
+			}
+			continue
 		}
 		if _, err = fmt.Fprintln(h.out, terminalText(reply)); err != nil {
 			return err

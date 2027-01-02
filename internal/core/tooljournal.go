@@ -614,6 +614,12 @@ func (j *ToolJournal) BeginBrowserEffect(id TaskIdentity, tool, canonicalArgs st
 		}
 		r, ok := j.lookupRecordLocked(id, rec.ToolName, rec.Arguments, rec.Occurrence)
 		if ok && r.Pending {
+			// The approved handoff only yields to the owner. Keep its
+			// own durable intent/replay protection and leave every
+			// earlier write pending, including across a restart.
+			if permissions.NormalizeToolName(tool) == "mcp__live__handoff" && permissions.NormalizeToolName(rec.ToolName) != "mcp__live__handoff" {
+				continue
+			}
 			return unknownBrowserEffect, true, true, nil
 		}
 	}

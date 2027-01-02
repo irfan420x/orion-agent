@@ -435,6 +435,12 @@ func newSubagentExecutor(provider model.Provider, cfg *config.Config, typedSrc *
 		// the parent can use what the child found; the recorded
 		// status stays failed via runErr.
 		if out == "" && runErr != nil {
+			var ceiling *core.TurnCeilingError
+			if errors.As(runErr, &ceiling) {
+				if summary := ceiling.PartialSummary(); summary != "" {
+					out = "Partial findings (subagent hit token ceiling):\n" + summary
+				}
+			}
 			var maxErr *core.MaxStepsError
 			if errors.As(runErr, &maxErr) {
 				if summary := maxErr.PartialSummary(); summary != "" {

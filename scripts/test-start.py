@@ -118,6 +118,24 @@ def main():
                     raise RuntimeError("unexpected model, prompt, authorization header or request count")
             finally:
                 server.shutdown()
+        if not WINDOWS and (args.verify_source or launcher.name == "start.sh"):
+            # The default port is closed now. An explicit --ollama selection
+            # should still honor the configured provider's custom endpoint.
+            with ThreadingHTTPServer(("127.0.0.1", 0), Ollama) as custom:
+                Thread(target=custom.serve_forever, daemon=True).start()
+                try:
+                    endpoint = f"http://127.0.0.1:{custom.server_port}"
+                    config.write_text(json.dumps({
+                        "default_provider": "ollama", "price_refresh": False,
+                        "providers": {"ollama": {"name": "ollama", "model": MODEL, "base_url": endpoint}}
+                    }))
+                    before = config.read_bytes()
+                    reply = run("--ollama", PROMPT + "\n/quit\n")
+                    if ANSWER not in reply or len(calls) != 3 or calls[-1][2] or config.read_bytes() != before:
+                        raise RuntimeError("custom Ollama endpoint was not preserved")
+                finally:
+                    custom.shutdown()
+            print("PASS: custom Ollama endpoint")
     print("PASS: build, invalid routing, two Unicode chats, local credential isolation, config preserved")
 
 
